@@ -43,6 +43,9 @@ type Owners struct {
 	Operations   Operations
 	Admission    tooloutput.SpillAdmission
 	ManagedTemps *ManagedTempTracker
+	// ReviewRead asks about a file outside the attached folders that only the
+	// command's input names.
+	ReviewRead projectpaths.ReadReview
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -55,7 +58,7 @@ var utilities = map[string]utility{
 	"rm": runRm, "rmdir": runRmdir, "mv": runMv, "cp": runCp, "ln": runLn, "mkdir": runMkdir,
 	"touch": runTouch, "chmod": runChmod, "chown": runChown, "tee": runTee, "mktemp": runMktemp,
 	"tar": runTar, "zip": runZip, "unzip": runUnzip, "gzip": runGzip, "gunzip": runGunzip, "zcat": runZcat,
-	"edit": runEdit, "replace-lines": runReplaceLines, "code-rewrite": runCodeRewrite, "patch": runPatch,
+	"patch": runPatch,
 }
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
@@ -132,10 +135,12 @@ type Prepared struct {
 // Program is one invocation's logical cwd.
 type Program struct {
 	Paths *projectpaths.ProgramPaths
+	// Redirects saves a text with secrets as the shell's own > would.
+	Redirects commandprogram.OutputPublication
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
-// reads and writes nothing. The request names the catalog command.
+// opens and writes nothing. The request names the catalog command.
 func (o *Owners) Prepare(program Program, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
@@ -150,10 +155,9 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	review := bound.Review(o.ops[command])
-	review.ValueSinks = secretSinkOptions[command]
 	review.PathTargets = mutationPathTargets(bound, program.Paths)
 	return Prepared{Operation: o.ops[command], Mode: mutationMode(spec, bound), Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
@@ -177,10 +181,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, tc, streams)
-	err := inv.applySyntaxOverride()
-	if err == nil {
-		err = p.run(inv)
-	}
+	err := p.run(inv)
 	if err == nil {
 		err = ctx.Err()
 	}

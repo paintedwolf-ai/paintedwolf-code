@@ -108,7 +108,7 @@ print(json.dumps({
 		var startedOnce sync.Once
 		editor := &qualEditorBridge{
 			drafts: map[string]pythondocuments.EditorDraft{
-				"started.txt": {DocumentID: "doc-start", Revision: "rev-1", Bytes: []byte("go"), BaseSHA256: pythondocuments.SHA256Hex([]byte("go"))},
+				"started.txt": {DocumentID: "doc-start", Revision: 1, Bytes: []byte("go"), BaseSHA256: pythondocuments.SHA256Hex([]byte("go"))},
 			},
 			onCapture: func(relPath string) {
 				if relPath == "started.txt" {
@@ -289,10 +289,10 @@ resource "aws_s3_bucket" "logs" {
 			drafts: map[string]pythondocuments.EditorDraft{
 				"main.tf": {
 					DocumentID: "doc-main-tf",
-					Revision:   "rev-draft-1",
+					Revision:   1,
 					Bytes:      draftTF,
 					BaseSHA256: pythondocuments.SHA256Hex(draftTF),
-					Dirty:      true,
+					Unsaved:    true,
 				},
 			},
 		}

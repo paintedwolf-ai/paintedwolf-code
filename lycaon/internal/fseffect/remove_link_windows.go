@@ -46,10 +46,10 @@ func removeWindowsLinkConditionally(parent *windowsParent, req RemoveRequest) (P
 		return PublicationNotCommitted, err
 	}
 	if err := windows.CloseHandle(handle); err != nil {
-		return PublicationReplaced, afterRename(err)
+		return PublicationReplaced, WithOutcome(PerhapsMade, afterRename(err))
 	}
 	if err := windows.FlushFileBuffers(parent.handle); err != nil {
-		return PublicationReplaced, afterRename(err)
+		return PublicationReplaced, WithOutcome(Made, afterRename(err))
 	}
 	return PublicationDurable, nil
 }

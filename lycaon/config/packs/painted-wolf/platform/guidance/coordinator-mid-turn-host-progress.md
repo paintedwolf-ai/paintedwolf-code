@@ -1,3 +1,1 @@
-Worker status from the host:
-{% for worker in workers %}- {{ worker.agent_type }}: {{ worker.status }}
-{% endfor %}
+{{ workers_in_flight }} {% if workers_in_flight == 1 %}worker is{% else %}workers are{% endif %} running.

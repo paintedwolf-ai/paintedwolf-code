@@ -195,7 +195,7 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		beforeAdmit()
 	}
 	w.store.scheduleDiagnostic(ctx, status)
-	if status.Complete && !w.store.root.OnDemand && w.store.stores.defaultDeclarationExtractor() != nil {
+	if status.Complete && !w.store.root.OnDemand && w.store.stores.declManager().DefaultExtractor() != nil {
 		w.warmAttached(ctx)
 	}
 	return nil

@@ -4,13 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerplan"
 )
 
@@ -43,6 +42,46 @@ func TestPlanningIsRefusedUntilTheBlueprintIsApprovedAndReady(t *testing.T) {
 	testutil.FailErr(t, "workers", err)
 	if len(workers) != 0 {
 		t.Fatalf("refused planning created %d workers", len(workers))
+	}
+}
+
+// Planning refuses a task whose brief dispatch would refuse, before it creates
+// any worker.
+func TestPlanningRefusesTaskBriefsDispatchWouldRefuse(t *testing.T) {
+	many := func(n int) []string {
+		checks := make([]string, n)
+		for i := range checks {
+			checks[i] = "go test"
+		}
+		return checks
+	}
+	for _, tc := range []struct {
+		name, title, reason, limit string
+		verify                     []string
+		max                        int
+	}{
+		{name: "too many criteria", title: "Schema", verify: many(spawn.MaxTaskCharterItems), reason: "brief_list_too_long", limit: "max_items", max: spawn.MaxTaskCharterItems},
+		{name: "too much text", title: strings.Repeat("x", spawn.MaxTaskCharterRunes+1), reason: "brief_too_long", limit: "max_runes", max: spawn.MaxTaskCharterRunes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newPlanEnv(t)
+			tasks, err := json.Marshal([]map[string]any{
+				{"id": "leg-1", "title": "Service", "files": []string{"internal/svc/b.go"}},
+				{"id": "leg-2", "title": tc.title, "files": []string{"internal/db/a.go"}, "verify": tc.verify},
+			})
+			testutil.FailErr(t, "marshal tasks", err)
+			env.blueprintWith(featurePlan, string(tasks))
+			_, err = env.plan(t, "op-refused", featurePlan)
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Data["reason"] != tc.reason || reject.Data["task"] != "leg-2" || reject.Data[tc.limit] != tc.max {
+				t.Fatalf("err = %v, want %s for leg-2 with %s", err, tc.reason, tc.limit)
+			}
+			workers, err := env.records.Workers(t.Context(), env.coord)
+			testutil.FailErr(t, "workers", err)
+			if len(workers) != 0 {
+				t.Fatalf("refused planning created %d workers", len(workers))
+			}
+		})
 	}
 }
 
@@ -132,17 +171,6 @@ func TestRevisedBlueprintRestagesUnstartedWorkersAndLeavesStartedOnes(t *testing
 	if leg := revised.Legs[1]; leg.State != "planned" || !slices.Equal(leg.Files, []string{"internal/svc/b2.go"}) {
 		t.Fatalf("an unstarted worker kept its old task: %+v", leg)
 	}
-
-	names, err := env.svc.PlanWorkers(t.Context(), env.coord.SessionID, featurePlan)
-	testutil.FailErr(t, "plan workers", err)
-	if len(names) != 2 || !names["leg-1"] || !names["leg-2"] {
-		t.Fatalf("plan workers = %v, want the two open legs", names)
-	}
-	other, err := env.svc.PlanWorkers(t.Context(), env.coord.SessionID, "feature.md")
-	testutil.FailErr(t, "plan workers by another path", err)
-	if len(other) != 0 {
-		t.Fatalf("a different path matched this plan's workers: %v", other)
-	}
 }
 
 func TestPlanningUnderAWorkflowRunBindsWorkersToIt(t *testing.T) {
@@ -176,45 +204,6 @@ func TestMalformedBlueprintIsRefusedWithItsGraphReason(t *testing.T) {
 	}
 }
 
-func TestOnlyTheCoordinatorPlansFromABlueprint(t *testing.T) {
-	env := newPlanEnv(t)
-	env.blueprintWith(featurePlan, featureTasks)
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register", workerplan.RegisterPlanFromBlueprintTool(reg, env.svc))
-	args := map[string]any{"blueprint_path": featurePlan}
-
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "tool profiles", err)
-	coordinatorProfile := ""
-	for _, profile := range append([]sandbox.ToolProfile{{ID: ""}}, profiles...) {
-		if agentdef.ToolProfileServesRole(profile.ID, agentdef.TopologyRoleCoordinator) {
-			coordinatorProfile = profile.ID
-			_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-				Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: env.coord.SessionID, Agent: profile.ID},
-			})
-			wantReject(t, err, "coordinator_only")
-			continue
-		}
-		_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: profile.ID},
-		})
-		wantReject(t, err, "coordinator_only")
-	}
-	if coordinatorProfile == "" {
-		t.Fatal("no tool profile serves the coordinator role")
-	}
-
-	raw, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: coordinatorProfile, ToolCallID: "call-1"},
-	})
-	testutil.FailErr(t, "coordinator call", err)
-	var seeded workerplan.SeedResult
-	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &seeded))
-	if len(seeded.Legs) != 3 {
-		t.Fatalf("seeded = %+v", seeded)
-	}
-}
-
 func TestAPlanServiceNeedsEveryCollaborator(t *testing.T) {
 	env := newPlanEnv(t)
 	for name, drop := range map[string]func(*workerplan.Deps){
@@ -225,7 +214,6 @@ func TestAPlanServiceNeedsEveryCollaborator(t *testing.T) {
 		"Runs":          func(d *workerplan.Deps) { d.Runs = nil },
 		"ActiveRuns":    func(d *workerplan.Deps) { d.ActiveRuns = nil },
 		"HeadSHA":       func(d *workerplan.Deps) { d.HeadSHA = nil },
-		"GitDiff":       func(d *workerplan.Deps) { d.GitDiff = nil },
 		"Checks":        func(d *workerplan.Deps) { d.Checks = nil },
 		"Jobs":          func(d *workerplan.Deps) { d.Jobs = nil },
 		"Security":      func(d *workerplan.Deps) { d.Security = nil },

@@ -6,26 +6,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
+// key names content, never who read it. A file that changes gets another key,
+// so nothing stored can be out of date, and what one reader caused to be parsed
+// serves every other reader that can form the same key.
 type key struct {
-	root, visibility, parser string
-	file                     File
-}
-
-// summaryKey names a module summary: its syntax and the module name its
-// qualified names were built under.
-type summaryKey struct {
-	key
-	module string
+	parser string
+	file   File
 }
 
 type entry struct {
-	module  *moduleSummary
-	summary *declarationSummary
 	key     key
 	data    *unit
 	release func()
@@ -40,34 +35,30 @@ type work struct {
 	err        error
 }
 
-// Cache shares immutable syntax only. Import bindings, negative lookups and
-// evidence coverage are derived independently for each pinned inventory.
+// Cache shares immutable syntax and file summaries between all readers of a
+// project. Permission is the reader's View: only a file it listed itself has the
+// digest a key needs. Import bindings, negative lookups and evidence coverage
+// are derived for each pinned inventory.
 type Cache struct {
-	residentSyntax int64
-	modules        map[summaryKey]*list.Element
-	compact        list.List
-	mu             sync.Mutex
-	lru            list.List
-	byKey          map[key]*list.Element
-	pending        map[key]*work
-	retired        map[string]bool
-	closed         bool
-	memory         budget
-	slots          chan struct{}
-	stats          Stats
+	mu      sync.Mutex
+	lru     list.List
+	byKey   map[key]*list.Element
+	pending map[key]*work
+	closed  bool
+	memory  budget
+	slots   chan struct{}
+	stats   Stats
 }
 
 type Stats struct {
-	ModuleHits, ModuleMisses, ModuleEvicted, SyntaxVisited, InputBytes, GraphVisited uint64
-	DeclarationHits                                                                  uint64
-	Hits, Misses, Joined, Evicted                                                    uint64
-	Bytes, HighWater                                                                 int64
+	Hits, Misses, Joined, Evicted uint64
+	Bytes, HighWater              int64
 }
 
 func NewCacheWithBudget(b relation.Budget) *Cache {
-	return &Cache{modules: make(map[summaryKey]*list.Element),
+	return &Cache{
 		byKey: make(map[key]*list.Element), pending: make(map[key]*work),
-		retired: make(map[string]bool), memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
+		memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
 	}
 }
 
@@ -123,7 +114,7 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if id != v.Identity() || id.RootID != k.root || id.Visibility != k.visibility || p.Version() != k.parser {
+	if id != v.Identity() || p.Version() != k.parser {
 		return nil, ErrRevoked
 	}
 	if err := v.Validate(ctx); err != nil {
@@ -150,7 +141,7 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 		return nil, err
 	}
 	c.mu.Lock()
-	if c.closed || c.retired[k.root] {
+	if c.closed {
 		c.mu.Unlock()
 		return nil, ErrRevoked
 	}
@@ -174,14 +165,14 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 		return nil, err
 	}
 	if !parsedBySelf {
-		err = c.admitResident(ctx, k.root, hit.data.scratch, transient)
+		err = c.admitResident(ctx, v.Identity().RootID, hit.data, transient)
 	}
 	if err == nil {
 		err = validateFile(ctx, v, k.file)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.retired[k.root] {
+	if c.closed {
 		err = ErrRevoked
 	}
 	if err == nil {
@@ -194,14 +185,14 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 	return hit, nil
 }
 
-// A resident unit or summary is admitted against the caller's account with
-// the parse's real need, so whether a statement keeps a file never depends on
-// what earlier statements cached. Nothing is allocated, so nothing is evicted.
-func (c *Cache) admitResident(ctx context.Context, root string, need int64, transient relation.Budget) error {
-	if transient == nil || need <= 0 {
+// A resident unit is admitted against the caller's account exactly as its
+// parse was, so whether a statement keeps a file never depends on what
+// earlier statements cached. Nothing is allocated, so nothing is evicted.
+func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transient relation.Budget) error {
+	if transient == nil {
 		return nil
 	}
-	release, err := transient.Reserve(ctx, root, need)
+	release, err := transient.Reserve(ctx, root, u.scratch)
 	if err != nil {
 		return err
 	}
@@ -214,26 +205,26 @@ func (c *Cache) admitResident(ctx context.Context, root string, need int64, tran
 // Returns parsedBySelf=true only when this caller ran the parse under its own
 // transient budget.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, bool, error) {
-	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient)
+	var data []byte
+	a, done, err := c.reserveProjection(ctx, v.Identity().RootID, k.file.Size, transient, func() (err error) {
+		data, err = v.Read(ctx, k.file)
+		return err
+	})
 	if err != nil {
 		return nil, false, err
-	}
-	data, err := v.Read(ctx, k.file)
-	if err != nil {
-		done()
-		return nil, false, err
+
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != k.file.Size || hex.EncodeToString(sum[:]) != k.file.Digest {
 		done()
-		return nil, false, ErrRevoked
+		return nil, false, ErrSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
 		done()
 		return nil, false, err
 	}
 	c.mu.Lock()
-	if c.closed || c.retired[k.root] {
+	if c.closed {
 		c.mu.Unlock()
 		done()
 		return nil, false, ErrRevoked
@@ -316,11 +307,11 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	}
 	var release func()
 	if err == nil {
-		release, err = c.reserveResult(ctx, k.root, u)
+		release, err = c.retain(ctx, u.bytes())
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pending[k] != w || c.closed || c.retired[k.root] {
+	if c.pending[k] != w || c.closed {
 		if release != nil {
 			release()
 		}
@@ -332,24 +323,14 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	if err == nil {
 		w.item = &entry{key: k, data: u, refs: w.users + 1, release: release}
 		c.byKey[k] = c.lru.PushFront(w.item)
-		c.residentSyntax += u.bytes()
 	}
 }
 
 func (c *Cache) drop(e *list.Element) {
 	item := c.lru.Remove(e).(*entry)
-	c.residentSyntax -= item.data.bytes()
 	item.drop()
 	delete(c.byKey, item.key)
 	c.stats.Evicted++
-}
-
-// Revoke permanently retires this incarnation. IDs cannot be reused.
-func (c *Cache) Revoke(root string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.retired[root] = true
-	c.discard(root)
 }
 
 // Close prevents new admissions, cancels pending parses and drops cache
@@ -358,31 +339,23 @@ func (c *Cache) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closed = true
-	c.discard("")
-	return nil
-}
-func (c *Cache) discard(root string) {
-	for k, e := range c.byKey {
-		if c.closed || k.root == root {
-			c.drop(e)
-		}
-	}
-	for k, e := range c.modules {
-		if c.closed || k.root == root {
-			c.dropModule(e)
-		}
+	for _, e := range c.byKey {
+		c.drop(e)
 	}
 	for k, w := range c.pending {
-		if c.closed || k.root == root {
-			w.cancel()
-			delete(c.pending, k)
-		}
+		w.cancel()
+		delete(c.pending, k)
 	}
+	return nil
 }
 
 var errCallerCanceled = errors.New("source parse caller canceled")
 var errCallerLimit = errors.New("source parse caller limit")
 var errParse = errors.New("source parse unavailable")
+
+// ErrSourceChanged reports that a listed file no longer has the bytes it was
+// listed with. Only that file is left out.
+var ErrSourceChanged = fmt.Errorf("source file digest changed: %w", ErrRevoked)
 
 func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error) {
 	syn, err := p.Parse(ctx, k.file, data)

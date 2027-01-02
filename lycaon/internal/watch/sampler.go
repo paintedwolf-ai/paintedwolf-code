@@ -147,7 +147,7 @@ func probeGroupID(key ProbeKey) string {
 }
 
 func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
-	if s == nil || s.sampler == nil || !reg.Lifecycle.State.IsWatching() {
+	if s == nil || s.sampler == nil || !reg.Lifecycle.State.IsWatching() || reg.isProposal() {
 		return
 	}
 	s.sampler.unsubscribeWatch(reg.WatchID, s.heap)
@@ -221,6 +221,20 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	}
 }
 
+func (sm *Sampler) rebindJobOwner(watchID, fromJobID, toJobID string) {
+	if sm == nil || watchID == "" || toJobID == "" {
+		return
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for _, gid := range sm.watchToIDs[watchID] {
+		if grp, ok := sm.groupsByID[gid]; ok && grp.owner.WorkerJobID == fromJobID {
+			grp.owner.WorkerJobID = toJobID
+			grp.owner = grp.owner.Normalized()
+		}
+	}
+}
+
 // Reinsert deferred groups first. At equal deadlines heap sequence gives
 // them the next round before any group served in this pass.
 func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []DeadlineEntry) error {
@@ -252,7 +266,7 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []D
 	eligibleEntries := entries[:0]
 	for i, grp := range selected {
 		if err := filterProbeSubscribers(ctx, s, grp); err != nil {
-			failures = append(failures, s.deadlines.retryDeadline(ctx, entries[i], err))
+			failures = append(failures, s.retryDeadline(ctx, entries[i], err))
 			continue
 		}
 		if len(grp.subscribers) > 0 {
@@ -278,7 +292,7 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []D
 
 	for i, item := range results {
 		if err := applyProbeGroupResult(s, ctx, item.grp, item.out, now); err != nil {
-			failures = append(failures, s.deadlines.retryDeadline(ctx, eligibleEntries[i], err))
+			failures = append(failures, s.retryDeadline(ctx, eligibleEntries[i], err))
 		}
 	}
 	return errors.Join(failures...)
@@ -371,7 +385,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		return false, nil
 	}
 
-	if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
+	if allowed, _, err := checkWatchAuthority(s, ctx, reg, cond.Kind); err != nil {
 		return false, err
 	} else if !allowed {
 		return true, s.MarkSourceLost(ctx, reg.WatchID)

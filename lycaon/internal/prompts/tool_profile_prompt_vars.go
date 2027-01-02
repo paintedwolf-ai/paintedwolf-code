@@ -19,8 +19,6 @@ import (
 var (
 	surveyToolDisplayOrder   = []string{toolcontract.ToolCommand}
 	nativeToolFamiliesOnce   sync.Once
-	nativeMutationTools      []string
-	nativeWriteTools         []string
 	nativeSecretTools        []string
 	nativeProgressGatedTools []string
 	nativeOperationSet       map[string]bool
@@ -36,12 +34,6 @@ func loadNativeToolFamilies() {
 		nativeOperationSet = make(map[string]bool, len(cfg.AllOperations()))
 		for _, name := range cfg.AllOperations() {
 			nativeOperationSet[name] = true
-		}
-		nativeMutationTools = cfg.WorkerBranchTools()
-		for _, name := range cfg.Group("filesystem") {
-			if !toolcontract.CommandFormTool(name) {
-				nativeWriteTools = append(nativeWriteTools, name)
-			}
 		}
 		for _, name := range cfg.AllTools() {
 			contract, ok := toolcontract.Lookup(name)
@@ -153,7 +145,6 @@ func resolveProjectedToolSchemas(
 	offered []string,
 	schemas *toolschema.Config,
 	commandExternalExec bool,
-	askMode bool,
 ) map[string]map[string]any {
 	out := make(map[string]map[string]any, len(offered))
 	// An explicitly supplied projection map freezes tool schemas; missing entries
@@ -166,7 +157,7 @@ func resolveProjectedToolSchemas(
 		}
 		return out
 	}
-	canPark := toolschema.CanParkCommand(profile.ID, toolNameSet(offered)[toolcontract.ToolWait], profile.WaitConditions)
+	canPark := toolschema.CanParkCommand(profile.CommandEffects)
 	for _, name := range offered {
 		if schemas == nil {
 			continue
@@ -176,11 +167,7 @@ func resolveProjectedToolSchemas(
 			continue
 		}
 		out[name] = toolschema.ProjectToolArgsSchema(name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandReadOnly:     name == toolcontract.ToolCommand && !commandExternalExec,
-			CommandHideProgress: !slices.Contains(offered, toolcontract.ToolUpdateProgress),
-			PruneWaitConditions: name == toolcontract.ToolWait,
-			WaitConditions:      profile.WaitConditions,
-			AskMode:             askMode,
+			CommandReadOnly: name == toolcontract.ToolCommand && !commandExternalExec,
 		})
 		if name == toolcontract.ToolCommand && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])
@@ -264,26 +251,13 @@ func toolViewNames(views []AgentToolArgView) []string {
 // ProfileMutationCapable reports whether a surface can change the tree.
 func ProfileMutationCapable(data AgentToolSurfaceData) bool {
 	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
-	return toolSetMutationCapable(enabled, commandEffectFlags(true, data.CommandEffects).mutation)
+	return toolcontract.CanChangeFiles(func(name string) bool { return enabled[name] }, data.CommandEffects)
 }
 
 // IsCoordinatorSurfaceID reports whether id is a declared coordinator turn surface.
 func IsCoordinatorSurfaceID(id string) bool {
 	_, err := loadCoordinatorSurfaceRow(id)
 	return err == nil
-}
-
-func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
-	loadNativeToolFamilies()
-	for _, name := range nativeMutationTools {
-		if !runnerMutates && (name == toolcontract.ToolCommand || name == toolcontract.ToolPython) {
-			continue
-		}
-		if enabled[name] && !strings.HasSuffix(name, "*") {
-			return true
-		}
-	}
-	return false
 }
 
 func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, agentType string) (AgentToolSurfaceData, []sandbox.ToolProfile, string, bool, error) {
@@ -315,7 +289,7 @@ func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, age
 	if err != nil {
 		return AgentToolSurfaceData{}, nil, profileID, false, err
 	}
-	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, nil, profiles)
+	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, profiles)
 	if err != nil {
 		return AgentToolSurfaceData{}, profiles, profileID, false, fmt.Errorf("load tool surface for agent %q (profile %q): %w", agentType, profileID, err)
 	}
@@ -383,16 +357,13 @@ func AgentMutationCapable(agentType string) (capable bool, ok bool) {
 
 // ToolProfileMutationCapable reports ProfileMutationCapable for one tool profile.
 func ToolProfileMutationCapable(profile sandbox.ToolProfile) bool {
-	if strings.TrimSpace(profile.ID) == "" {
-		return false
-	}
-	return toolSetMutationCapable(profile.Tools, commandEffectFlags(true, profile.CommandEffects).mutation)
+	return toolcontract.CanChangeFiles(profile.ToolAllowed, profile.CommandEffects)
 }
 
 // ProfileSurveysProjectTree reports whether a surface can survey the tree.
 func ProfileSurveysProjectTree(data AgentToolSurfaceData) bool {
 	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
-	return len(orderedEnabledTools(surveyToolDisplayOrder, enabled)) > 0
+	return data.CommandReachesProject && len(orderedEnabledTools(surveyToolDisplayOrder, enabled)) > 0
 }
 
 // AgentSurveysProjectTree resolves an agent's tree-survey capability.
@@ -411,27 +382,6 @@ func AgentRunsWithoutWorkspace(agentType string) bool {
 func KeepSpawnAgentOnEmptyRepo(agentType string) bool {
 	entry := cachedAgentSurfaceChecks(agentType)
 	return !entry.ok || entry.mutationCapable || !entry.surveysProjectTree
-}
-
-func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
-	var out []string
-	if commandRuns {
-		out = append(out, "command")
-	}
-	if enabled["verify"] {
-		out = append(out, "verify")
-	}
-	return out
-}
-
-func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
-	var out []string
-	for _, name := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
-		if enabled[name] {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // offeredRetrievalTools returns the sorted offered tools that can import content.

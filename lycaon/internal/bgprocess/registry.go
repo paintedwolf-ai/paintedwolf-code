@@ -84,11 +84,13 @@ type processTable struct {
 	fencedProjects   map[string]int
 	deletingSessions map[string]bool
 	sequences        map[string]*outputSequence
-	closed           bool
-	maxBackground    int
-	maxAwaited       int
-	maxRecent        int
-	onHandleEvicted  func(sessionID, handle string)
+	// leftPrograms are the sessions of which a stop was incomplete.
+	leftPrograms    map[string]bool
+	closed          bool
+	maxBackground   int
+	maxAwaited      int
+	maxRecent       int
+	onHandleEvicted func(sessionID, handle string)
 }
 
 // Terminal owns held PTY interaction and sealed captures.
@@ -113,6 +115,7 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	changed         func(sessionID string, beyondOutput bool)
 	mono            func() time.Duration
 	// epoch identifies this store. Its sequences and offsets end with it.
 	epoch string

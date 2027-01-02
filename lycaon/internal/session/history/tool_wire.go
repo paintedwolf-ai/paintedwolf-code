@@ -12,11 +12,21 @@ import (
 // ToolWire spills oversized payloads before storage or publication.
 // Failed or unavailable compaction leaves the complete observation intact.
 func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta) {
-	content = strings.TrimSpace(content)
-	if content == "" || m == nil || sess == nil || m.Compactor == nil {
+	if strings.TrimSpace(content) == "" || m == nil || sess == nil || m.Compactor == nil {
 		return content, nil
 	}
-	projectDir, _ := m.Workspace.ActivePath(ctx, sess)
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
+	roots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
 
 	compact := func(in string) (string, *api.CompactedChunkMeta) {
 		if m == nil || sess == nil || m.Compactor == nil {
@@ -26,9 +36,17 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 		if !ok {
 			return in, nil
 		}
+		limits, err := m.Limits.Effective(ctx, sess)
+		if err != nil {
+			return in, nil
+		}
 		providerID, model := m.Model(ctx, sess)
 		ns, nsKnown := m.Limits.ProviderNamespace(providerID)
-		out, meta, changed, err := sc.WithConfig(m.compactionConfig(ctx, sess)).CompactToolWireIfOversized(ctx, compaction.SessionInfo{
+		cfg, err := m.compactionConfig(ctx, sess)
+		if err != nil {
+			return in, nil
+		}
+		out, meta, changed, err := sc.WithConfig(cfg).CompactToolWireIfOversized(ctx, compaction.SessionInfo{
 			ID:                     sess.ID,
 			ProviderID:             providerID,
 			Model:                  model,
@@ -38,9 +56,9 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 			ParentSessionID:        sess.ParentSessionID,
 			ProjectID:              sess.ProjectID,
 			ProjectDir:             projectDir,
-			SettingsRoots:          m.Workspace.SettingsRoots(ctx, sess),
+			SettingsRoots:          roots,
 			HostDataDir:            project.HostDataDir(m.dataDir, sess.ProjectID),
-			MaxToolSpillBytes:      m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+			MaxToolSpillBytes:      limits.MaxToolSpillBytes,
 			Posture:                sess.Posture,
 		}, toolName, in, opts)
 		if err != nil || !changed {

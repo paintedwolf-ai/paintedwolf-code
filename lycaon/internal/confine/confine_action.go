@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -30,6 +32,8 @@ type ActionLease struct {
 	refusals     *refusalFeed
 	settleOnce   sync.Once
 	socketOwners []*socketref.Lease
+	// listenPorts are the ports of the action's listener grant.
+	listenPorts []uint16
 }
 
 // BindAction binds a confinement to one action before it runs. Every confined
@@ -84,7 +88,7 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 		lease.unwatchRefusals(c)
 		return nil, fmt.Errorf("open action lineage: %w", err)
 	}
-	lease.line = line
+	lease.line, lease.listenPorts = line, slices.Clone(c.LocalListenPorts)
 	c.lineage = line
 	c.LineageID = string(line.ID())
 	refusalWatch.bindLineage(lease.refusalTag, c.LineageID)
@@ -111,6 +115,18 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	c.ProxyAddr = addrs.HTTP
 	c.SocksProxyAddr = addrs.SOCKS
 	return lease, nil
+}
+
+// ReportPersonWaits tells what watches ctx when a dial of this action waits on
+// a person. The dial reaches the host outside ctx.
+func (l *ActionLease) ReportPersonWaits(ctx context.Context) {
+	observer := personwait.From(ctx)
+	if l == nil || !l.mediated || observer == nil {
+		return
+	}
+	egressBroker.mu.Lock()
+	defer egressBroker.mu.Unlock()
+	egressBroker.waits[l.LineageID()] = observer
 }
 
 // watchRefusals tags deny rules to route kernel reports to this lease.
@@ -143,6 +159,44 @@ func (l *ActionLease) Refusals() SandboxRefusals {
 	return l.refusals.snapshot()
 }
 
+// OnListening calls changed whenever a process of the action may have begun to
+// listen on a port that its listener grant names, also for one that already did.
+// complete is false where a beginning can go unreported: macOS loses kernel
+// reports for seconds at a time.
+func (l *ActionLease) OnListening(changed func()) (complete bool) {
+	if l == nil || l.refusals == nil {
+		return false
+	}
+	l.refusals.onListening(changed)
+	return supervisedRefusalReports()
+}
+
+// Listening are the ports of the action's listener grant on which its processes
+// listen now. A listener the system does not show is left out.
+func (l *ActionLease) Listening(ctx context.Context) ([]uint16, error) {
+	if l == nil || l.refusals == nil || l.line == nil || l.closed.Load() {
+		return nil, nil
+	}
+	sockets, err := lineage.OwnedSockets(ctx, l.line.ID())
+	if err != nil {
+		return nil, fmt.Errorf("read the listeners of an action: %w", err)
+	}
+	var ports []uint16
+	for _, socket := range sockets {
+		port := socket.Local.Port()
+		if socket.Protocol != lineage.ProtocolTCP || !socket.Listening || !slices.Contains(l.listenPorts, port) {
+			continue
+		}
+		// The Linux sandbox lets the system listen as soon as a program binds.
+		if supervisedRefusalReports() && !l.refusals.reportedListening(port) {
+			continue
+		}
+		ports = append(ports, port)
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports), nil
+}
+
 // SettledRefusals waits for the kernel's last reports of an ended action, then
 // returns them. Call it once the action's processes have exited.
 func (l *ActionLease) SettledRefusals(ctx context.Context) SandboxRefusals {
@@ -151,14 +205,6 @@ func (l *ActionLease) SettledRefusals(ctx context.Context) SandboxRefusals {
 	}
 	l.settleRefusals(ctx)
 	return l.refusals.snapshot()
-}
-
-// OnRefusal calls fn after each distinct refusal the kernel reports.
-func (l *ActionLease) OnRefusal(fn func()) {
-	if l == nil || l.refusals == nil || fn == nil {
-		return
-	}
-	l.refusals.listen(fn)
 }
 
 func (l *ActionLease) settleRefusals(ctx context.Context) {
@@ -255,6 +301,7 @@ func (l *ActionLease) Close(ctx context.Context) []EgressHost {
 			delete(egressBroker.egressOmitted, key)
 			delete(egressBroker.tokens, key)
 			delete(egressBroker.loopback, key)
+			delete(egressBroker.waits, key)
 			egressBroker.forgetActionLocked(l.cmd.SessionID, key)
 			egressBroker.mu.Unlock()
 		}

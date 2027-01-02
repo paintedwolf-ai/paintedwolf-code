@@ -17,12 +17,6 @@ why: Completion claims need observed evidence and any required worker summaries.
 fix: '{% if paintedwolf.missing_summary_count %}Check those workers on the roster and wait for their completion notices without dispatching the finished work again.{% else %}Check the retained audit and the cited references. Correct unsupported claims or acquire the specific missing evidence through an available tool. {{ paintedwolf.next_steps }}{% endif %}'
 instead: Keep working from observed evidence; this post-turn feedback does not retract the delivered turn.
 x-paintedwolf-scenarios:
-  - id: recall_callable
-    vars:
-      can_recall: true
-  - id: recall_not_callable
-    vars:
-      can_recall: false
   - id: default
     vars:
       detail: bad args

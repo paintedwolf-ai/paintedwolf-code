@@ -52,8 +52,9 @@ function collectChangedPaths(worker: WorkerTask, round: WorkerHistoryRound, isDr
 function resolveChangedPathEntry(
   rawPath: string,
   roots: readonly ResolveProjectRoot[],
+  activeRootId?: string,
 ): ChangedPathEntry {
-  const resolved = resolveProjectAttachmentPath(rawPath, roots);
+  const resolved = resolveProjectAttachmentPath(rawPath, roots, activeRootId);
   if (resolved) {
     return { rawPath, resolved, basename: resolved.basename };
   }
@@ -129,7 +130,7 @@ export function WorkerRoundEntryActions(props: Props) {
   const changedPaths = createMemo<ChangedPathEntry[]>(() => {
     const raw = collectChangedPaths(props.worker, props.round, isDrawerJob());
     const refs = props.rootRefs ?? [];
-    return raw.map((p) => resolveChangedPathEntry(p, refs));
+    return raw.map((p) => resolveChangedPathEntry(p, refs, props.worker.workspace_root_id));
   });
 
   return (

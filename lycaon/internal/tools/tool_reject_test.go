@@ -14,7 +14,7 @@ import (
 
 func TestHostRefusalPreservesRenderedCode(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.ToolOwnerFailed, nil, nil)
+	err := toolrejection.FormatDecisionReject(t.Context(), policycode.ToolOwnerFailed, nil, nil)
 	got := toolrejection.HostRefusal(err)
 	if got == nil {
 		t.Fatal("expected host refusal")
@@ -30,7 +30,7 @@ func TestHostRefusalPreservesRenderedCode(t *testing.T) {
 // Rendered rejections retain their structured cause.
 func TestFormatDecisionRejectKeepsStructuredCause(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.ToolOwnerFailed, map[string]any{
+	err := toolrejection.FormatDecisionReject(t.Context(), policycode.ToolOwnerFailed, map[string]any{
 		"reason": "worker queue refused the enqueue",
 	}, nil)
 	reject := toolrejection.AsToolReject(err)
@@ -93,7 +93,7 @@ func TestCompleteFailureMetadataBindsIsolationDisposition(t *testing.T) {
 
 func TestFormatDecisionReject(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.GrepRegexInvalid, map[string]any{"pattern": "[", "detail": "missing ]"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(t.Context(), policycode.GrepRegexInvalid, map[string]any{"pattern": "[", "detail": "missing ]"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
@@ -105,7 +105,7 @@ func TestFormatDecisionReject(t *testing.T) {
 
 func TestFormatDecisionRejectChmod(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.ChmodModeDenied, map[string]any{"path": "x", "mode": "0777"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(t.Context(), policycode.ChmodModeDenied, map[string]any{"path": "x", "mode": "0777"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
@@ -116,22 +116,11 @@ func TestFormatDecisionRejectChmod(t *testing.T) {
 
 func TestFormatDecisionRejectDelete(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.DeletePathDenied, map[string]any{"path": "x"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(t.Context(), policycode.DeletePathDenied, map[string]any{"path": "x"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
 	if !strings.Contains(err.Error(), "DELETE_PATH_DENIED") {
-		t.Fatalf("msg = %q", err.Error())
-	}
-}
-
-func TestFormatDecisionRejectSummarizeNoInput(t *testing.T) {
-	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.SummarizeNoInput, nil, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
-	if err == nil {
-		t.Fatal("expected formatted error")
-	}
-	if !strings.Contains(err.Error(), "SUMMARIZE_NO_INPUT") {
 		t.Fatalf("msg = %q", err.Error())
 	}
 }

@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -71,16 +70,9 @@ func TestStandingWritesReportIndexRefusalsAsStoreConflicts(t *testing.T) {
 		t.Fatalf("create prompt index: %v", err)
 	}
 
-	draftRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"}},
-		"standing":   map[string]any{"name": "Plain v2", "prompt": gated.Prompt, "replaces": plain.WatchID},
-	}, "replaces-draft")
+	draft, err := h.propose(ctx, "Plain v2", gated.Prompt, plain.WatchID, OnMain())
 	if err != nil {
-		t.Fatalf("register replaces draft: %v", err)
-	}
-	var draft RegisterReceipt
-	if err := json.Unmarshal([]byte(draftRaw), &draft); err != nil {
-		t.Fatalf("decode replaces draft: %v", err)
+		t.Fatalf("propose the replacement: %v", err)
 	}
 
 	writes := map[string]func() error{

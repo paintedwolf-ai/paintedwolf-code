@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -61,6 +63,9 @@ func (r *Rejections) RenderProgramFailure(ctx context.Context, frame ProgramFram
 	}
 
 	ctx = invocationContext(ctx, tc)
+	if prepared.copy != nil {
+		return prepared.renderPolicyCopy(ctx)
+	}
 	renderClone := rejectWithReach(ctx, prepared.Rejection)
 	if r.blockPlane != nil {
 		var rejectErr error
@@ -73,7 +78,18 @@ func (r *Rejections) RenderProgramFailure(ctx context.Context, frame ProgramFram
 			return rejectErr
 		}
 	}
-	return r.renderRejectWithCause(renderClone, prepared.Rejection)
+	return r.renderRejectWithCause(ctx, renderClone, prepared.Rejection)
+}
+
+// renderPolicyCopy keeps the words of the policy that refused, which read facts
+// that the refusal does not carry, and adds what the program did before.
+func (p *PreparedProgramFailure) renderPolicyCopy(ctx context.Context) error {
+	code, data := p.Rejection.Code, p.Rejection.Data
+	body, err := guidance.RenderPolicyCopy(ctx, code.String(), string(oarcore.EffectBlock), p.copy, data)
+	if err != nil {
+		return err
+	}
+	return guidance.NewRefusal(code, body).WithPolicyCopy(p.copy).WithDetails(data, nil).WithCause(p.Rejection)
 }
 
 // Attribution is immutable feedback provenance, not a new execution attempt.
@@ -271,7 +287,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	}
 	releases = append(releases, release)
 	clone := *rejected
-	clone.Data = screened
+	clone.Data = maps.Clone(screened)
 	if ledger != nil {
 		retained, readErr := ledger.ReadProgramOutcomeFeedback(ctx, tc.Identity.SessionID, frame.lifetime.facts.parent.Identity.ProgramID, 2, memory)
 		if readErr != nil {
@@ -299,7 +315,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 		rendered = r.blockPlane.RejectObservation(ctx, frame.lifetime.model.ToolName, tc.Identity.Agent, submitted, renderClone)
 	}
 	if rendered == nil {
-		rendered = r.renderRejectWithCause(renderClone, &clone)
+		rendered = r.renderRejectWithCause(ctx, renderClone, &clone)
 	}
 	refusal, ok := guidance.RefusalFromError(rendered)
 	if !ok {

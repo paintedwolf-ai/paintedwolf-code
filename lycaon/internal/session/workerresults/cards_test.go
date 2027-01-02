@@ -59,7 +59,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 	if len(before) != 2 || len(after) != 3 {
 		t.Fatalf("expected immutable dispatch pair + one append-only completion row: before=%d after=%d", len(before), len(after))
 	}
-	if before[1].ID != after[1].ID || after[1].ToolResult.ToolCallID != "call" ||
+	if before[1].ID != after[1].ID || after[1].ToolResult.ToolCallID != HostTaskCallPrefix+"job" ||
 		after[1].Content != before[1].Content || after[1].ToolResult.Content != before[1].ToolResult.Content ||
 		after[1].WorkerSummary != nil {
 		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
@@ -237,7 +237,7 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	envPending := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		State: string(api.WorkerSummaryStatusComplete), MergeStatus: string(api.WorkerMergeStatusPending),
-		Summary: "Implemented feature", Digest: "digest v1",
+		Summary: "Implemented feature",
 	})
 	testutil.FailErr(t, "first publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
 		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
@@ -246,7 +246,7 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	envLandedBlocked := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		State: string(api.WorkerSummaryStatusFailed), MergeStatus: string(api.WorkerMergeStatusMerged),
-		Summary: "Implemented feature", Digest: "digest v2 blocked",
+		Summary: "Implemented feature",
 	})
 	testutil.FailErr(t, "replay publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
 		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
@@ -306,18 +306,18 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	}
 }
 
-// A round an instruction started completes onto that instruction's result;
-// an instruction that reached a running round started nothing to complete.
-func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
+// A stored call that started a round keeps its result, and the round's end
+// follows it; a call without a dispatch started nothing to end.
+func TestARoundEndsAfterTheStoredCallThatStartedIt(t *testing.T) {
 	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	seedJob(parent.ID, "round-2")
 	instruct := func(callID string, dispatch *api.WorkerDispatch) []api.Message {
 		return []api.Message{
-			{ID: callID + "-a", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: callID, Name: "instruct_worker"}}},
+			{ID: callID + "-a", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: callID, Name: "task"}}},
 			{ID: callID + "-t", Role: api.MessageRoleTool, Content: `{"worker":"fixer","outcome":"started"}`,
-				ToolResult: &api.ToolResult{Tool: "instruct_worker", ToolCallID: callID, Dispatch: dispatch}},
+				ToolResult: &api.ToolResult{Tool: "task", ToolCallID: callID, Dispatch: dispatch}},
 		}
 	}
 	testutil.FailErr(t, "append", messages.Transcript.AppendMessages(t.Context(), parent.ID, append(
@@ -408,7 +408,8 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 				for _, id := range []string{parent.ID, other.ID} {
 					recovery.NoteCloseoutGroundingReject(t.Context(), id, policycode.InvestHandleNotObserved.String(), "old", guidance.ParseCloseoutDraft("stale body", citationmd.Options{}), nil)
 				}
-				before := recovery.RecordGroundingFriction(t.Context(), parent.ID)
+				before, err := recovery.RecordGroundingFriction(t.Context(), parent.ID)
+				testutil.FailErr(t, "record friction before", err)
 				writer := checkedTerminalWriter{memoryTranscript: memoryTranscript{messages}, before: func() {
 					if state := recovery.CloseoutStallState(t.Context(), parent.ID); state.Active || state.Draft.Synthesis != "" || state.Attempt != 1 {
 						t.Fatalf("publication retained old conclusion or reset budgets: %+v", state)
@@ -429,7 +430,7 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 				if (err != nil) != fails {
 					t.Fatalf("publication err=%v want failure=%v", err, fails)
 				}
-				if got := recovery.RecordGroundingFriction(t.Context(), parent.ID); got.Remaining != before.Remaining-1 {
+				if got, err := recovery.RecordGroundingFriction(t.Context(), parent.ID); err != nil || got.Remaining != before.Remaining-1 {
 					t.Fatalf("publication reset friction: before=%+v after=%+v", before, got)
 				}
 				if state := recovery.CloseoutStallState(t.Context(), other.ID); !state.Active || state.Draft.Synthesis != "stale body" {
@@ -574,8 +575,8 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 	testutil.FailErr(t, "create parent", err)
 	seedJob(parent.ID, "job-instruct-2")
 	owningArgs := map[string]any{
-		"worker":       "fixer",
-		"instructions": "Run the parser tests and fix failures",
+		"name":  "fixer",
+		"brief": "Run the parser tests and fix failures",
 	}
 	assistantMsg := api.Message{
 		ID:     "assistant-instruct",
@@ -583,11 +584,11 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 		Origin: api.MessageOriginModel,
 		ToolCalls: []api.ToolCall{{
 			ID:   "call-instruct-2",
-			Name: "instruct_worker",
+			Name: "task",
 			Args: owningArgs,
 		}},
 	}
-	testutil.FailErr(t, "append owning instruct_worker call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
+	testutil.FailErr(t, "append owning call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
 	queue := fakeTaskLookup{
 		"job-instruct-2": {
 			ID:             "job-instruct-2",
@@ -620,10 +621,10 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 		t.Fatalf("unexpected transcript after projection: %+v", after)
 	}
 	tr := after[1].ToolResult
-	if tr.AssistantMessageID != assistantMsg.ID || tr.Tool != "instruct_worker" || tr.ToolCallID != "call-instruct-2" {
+	if tr.AssistantMessageID != assistantMsg.ID || tr.Tool != "task" || tr.ToolCallID != "call-instruct-2" {
 		t.Fatalf("appended tool row lost owning call identity: assistant=%q tool=%q call=%q", tr.AssistantMessageID, tr.Tool, tr.ToolCallID)
 	}
-	if tr.ToolArgs["worker"] != "fixer" || tr.ToolArgs["instructions"] != "Run the parser tests and fix failures" {
+	if tr.ToolArgs["name"] != "fixer" || tr.ToolArgs["brief"] != "Run the parser tests and fix failures" {
 		t.Fatalf("appended tool row did not preserve owning call args: %+v", tr.ToolArgs)
 	}
 }
@@ -799,10 +800,6 @@ func TestOpenOutcomeFollowedByCompletionThroughPersistenceTranscriptAndNotices(t
 	if len(tail1) != 1 || tail1[0].WorkerID != "job-open-1" {
 		t.Fatalf("round 1 live tail = %+v, want live instruction for job-open-1", tail1)
 	}
-	notices1 := workercompletion.CurrentWorkerNotices(append(append([]api.Message(nil), afterRound1...), tail1...))
-	if len(notices1) != 1 || notices1[0] != kick1.ID {
-		t.Fatalf("round 1 CurrentWorkerNotices = %v, want [%s]", notices1, kick1.ID)
-	}
 
 	// Coordinator replies, then spawns follow-up Round 2 on the same child session that finishes complete.
 	testutil.FailErr(t, "append assistant turn", messages.Transcript.AppendMessages(t.Context(), parent.ID, api.Message{
@@ -856,9 +853,5 @@ func TestOpenOutcomeFollowedByCompletionThroughPersistenceTranscriptAndNotices(t
 	tail2 := api.LiveHostSignalTailMessages(afterRound2)
 	if len(tail2) != 1 || tail2[0].WorkerID != "job-complete-2" {
 		t.Fatalf("round 2 live tail = %+v, want live instruction for job-complete-2", tail2)
-	}
-	notices2 := workercompletion.CurrentWorkerNotices(append(append([]api.Message(nil), afterRound2...), tail2...))
-	if len(notices2) != 1 || notices2[0] != kick2.ID {
-		t.Fatalf("round 2 CurrentWorkerNotices = %v, want [%s]", notices2, kick2.ID)
 	}
 }

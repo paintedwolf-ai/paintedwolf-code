@@ -13,7 +13,7 @@ what: 'This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_l
 cause: The active profile explicitly excludes this operation or its public command form.
 why: Discovering a command or receiving an outer approval does not authorize its child effects. Earlier completed operations remain authoritative.
 fix: '{% if paintedwolf.expected_form %}Available forms on this surface: {{ paintedwolf.expected_form }}.{% else %}This operation has no available form on the active surface.{% endif %}'
-instead: Branch on Code; preserve earlier outcomes and use an operation permitted by the current profile. Do not retry through external execution or replay the whole program.
+instead: Preserve earlier outcomes and use an operation permitted by the current profile. Do not retry through external execution or replay the whole program.
 x-paintedwolf-scenarios:
   - id: read-only-write
     vars:

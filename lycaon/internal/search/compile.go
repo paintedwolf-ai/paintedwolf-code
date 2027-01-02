@@ -382,7 +382,8 @@ func filterPredicate(field, value string, offset int) (string, []any, error) {
 	case "handle":
 		return "e.handle = ?", []any{value}, nil
 	case "leg":
-		return "e.leg_id = ?", []any{value}, nil
+		// A workflow leg has an ID. Any other worker is known by its name alone.
+		return "(COALESCE(e.leg_id, '') = ? OR COALESCE(search_worker.name, '') = ?)", []any{value, value}, nil
 	case "url":
 		return "e.url = ?", []any{value}, nil
 	case "verified":

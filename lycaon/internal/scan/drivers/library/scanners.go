@@ -6,16 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fatih/semgroup"
-	"github.com/google/osv-scalibr"
+	scalibr "github.com/google/osv-scalibr"
 	cpb "github.com/google/osv-scalibr/binary/proto/config_go_proto"
+	"github.com/google/osv-scalibr/enricher/vulnmatch/osvlocal"
+	"github.com/google/osv-scalibr/extractor/filesystem"
 	scalibrfs "github.com/google/osv-scalibr/fs"
 	"github.com/google/osv-scalibr/inventory"
 	"github.com/google/osv-scalibr/plugin"
 	pluginconfig "github.com/google/osv-scalibr/plugin/config"
 	"github.com/google/osv-scalibr/plugin/list"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
+	"github.com/zricethezav/gitleaks/v8/detect"
+	"github.com/zricethezav/gitleaks/v8/report"
+	"github.com/zricethezav/gitleaks/v8/sources"
+
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/egressclass"
@@ -28,10 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
-	gconfig "github.com/zricethezav/gitleaks/v8/config"
-	"github.com/zricethezav/gitleaks/v8/detect"
-	"github.com/zricethezav/gitleaks/v8/report"
-	"github.com/zricethezav/gitleaks/v8/sources"
 )
 
 // Library scanner implementation names.
@@ -102,19 +106,38 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 		},
 	}
 
-	plugins, err := list.FromNames([]string{"default", "vulnmatch/osvlocal"}, pluginCfg)
+	plugins, err := list.FromNames(dependencyReaders(), pluginCfg)
 	if err != nil {
 		return nil, fmt.Errorf("scalibr plugins: %w", err)
 	}
+	for i, found := range plugins {
+		if reader, ok := found.(filesystem.Extractor); ok {
+			plugins[i] = accountingReader{reader}
+		}
+	}
+	subject := scan.DiagnosticSubject{Stream: scan.DiagnosticReport, Categories: s.Categories()}
+	matcher, err := osvlocal.New(pluginCfg)
+	if err != nil {
+		return nil, fmt.Errorf("scalibr advisories: %w", err)
+	}
+	advisories := &advisoryMatcher{Enricher: matcher, subject: subject}
+	plugins = append(plugins, advisories)
 
 	capabilities := scalibrCapabilities()
 	plugins = plugin.FilterByCapabilities(plugins, capabilities)
 
+	files, err := newDependencyFiles(plugins, pluginCfg)
+	if err != nil {
+		return nil, fmt.Errorf("scalibr readers: %w", err)
+	}
+
 	cfg := &scalibr.ScanConfig{
-		Plugins:      plugins,
-		ScanRoots:    scalibrfs.RealFSScanRoots(projectDir),
-		UseGitignore: true,
-		Capabilities: capabilities,
+		Plugins: plugins,
+		// Chooses no reader: it sees each file that the scan considers.
+		ExtractorOverride: files.observe,
+		ScanRoots:         scalibrfs.RealFSScanRoots(projectDir),
+		UseGitignore:      true,
+		Capabilities:      capabilities,
 		DirsToSkip: []string{
 			filepath.Join(projectDir, settingsoverlay.DirName()),
 		},
@@ -132,29 +155,43 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	}
 
 	sr := scalibr.New().Scan(ctx, cfg)
-	if err := validateScalibrResult(sr); err != nil {
+	// A canceled plugin reports the cancellation as an error of the file it was at.
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	findings := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
+	gaps, err := scalibrGaps(sr, subject)
+	if err != nil {
+		return nil, err
+	}
+	findings, unmatched := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
 	return &scanoutput.Result{
+		ScannedPaths:  files.considered,
 		FindingsCount: len(findings),
 		Categories:    s.Categories(),
 		Findings:      findings,
+		Warnings:      slices.Concat(gaps, files.gaps(gaps), advisories.unchecked.gaps(), unmatched),
 	}, nil
 }
 
 // mapPackageVulns turns matched records into findings, then folds the records
 // that describe one vulnerability in one package (an ecosystem database record
-// and its GHSA twin both match) into a single row keyed by the canonical id.
-func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string) []api.SecurityFinding {
+// and its GHSA twin both match) into a single row keyed by the canonical id. A
+// record without an id cannot be told from another in the same package, so it
+// is kept and also leaves a gap.
+func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string) ([]api.SecurityFinding, []api.ScanWarning) {
+	var gaps []api.ScanWarning
 	out := make([]api.SecurityFinding, 0, len(vulns))
 	categories := scanoutput.SecurityCategories(api.ScanCategorySCA)
 	for _, pv := range vulns {
-		if pv == nil || pv.Vulnerability == nil || strings.TrimSpace(pv.Vulnerability.Id) == "" {
+		if pv == nil || pv.Vulnerability == nil {
+			gaps = append(gaps, api.ScanWarning{Kind: api.ScanWarningTargetUnscanned, Message: "the scanner matched an advisory without its record"})
 			continue
 		}
 		adv, level := packageAdvisory(pv)
-		msg := adv.OSVID
+		ruleID, msg := advisory.RuleID(adv), adv.OSVID
+		if ruleID == "" {
+			ruleID, msg = driverID+":finding", "an advisory without an id"
+		}
 		if pv.Vulnerability.Summary != "" {
 			msg = pv.Vulnerability.Summary
 		}
@@ -177,10 +214,17 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 				}
 			}
 		}
+		if adv.OSVID == "" {
+			gap := api.ScanWarning{Kind: api.ScanWarningTargetUnscanned, Message: "a matched advisory has no id"}
+			if len(locations) > 0 {
+				gap.File = locations[0].URI
+			}
+			gaps = append(gaps, gap)
+		}
 		out = append(out, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 			DriverID:   driverID,
 			ToolName:   "osv-scalibr",
-			RuleID:     advisory.RuleID(adv),
+			RuleID:     ruleID,
 			Level:      level,
 			Message:    msg,
 			Kind:       api.FindingKindSCA,
@@ -189,7 +233,7 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 			Categories: categories,
 		}))
 	}
-	return scanfindings.MergeByAdvisory(out)
+	return scanfindings.MergeByAdvisory(out), gaps
 }
 
 func scalibrCapabilities() *plugin.Capabilities {
@@ -268,9 +312,9 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	sem := semgroup.NewGroup(ctx, int64(g.jobs))
 	detector.Sema = sem
 	var raw []report.Finding
-	var warnings []api.ScanWarning
+	unread := &unreadFiles{}
 	for _, target := range targets {
-		src := &sources.Files{Path: target, Sema: sem, Config: &detector.Config}
+		src := &reportingFiles{files: &sources.Files{Path: target, Sema: sem, Config: &detector.Config}, unread: unread}
 		fileCtx, stop := context.WithCancel(ctx)
 		if req.FileTimeout > 0 {
 			fileCtx, stop = context.WithTimeout(ctx, req.FileTimeout)
@@ -280,10 +324,7 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 		if err != nil {
 			// One file over its budget is a named gap, not a stalled run.
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				warnings = append(warnings, api.ScanWarning{
-					Kind: api.ScanWarningTargetUnscanned, File: target,
-					Message: fmt.Sprintf("file exceeded the %s per-file time budget", req.FileTimeout),
-				})
+				unread.add(unreadFile{path: target}, fmt.Sprintf("file exceeded the %s per-file time budget", req.FileTimeout))
 				continue
 			}
 			return nil, fmt.Errorf("gitleaks scan %q: %w", target, err)
@@ -319,10 +360,12 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	}
 	return &scanoutput.Result{
 		SecretIdentities: identities,
-		FindingsCount:    len(findings),
-		Categories:       g.Categories(),
-		Findings:         findings,
-		Warnings:         warnings,
+		// Each target was read or has a gap. Without named files nobody listed them.
+		ScannedPaths:  slices.Clone(req.Paths),
+		FindingsCount: len(findings),
+		Categories:    g.Categories(),
+		Findings:      findings,
+		Warnings:      unread.gaps(),
 	}, nil
 }
 

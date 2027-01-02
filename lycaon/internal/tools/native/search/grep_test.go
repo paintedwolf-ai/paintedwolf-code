@@ -201,11 +201,27 @@ func TestRgFormsProduceExactBytes(t *testing.T) {
 	})
 }
 
-func TestRgHelpListsCatalogForms(t *testing.T) {
+func TestHelpSpellingsPrintCatalogHelp(t *testing.T) {
 	h := newHarness(t, nil)
-	r := h.exec("", "rg", "-h")
-	if r.err != nil || r.result.Status != 0 || len(r.stdout) == 0 || r.stdout[:10] != "Usage: rg " {
-		t.Fatalf("help: %q %+v %v", r.stdout, r.result, r.err)
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load catalog", err)
+	checked := 0
+	for _, spec := range catalog.Commands {
+		if utilities[spec.Name] == nil {
+			continue
+		}
+		for _, form := range spec.Forms {
+			if !slices.Contains(form.Spellings, "--help") {
+				continue
+			}
+			for _, spelling := range form.Spellings {
+				h.exec("", spec.Name, spelling).expect(t, spec.Name+" "+spelling, spec.Help()+"\n", "", 0)
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no search command declares --help")
 	}
 }
 
@@ -270,6 +286,9 @@ func TestNoMatchIsCompleteAndPublishes(t *testing.T) {
 
 func TestSearchRefusals(t *testing.T) {
 	h := newHarness(t, grepTree)
+	outside := t.TempDir()
+	seed(t, outside, map[string]string{"secret.txt": "alpha\n"})
+	symlink(t, outside, filepath.Join(h.root, "escape"))
 	for _, c := range []struct {
 		name string
 		argv []string
@@ -282,6 +301,11 @@ func TestSearchRefusals(t *testing.T) {
 		{"pattern budget", []string{"grep", string(make([]byte, 600)), "input"}, "GREP_MATCH_BUDGET"},
 		{"BSD decompression", []string{"grep", "-J", "a", "input"}, "COMMAND_OPTION_UNSUPPORTED"},
 		{"outside the roots", []string{"grep", "a", "/etc/hosts"}, ""},
+		{"grep of an outside folder", []string{"grep", "-r", "alpha", outside}, ""},
+		{"rg of an outside folder", []string{"rg", "alpha", outside}, ""},
+		{"find in an outside folder", []string{"find", outside, "-name", "secret.txt"}, ""},
+		{"grep through a link that leaves the roots", []string{"grep", "alpha", "escape/secret.txt"}, ""},
+		{"rg through a link that leaves the roots", []string{"rg", "alpha", "escape/secret.txt"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := h.exec("", c.argv...)

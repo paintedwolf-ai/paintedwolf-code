@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -82,6 +82,10 @@ func (f *fakePromptRunner) PromptWorker(ctx context.Context, sessionID, jobID, t
 	return f.Prompt(ctx, sessionID, text)
 }
 
+func (f *fakePromptRunner) PromptWorkerContinuation(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
+	return f.PromptWorker(ctx, sessionID, jobID, text)
+}
+
 func (f *fakePromptRunner) Cancel(sessionID string) {
 	f.mu.Lock()
 	f.cancelCalls = append(f.cancelCalls, sessionID)
@@ -93,7 +97,7 @@ func (f *fakePromptRunner) Cancel(sessionID string) {
 }
 
 func (f *fakePromptRunner) Streams() *stream.State {
-	streams := stream.New(nil)
+	streams := stream.New()
 	if f.streamText == nil {
 		streams.CacheReplay("msg-1", "assistant output", nil)
 	}
@@ -111,18 +115,16 @@ func (f *fakePromptRunner) GetWorkerJobMessages(context.Context, string, string)
 }
 
 func (f *fakePromptRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
-	return workercloseout.WorkerSummaryFinalizeOpts{}, nil
+	return workercloseout.WorkerSummaryFinalizeOpts{Deliveries: deliverytest.Of()}, nil
 }
 
-func (f *fakePromptRunner) ProjectRoots(context.Context, string) []projectroot.RootRef {
-	return nil
+func (f *fakePromptRunner) ProjectRoots(context.Context, string) ([]projectroot.RootRef, error) {
+	return nil, nil
 }
 
-func (f *fakePromptRunner) Closeout(string) (string, string, bool) {
-	return "", "", false
+func (f *fakePromptRunner) RequestedStop(context.Context, string) (string, bool, error) {
+	return "", false, nil
 }
-
-func (f *fakePromptRunner) Finish(string) {}
 
 func newTestWorkerExecutor(t *testing.T, runner interface {
 	WorkerExecutionSessions
@@ -130,7 +132,7 @@ func newTestWorkerExecutor(t *testing.T, runner interface {
 	WorkerPromptExecution
 	workercloseout.WorkerSummaryResolver
 	WorkerPromptCancellation
-	WorkerGracefulCloseout
+	WorkerStops
 	WorkerCancellationRuntime
 }) *LocalWorkerExecutor {
 	t.Helper()
@@ -168,6 +170,30 @@ func TestExecuteUsesPromptRunner(t *testing.T) {
 	if runner.promptCalls[0].sessionID != "child-1" || runner.promptCalls[0].text != "" {
 		t.Fatalf("promptCalls = %+v want empty text (seeded child session)", runner.promptCalls)
 	}
+}
+
+type unreadTouchPaths struct{ err error }
+
+func (p unreadTouchPaths) PhaseTouchPaths(context.Context, string) ([]string, error) {
+	return nil, p.err
+}
+
+// A worker starts only once the paths its phase sets for it are known, and the
+// attempt that could not read them may be repeated.
+func TestExecuteWaitsForThePhasePaths(t *testing.T) {
+	runner := &fakePromptRunner{}
+	exec := newTestWorkerExecutor(t, runner)
+	unread := errors.New("run cannot be read")
+	exec.SetPhaseTouchPaths(unreadTouchPaths{unread})
+	task := api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", Prompt: "do work", Brief: "fixture", AgentType: "implementer"}
+	_, err := exec.Execute(t.Context(), task, WorkerRunContext{ProjectDir: "/p"})
+	var permanent *PermanentExecutionError
+	if !errors.Is(err, unread) || errors.As(err, &permanent) || len(runner.spawnCalls) != 0 {
+		t.Fatalf("execute = %v after spawning %v", err, runner.spawnCalls)
+	}
+	exec.SetPhaseTouchPaths(unreadTouchPaths{})
+	_, err = exec.Execute(t.Context(), task, WorkerRunContext{ProjectDir: "/p"})
+	testutil.FailErr(t, "execute once the paths are read", err)
 }
 
 func TestExecuteStopsWhenChildBindingFails(t *testing.T) {
@@ -264,6 +290,8 @@ func TestExecuteResumeInjectsAssignmentPrompt(t *testing.T) {
 type outcomeRunner struct {
 	fakePromptRunner
 	msgs []api.Message
+	// turn holds the messages that the worker's turn adds.
+	turn []api.Message
 }
 
 func (o *outcomeRunner) Prompt(ctx context.Context, sessionID, text string) (*promptresult.Result, error) {
@@ -272,6 +300,7 @@ func (o *outcomeRunner) Prompt(ctx context.Context, sessionID, text string) (*pr
 		sessionID string
 		text      string
 	}{sessionID, text})
+	o.msgs = append(o.msgs, o.turn...)
 	o.mu.Unlock()
 
 	return &promptresult.Result{MessageID: "msg-1"}, nil
@@ -281,7 +310,7 @@ func (o *outcomeRunner) PromptWorker(ctx context.Context, sessionID, _ string, t
 	return o.Prompt(ctx, sessionID, text)
 }
 
-func (o *outcomeRunner) Streams() *stream.State { return stream.New(nil) }
+func (o *outcomeRunner) Streams() *stream.State { return stream.New() }
 
 func (o *outcomeRunner) GetMessages(ctx context.Context, sessionID string) ([]api.Message, error) {
 	if len(o.msgs) == 0 {
@@ -303,6 +332,7 @@ func (o *outcomeRunner) GetWorkerJobMessages(ctx context.Context, sessionID, _ s
 
 func (o *outcomeRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
 	return workercloseout.WorkerSummaryFinalizeOpts{
+		Deliveries: deliverytest.FromCalls(func() []api.Message { return o.msgs }),
 		Ledger: ledgertest.ChildMessagesReader("", func(id string) []api.Message {
 			if strings.TrimSpace(id) == "" {
 				return nil
@@ -346,32 +376,70 @@ func TestExecuteFailsWithoutAcceptedReport(t *testing.T) {
 	}
 }
 
-func TestExecuteRetainsAcceptedReportWithoutAnotherTurn(t *testing.T) {
+// A job settles on the report it delivered: in this turn, or before its engine
+// stopped, when it is claimed again and needs no turn at all.
+func TestExecuteSettlesOnTheDeliveredReport(t *testing.T) {
 	report := &api.WorkerReportAcceptance{
 		WorkerID:  "job-accepted",
 		Report:    &api.WorkerCompletionReport{LegStatus: "complete", Brief: "Inspected assigned source"},
 		Grounding: &api.CitationGrounding{Traced: true},
 	}
-	runner := &outcomeRunner{msgs: []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+	delivery := []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 		Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: report,
-	}}}}
-	exec := newTestWorkerExecutor(t, runner)
-	result, err := exec.Execute(t.Context(), api.WorkerTask{
-		ID: "job-accepted", ParentSessionID: "parent-1", Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer",
-	}, WorkerRunContext{ProjectDir: t.TempDir()})
-	testutil.FailErr(t, "execute accepted report", err)
-	if result.Status != "complete" || result.CompletionReport == nil || result.CompletionReport.Brief != report.Report.Brief {
-		t.Fatalf("accepted report changed: %+v", result)
+	}}}
+	for name, tc := range map[string]struct {
+		runner *outcomeRunner
+		child  string
+		turns  int
+	}{
+		"in the turn":      {runner: &outcomeRunner{turn: delivery}, turns: 1},
+		"before the claim": {runner: &outcomeRunner{msgs: delivery}, child: "child-1", turns: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := newTestWorkerExecutor(t, tc.runner).Execute(t.Context(), api.WorkerTask{
+				ID: "job-accepted", ParentSessionID: "parent-1", ChildSessionID: tc.child, Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer",
+			}, WorkerRunContext{ProjectDir: t.TempDir()})
+			testutil.FailErr(t, "execute accepted report", err)
+			if result.Status != "complete" || result.CompletionReport == nil || result.CompletionReport.Brief != report.Report.Brief {
+				t.Fatalf("accepted report changed: %+v", result)
+			}
+			if len(tc.runner.promptCalls) != tc.turns {
+				t.Fatalf("the job ran %d turns, want %d", len(tc.runner.promptCalls), tc.turns)
+			}
+		})
 	}
-	if len(runner.promptCalls) != 1 {
-		t.Fatalf("promptCalls = %d want one primary turn", len(runner.promptCalls))
+}
+
+type openQuestion struct{ outcomeRunner }
+
+func (*openQuestion) GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error) {
+	return api.WorkerDecisionRequest{}, true, nil
+}
+
+func (*openQuestion) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	return workercloseout.WorkerSummaryFinalizeOpts{Deliveries: deliverytest.Of(), DecisionPending: func(context.Context, string) (bool, error) { return true, nil }}, nil
+}
+
+// An attempt can end between storing its question and stopping for it. The
+// next attempt stops for that question: another turn could only replace it.
+func TestExecuteStopsForAQuestionAnEarlierAttemptStored(t *testing.T) {
+	runner := &openQuestion{}
+	exec := newTestWorkerExecutor(t, runner)
+	exec.Questions = runner
+	result, err := exec.Execute(t.Context(), api.WorkerTask{
+		ID: "job-asked", ParentSessionID: "parent-1", ChildSessionID: "child-1", Attempt: 2,
+		Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer",
+	}, WorkerRunContext{ProjectDir: t.TempDir()})
+	testutil.FailErr(t, "execute a job with an open question", err)
+	if result.Status != string(api.WorkerSummaryStatusNeedsDecision) || len(runner.promptCalls) != 0 {
+		t.Fatalf("result = %+v after %d turns, want the question and no turn", result, len(runner.promptCalls))
 	}
 }
 
 func TestExecuteReturnsPromptError(t *testing.T) {
 	runner := &fakePromptRunner{
 		prompt: func(context.Context, string, string) (*promptresult.Result, error) {
-			return nil, errors.New("provider openai-1: openai error 400: Invalid schema for function 'code_rewrite'")
+			return nil, errors.New("provider openai-1: openai error 400: Invalid schema for function 'fixture_edit'")
 		},
 	}
 	exec := newTestWorkerExecutor(t, runner)
@@ -385,7 +453,7 @@ func TestExecuteReturnsPromptError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected prompt error")
 	}
-	if !strings.Contains(err.Error(), "code_rewrite") {
+	if !strings.Contains(err.Error(), "fixture_edit") {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -438,10 +506,6 @@ func (*fakePromptRunner) PromptWorkerResume(context.Context, string, string, str
 
 func (*fakePromptRunner) Register(string, string, string) error {
 	return errors.New("unexpected graceful cancellation")
-}
-
-func (*fakePromptRunner) Append(context.Context, string, workeroutcomes.CancellationInput) error {
-	return errors.New("unexpected cancellation publication")
 }
 
 func (*fakePromptRunner) Terminal(context.Context, string, string) {}

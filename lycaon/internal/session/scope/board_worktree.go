@@ -2,6 +2,7 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -12,11 +13,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// checkWorktree reports a bound worktree that is not where its binding says.
+// CheckWorktree reports a bound worktree that is not where its binding says.
 // The host asks, even when an agent's tool call is what needs to know.
-func checkWorktree(ctx context.Context, gm *git.Manager, b project.Binding) error {
+func CheckWorktree(ctx context.Context, gm *git.Manager, b project.Binding) error {
 	if err := gm.ValidateWorktree(gitexec.WithHostPurpose(ctx, "session_worktree"), b.Toplevel, b.WorktreePath, b.Branch); err != nil {
-		return fmt.Errorf("%w: %w", ErrWorktreeStale, err)
+		if errors.Is(err, git.ErrWorktreeMismatch) {
+			return fmt.Errorf("%w: %w", ErrWorktreeStale, err)
+		}
+		return err
 	}
 	return nil
 }
@@ -24,7 +28,7 @@ func checkWorktree(ctx context.Context, gm *git.Manager, b project.Binding) erro
 // WorktreeState reads a bound worktree's state. A failed read is an error, so
 // that it never looks like a worktree with nothing to report.
 func WorktreeState(ctx context.Context, gm *git.Manager, b project.Binding) (*api.BoardGitWorktree, error) {
-	if err := checkWorktree(ctx, gm, b); err != nil {
+	if err := CheckWorktree(ctx, gm, b); err != nil {
 		return nil, err
 	}
 	ctx = gitexec.WithHostPurpose(ctx, "session_worktree")

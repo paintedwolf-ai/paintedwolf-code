@@ -1,18 +1,19 @@
 package recall_test
 
 import (
-	"database/sql"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"fmt"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/search"
-	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -82,308 +83,201 @@ func evidenceRow(id, sessionID, handle, path, snippet string) search.IndexRow {
 	}
 }
 
-func (f *fixture) answer(t *testing.T, caller recall.Caller, query string, widen recall.Widen) *recall.Result {
+func (f *fixture) search(t *testing.T, top recordrelations.Topology, equal map[string]any, limit int64) ([]recordrelations.SearchRow, []recordrelations.Incomplete, error) {
 	t.Helper()
-	res, err := f.svc.Answer(t.Context(), recall.Request{Query: query, Widen: widen, Caller: caller})
-	testutil.FailErr(t, "Answer", err)
-	return res
+	readers := &recordrelations.Readers{}
+	f.svc.BindRelations(readers, recall.RelationCaller{ProjectID: projectID, Topology: top})
+	req := recordrelations.Request{Equal: equal}
+	if limit > 0 {
+		req.First = &recordrelations.First{By: []recordrelations.Order{{Column: "rank"}}, Count: limit}
+	}
+	return readers.Search(t.Context(), req)
 }
 
-func coordinator() recall.Caller {
-	return recall.Caller{SessionID: coordinatorSession, ProjectID: projectID}
+// found returns the handles that answer a query, the best match first.
+func (f *fixture) found(t *testing.T, top recordrelations.Topology, query string) []string {
+	t.Helper()
+	rows, gaps, err := f.search(t, top, map[string]any{"query": query}, 0)
+	testutil.FailErr(t, "search "+query, err)
+	if len(gaps) != 0 {
+		t.Fatalf("search %s: gaps %v", query, gaps)
+	}
+	handles := make([]string, len(rows))
+	for i, row := range rows {
+		if row.Rank != int64(i+1) {
+			t.Fatalf("search %s: row %d has rank %d", query, i+1, row.Rank)
+		}
+		handles[i] = deref(row.HandleId)
+	}
+	return handles
 }
 
-func worker(sessionID string) recall.Caller {
-	return recall.Caller{SessionID: sessionID, ParentSessionID: coordinatorSession, ProjectID: projectID}
+func coordinator() recordrelations.Topology {
+	return recordrelations.Topology{SessionID: coordinatorSession, ChildWorkerSessions: map[string]string{"w1": workerSession}}
 }
 
-// TestCoordinatorReachesFinishedWorkerLeg is the case the tool exists for: a
-// detail a bounded completion envelope could not carry is still addressable.
-func TestCoordinatorReachesFinishedWorkerLeg(t *testing.T) {
-	f := newFixture(t)
-	f.seed(t, evidenceRow("e1", workerSession, "read#3", "internal/confine/confine.go", "resolveWriteRoots skips the jail check"))
-
-	res := f.answer(t, coordinator(), "resolveWriteRoots", recall.WidenDefault)
-	if res.Resolution != recall.ResolutionMatched {
-		t.Fatalf("resolution = %q, want matched", res.Resolution)
-	}
-	if len(res.Hits) != 1 {
-		t.Fatalf("hits = %d, want 1", len(res.Hits))
-	}
-	hit := res.Hits[0]
-	if hit.AgentType != "scout" {
-		t.Errorf("agent_type = %q, want scout", hit.AgentType)
-	}
-	if hit.SessionID != workerSession {
-		t.Errorf("session_id = %q, want %q", hit.SessionID, workerSession)
-	}
-	if hit.Mine {
-		t.Error("a worker leg's row must not be marked mine")
-	}
-	if res.Facets == nil || res.Facets.ByAgent["scout"] != 1 {
-		t.Errorf("facets = %+v, want one scout row", res.Facets)
-	}
+func worker(sessionID string) recordrelations.Topology {
+	return recordrelations.Topology{SessionID: sessionID, IsWorker: true, WorkerID: "w1", RootSessionID: coordinatorSession}
 }
 
-// TestWorkerCannotReachSibling holds the delegation boundary. A leg acts on what
-// it was delegated; a peer's observations are not that.
-func TestWorkerCannotReachSibling(t *testing.T) {
+// A coordinator finds what its finished worker saw, and a worker finds only its
+// own rows.
+func TestSearchStaysInTheReadersScope(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t,
 		evidenceRow("e1", siblingSession, "read#1", "a.go", "sibling observation"),
 		evidenceRow("e2", coordinatorSession, "read#2", "b.go", "coordinator observation"),
 		evidenceRow("e3", workerSession, "read#3", "c.go", "own observation"),
 	)
-
-	res := f.answer(t, worker(workerSession), "observation", recall.WidenDefault)
-	if len(res.Hits) != 1 {
-		t.Fatalf("hits = %d, want only the worker's own row", len(res.Hits))
+	rows, _, err := f.search(t, coordinator(), map[string]any{"query": "own"}, 0)
+	testutil.FailErr(t, "search", err)
+	if len(rows) != 1 || rows[0].SessionId != workerSession || deref(rows[0].WorkerId) != "w1" || deref(rows[0].HandleId) != "read#3" || deref(rows[0].Path) != "c.go" {
+		t.Fatalf("the coordinator finds %+v, want the row of its worker", rows)
 	}
-	if res.Hits[0].SessionID != workerSession {
-		t.Fatalf("session_id = %q, want %q", res.Hits[0].SessionID, workerSession)
+	if got := f.found(t, coordinator(), "observation"); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"read#2", "read#3"}) {
+		t.Errorf("the coordinator finds %v, want its own row and the one of its worker", got)
 	}
-	if !res.Hits[0].Mine {
-		t.Error("a leg's own row must be marked mine")
+	if got := f.found(t, worker(workerSession), "observation"); !slices.Equal(got, []string{"read#3"}) {
+		t.Errorf("the worker finds %v, want its own row", got)
+	}
+	if rows, _, err := f.search(t, worker(workerSession), map[string]any{"query": "observation", "scope": "project"}, 0); err == nil && len(rows) != 1 {
+		t.Errorf("the worker widened its search to %d rows", len(rows))
 	}
 }
 
-// A worker cannot widen its scope; the denial is a typed error, not a result.
-func TestWorkerWidenIsDenied(t *testing.T) {
+// Every word must occur, and a row that says more of them comes first.
+func TestSearchRanksTheBestMatchFirst(t *testing.T) {
 	f := newFixture(t)
-	f.seed(t, evidenceRow("e1", siblingSession, "read#1", "a.go", "sibling observation"))
-
-	res, err := f.svc.Answer(t.Context(), recall.Request{
-		Query: "observation", Widen: recall.WidenProject, Caller: worker(workerSession),
-	})
-	if err == nil {
-		t.Fatalf("widen from a worker leg returned a result (%+v), want a typed denial", res)
+	f.seed(t,
+		evidenceRow("e1", workerSession, "read#1", "a.go", "login is mentioned once in a long line about sessions, cookies, headers and a timeout of the proxy"),
+		evidenceRow("e2", workerSession, "read#2", "b.go", "login timeout login timeout"),
+		evidenceRow("e3", workerSession, "read#3", "c.go", "login without the other word"),
+	)
+	if got := f.found(t, coordinator(), "login timeout"); !slices.Equal(got, []string{"read#2", "read#1"}) {
+		t.Errorf("found %v, want read#2 then read#1", got)
 	}
-	var denied *recall.ErrScopeDenied
-	if !asDenied(err, &denied) {
-		t.Fatalf("error = %T, want ErrScopeDenied", err)
-	}
-	if denied.Role != recall.RoleWorker {
-		t.Errorf("denied role = %q, want worker", denied.Role)
+	if got := f.found(t, coordinator(), "login NOT timeout"); !slices.Equal(got, []string{"read#3"}) {
+		t.Errorf("found %v, want read#3", got)
 	}
 }
 
-func asDenied(err error, target **recall.ErrScopeDenied) bool {
-	var v *recall.ErrScopeDenied
-	ok := errors.As(err, &v)
-	if ok {
-		*target = v
-	}
-	return ok
-}
-
-// A scope with no indexed rows resolves differently from a scope whose rows
-// did not match, so a worker that never ran is not read as one that found nothing.
-func TestEmptyScopeIsNotAnEmptyMatch(t *testing.T) {
-	f := newFixture(t)
-
-	empty := f.answer(t, coordinator(), "anything", recall.WidenDefault)
-	if empty.Resolution != recall.ResolutionScopeEmpty {
-		t.Fatalf("resolution = %q, want scope_empty", empty.Resolution)
-	}
-
-	f.seed(t, evidenceRow("e1", workerSession, "read#1", "a.go", "something else entirely"))
-	missed := f.answer(t, coordinator(), "anything", recall.WidenDefault)
-	if missed.Resolution != recall.ResolutionNoMatchInScope {
-		t.Fatalf("resolution = %q, want no_match_in_scope", missed.Resolution)
-	}
-}
-
-// TestDeletedSessionLeavesAReachableAnswer: an address that once resolved must
-// not fail the same way an address that never existed does.
-func TestDeletedSessionLeavesAReachableAnswer(t *testing.T) {
+// Content of a deleted session is found by nobody and is gone from the index.
+func TestSearchForgetsADeletedSession(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t, evidenceRow("e1", workerSession, "read#3", "a.go", "the observation"))
-
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "BeginTx", err)
 	_, _, delErr := db.DeleteSessionTreeOnly(t.Context(), tx, workerSession)
 	testutil.FailErr(t, "DeleteSessionTree", delErr)
 	testutil.FailErr(t, "Commit", tx.Commit())
-
-	res := f.answer(t, coordinator(), "handle:read#3", recall.WidenDefault)
-	if res.Resolution != recall.ResolutionRecordDeleted {
-		t.Fatalf("resolution = %q, want record_deleted", res.Resolution)
+	for _, query := range []string{"handle:read#3", "observation"} {
+		if got := f.found(t, coordinator(), query); len(got) != 0 {
+			t.Errorf("%s finds %v of a deleted session", query, got)
+		}
 	}
-	if res.Removed == 0 {
-		t.Error("a tombstoned row must be counted as removed")
-	}
-	if len(res.Hits) != 0 {
-		t.Errorf("tombstones must never appear as hits, got %d", len(res.Hits))
-	}
-
-	// The row survives as identity only. Content columns are cleared, and the
-	// UPDATE carries the clear into the FTS shadow through the schema trigger.
-	var snippet, path sql.NullString
-	testutil.FailErr(t, "tombstone row", f.db.QueryRowContext(t.Context(),
-		`SELECT snippet, path FROM evidence_index WHERE id = 'e1' AND tombstoned = 1`).Scan(&snippet, &path))
-	if snippet.Valid || path.Valid {
-		t.Errorf("tombstone kept content: snippet=%v path=%v", snippet, path)
-	}
-	var ftsHits int
-	testutil.FailErr(t, "fts probe", f.db.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM evidence_fts WHERE evidence_fts MATCH 'observation'`).Scan(&ftsHits))
-	if ftsHits != 0 {
-		t.Errorf("deleted content still searchable in FTS: %d rows", ftsHits)
+	var left int
+	testutil.FailErr(t, "index probe", f.db.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM evidence_fts WHERE evidence_fts MATCH 'observation'`).Scan(&left))
+	if left != 0 {
+		t.Errorf("deleted content is still in the index: %d rows", left)
 	}
 }
 
-func TestLiveCodeIsRejected(t *testing.T) {
+// The files as they are now are not in the records, so a query for them is
+// refused, also inside a group or behind NOT.
+func TestSearchRefusesLiveCode(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t, evidenceRow("e1", workerSession, "read#1", "internal/recall/query.go", "needle observation"))
-
+	refused := map[string]api.SearchHitKind{
+		"needle NOT kind:code": api.SearchHitKindCode, "needle NOT kind:file": api.SearchHitKindFile, "needle NOT kind:symbol": api.SearchHitKindSymbol,
+		"KIND:SYMBOL needle": api.SearchHitKindSymbol, "(kind:evidence OR kind:symbol) needle": api.SearchHitKindSymbol,
+		"kind:message AND (needle OR kind:file)": api.SearchHitKindFile, "NOT (kind:code AND needle)": api.SearchHitKindCode,
+	}
 	for _, kind := range api.AllSearchHitKindValues() {
-		query := "kind:" + string(kind) + " needle"
-		res, err := f.svc.Answer(t.Context(), recall.Request{Query: query, Caller: coordinator()})
-		if kind.IsCodeLeg() {
-			if err == nil {
-				t.Fatalf("%s must reject, got %+v", query, res)
-			}
-			var live *recall.ErrLiveCodeRequested
-			if !errors.As(err, &live) {
-				t.Fatalf("%s error = %T (%v), want ErrLiveCodeRequested", query, err, err)
-			}
-			if live.Kind != string(kind) {
-				t.Fatalf("%s ErrLiveCodeRequested.Kind = %q, want %q", query, live.Kind, kind)
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatalf("store-only %s returned unexpected error: %v", query, err)
-		}
-		if kind == api.SearchHitKindEvidence {
-			if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
-				t.Fatalf("store-only %s = (%q, %d hits), want matched with 1 hit", query, res.Resolution, len(res.Hits))
-			}
-		} else if res.Resolution != recall.ResolutionNoMatchInScope {
-			t.Fatalf("store-only %s resolution = %q, want no_match_in_scope", query, res.Resolution)
+		if query := "kind:" + string(kind) + " needle"; kind.IsCodeLeg() {
+			refused[query] = kind
+		} else if got := f.found(t, coordinator(), query); len(got) != map[bool]int{true: 1}[kind == api.SearchHitKindEvidence] {
+			t.Errorf("%s finds %v", query, got)
 		}
 	}
-
-	nestedAndNegated := []struct {
-		query    string
-		wantKind api.SearchHitKind
-	}{
-		{query: "needle NOT kind:code", wantKind: api.SearchHitKindCode},
-		{query: "needle NOT kind:file", wantKind: api.SearchHitKindFile},
-		{query: "needle NOT kind:symbol", wantKind: api.SearchHitKindSymbol},
-		{query: "KIND:SYMBOL needle", wantKind: api.SearchHitKindSymbol},
-		{query: "(kind:evidence OR kind:symbol) needle", wantKind: api.SearchHitKindSymbol},
-		{query: "kind:message AND (needle OR kind:file)", wantKind: api.SearchHitKindFile},
-		{query: "NOT (kind:code AND needle)", wantKind: api.SearchHitKindCode},
-	}
-	for _, tc := range nestedAndNegated {
-		res, err := f.svc.Answer(t.Context(), recall.Request{Query: tc.query, Caller: coordinator()})
-		if err == nil {
-			t.Fatalf("%s must reject, got %+v", tc.query, res)
-		}
-		var live *recall.ErrLiveCodeRequested
-		if !errors.As(err, &live) {
-			t.Fatalf("%s error = %T (%v), want ErrLiveCodeRequested", tc.query, err, err)
-		}
-		if live.Kind != string(tc.wantKind) {
-			t.Fatalf("%s ErrLiveCodeRequested.Kind = %q, want %q", tc.query, live.Kind, tc.wantKind)
+	for query, kind := range refused {
+		_, _, err := f.search(t, coordinator(), map[string]any{"query": query}, 0)
+		coded, ok := errors.AsType[recordrelations.CodedError](err)
+		if !ok || coded.RejectCode() != policycode.RecallLiveCodeNotInScope || coded.RejectData()["kind"] != string(kind) {
+			t.Errorf("%s: %v, want the refusal of kind %s", query, err, kind)
 		}
 	}
-
-	// Store-only negated filter over non-code-leg kinds stays permitted and returns store hits.
-	res := f.answer(t, coordinator(), "needle NOT kind:message", recall.WidenDefault)
-	if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
-		t.Fatalf("store-only negated filter = (%q, %d hits), want matched with 1 hit", res.Resolution, len(res.Hits))
+	if got := f.found(t, coordinator(), "needle NOT kind:message"); len(got) != 1 {
+		t.Errorf("a store kind behind NOT finds %v", got)
 	}
 }
 
-func TestTruncationIsStatedNotImplied(t *testing.T) {
+func TestSearchSaysWhatItCannotRead(t *testing.T) {
 	f := newFixture(t)
-	rows := make([]search.IndexRow, 0, 5)
-	for i := 0; i < 5; i++ {
-		rows = append(rows, evidenceRow(
-			"e"+string(rune('a'+i)), workerSession, "read#1", "a.go", "needle observation"))
+	for _, query := range []string{"before:yesterdayish x"} {
+		_, _, err := f.search(t, coordinator(), map[string]any{"query": query}, 0)
+		if coded, ok := errors.AsType[recordrelations.CodedError](err); !ok || coded.RejectCode() != policycode.RecallQueryInvalid {
+			t.Errorf("%s: %v, want an unreadable query", query, err)
+		}
+	}
+	if _, _, err := f.search(t, coordinator(), nil, 0); err == nil {
+		t.Error("a search without a query has an answer")
+	}
+	_, err := f.db.ExecContext(t.Context(), `DROP TABLE evidence_index`)
+	testutil.FailErr(t, "drop index", err)
+	if rows, _, err := f.search(t, coordinator(), map[string]any{"query": "x"}, 0); err == nil {
+		t.Errorf("a failed index reads as %d rows", len(rows))
+	}
+}
+
+// The host's own bound is a gap of the answer; the statement's LIMIT is not.
+func TestSearchStatesItsBound(t *testing.T) {
+	f := newFixture(t)
+	rows := make([]search.IndexRow, 205)
+	for i := range rows {
+		rows[i] = evidenceRow(fmt.Sprint("e", i), workerSession, fmt.Sprint("read#", i+1), "a.go", "needle observation")
 	}
 	f.seed(t, rows...)
-
-	res, err := f.svc.Answer(t.Context(), recall.Request{Query: "needle", Limit: 2, Caller: coordinator()})
-	testutil.FailErr(t, "Answer", err)
-	if !res.Truncated {
-		t.Fatal("a capped generation must say so")
-	}
-	if res.Count.Relation != recall.RelationAtLeast {
-		t.Errorf("relation = %q, want at_least", res.Count.Relation)
-	}
-	if res.Facets != nil && res.Facets.Exhaustive {
-		t.Error("facets counted over a truncated generation are not exhaustive")
-	}
-	if res.NextAction == "" {
-		t.Error("a truncated answer must name how to narrow it")
+	for limit, want := range map[int64]struct{ rows, gaps int }{0: {200, 1}, 2: {2, 0}} {
+		got, gaps, err := f.search(t, coordinator(), map[string]any{"query": "needle"}, limit)
+		testutil.FailErr(t, "search", err)
+		if len(got) < want.rows || limit == 0 && len(got) != want.rows || len(gaps) != want.gaps {
+			t.Errorf("limit %d: %d rows with gaps %v, want %+v", limit, len(got), gaps, want)
+		}
 	}
 }
 
-// Changed files mark earlier observations stale.
-func TestChangedPathIsMarkedStale(t *testing.T) {
-	f := newFixture(t)
-	observed := time.Now().UTC().Add(-time.Hour)
-	row := evidenceRow("e1", workerSession, "read#3", "internal/a.go", "the observation")
-	row.TS = observed.Format(time.RFC3339)
-	f.seed(t, row)
-	seedSourceChange(t, f.db, "internal/a.go", "write", observed.Add(time.Minute))
-
-	res := f.answer(t, coordinator(), "observation", recall.WidenDefault)
-	if len(res.Hits) != 1 {
-		t.Fatalf("hits = %d, want 1", len(res.Hits))
-	}
-	if res.Hits[0].Currency != recall.CurrencyChanged {
-		t.Fatalf("currency = %q, want changed", res.Hits[0].Currency)
-	}
-}
-
-func seedSourceChange(t *testing.T, sqlDB db.Handle, path, op string, at time.Time) {
+func (f *fixture) nameWorker(t *testing.T, name, sessionID string) {
 	t.Helper()
-	var rootID string
-	testutil.FailErr(t, "root lookup", sqlDB.QueryRowContext(t.Context(),
-		`SELECT id FROM project_roots WHERE project_id = ? LIMIT 1`, projectID).Scan(&rootID))
-	store := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	testutil.FailErr(t, "record source effect", store.Record(t.Context(), sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: path},
-		ProjectID:      projectID, Op: api.SourceChangeOp(op),
-		Origin: api.SourceChangeOriginAgent, OperationID: "sc-" + path + op,
-		Before: []byte("before"), After: []byte("after"), TS: at}))
-}
-
-func TestWorkerFilterAttributesAcrossRoundsAndRoleChanges(t *testing.T) {
-	f := newFixture(t)
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO workers (
 		id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id, operation_id, created_at, updated_at
-	) VALUES ('w-survey', ?, ?, 'surveyor', 'repo-researcher', 'read', '{"goal":"survey"}', ?, 'op-ws', ?, ?)`,
-		projectID, coordinatorSession, workerSession, now, now)
+	) VALUES ('w-' || ?1, ?2, ?3, ?1, 'repo-researcher', 'read', '{"goal":"survey"}', ?4, 'op-' || ?1, ?5, ?5)`,
+		name, projectID, coordinatorSession, sessionID, now)
 	testutil.FailErr(t, "insert worker", err)
+}
 
-	f.seed(t,
-		evidenceRow("e-r1", workerSession, "read#1", "pkg/a.go", "round one finding"),
-		evidenceRow("e-sib", siblingSession, "read#2", "pkg/b.go", "round one sibling finding"),
-	)
-	// Role changes from scout to implementer on round 2; worker:surveyor still finds both rounds.
-	_, err = f.db.ExecContext(t.Context(), `UPDATE sessions SET agent_type = 'implementer' WHERE id = ?`, workerSession)
-	testutil.FailErr(t, "update role", err)
-	f.seed(t, evidenceRow("e-r2", workerSession, "read#3", "pkg/a.go", "round two finding"))
-
-	res := f.answer(t, coordinator(), "worker:surveyor finding", recall.WidenDefault)
-	if len(res.Hits) != 2 || res.Hits[0].Worker != "surveyor" || res.Facets.ByWorker["surveyor"] != 2 {
-		t.Fatalf("worker:surveyor res = hits:%+v facets:%+v", res.Hits, res.Facets)
+// A coordinator knows its workers by name, and a name finds every round of the
+// worker, also after its role changed.
+func TestAWorkersNameFindsItsRows(t *testing.T) {
+	f := newFixture(t)
+	f.nameWorker(t, "surveyor", workerSession)
+	f.nameWorker(t, "fixer", siblingSession)
+	leg := evidenceRow("e-leg", workerSession, "read#2", "b.go", "a finding of the leg")
+	leg.LegID = "review"
+	f.seed(t, evidenceRow("e1", workerSession, "read#1", "a.go", "a finding"), leg, evidenceRow("e2", siblingSession, "read#3", "c.go", "a finding"))
+	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET agent_type = 'implementer' WHERE id = ?`, workerSession)
+	testutil.FailErr(t, "change the role", err)
+	both := coordinator()
+	both.ChildWorkerSessions["w2"] = siblingSession
+	for query, want := range map[string]int{
+		"worker:surveyor": 2, "leg:surveyor": 2, "leg:surveyor kind:evidence": 2, "leg:review": 1, "leg:fixer finding": 1, "finding NOT leg:surveyor": 1, "worker:scout": 0,
+	} {
+		if got := f.found(t, both, query); len(got) != want {
+			t.Errorf("%s finds %v, want %d", query, got, want)
+		}
 	}
-
-	// Truncated NextAction names worker: narrowing.
-	var bulk []search.IndexRow
-	for i := range 35 {
-		bulk = append(bulk, evidenceRow("bulk-"+string(rune('a'+i%26))+string(rune('0'+i/26)), workerSession, "read#x", "pkg/x.go", "overflow match token"))
-	}
-	f.seed(t, bulk...)
-	trunc := f.answer(t, coordinator(), "overflow match token", recall.WidenDefault)
-	if !strings.Contains(trunc.NextAction, "worker:") {
-		t.Fatalf("NextAction = %q, want worker: narrowing hint", trunc.NextAction)
+	if got := f.found(t, worker(workerSession), "worker:fixer"); len(got) != 0 {
+		t.Errorf("a worker finds its peer's rows: %v", got)
 	}
 }

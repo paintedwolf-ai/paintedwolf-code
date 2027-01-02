@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 
+import plan_rows
 from capture_storage import ledger_path
 from wea import tb09_sidecar_runner as tb09
 
@@ -131,8 +132,8 @@ class TestTB09SidecarControls(unittest.TestCase):
                     if name == "secret_revoke":
                         rejected = sid == "sibling" or arguments["reference"] == REFS["lifecycle"]
                         return "revoke", {"outcome": "rejected" if rejected else "completed"}, {}
-                    if name == "update_progress":
-                        self.assertEqual(arguments, {"replace": [{"label": "Run TB09 secret screening and custody checks"}]})
+                    if plan_rows.changes_plan(arguments):
+                        self.assertEqual(arguments, plan_rows.add("Run TB09 secret screening and custody checks"))
                         return "progress", {"outcome": "completed"}, {}
                     command = arguments["command"]
                     if "not-a-valid-uuid" in command:

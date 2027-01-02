@@ -30,16 +30,16 @@ func TestComposeToolResultCompleted(t *testing.T) {
 // Every raised code reaches the wire in raise order.
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
-		WithCode(policycode.RepoMapEmpty).
-		WithCode(policycode.OverlayPromoteSpill)
+		WithCode(policycode.TuiNotDriven).
+		WithCode(policycode.ToolOutputSpillCapped)
 	tr := ComposeToolResult("body", facts)
 	if len(tr.Codes) != 2 {
 		t.Fatalf("codes = %v want both raised codes", tr.Codes)
 	}
-	if tr.Codes[0] != policycode.RepoMapEmpty.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
+	if tr.Codes[0] != policycode.TuiNotDriven.String() || tr.Codes[1] != policycode.ToolOutputSpillCapped.String() {
 		t.Fatalf("codes = %v want raise order preserved", tr.Codes)
 	}
-	if tr.PrimaryCode() != policycode.RepoMapEmpty.String() {
+	if tr.PrimaryCode() != policycode.TuiNotDriven.String() {
 		t.Fatalf("primary = %q want the first raised", tr.PrimaryCode())
 	}
 }
@@ -89,12 +89,11 @@ func TestApplyTaskDispatchMetadata(t *testing.T) {
 	}
 }
 
-// An instruction that started a round carries the round's dispatch, so the
-// round's completion has a row to land on.
-func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
+// Every released tool that started a round carries the round's dispatch.
+func TestApplyReleasedDispatchMetadata(t *testing.T) {
 	tr := &api.ToolResult{Content: `{"worker":"fixer","outcome":"started"}`}
-	ApplyTaskDispatchMetadata("instruct_worker", tr, &api.WorkerDispatch{WorkerID: "round-2"})
-	if tr.Tool != "instruct_worker" || tr.Dispatch == nil || tr.Dispatch.WorkerID != "round-2" {
+	ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: "round-2"})
+	if tr.Tool != "delegate_dispatch" || tr.Dispatch == nil || tr.Dispatch.WorkerID != "round-2" {
 		t.Fatalf("result = %+v", tr)
 	}
 	other := &api.ToolResult{}

@@ -64,12 +64,12 @@ func TestRequestedFamilySurvivesColdRestartAndUndecidedTurns(t *testing.T) {
 	}
 }
 
-func TestPredictedLauncherLoadsWithoutItsControls(t *testing.T) {
-	for _, launcher := range []string{"terminal_open", "page_open"} {
+func TestPredictedLauncherLoadsItsControls(t *testing.T) {
+	for launcher, want := range map[string]string{"terminal_open": "terminal_open,terminal_read", "page_open": "page_act,page_open"} {
 		l := NewLedger()
 		l.BeginTurn("s", opening("u1", cold, "page_open", "page_act", "terminal_open", "terminal_read"), predict(launcher))
-		if got := standingNames(l, "s"); got != launcher {
-			t.Fatalf("%s loaded %s", launcher, got)
+		if got := standingNames(l, "s"); got != want {
+			t.Fatalf("%s loaded %s, want %s", launcher, got, want)
 		}
 	}
 }

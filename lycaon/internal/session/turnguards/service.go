@@ -2,15 +2,20 @@ package turnguards
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repoinfo"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
@@ -21,6 +26,7 @@ import (
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -40,51 +46,45 @@ type State interface {
 	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type Decisions interface {
-	DecisionPending(context.Context, string) bool
+	DecisionPending(context.Context, string) (bool, error)
 }
 type Surface interface{ PromptTurnSurfaceID(string) string }
 type Workspace interface {
 	ActivePath(context.Context, *api.Session) (string, error)
-	SettingsPath(context.Context, *api.Session) string
-	RootCount(context.Context, *api.Session) int
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsPath(context.Context, *api.Session) (string, error)
+	RootCount(context.Context, *api.Session) (int, error)
+	SettingsRoots(context.Context, *api.Session) ([]string, error)
+	DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error)
 }
 type WorkflowDomains struct {
-	Ambient    WorkflowAmbient
-	Blueprints WorkflowBlueprints
-	Policy     WorkflowPolicy
-	Runs       WorkflowRuns
+	Ambient WorkflowAmbient
+	Policy  WorkflowPolicy
+	Runs    WorkflowRuns
 }
 type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
 	ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error)
 	AssertSessionCompletion(context.Context, string) error
-	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
 	ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error)
 	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
-	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
+	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error)
 	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
-	AllowedAgents(ctx context.Context, sessionID string) []string
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
 type WorkflowAmbient interface {
-	ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int
-	ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int
-	ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int
-}
-type WorkflowBlueprints interface {
-	ActivePlan(ctx context.Context, sessionID string) (planID, content string, ok bool)
+	ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
 }
 type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 }
 type PlanCloseoutChecker interface {
-	CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (workerplan.CloseoutVerdict, error)
+	CheckSessionCloseout(ctx context.Context, sessionID string) (workerplan.CloseoutVerdict, error)
 }
 
 type Service struct {
-	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
+	RecordTopology      func(context.Context, *api.Session) (recordrelations.Topology, error)
 	store               Sessions
+	deliveries          workerdeliveries.Reader
 	progress            Progress
 	closeouts           *closeouts.Service
 	ToolPolicy          *policyfacts.Service
@@ -114,12 +114,16 @@ type Service struct {
 	resultJob           ResultJobs
 	jobNames            JobNames
 	planCloseout        PlanCloseoutChecker
+	messages            func(context.Context, string) ([]api.Message, error)
 }
 
-func New(store Sessions, policy *policyfacts.Service, verification *sessionverification.Service, feedback *policyfeedback.Service, state State, decisions Decisions, workspace Workspace, batch *batchcontrol.Service, closure *progressclosure.Service, closeouts *closeouts.Service, profiles *profiles.Service, limits *sessionlimits.Service) *Service {
-	return &Service{store: store, ToolPolicy: policy, Verification: verification, Feedback: feedback, state: state, decisions: decisions, Workspace: workspace, Batch: batch, ProgressClosure: closure, closeouts: closeouts, Profiles: profiles, Limits: limits}
+func New(store Sessions, deliveries workerdeliveries.Reader, policy *policyfacts.Service, verification *sessionverification.Service, feedback *policyfeedback.Service, state State, decisions Decisions, workspace Workspace, batch *batchcontrol.Service, closure *progressclosure.Service, closeouts *closeouts.Service, profiles *profiles.Service, limits *sessionlimits.Service) *Service {
+	return &Service{store: store, deliveries: deliveries, ToolPolicy: policy, Verification: verification, Feedback: feedback, state: state, decisions: decisions, Workspace: workspace, Batch: batch, ProgressClosure: closure, closeouts: closeouts, Profiles: profiles, Limits: limits}
 }
-func (m *Service) SetSurface(surface Surface)                    { m.surface = surface }
+func (m *Service) SetSurface(surface Surface) { m.surface = surface }
+func (m *Service) SetMessages(read func(context.Context, string) ([]api.Message, error)) {
+	m.messages = read
+}
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)         { m.workflows = workflow }
 func (m *Service) SetPlanCloseout(checker PlanCloseoutChecker)   { m.planCloseout = checker }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }
@@ -154,7 +158,28 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 	if !ok {
 		return toolreach.TableFromPrograms(m.ProgramReach(ctx, profileID, surfaceID))
 	}
-	table, err := source.ProgramTable(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID})
+	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID}
+	if sessionID := sandbox.SessionIDFromContext(ctx); sessionID != "" {
+		sess, err := m.store.Get(ctx, sessionID)
+		if err != nil {
+			return nil
+		}
+		filter.ProjectID = sess.ProjectID
+		filter.RecordWriteMode = recordrelations.WriteModeFor(sess.Mode == api.SessionModeAsk)
+		if filter.ProjectDir, err = m.Workspace.ActivePath(ctx, sess); err != nil {
+			return nil
+		}
+		if filter.RecordTopology, err = m.RecordTopology(ctx, sess); err != nil {
+			return nil
+		}
+		databases, err := m.Workspace.DatabaseFrame(ctx, sess, profileID)
+		if err != nil && !errors.Is(err, workspace.ErrUnavailable) {
+			// The other programs stay known; no statement can be offered for records.
+			slog.WarnContext(ctx, "session databases not read for the program table", "session_id", sess.ID, "error", err)
+		}
+		filter.RecordsDatabase, filter.RootDatabases = databases.RecordsOperand(), databases.RootOperands()
+	}
+	table, err := source.ProgramTable(ctx, filter)
 	if err != nil {
 		return nil
 	}
@@ -170,4 +195,7 @@ func (m *Service) SetRuntimeRules(rules *toolpolicy.ProfileRuntimeRules) {
 	m.profileRuntimeRules = rules
 }
 func (m *Service) SetFrame(frame inject.CoordinatorTurnFrameSource) { m.coordinatorFrame = frame }
-func (m *Service) Policy() toolpolicy.Engine                        { return toolpolicy.NewEngine(m.PolicyDependencies()) }
+func (m *Service) ChangeRules() toolpolicy.ChangeRules {
+	return toolpolicy.NewChangeRules(m.PolicyDependencies())
+}
+func (m *Service) Policy() toolpolicy.Engine { return toolpolicy.NewEngine(m.PolicyDependencies()) }

@@ -2,40 +2,29 @@ package progress
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 )
 
-// AckOutcome reports transaction-scoped worker handle resolution and accounting.
-type AckOutcome struct {
-	AccountedJobIDs []string
-	UnknownHandles  []string
+// Observed is what was seen of the subject of a declared check.
+type Observed struct {
+	Observation VerificationObservation
+	// Artifact is the subject as it was when it was observed.
+	Artifact VerificationArtifact
+	// Run is the run that made the observation, or nil when no program did.
+	Run *RunEnd
 }
 
-// TxReconciler coordinates durable result accounting inside the progress transaction
-// and releases in-memory latches after commit.
-type TxReconciler interface {
-	Reconciliation(root string) *Reconciliation
-	UnaccountedResults(root string) []UnaccountedResult
-	AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principalID string, handles []string) (AckOutcome, error)
-	Release(root string, jobIDs []string)
-}
-
-// ApplyOptions carries optional host context for Store.Apply.
-type ApplyOptions struct {
-	TurnID          string
-	Observation     *VerificationObservation
-	CurrentArtifact VerificationArtifact
-	PrincipalID     string
-	RunID           string
-	Basis           PreparedProgressBasis
-	Reconciler      TxReconciler
+// RowSpec is one item that the host puts into a new plan.
+type RowSpec struct {
+	Label string
+	State string
 }
 
 // Store persists root-session progress rows and workflow run bindings.
 type Store interface {
 	Snapshot(ctx context.Context, sessionID string) (Snapshot, error)
-	Apply(ctx context.Context, sessionID string, mutation Mutation, opts ApplyOptions) (MutationResult, error)
+	// Observe records an observation in the check it names and returns that check.
+	Observe(ctx context.Context, sessionID string, observed Observed) (Check, error)
 	BindRun(ctx context.Context, sessionID, runID string, resetOnTerminal bool) (bool, error)
 	SeedIfMissing(ctx context.Context, sessionID, runID string, rows []RowSpec) (Snapshot, error)
 	Clear(ctx context.Context, sessionID string) error

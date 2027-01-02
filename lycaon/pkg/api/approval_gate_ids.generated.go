@@ -40,6 +40,9 @@ const (
 	GateSecretExposedOutbound ApprovalGate = "secret_exposed_outbound"
 	// GateUserRule fires on an ask authored by the user or project.
 	GateUserRule ApprovalGate = "user_rule"
+	// GateUnreadCommand fires when a program starts a command that its words do
+	// not name while the user or project has a rule on a command.
+	GateUnreadCommand ApprovalGate = "unread_command"
 	// GateOutsideRootsWrite fires on a filesystem write or mutation outside the
 	// attached roots.
 	GateOutsideRootsWrite ApprovalGate = "outside_roots_write"
@@ -75,6 +78,7 @@ var allApprovalGateValues = []ApprovalGate{
 	GateAgentChosenOutbound,
 	GateSecretExposedOutbound,
 	GateUserRule,
+	GateUnreadCommand,
 	GateOutsideRootsWrite,
 	GateOutsideRootsRead,
 	GateUnobservedChannel,

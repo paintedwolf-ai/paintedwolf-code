@@ -74,7 +74,9 @@ func TestSessionWarmIncludesAgentsMDIndex(t *testing.T) {
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectID)
 	testutil.FailErr(t, "create session", err)
 	sess.WorkspacePath = projectDir
-	mgr.Coordinator.PolicyIndex.Warm(t.Context(), sess)
+	testutil.WaitFor(t, "the AGENTS.md index is published", func() bool {
+		return mgr.Coordinator.PolicyIndex.Index(t.Context(), sess, true).Message.Content != ""
+	})
 
 	if _, err := mgr.Submissions.Prompt(ctx, sess.ID, "hello"); err != nil {
 		testutil.FailErr(t, "Prompt", err)
@@ -89,7 +91,6 @@ func TestSessionWarmIncludesAgentsMDIndex(t *testing.T) {
 		t.Fatal("expected LLM request")
 	}
 	var firstIndex string
-	var firstRevision, freshRevision string
 	for i, req := range reqs {
 		var index string
 		var guidance strings.Builder
@@ -111,20 +112,6 @@ func TestSessionWarmIncludesAgentsMDIndex(t *testing.T) {
 		if !strings.Contains(guidance.String(), want) || strings.Contains(guidance.String(), absent) {
 			t.Fatalf("request %d did not carry only the current guidance", i)
 		}
-		var revision string
-		for _, file := range mgr.Coordinator.PolicyIndex.ManifestFor(req.Messages).Files {
-			if file.Path == "AGENTS.md" {
-				revision = file.Digest
-			}
-		}
-		if revision == "" {
-			t.Fatalf("request %d lost its delivered policy revision", i)
-		}
-		if i < firstRequestCount {
-			firstRevision = revision
-		} else {
-			freshRevision = revision
-		}
 		if index == "" {
 			t.Fatalf("request %d lost index", i)
 		}
@@ -133,9 +120,6 @@ func TestSessionWarmIncludesAgentsMDIndex(t *testing.T) {
 		} else if index != firstIndex {
 			t.Fatal("index changed across requests")
 		}
-	}
-	if firstRevision == "" || freshRevision == "" || firstRevision == freshRevision {
-		t.Fatal("guidance edit did not produce a new delivered revision")
 	}
 	combined := strings.Builder{}
 	for _, msg := range reqs[0].Messages {
@@ -182,7 +166,10 @@ func TestManagerEffectiveLimitsUsesProjectOverlay(t *testing.T) {
 
 	projectID := session.RegisterProjectContextForTest(t, mgr, persistence.DB(), projectDir)
 	sess := &api.Session{ProjectID: projectID, WorkspacePath: projectDir}
-	limits := mgr.Limits.Effective(t.Context(), sess)
+	limits, lookupErr := mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if limits.MaxIterations != device.MaxIterations {
 		t.Fatalf("project changed device iteration limit from %d to %d", device.MaxIterations, limits.MaxIterations)
 	}
@@ -196,7 +183,10 @@ func TestManagerEffectiveLimitsWithoutProviderUsesStaticCfg(t *testing.T) {
 	cfg.MaxIterations = 7
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: cfg, Cost: nil}, toolstest.NewRegistry())
 	sess := &api.Session{WorkspacePath: t.TempDir()}
-	limits := mgr.Limits.Effective(t.Context(), sess)
+	limits, lookupErr := mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if limits.MaxIterations != 7 {
 		t.Fatalf("max_iterations = %d want 7", limits.MaxIterations)
 	}

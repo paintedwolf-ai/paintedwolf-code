@@ -65,14 +65,17 @@ func TestWriteDependenciesFollowMergeAvailability(t *testing.T) {
 			task.MergeStatus = merge
 			state := api.WorkerOutputState(task)
 			seen[state] = true
-			if (state == api.WorkerDependencyStateBlocked) != merge.IsUnlanded() ||
+			if (state == api.WorkerDependencyStateBlocked) != merge.IsRefused() ||
 				(state == api.WorkerDependencyStateWaiting) != merge.IsInFlight() ||
-				(state == api.WorkerDependencyStateReady) != api.WorkerOutputReady(task) {
+				(state == api.WorkerDependencyStateReady) != merge.IsAvailable() {
 				t.Fatalf("result %q, merge %q: dependency %q", result, merge, state)
 			}
 		}
 	}
 	for _, state := range api.AllWorkerDependencyStateValues() {
+		if state == api.WorkerDependencyStateUnreadable {
+			continue
+		}
 		if !seen[state] {
 			t.Errorf("no completed write exercised dependency %q", state)
 		}

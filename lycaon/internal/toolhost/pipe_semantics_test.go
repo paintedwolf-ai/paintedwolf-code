@@ -18,16 +18,20 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type pipeSemanticsEnv struct {
@@ -37,19 +41,29 @@ type pipeSemanticsEnv struct {
 
 func newPipeSemanticsEnv(t *testing.T) *pipeSemanticsEnv {
 	t.Helper()
+	return newPipeSemanticsEnvWithClock(t, programtest.NewManualClock())
+}
+
+func newPipeSemanticsEnvWithClock(t *testing.T, clock commandprogram.Clock) *pipeSemanticsEnv {
+	t.Helper()
 	f := programtest.New(t, programtest.Options{})
-	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive", "jq_edit"} {
+	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive"} {
 		testutil.FailErr(t, "register "+name, f.Runtime.Registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			return "", errors.New("structured tool is not exercised")
 		}))
 	}
-	owners, err := pipeSemanticsOwnerTools(f).compose(f.Recorder)
+	// Program time stands still by default, so the outcome of heavy work never
+	// depends on runner speed: the production foreground budget, park window,
+	// and query elapsed limit apply on this clock, and no timer fires unless a
+	// test advances it.
+	f.Runtime.Clock = clock
+	cat := sourcecatalog.NewIn(t.TempDir())
+	t.Cleanup(func() { testutil.FailErr(t, "drain pipe semantics catalog", cat.Drain(context.Background())) })
+	ownerTools := pipeSemanticsOwnerTools(f)
+	ownerTools.catalog = cat
+	owners, err := ownerTools.compose(f.Recorder)
 	testutil.FailErr(t, "compose program owners", err)
 	f.Runtime.Owners = owners
-	// Program time stands still, so the outcome of heavy work never depends on
-	// runner speed: the production foreground budget and park window apply,
-	// but no timer fires unless a test advances this clock.
-	f.Runtime.Clock = programtest.NewManualClock()
 	scratchDir := t.TempDir()
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionScratchDir = scratchDir
@@ -74,6 +88,7 @@ func pipeSemanticsOwnerTools(f *programtest.Fixture) programOwnerTools {
 		},
 		git:      &git.Manager{},
 		registry: f.Runtime.Registry,
+		clock:    f.Runtime.Clock,
 	}
 }
 
@@ -82,6 +97,34 @@ func decodePipeOutcome(t *testing.T, out string) command.ProgramOutcome {
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(out), &outcome))
 	return outcome
+}
+
+// A check obeys the rule for the commands it runs. In Ask mode a reading check
+// has its verdict, and one that starts a program is refused.
+func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	env.Configure = func(tc *tools.ToolContext) { tc.Source.AskMode, tc.Source.ReadOnly = true, true }
+	declared := ""
+	env.Runtime.DeclaredCommand = func(string) string { return declared }
+	testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(env.Dir, "notes.txt"), []byte("beta\n"), 0o600))
+	for _, c := range []struct{ source, declared, verdict string }{
+		{"echo ok | verify", "", api.SourceVerdictPassed},
+		{"printf ok | verify; ls", "", api.SourceVerdictPassed},
+		{"cat notes.txt | grep beta | verify", "", api.SourceVerdictPassed},
+		{"grep absent notes.txt | verify", "", api.SourceVerdictFailed},
+		{"/bin/echo ok | verify", "", api.SourceVerdictUnverifiable},
+		{"verify", "cat notes.txt", api.SourceVerdictPassed},
+		{"verify", "/bin/echo declared", api.SourceVerdictUnverifiable},
+	} {
+		declared = c.declared
+		raw, err := env.Call(t, t.Context(), c.source)
+		testutil.FailErr(t, "run "+c.source, err)
+		out := decodePipeOutcome(t, raw)
+		admitted := out.Refusal == nil || out.Refusal.Code != policycode.SessionAskModeActive.String()
+		if out.Outcome != c.verdict || admitted != (c.verdict != api.SourceVerdictUnverifiable) {
+			t.Errorf("%s (declared %q) = %q, refused %+v", c.source, c.declared, out.Outcome, out.Refusal)
+		}
+	}
 }
 
 // A native name answers as native even with an installed program of the same
@@ -277,5 +320,34 @@ func TestPipeSemanticsIncrementalLineBufferedAndTerminalEnvironment(t *testing.T
 	testutil.FailErr(t, "git log and ls --color=auto", err)
 	if outcome = decodePipeOutcome(t, out); outcome.Status != 0 || outcome.Stdout != "initial commit\ninitial commit\ntracked.txt\n" || strings.Contains(outcome.Stdout, "\x1b") {
 		t.Fatalf("git log / ls output = %+v", outcome)
+	}
+}
+
+func TestAReaderAddsNothingToWhatAStoppedProducerSays(t *testing.T) {
+	e := newPipeSemanticsEnv(t)
+	testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(e.Dir, "a.txt"), []byte("one\n"), 0o600))
+	said := func(source string) (stderr, all string) {
+		out, err := e.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run "+source, err)
+		outcome := decodePipeOutcome(t, out)
+		if outcome.Refusal != nil {
+			return outcome.Stderr, outcome.Stderr + outcome.Refusal.Feedback
+		}
+		return outcome.Stderr, outcome.Stderr
+	}
+	for _, c := range []struct{ producer, reason string }{
+		{`{ cat a.txt; option=--no-such-option; grep "$option" one a.txt; }`, "no-such-option"},
+		{`option=--no-such-option; grep "$option" one a.txt`, "no-such-option"},
+		{`{ cat a.txt; cat /no-such-folder/b.txt; }`, "/no-such-folder/b.txt"},
+		{`{ cat a.txt; cat "${unset_name:?is needed}"; }`, "unset_name: is needed"},
+	} {
+		alone, _ := said(c.producer)
+		piped, all := said(c.producer + " | head -5")
+		if piped != alone {
+			t.Errorf("%s: stderr before a reader = %q, want %q", c.producer, piped, alone)
+		}
+		if !strings.Contains(all, c.reason) {
+			t.Errorf("%s: the result before a reader does not say why: %q", c.producer, all)
+		}
 	}
 }

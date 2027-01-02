@@ -120,6 +120,62 @@ func TestSkillsReadResourceTemplateBoundary(t *testing.T) {
 	}
 }
 
+// A file that one skill lists names that skill, whatever the need says. With
+// several, the need chooses among them alone.
+func TestSkillsReadFindsTheSkillByTheFileItLists(t *testing.T) {
+	skill := func(name string, files ...string) skills.Skill {
+		resourceFS := fstest.MapFS{}
+		for _, file := range files {
+			resourceFS[file] = &fstest.MapFile{Data: []byte(name + " " + file)}
+		}
+		sk := skills.Skill{Name: name, Body: "body\n"}
+		sk.BindResources(resourceFS, ".", skills.DiscoverBundledResources(resourceFS, "."), "")
+		return sk
+	}
+	catalog := []skills.Skill{
+		skill("unrelated"),
+		skill("write-letters", "references/letters.md", "references/example.md"),
+		skill("write-tables", "references/tables.md", "references/example.md"),
+	}
+	for _, tc := range []struct {
+		name, resource, want string
+		ranked               []string
+	}{
+		{"one skill lists it", "references/tables.md", "write-tables/references/tables.md", []string{"write-tables"}},
+		{"path is cleaned", "./references/tables.md", "write-tables/references/tables.md", []string{"write-tables"}},
+		{"several list it", "references/example.md", "write-letters/references/example.md", []string{"write-letters", "write-tables"}},
+		{"none lists it", "references/other.md", "", []string{"unrelated", "write-letters", "write-tables"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ranked []string
+			tool := &skilltools.SkillsReadTool{
+				Skills: func(context.Context, tools.ToolContext) []skills.Skill { return catalog },
+				Lookup: func(_ context.Context, _ tools.ToolContext, _ string, roster []skills.Skill) turnload.LookupOutcome {
+					for _, sk := range roster {
+						ranked = append(ranked, sk.Name)
+					}
+					return turnload.LookupOutcome{Ranked: &turnload.SkillRank{Name: ranked[0], Score: 1}}
+				},
+			}
+			got, err := tool.Run(t.Context(), map[string]any{"need": "put the monthly numbers on one page", "resource": tc.resource}, tools.ToolContext{})
+			if !reflect.DeepEqual(ranked, tc.ranked) {
+				t.Errorf("chosen among %v, want %v", ranked, tc.ranked)
+			}
+			if tc.want == "" {
+				var reject *toolrejection.ToolReject
+				if !errors.As(err, &reject) || reject.Code != policycode.SkillResourceUnknown {
+					t.Fatalf("out=%q err=%v, want SKILL_RESOURCE_UNKNOWN", got, err)
+				}
+				return
+			}
+			testutil.FailErr(t, "read the listed file", err)
+			if !strings.HasPrefix(got, "Skill resource: "+tc.want) {
+				t.Errorf("got %q, want the file of %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSkillsReadProjectSkillRemainsLiteral(t *testing.T) {
 	const body = "body {{ max_in_flight }} {% if profile_has_command %}cmd{% endif %}"
 	const reference = "reference {{ max_in_flight }} {% if profile_has_command %}cmd{% endif %}"
@@ -506,8 +562,8 @@ func TestSkillsReadUsesCallerAgentProfile(t *testing.T) {
 			turn: prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: "implement_routing",
-				Plan:      routingPlan.Promote("command", "task", "ask_user"),
-				Offered:   routingPlan.Promote("command", "task", "ask_user").ImmediateNames(),
+				Plan:      routingPlan.Promote("command", "task"),
+				Offered:   routingPlan.Promote("command", "task").ImmediateNames(),
 			},
 			want: "caller:coord spawn:yes branch:shared git:yes",
 		},

@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -10,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
@@ -83,7 +83,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Agents:                m.Profiles.Agents,
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
-		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster, Branch: m.Workspaces.OnWorkerBranch},
+		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster},
 		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery, Watches: m.WatchDelivery},
 		PeerReservations:      m.Workspaces,
 		ImplementSessionState: m.State.ForSession,
@@ -102,10 +102,17 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			}
 			return toolpresentation.EnrichHistory(sessionID, history, m.Stash)
 		},
-		ReadMessageWindow:       m.Messages,
-		Selection:               m.Loading,
-		Skills:                  m.Loading,
-		WorkspaceRoots:          m.Workspace.PromptRootRows,
+		ReadMessageWindow: m.Messages,
+		Selection:         m.Loading,
+		Skills:            m.Loading,
+		WorkspaceRoots: func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+			roots, count, activePath, omitted, err := m.Workspace.PromptRootRows(ctx, sess)
+			if err != nil {
+				slog.WarnContext(ctx, "project folders unread", "session_id", sess.ID, "error", err)
+				return nil, -1, "", 0
+			}
+			return roots, count, activePath, omitted
+		},
 		ProjectDatabases:        m.Workspace.ProjectDatabases,
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,
@@ -131,28 +138,29 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			}
 			return m.Processes.LedgerJobs(sessionID)
 		},
-		HeldCalls: func(sessionID string) []heldcall.Running {
-			if m == nil {
-				return nil
-			}
-			return m.Processes.Held.Ledger(sessionID)
-		},
 		TurnSourceBriefs:       m.Briefs.Recorded,
 		ModelVision:            m.Model.Vision,
 		EffectivePromptSurface: m.PromptSurface,
 	}
 }
-func (m *Assembly) PromptSurface(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface {
+func (m *Assembly) PromptSurface(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error) {
 	if m == nil || sess == nil {
-		return prompts.AgentPromptSurface{}
+		return prompts.AgentPromptSurface{}, nil
 	}
-	profileID, _ := m.Profiles.PromptToolProfile(ctx, sess)
-	surface := m.Profiles.CompileMachine(ctx, sess, profileID).Surface
+	profileID, err := m.Profiles.PromptToolProfile(ctx, sess)
+	if err != nil {
+		return prompts.AgentPromptSurface{}, err
+	}
+	machine, err := m.Profiles.CompileMachine(ctx, sess, profileID)
+	if err != nil {
+		return prompts.AgentPromptSurface{}, err
+	}
+	surface := machine.Surface
 	if m.ToolContext != nil {
 		surface.SessionScratchDir = m.ToolContext.ScratchDir(ctx, sess)
 		surface.Fingerprint = surface.CacheFingerprint()
 	}
-	return surface
+	return surface, nil
 }
 
 func (m *Assembly) WebSearchEnabled() bool {

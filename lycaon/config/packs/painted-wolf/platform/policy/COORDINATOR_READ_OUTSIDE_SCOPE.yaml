@@ -3,7 +3,7 @@ id: COORDINATOR_READ_OUTSIDE_SCOPE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.next_steps, paintedwolf.path, paintedwolf.patterns_list, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COORDINATOR_READ_OUTSIDE_SCOPE"
 effect: block
 x-paintedwolf-audience:
@@ -13,14 +13,23 @@ x-paintedwolf-emit: guard:coordinator
 x-paintedwolf-families: [host_block]
 message: Coordinator read outside allowed read scope
 what: Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope
-cause: Narrow the path to your read_globs — coordinator may sync-read product paths within scope
-why: Narrow the path to your read_globs — coordinator may sync-read product paths within scope
-fix: '{{ paintedwolf.next_steps }} Never tell the user source is unreadable.'
-instead: 'Use paths within read_globs and survey inline first; delegate repo-wide discovery.'
+cause: '{% if paintedwolf.patterns_list %}This step reads only paths that match one of its patterns.{% else %}The path belongs to the private recovery data of the host, which no step reads.{% endif %}'
+why: The paths of a step are fixed; another tool or spelling does not widen them.
+fix: '{% if paintedwolf.patterns_list %}You can read:
+
+  {{ paintedwolf.patterns_list }}
+
+  {{ paintedwolf.next_steps }} Do not tell the user that the source is unreadable.{% else %}Go on without this path.{% endif %}'
+instead: 'Stay with the paths of this step'
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      detail: bad args
+      patterns_list: '- `${overlay_dir}/blueprints/**`'
       path: src/main.go
       profile: coordinator
       tool: read
+  - id: recovery_data
+    vars:
+      path: notes/.recovery/a
+      profile: coordinator
+      tool: command

@@ -47,7 +47,7 @@ func (s *sessionSleeps) stopTimers() {
 	})
 }
 
-// WaitSleepTimers joins admitted wait publication and timer delivery.
+// WaitSleepTimers joins admitted wait publication, timer delivery and condition probes.
 func (l *Waits) WaitSleepTimers(ctx context.Context) error {
 	if l == nil {
 		return nil

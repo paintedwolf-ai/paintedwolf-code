@@ -9,8 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -38,7 +41,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // checkpointPreImages is the engine's shared source content store, where a
@@ -58,9 +60,9 @@ func newCheckpointTestSession(t *testing.T) (*Host, string, string, *sessionstor
 	ledger := sourceledger.New(database, filepath.Join(mgr.Workspace.DataDir, "source-content"), sourceledger.Timing{})
 	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
-	mutations := projectsource.NewSourceMutationService(database, ledger)
-	mgr.ToolContext.SetSourceMutations(mutations)
-	mgr.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations})
+	rewinds := checkpointSourceRewinds(mgr, database)
+	mgr.ToolContext.SetSourceMutations(rewinds.Mutations)
+	mgr.Chats.Rewinds.SetSourceRewinds(rewinds)
 	ctx := context.Background()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -68,6 +70,11 @@ func newCheckpointTestSession(t *testing.T) (*Host, string, string, *sessionstor
 		s.WorkspacePath = dir
 	}))
 	return mgr, sess.ID, dir, st
+}
+
+func checkpointSourceRewinds(mgr *Host, database db.Handle) *sourcerewind.Service {
+	ledger := mgr.ToolContext.SourceLedger.(*sourceledger.Store)
+	return &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: projectsource.NewSourceMutationService(database, ledger)}
 }
 
 func visibleUserMessageIDs(t *testing.T, mgr *Host, sessionID string) []string {
@@ -369,7 +376,7 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	empty := surface.ImplementSessionState{}
 
 	// Open progress keeps synthesis unreachable and blocks report eligibility on open progress.
-	if workeroutcomes.BatchReadyForSynthesis(empty, nil, openPlanFixture, false, false) {
+	if workeroutcomes.BatchReadyForSynthesis(empty, workeroutcomes.ParentReading{Known: true}, openPlanFixture, false, false) {
 		t.Fatal("an open plan must keep the synthesis surface unreachable (G5 gates entry on AllTerminal)")
 	}
 	openDecision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
@@ -380,7 +387,7 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	if openDecision.Eligible || openDecision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
 		t.Fatalf("open plan must block report eligibility on open_progress, got %+v", openDecision)
 	}
-	if !workeroutcomes.BatchReadyForSynthesis(empty, nil, terminalPlanFixture, false, false) {
+	if !workeroutcomes.BatchReadyForSynthesis(empty, workeroutcomes.ParentReading{Known: true}, terminalPlanFixture, false, false) {
 		t.Fatal("a terminal plan with all other gates satisfied must reach the synthesis surface")
 	}
 
@@ -390,8 +397,8 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	for _, surfaceID := range implementSurfaceUniverse {
 		mgr, sess, _ := newSynthesisDelayManager(t)
 		progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID,
-			progress.RowSpec{Label: "survey", State: "done"},
-			progress.RowSpec{Label: "review"},
+			progresstest.Item{Label: "survey", State: "done"},
+			progresstest.Item{Label: "review"},
 		)
 
 		_, block := rejectCloseout(t, mgr, sess, surfaceID)
@@ -410,11 +417,11 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 		// With all progress rows terminal, the open-plan closeout push must not fire.
 		mgrDone, sessDone, _ := newSynthesisDelayManager(t)
 		seeded := progresstest.SeedRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
-			progress.RowSpec{Label: "survey", State: "done"},
-			progress.RowSpec{Label: "review"},
+			progresstest.Item{Label: "survey", State: "done"},
+			progresstest.Item{Label: "review"},
 		)
 		progresstest.UpdateRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
-			progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+			progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
 		if _, terminalBlock := rejectCloseout(t, mgrDone, sessDone, surfaceID); terminalBlock {
 			t.Fatalf("surface %q (terminal plan): closeout push fired unexpectedly", surfaceID)
 		}

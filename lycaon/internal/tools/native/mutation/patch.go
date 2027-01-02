@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // patchSection is one file section bound to its targets and computed result.
@@ -21,8 +25,13 @@ type patchSection struct {
 	from *patchSection
 	// skipped holds GNU's reason the whole section was ignored.
 	skipped string
+	// reversed is GNU's notice that the section is applied the other way round.
+	reversed string
 	// keepReason is set when a deletion left content behind.
 	keepReason string
+	// unmatched is set when a hunk found no place in the file.
+	unmatched *sourceview.Unmatched
+	effect    PatchEffect
 }
 
 // runPatch is GNU patch over the mutation owners: every section is parsed,
@@ -81,6 +90,15 @@ func runPatch(inv *invocation) error {
 		}
 		sections = append(sections, section)
 	}
+	if !inv.flag("--dry-run") {
+		targets := make([]PatchTarget, 0, len(sections))
+		for _, section := range sections {
+			targets = append(targets, section.target)
+		}
+		if inv.tc, err = inv.owners.OpenPatch(inv.ctx, inv.tc, targets); err != nil {
+			return err
+		}
+	}
 	if err := inv.capturePatch(sections); err != nil {
 		return err
 	}
@@ -92,12 +110,52 @@ func runPatch(inv *invocation) error {
 	if len(failures) > 0 {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
+	if !inv.flag("--dry-run") {
+		if err := inv.reviewPatch(sections); err != nil {
+			return err
+		}
+	}
+	inv.searchUnmatched(sections)
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
 			return err
 		}
 	}
+	inv.reportUnmatched(sections)
 	return nil
+}
+
+// searchUnmatched keeps what is known of each existing file in which a hunk
+// found no place, before this patch writes it.
+func (inv *invocation) searchUnmatched(sections []*patchSection) {
+	for _, section := range sections {
+		if section.skipped == "" && section.text.Failed > 0 && section.from == nil && section.target.Exists {
+			file := sourceview.SearchedText(inv.ctx, inv.tc, section.target.OldAbs, section.display, section.target.Before, sourceview.Extent{Part: section.text.PartSearched})
+			section.unmatched = &file
+		}
+	}
+}
+
+// reportUnmatched reports those files that are still at their paths.
+func (inv *invocation) reportUnmatched(sections []*patchSection) {
+	wrote, removed := map[string]bool{}, map[string]bool{}
+	for _, section := range sections {
+		if section.effect.Wrote {
+			wrote[section.target.NewAbs] = true
+		}
+		if section.effect.Removed {
+			removed[section.target.OldAbs] = true
+		}
+	}
+	var files []sourceview.Unmatched
+	for _, section := range sections {
+		if section.unmatched == nil || removed[section.target.OldAbs] {
+			continue
+		}
+		section.unmatched.Rewritten = wrote[section.target.OldAbs]
+		files = append(files, *section.unmatched)
+	}
+	sourceview.ReportUnmatched(inv.tc, files...)
 }
 
 // capturePatch pins every section's input and destination before anything
@@ -117,6 +175,14 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 					saved[abs] = true
 				}
 			}
+		}
+	} else {
+		targets := make([]PatchTarget, 0, len(sections))
+		for _, section := range sections {
+			targets = append(targets, section.target)
+		}
+		if err := AdmitPatchTrial(inv.tc, targets); err != nil {
+			return err
 		}
 	}
 	produced := map[string]*patchSection{}
@@ -163,7 +229,7 @@ func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs stri
 		target.Exists, target.Before, target.source = true, append([]byte(nil), captured.Bytes...), captured.Revision
 	}
 	if newAbs != "" {
-		pinned, err := inv.owners.captureDestination(inv.ctx, inv.tc, executionID, newAbs)
+		pinned, err := inv.owners.pinDestination(inv.ctx, inv.tc, executionID, newAbs)
 		if err != nil {
 			return target, err
 		}
@@ -211,7 +277,7 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 				section.text = ignoredHunks(file)
 				return
 			}
-			_, _ = fmt.Fprintf(inv.stderr, "%s (or previously applied) patch detected!  Assuming -R.\n", prefix)
+			section.reversed = prefix + " (or previously applied) patch detected!  Assuming -R.\n"
 			section.file = reversed
 			file = reversed
 			text, _ = file.Apply(target.Before, opts)
@@ -247,6 +313,47 @@ func ignoredHunks(file patchapply.File) patchapply.Text {
 	return text
 }
 
+// reviewPatch asks once for everything the patch changes, before its first file.
+// A file that it only reads, or leaves as it is, is on that card where a path
+// rule covers it.
+func (inv *invocation) reviewPatch(sections []*patchSection) error {
+	type step struct {
+		target PatchTarget
+		change PatchResult
+		reads  []PatchStep
+	}
+	var reads []PatchStep
+	var steps []step
+	for _, section := range sections {
+		if !section.change.Write && !section.change.RemoveOld || section.file.IsCopy {
+			reads = append(reads, PatchStep{Target: section.target})
+		}
+		if section.change.Write {
+			steps = append(steps, step{target: section.target, change: PatchResult{Write: true, After: section.change.After}})
+		}
+		if section.change.RemoveOld {
+			steps = append(steps, step{target: section.target, change: PatchResult{RemoveOld: true}})
+		}
+	}
+	if len(reads) > 0 {
+		steps = append([]step{{reads: reads}}, steps...)
+	}
+	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+		if next.reads != nil {
+			_, err := inv.owners.ReviewPatch(inv.ctx, tc, next.reads)
+			return err
+		}
+		_, err := inv.owners.PublishPatchTarget(inv.ctx, tc, next.target, next.change)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	inv.ctx = ctx
+	inv.tc, err = inv.owners.ReviewPatch(inv.ctx, inv.tc, reads)
+	return err
+}
+
 // publishPatchSection reports one section in GNU's wording and, outside
 // --dry-run, lands its result.
 func (inv *invocation) publishPatchSection(section *patchSection) error {
@@ -258,6 +365,7 @@ func (inv *invocation) publishPatchSection(section *patchSection) error {
 	if !quiet {
 		_, _ = fmt.Fprintf(inv.stdout, "%s file %s\n", verb, section.display)
 	}
+	_, _ = io.WriteString(inv.stderr, section.reversed)
 	text := section.text
 	hunks := len(text.Hunks)
 	if section.skipped != "" {
@@ -293,6 +401,7 @@ func (inv *invocation) publishPatchSection(section *patchSection) error {
 		return nil
 	}
 	effect, err := inv.owners.PublishPatchTarget(inv.ctx, inv.tc, section.target, section.change)
+	section.effect = effect
 	if effect.Wrote || effect.Removed {
 		inv.effects++
 	}

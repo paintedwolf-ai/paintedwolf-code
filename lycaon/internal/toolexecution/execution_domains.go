@@ -36,6 +36,7 @@ type Executor struct {
 	Process        *ProcessAuthority
 	Metadata       *Metadata
 	Network        *Network
+	Records        *Records
 	Rejections     *Rejections
 	Secrets        *Secrets
 	defaultProfile string
@@ -65,6 +66,10 @@ type Metadata struct {
 	toolSchemas     *toolschema.Config
 	schemaSource    func(ctx context.Context, sessionID string) *toolschema.Config
 	listingProfile  func(context.Context, string) context.Context
+	// recordServes reports whether the host has bound a record write service.
+	recordServes func(service string) bool
+	// openTerminals lists a session's running terminals.
+	openTerminals func(sessionID string) []string
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }
@@ -85,7 +90,23 @@ type Approvals struct {
 	approvalCoalesce      toolapproval.ToolApprovalCoalesce
 	gateRepeat            toolapproval.GateRepeatLedger
 	consequence           toolapproval.ConsequenceDeriver
-	backgroundCommand     BackgroundCommandResolver
+	stoppedJobs           StoppedJobsResolver
+	contentReview         FileChangeContentReview
+}
+
+// FileChangeContentReview reports whether prepared file changes require a
+// person's review under a workflow or review rule.
+type FileChangeContentReview interface {
+	ReviewNeedForChanges(ctx context.Context, tool string, action hitl.ProposedAction, changes []tools.FileChange) (workflow string, required bool, err error)
+}
+
+// SetContentReview attaches the workflow and review-rule checker evaluated on
+// every prepared file change.
+func (a *Approvals) SetContentReview(review FileChangeContentReview) {
+	if a == nil {
+		return
+	}
+	a.contentReview = review
 }
 
 // Network owns endpoint discovery and egress fan-in.
@@ -121,9 +142,18 @@ type Capabilities struct {
 
 // ProcessAuthority reviews execution privilege and host process access.
 type ProcessAuthority struct {
+	Approvals    *Approvals
+	Boundary     *Boundary
+	Capabilities *Capabilities
+	Secrets      *Secrets
+}
+
+// Records owns what a tool call's record writes may do and who approves them.
+type Records struct {
 	Approvals *Approvals
 	Boundary  *Boundary
 	Secrets   *Secrets
+	writes    RecordWrites
 }
 
 // Boundary owns the confinement request and path review.
@@ -140,6 +170,8 @@ type Boundary struct {
 	packageExecutionErr  error
 	sessionReadOverlay   SessionReadPathOverlay
 	pathGrantsSource     PathGrantsSource
+	pathRulesSource      PathRulesSource
+	personalPlacesSource PersonalPlacesSource
 }
 
 // Secrets owns screening, resolution and held-value release.
@@ -194,8 +226,10 @@ func NewExecutor(policy platform.PolicyEngine, registry *tools.DefaultRegistry, 
 	executor.Boundary = boundary
 	executor.Capabilities = capabilities
 	executor.Process = process
+	executor.Records = &Records{Approvals: approvals, Boundary: boundary, Secrets: secrets}
 	process.Approvals = approvals
 	process.Boundary = boundary
+	process.Capabilities = capabilities
 	process.Secrets = secrets
 	executor.Approvals = approvals
 	approvals.Network = network

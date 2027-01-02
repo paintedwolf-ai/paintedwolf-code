@@ -63,8 +63,8 @@ func newPromoteCrashFixtureIn(t *testing.T, dataDir string) *promoteCrashFixture
 		created: filepath.Join(root, "created.txt"),
 		alias:   filepath.Join(t.TempDir(), "alias.sh"),
 		plans: []promoteMutation{
-			{path: "edited.sh", original: []byte("old-edit\n"), originalExists: true, originalMode: 0o750, target: []byte("new-edit\n"), targetExists: true},
-			{path: "removed.txt", original: []byte("old-removed\n"), originalExists: true, originalMode: 0o640},
+			{path: "edited.sh", original: checkpoint.HeldContent([]byte("old-edit\n")), originalExists: true, originalMode: 0o750, target: checkpoint.HeldContent([]byte("new-edit\n")), targetExists: true},
+			{path: "removed.txt", original: checkpoint.HeldContent([]byte("old-removed\n")), originalExists: true, originalMode: 0o640},
 		},
 	}
 	testutil.FailErr(t, "seed worker creation", os.WriteFile(filepath.Join(task.WorkspaceRoot, "created.txt"), []byte("new-created\n"), 0644))

@@ -3,9 +3,10 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
@@ -247,14 +248,22 @@ func (g *secretReleaseGateStub) SecretRedactionStanding(string, []string) bool {
 	return g.standingRedact
 }
 
+func (*secretReleaseGateStub) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (*secretReleaseGateStub) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (*secretReleaseGateStub) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{}, nil
 }
-func (*secretReleaseGateStub) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*secretReleaseGateStub) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
-func (*secretReleaseGateStub) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*secretReleaseGateStub) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (*secretReleaseGateStub) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
 func (*secretReleaseGateStub) GrantCovers(hitl.ProposedAction) bool        { return false }

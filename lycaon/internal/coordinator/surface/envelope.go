@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,25 +56,20 @@ func IsOverlayAdjudication(surfaceID string) bool {
 	}
 }
 
-// SurfaceAdmitsProductWrites reports whether a coordinator surface's write scope admits product paths.
-func SurfaceAdmitsProductWrites(surfaceID string) bool {
-	return strings.TrimSpace(surfaceID) == toolcontract.SurfaceImplementInvestigate
-}
-
 // ImplementSessionState carries host worker-cycle facts for coordinator surface selection.
 type ImplementSessionState struct {
 	// PendingOverlayIDs lists write-worker jobs awaiting integration.
 	PendingOverlayIDs []string
-	// PendingOverlayPaths lists observed changes in pending overlays.
-	PendingOverlayPaths []string
-	WorkersInFlight     int
-	WorkersAsking       int
-	// WorkerReadUnknown is true when the parent worker reading failed or
-	// required dependencies were unavailable; consumers must never treat this
-	// as established idle.
-	WorkerReadUnknown bool
+	// WorkersUnread is why the worker facts are not known; they are then no
+	// evidence of an idle coordinator.
+	WorkersUnread error
 	// WorkerGeneration carries the observed durable monotonic parent generation.
 	WorkerGeneration int64
+	// HasWakeablePendingOverlay is true when a worker with no round running or
+	// queued has open changes waiting to land (including earlier parts).
+	HasWakeablePendingOverlay bool
+	WorkersInFlight           int
+	WorkersAsking             int
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
 	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.
@@ -83,6 +77,8 @@ type ImplementSessionState struct {
 	// BatchPhase and BatchSeq mirror the host batch state.
 	BatchPhase string
 	BatchSeq   int
+	// WorkflowUnread is why BatchPhase, BatchSeq and PendingUserInput are not known.
+	WorkflowUnread error
 	// PendingUserInput blocks dispatch while human input is pending.
 	PendingUserInput bool
 	// WrapupGatesLoaded confirms the synthesis gates were computed.
@@ -91,6 +87,9 @@ type ImplementSessionState struct {
 	BatchReadyForSynthesis bool
 	// OpenRepairSinceUserIntent is true when a failed or partial worker leg needs repair.
 	OpenRepairSinceUserIntent bool
+	// WorkersNeedingCoordinatorNames lists the names of workers that currently
+	// need the coordinator (derived from worker records, decision 064).
+	WorkersNeedingCoordinatorNames []string
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.
@@ -101,6 +100,8 @@ type ImplementSessionState struct {
 	ProgressMissing bool
 	// ProgressSnapshot is the current stored checklist and revision.
 	ProgressSnapshot string
+	// OpenPlanItem is the ID of the first pending item of the plan, or 0.
+	OpenPlanItem uint64
 	// ProgressGatedToolAttemptedSinceIntent includes rejected attempts.
 	ProgressGatedToolAttemptedSinceIntent bool
 }
@@ -128,60 +129,4 @@ func WorkerTaskFinishedTurn(history []api.Message) bool {
 // HostCycleTurn reports loop-wake or worker-task-finished host turns.
 func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
-}
-
-// TerminalWorkerCompletionMessage reports assistant envelopes for complete or partial workers.
-func TerminalWorkerCompletionMessage(msg api.Message) bool {
-	if msg.WorkerSummary == nil {
-		return false
-	}
-	return msg.WorkerSummary.Status.IsFinished()
-}
-
-// LatestTerminalWorkerAgentType returns agent_type from the newest terminal worker envelope.
-func LatestTerminalWorkerAgentType(history []api.Message) string {
-	for i := len(history) - 1; i >= 0; i-- {
-		if !TerminalWorkerCompletionMessage(history[i]) {
-			continue
-		}
-		if agentType := strings.TrimSpace(history[i].WorkerSummary.AgentType); agentType != "" {
-			return agentType
-		}
-		return ""
-	}
-	return ""
-}
-
-// TerminalWorkerCompletionSince finds a terminal worker envelope after sinceIdx.
-func TerminalWorkerCompletionSince(history []api.Message, sinceIdx int) bool {
-	for i := sinceIdx; i < len(history); i++ {
-		if TerminalWorkerCompletionMessage(history[i]) {
-			return true
-		}
-	}
-	return false
-}
-
-// PartialWorkerSummaryJobIDs returns job ids whose latest structured summary is partial.
-func PartialWorkerSummaryJobIDs(history []api.Message) []string {
-	var ids []string
-	seen := map[string]struct{}{}
-	for i := len(history) - 1; i >= 0; i-- {
-		meta := history[i].WorkerSummary
-		if meta == nil {
-			continue
-		}
-		id := strings.TrimSpace(meta.WorkerID)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		if meta.Status == api.WorkerSummaryStatusPartial {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }

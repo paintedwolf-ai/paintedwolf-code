@@ -4,13 +4,13 @@ package processrelations
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -20,8 +20,7 @@ import (
 type Source struct {
 	SessionID string
 	Jobs      *bgprocess.Registry
-	// Snapshot runs a read in one transaction of the main database.
-	Snapshot func(context.Context, func(*sql.Tx) error) error
+	Database  db.Handle
 }
 
 // Bind attaches the relations this source reads.
@@ -29,6 +28,7 @@ func Bind(readers *recordrelations.Readers, commands Source) {
 	s := &source{Source: commands}
 	readers.ProcessDetails = s.processDetails
 	readers.Output = s.output
+	readers.OutputBounds = s.outputBounds
 	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
 	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
 	readers.SandboxRefusals = confinementReader(s, refusalRows, unlistedRefusals)
@@ -41,6 +41,9 @@ func (s *source) processDetails(ctx context.Context, req recordrelations.Request
 	rows := make([]recordrelations.ProcessDetailsRow, len(seen.details))
 	var gaps []recordrelations.Incomplete
 	wanted := pinned(req, "id")
+	if err == nil {
+		seen.report(ctx, recordrelations.ProcessDetails, "id", wanted, true)
+	}
 	for i, d := range seen.details {
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
@@ -66,7 +69,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 	if err != nil {
 		return nil, nil, err
 	}
-	got, err := s.Jobs.Output.RowsAt(ctx, s.SessionID, seen.output, seen.running, pinned(req, "task_id")...)
+	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, seen.output, pinned(req, "task_id")...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -75,6 +78,8 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		// Only the host start that wrote an epoch held it.
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: epoch, Count: 1}}, nil
 	}
+	seen.report(ctx, recordrelations.Output, "task_id", pinned(req, "task_id"),
+		!slices.ContainsFunc(got.Tasks, func(task bgprocess.OutputTask) bool { return task.HeldSeq > 0 }))
 	if number, one := req.Equal["seq"].(int64); one && slices.ContainsFunc(got.Rows, func(row bgprocess.OutputRow) bool { return int64(row.Seq) == number }) { //nolint:gosec // A count of chunks fits.
 		return outputRows(got), nil, nil
 	}
@@ -87,9 +92,44 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
-	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req, func() map[string]uint64 {
-		return s.Jobs.Output.Forgotten(s.SessionID)
-	}))...), nil
+	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req))...), nil
+}
+
+// outputBounds reads how far the numbering of the session's output reaches. A
+// number in between may belong to a job that no longer holds it; the read of
+// that job says so.
+func (s *source) outputBounds(ctx context.Context) (recordrelations.Bounds, error) {
+	seen, err := s.look(ctx)
+	if err != nil {
+		return recordrelations.Bounds{}, err
+	}
+	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, seen.output)
+	if err != nil {
+		return recordrelations.Bounds{}, err
+	}
+	latest := int64(got.Through) //nolint:gosec // A count of chunks fits.
+	bounds := recordrelations.Bounds{Epoch: got.Epoch, Oldest: latest + 1, Latest: latest}
+	if len(got.Rows) > 0 {
+		bounds.Oldest = min(bounds.Oldest, int64(got.Rows[0].Seq)) //nolint:gosec // A count of chunks fits.
+	}
+	return bounds, nil
+}
+
+// report tells a waiting statement what is known of the command that it names in
+// column: that it ended, so that whole rows are final, or that this session has
+// no such command.
+func (l look) report(ctx context.Context, relation recordrelations.Name, column string, named []string, whole bool) {
+	final := whole && len(named) > 0
+	for _, id := range named {
+		i := slices.IndexFunc(l.tasks, func(task processruns.Task) bool { return task.ID == id })
+		if i < 0 {
+			recordrelations.ReportUnbound(ctx, relation, column)
+			return
+		}
+		final = final && l.tasks[i].State == processruns.TaskDone
+	}
+	unrecorded := slices.ContainsFunc(l.details, func(d processruns.Details) bool { return d.Unrecorded && slices.Contains(named, d.ID) })
+	recordrelations.ReportFinal(ctx, relation, final && !unrecorded)
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
@@ -148,8 +188,9 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 	wanted := pinned(req, "task_id")
 	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
 	for _, task := range l.tasks {
-		// A command no job was seen of has not started yet.
-		if _, held := l.live[task.ID]; !held && task.State != processruns.TaskDone {
+		// A running row without placement can still be between recording
+		// its start and entering the table.
+		if _, placed := l.output.Placed[task.ID]; !placed && task.State != processruns.TaskDone {
 			continue
 		}
 		if task.SubState == processruns.SubStateUnavailable || slices.Contains(retained, task.ID) ||
@@ -170,27 +211,14 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 // outputMissing says whether the read asked for output of a command this host
 // has let go. A number belongs to one run of the app, so a command of an
 // earlier run lacks nothing from this run's.
-func (l look) outputMissing(req recordrelations.Request, currentForgotten func() map[string]uint64) func(taskID string) bool {
+func (l look) outputMissing(req recordrelations.Request) func(taskID string) bool {
 	first := req.Above["seq"] + 1
 	if one, ok := req.Equal["seq"].(int64); ok {
 		first = max(first, one)
 	}
 	_, thisRun := req.Equal["epoch"]
-	var (
-		loaded  bool
-		current map[string]uint64
-	)
 	return func(taskID string) bool {
-		last, ours := l.forgotten[taskID]
-		if !ours {
-			if _, held := l.live[taskID]; held && currentForgotten != nil {
-				if !loaded {
-					current = currentForgotten()
-					loaded = true
-				}
-				last, ours = current[taskID]
-			}
-		}
+		last, ours := l.output.Placed[taskID]
 		if ours {
 			return int64(last) >= first //nolint:gosec // A count of chunks fits.
 		}

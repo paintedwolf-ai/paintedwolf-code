@@ -29,19 +29,18 @@ type Drafts interface {
 type Submissions interface{ Publish(context.Context, string) }
 
 type Service struct {
-	Workers         Workers
-	Touches         Touches
-	Promotion       Forgetter
-	Settlement      Settlement
-	Batch           Batch
-	Coordinator     *coordinator.Runtime
-	Closeouts       Closeouts
-	ProgressClosure Forgetter
-	History         History
-	Progress        progress.Store
-	Queue           *queue.Store
-	Drafts          Drafts
-	Submissions     Submissions
+	Workers     Workers
+	Touches     Touches
+	Promotion   Forgetter
+	Settlement  Settlement
+	Batch       Batch
+	Coordinator *coordinator.Runtime
+	Closeouts   Closeouts
+	History     History
+	Progress    progress.Store
+	Queue       *queue.Store
+	Drafts      Drafts
+	Submissions Submissions
 }
 
 func (s *Service) ResetWorkers(ctx context.Context, session *api.Session, rootID string) {
@@ -69,7 +68,6 @@ func (s *Service) ResetCoordinator(ctx context.Context, id string) {
 func (s *Service) ResetTurnLedgers(sessionID, rootID string) {
 	s.Closeouts.Rewind(sessionID, rootID)
 	for _, id := range []string{sessionID, rootID} {
-		s.ProgressClosure.Forget(id)
 		s.History.ForgetSessionState(id)
 	}
 }

@@ -41,10 +41,21 @@ type HistorySnapshot struct {
 	View             *CompactionView
 	ViewCurrent      bool
 	Canonical        []api.Message
+	Earlier          EarlierMessages
 	Truncated        bool
 	BoundaryRow      *api.Message
 	CurrentIntentRow *api.Message
 	ViewSurvivorRows map[string]api.Message
+}
+
+// MessageSpan is a contiguous run of stored ordinals before the snapshot tail.
+type MessageSpan struct{ First, Last int64 }
+
+// EarlierMessages names the stored rows before a snapshot's first one.
+type EarlierMessages struct {
+	Spans []MessageSpan
+	// ReportOrds are the ordinals of the workers' reports among them, in order.
+	ReportOrds []int64
 }
 
 // HistorySnapshotReader reads one consistent bounded history snapshot for a session.
@@ -380,44 +391,6 @@ func promotePendingCompactionEnrichment(ctx context.Context, core *sqlCore, sess
 	}
 	reclaimUnreferencedSpills(ctx, core, reclaimRefs)
 	return true, nil
-}
-
-// DiscardPendingCompactionEnrichment transactionally discards any staged
-// enrichment for the session and reclaims its unreferenced spills.
-func (s *sqlCompaction) DiscardPendingCompactionEnrichment(ctx context.Context, sessionID string) error {
-	return discardPendingCompactionEnrichment(ctx, s.core, sessionID)
-}
-
-func discardPendingCompactionEnrichment(ctx context.Context, core *sqlCore, sessionID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
-
-	tx, err := core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := core.queries.WithTx(tx)
-
-	oldRows, err := qtx.ListSessionPendingCompactionSpillRefs(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	oldRefs := spillRefsFromPendingCompactionRows(oldRows)
-	if err := qtx.DeletePendingCompactionSpillRefs(ctx, sessionID); err != nil {
-		return err
-	}
-	if err := qtx.DeletePendingCompactionEnrichment(ctx, sessionID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	reclaimUnreferencedSpills(ctx, core, oldRefs)
-	return nil
 }
 
 func discardPendingEnrichmentCAS(ctx context.Context, core *sqlCore, sessionID string, expected PendingCompactionEnrichment, onlyIfCorrupt bool) error {

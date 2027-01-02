@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,6 +38,9 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	if err := qtx.DeleteCompactionView(ctx, sessionID); err != nil {
 		return 0, nil, nil, err
 	}
+	if err := owedresults.ReopenForRewindTx(ctx, tx, sessionID, anchorOrd); err != nil {
+		return 0, nil, nil, err
+	}
 	pendingRows, err := qtx.ListSessionPendingCompactionSpillRefs(ctx, sessionID)
 	if err != nil {
 		return 0, nil, nil, err
@@ -52,13 +57,11 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	}); err != nil {
 		return 0, nil, nil, err
 	}
-	if err := qtx.DeleteDraftVersionsFromMessageOrd(ctx, db.DeleteDraftVersionsFromMessageOrdParams{
-		SessionID: sessionID, SessionID_2: sessionID, Ord: anchorOrd,
-	}); err != nil {
+	if err := search.TombstoneRemovedResults(ctx, tx, sessionID, anchorOrd); err != nil {
 		return 0, nil, nil, err
 	}
-	if err := qtx.DeleteWorkerPresentationsFromSessionOrd(ctx, db.DeleteWorkerPresentationsFromSessionOrdParams{
-		ParentSessionID: db.NullString(sessionID), Ord: anchorOrd,
+	if err := qtx.DeleteDraftVersionsFromMessageOrd(ctx, db.DeleteDraftVersionsFromMessageOrdParams{
+		SessionID: sessionID, SessionID_2: sessionID, Ord: anchorOrd,
 	}); err != nil {
 		return 0, nil, nil, err
 	}
@@ -78,8 +81,14 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	}); err != nil {
 		return 0, nil, nil, err
 	}
+	if err := db.ReopenShownFiresTx(ctx, tx, sessionID, anchorOrd); err != nil {
+		return 0, nil, nil, err
+	}
 	removed, err := qtx.DeleteSessionEntriesFromOrd(ctx, db.DeleteSessionEntriesFromOrdParams{SessionID: sessionID, Ord: anchorOrd})
 	if err != nil {
+		return 0, nil, nil, err
+	}
+	if err := qtx.ClearSessionIdleDisposition(ctx, sessionID); err != nil {
 		return 0, nil, nil, err
 	}
 	row, err := qtx.GetSession(ctx, sessionID)

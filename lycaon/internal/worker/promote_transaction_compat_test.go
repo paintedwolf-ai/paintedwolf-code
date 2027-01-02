@@ -84,7 +84,7 @@ func TestPromoteTransactionWithoutHardLinkSupport(t *testing.T) {
 		primary := filepath.Join(root, "a.txt")
 		testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o640))
 		testutil.FailErr(t, "chmod primary", os.Chmod(primary, 0o640))
-		return task, primary, []promoteMutation{{path: "a.txt", original: []byte("old\n"), originalExists: true, originalMode: 0o640, target: []byte("new\n"), targetExists: true}}
+		return task, primary, []promoteMutation{{path: "a.txt", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o640, target: checkpoint.HeldContent([]byte("new\n")), targetExists: true}}
 	}
 	settle := func(t *testing.T, dataDir string, task *api.WorkerTask, primary string, effects checkpoint.TransactionConfig, plans []promoteMutation) {
 		t.Helper()
@@ -225,15 +225,23 @@ func TestReleasedResultPromotion(t *testing.T) {
 				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
 					t.Fatalf("preview %+v", preview)
 				}
-				wantUnread := []string{"result-shared", "result-waiting"}
-				if job == "waiting" {
-					wantUnread = []string{"result-captured", "result-shared"}
+				var wantUnread []string
+				for _, id := range []string{"captured", "shared", "waiting"} {
+					if id == job {
+						continue
+					}
+					names, ok, err := records.NamesByJob(ctx, id)
+					if err != nil || !ok || names.Worker == "" {
+						t.Fatalf("missing worker for %s: %+v %v", id, names, err)
+					}
+					wantUnread = append(wantUnread, names.Worker)
 				}
+				slices.Sort(wantUnread)
 				checkUnread := func(out api.WorkerMergeResult) {
 					t.Helper()
-					gap := out.SiblingsUnread
-					if out.PromoteOrder != api.WorkerPromoteOrderSequential || gap == nil || gap.ListUnread || gap.Omitted != 0 || !slices.Equal(gap.Results, wantUnread) || len(out.OverlapOverlayIDs) != 0 {
-						t.Fatalf("order %q, unread %+v, overlaps %v", out.PromoteOrder, gap, out.OverlapOverlayIDs)
+					gap := out.UnknownOverlap
+					if gap == nil || gap.ListUnread || gap.UnnamedCount != 0 || gap.WorkersOmitted != 0 || !slices.Equal(gap.Workers, wantUnread) || len(out.OverlapOverlayIDs) != 0 {
+						t.Fatalf("unread %+v want %v, overlaps %v", gap, wantUnread, out.OverlapOverlayIDs)
 					}
 				}
 				checkUnread(preview)

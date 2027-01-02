@@ -38,6 +38,7 @@ type literalIndexCache struct {
 	available    chan struct{}
 	drained      bool
 	versionOf    func(string, Entry) fspath.FileObservation
+	places       *rootPlaces
 }
 
 type literalFileRead struct {
@@ -66,8 +67,8 @@ type literalFileCacheEntry struct {
 	version       fspath.FileObservation
 }
 
-func newLiteralIndexCache() *literalIndexCache {
-	return &literalIndexCache{fileReads: make(map[*literalFileRead]struct{}), available: make(chan struct{}), versionOf: fileVersion}
+func newLiteralIndexCache(places *rootPlaces) *literalIndexCache {
+	return &literalIndexCache{places: places, fileReads: make(map[*literalFileRead]struct{}), available: make(chan struct{}), versionOf: fileVersion}
 }
 
 // invalidate fences active captures and releases only the written subtrees.
@@ -79,8 +80,9 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 	if rootPath == "" {
 		return
 	}
+	place := c.places.learn(rootPath)
 	prefixesFor := func(targetRoot string) ([]string, bool) {
-		changed, relevant := treeChangesForRoot(rootPath, targetRoot, paths)
+		changed, relevant := c.places.changesBelow(rootPath, place, targetRoot, paths)
 		if !relevant {
 			return nil, false
 		}
@@ -260,13 +262,4 @@ func literalFileCost(keyBytes, levels int, entry literalFileCacheEntry) int64 {
 		words = len(entry.rawBloom)
 	}
 	return int64(keyBytes + words*8 + 256 + 192*levels)
-}
-
-// CanPrune consults the same live-version proof used by paged search.
-func (c *LiteralSearch) CanPrune(rootPath string, req litprefilter.Requirement, entry Entry) bool {
-	if c == nil || c.cache == nil || req.Empty() || entry.IsDir {
-		return false
-	}
-	bloom, searchable, cached := c.cache.cachedBloom(rootPath, entry)
-	return cached && searchable && !bloom.admitsRequirement(req)
 }

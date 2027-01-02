@@ -16,7 +16,7 @@ func TestRecallExcerptsUseProviderProjection(t *testing.T) {
 		{"history", `{"history":{"format":"record","recorded":true,"entries":[{"content":"recalled \"record\" text"}]}}`, []string{`recalled "record" text`}, "body_part"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: t.TempDir()}, "recall", nil, tc.payload)
+			rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: t.TempDir()}, "recall", nil, evidence.ToolOutput{Body: tc.payload})
 			for _, quote := range tc.visible {
 				if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: quote}); !ok {
 					t.Errorf("rejected visible excerpt %q", quote)
@@ -31,7 +31,7 @@ func TestRecallExcerptsUseProviderProjection(t *testing.T) {
 
 func TestSourceHistoryExcerptsUseProviderLines(t *testing.T) {
 	const payload = `{"mode":"version","path":"fixture.go","content":"    14: version says \"hello\" today","offset":14,"end_line":14,"receipt":{"tool":"source_history"}}`
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: t.TempDir()}, "source_history", nil, payload)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: t.TempDir()}, "source_history", nil, evidence.ToolOutput{Body: payload})
 	const quote = `version says "hello" today`
 	for _, claim := range []evidence.Claim{{Excerpt: quote}, {Path: "fixture.go", Line: 14, Excerpt: quote}} {
 		if ok, _ := evidence.VerifyRecord(rec, claim); !ok {

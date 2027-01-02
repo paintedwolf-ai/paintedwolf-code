@@ -3,8 +3,10 @@
 package exec
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 
@@ -42,8 +44,8 @@ func parseRelayTarget(program string, args []string) (string, []string, bool) {
 
 // runBrokerRelay starts, through the protected launch's broker, the command
 // or command supervisor its arguments describe, with its own standard streams
-// and extra descriptors, and mirrors that process's exit. The broker is its
-// last descriptor.
+// and extra descriptors, and mirrors that process's exit. The broker follows
+// those descriptors, and a service's exit report follows the broker.
 func runBrokerRelay(args []string) int {
 	program, err := os.Readlink("/proc/self/exe")
 	if err != nil {
@@ -85,8 +87,17 @@ func runBrokerRelay(args []string) int {
 		os.Stderr,
 		files...,
 	)
-	// The supervisor holds its own copies now; the startup report must reach
-	// end-of-file once that supervisor is done with it.
+	// Only the relay can confirm that the broker delivered the final status.
+	// Its report follows the supervisor's own end report on the same pipe. A
+	// service has no supervisor, so its relay has a pipe of its own.
+	var delivery *os.File
+	if args[0] == supervisorCommand {
+		delivery = files[len(files)-1]
+		files = files[:len(files)-1]
+	} else {
+		delivery = os.NewFile(uintptr(brokerFD+1), "service-exit")
+	}
+	defer func() { _ = delivery.Close() }()
 	for _, file := range files {
 		_ = file.Close()
 	}
@@ -95,7 +106,7 @@ func runBrokerRelay(args []string) int {
 		fmt.Fprintf(os.Stderr, "broker relay: %v\n", err)
 		return 125
 	}
-	return relayEvents(channel, events)
+	return relayEvents(channel, events, delivery)
 }
 
 func relayDescriptorFiles(layout string) ([]*os.File, error) {
@@ -124,9 +135,51 @@ func relayDescriptorFiles(layout string) ([]*os.File, error) {
 	return files, nil
 }
 
+// brokerExitReceipt carries the broker's final exit status so the parent can
+// distinguish a real exit from a relay killed before mirroring that status.
+type brokerExitReceipt struct {
+	Delivered bool `json:"delivered"`
+	Code      int  `json:"code,omitempty"`
+	Signal    int  `json:"signal,omitempty"`
+}
+
+func (r brokerExitReceipt) matches(state *os.ProcessState) bool {
+	if !r.Delivered || state == nil {
+		return false
+	}
+	ws, ok := state.Sys().(syscall.WaitStatus)
+	if !ok {
+		return false
+	}
+	if r.Signal != 0 {
+		return ws.Signaled() && ws.Signal() == syscall.Signal(r.Signal)
+	}
+	return ws.Exited() && ws.ExitStatus() == r.Code
+}
+
+// attachExitReport gives cmd, the relay of a service, the pipe on which it
+// confirms the service's exit. Neither the broker nor the service inherits it.
+func attachExitReport(cmd *exec.Cmd) (read, write *os.File, err error) {
+	if len(cmd.Args) < 3 || len(cmd.ExtraFiles) != len(cmd.Args[2])+1 {
+		return nil, nil, fmt.Errorf("relayed service has %d descriptors for %q", len(cmd.ExtraFiles), cmd.Args)
+	}
+	read, write, err = os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, write)
+	return read, write, nil
+}
+
+// exitConfirmed reads the report of a reaped relay and compares it with state.
+func exitConfirmed(report *os.File, state *os.ProcessState) bool {
+	var last supervisorLastReport
+	return json.NewDecoder(report).Decode(&last) == nil && last.Delivery != nil && last.Delivery.matches(state)
+}
+
 // relayEvents forwards signals to the brokered supervisor and returns, or
 // re-raises, its exit.
-func relayEvents(channel *os.File, signals <-chan os.Signal) int {
+func relayEvents(channel *os.File, signals <-chan os.Signal, delivery *os.File) int {
 	reports := make(chan launchbroker.Event, 2)
 	go func() {
 		for {
@@ -166,10 +219,17 @@ func relayEvents(channel *os.File, signals <-chan os.Signal) int {
 					_ = unix.Kill(pid, s)
 				}
 				held = nil
-			case event.Exited && event.Signal != 0:
-				exitWithSignal(syscall.Signal(event.Signal))
-				return 128 + event.Signal
 			case event.Exited:
+				if delivery != nil {
+					receipt := &brokerExitReceipt{Delivered: true, Code: event.Code, Signal: event.Signal}
+					if err := json.NewEncoder(delivery).Encode(supervisorLastReport{Delivery: receipt}); err != nil {
+						return 125
+					}
+				}
+				if event.Signal != 0 {
+					exitWithSignal(syscall.Signal(event.Signal))
+					return 128 + event.Signal
+				}
 				return event.Code
 			}
 		}

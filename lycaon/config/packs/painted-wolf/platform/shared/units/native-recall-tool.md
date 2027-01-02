@@ -1,12 +1,10 @@
 ---
 description: >-
   Looking up what this session or its worker legs already observed instead of
-  re-running a tool, or recovering a compacted tool result by its handle.
+  re-running a tool, or recovering a compacted result by its handle.
 slot: orientation
 order: 27
-attaches: [recall]
+attaches: [command]
 hosts: [coordinator, worker]
 ---
-- **`recall`** — what was already observed{% if recall_may_widen %}, this session and its worker legs, finished ones included{% else %} in this leg{% endif %}. **When:** {% if recall_may_widen %}a finished leg's envelope omits a detail the leg saw; {% endif %}a continuation record or `[compacted …]` banner names a handle whose body is gone from context;{% if recall_may_widen %} an earlier session on this project may already have looked — `widen: "project"` (`"all"` for every attached project);{% endif %} or you are about to re-run a tool only to see the same output again. Not the tree: {% if profile_has_command %}native search programs in `command` say{% else %}a fresh search says{% endif %} what files hold now, `recall` says what was seen and when.
-  - Known handle: query `handle:` and the handle alone{% if mints.read %}, such as `handle:read#3`{% elif mints.web %}, such as `handle:web#2`{% endif %}, then inspect the returned body. Adding text filters the indexed excerpt and can hide a detail deeper in that body. Without a handle, narrow with `agent:` / `leg:` / `tool:` / `after:` before free text.
-  - Branch on `resolution`, not the row count, and do what `next_action` says. `scope_empty` means {% if recall_may_widen %}dispatch{% else %}go observe it{% endif %}, not search again. A `changed` hit describes the file as it was.
+{% if session_records %}- **Already observed:** before you run something again only to see its output, or when its text is gone from context, search what this session and its workers said and saw with `sqlite3 -readonly {{ session_records }} "SELECT handle_id, session_id, kind, path, snippet, created_at FROM search WHERE query = 'login timeout' ORDER BY rank LIMIT 10"`. The best match comes first and every word must occur; OR and NOT in capitals also work. `observation_lines` holds the full lines by `handle_id` and `session_id`, and `observations` lists results by `path` or `tool`. A record says what was seen and when, not what a file holds now.{% endif %}

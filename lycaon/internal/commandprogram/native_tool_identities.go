@@ -10,6 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// SubmittedSourceUnit names the source a program was submitted as. Commands of
+// a sourced file or an evaluated string belong to another unit.
+const SubmittedSourceUnit = "submitted"
+
 // ResolvedNativeOperation is one cataloged command resolved from a command
 // plan using the same parser, ResolveCommand lookup, and CatalogBinder that
 // ProgramDispatcher uses at run time.
@@ -21,13 +25,24 @@ type ResolvedNativeOperation struct {
 	// Review is the bound form's review record; its OperationID is the
 	// caller's to set to the stage identity, as the dispatcher does.
 	Review ArgvReview
-	Argv   []string
+	// Argv is the words the stage runs with, as far as the text decides them.
+	Argv []string
+	// Directory is where the text has the stage run: absolute, or relative to
+	// the program's first directory, and empty for that directory itself.
+	Directory string
+	// Undecided reports that only the reached frame decides the words or the
+	// directory, as it does for a variable, a substitution or a pathname
+	// pattern.
+	Undecided bool
+	// Inputs are the files the command's own "<" redirects name.
+	Inputs []string
+	// Check reports that a verify judges the command.
+	Check bool
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
 type NativeResolutionResult struct {
-	Operations     []ResolvedNativeOperation
-	DynamicCommand bool
+	Operations []ResolvedNativeOperation
 }
 
 // createStageTools names the tool of utilities whose catalog entry has no
@@ -72,8 +87,8 @@ func StageTool(command string) (string, error) {
 // commandLine using the same AST traversal, ResolveCommand lookup, and
 // CatalogBinder argument binding that ProgramDispatcher uses at run time.
 // Any catalog, memory-limit, parse, or snapshot error is returned rather than
-// silently dropped. Dynamic command names that cannot be statically resolved
-// are reported via NativeResolutionResult.DynamicCommand.
+// silently dropped. A command whose name only the run decides has no operation
+// here; it is decided when reached.
 func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeResolutionResult, error) {
 	commandLine = strings.TrimSpace(commandLine)
 	if commandLine == "" {
@@ -83,36 +98,21 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	if err != nil {
 		return NativeResolutionResult{}, err
 	}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	snapshot, release, err := writtenPlan(ctx, commandLine)
 	if err != nil {
 		return NativeResolutionResult{}, err
 	}
-	memory, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return NativeResolutionResult{}, err
-	}
-	parsed, err := commandsurface.ParseAdmitted(ctx, memory, []byte(commandLine), commandsurface.ParseOptions{SourceName: "preflight"})
-	if err != nil {
-		return NativeResolutionResult{}, err
-	}
-	defer func() { _ = parsed.Close() }()
-	snapshot, err := parsed.SnapshotWithMemory(ctx, memory)
-	if err != nil {
-		return NativeResolutionResult{}, err
-	}
-	defer func() { _ = snapshot.Close() }()
+	defer release()
 
+	// A program whose checks cannot be read is refused when it starts.
+	checks, _ := ReadChecks(commandLine, snapshot.Plan.Statements)
 	var out NativeResolutionResult
 	binder := CatalogBinder{}
-	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+	walkWrittenDirectories(snapshot.Plan.Statements, func(stmt commandsurface.Statement, cmd commandsurface.SimpleCommand, directory *writtenDirectory) {
 		if len(cmd.Words) == 0 {
 			return
 		}
-		fields, dynamicHead, dynamicArg := staticCommandFields(cmd.Words)
-		if dynamicHead {
-			out.DynamicCommand = true
-			return
-		}
+		fields, undecided := writtenFields(cmd.Words)
 		if len(fields) == 0 {
 			return
 		}
@@ -120,9 +120,8 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if resolveErr != nil || !ok || spec.Name == "" {
 			return
 		}
-		if dynamicArg {
-			out.DynamicCommand = true
-		}
+		inputs, undecidedInput := staticInputs(stmt.Redirects)
+		undecided = undecided || undecidedInput
 		// A form that does not bind is refused when reached; it carries no
 		// pre-run decision.
 		bound, bindErr := binder.Bind(spec, fields)
@@ -130,31 +129,116 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			return
 		}
 		out.Operations = append(out.Operations, ResolvedNativeOperation{
-			Tool:    stageTools[spec.Name],
-			Command: spec.Name,
-			Spec:    spec,
-			Review:  bound.Review(""),
-			Argv:    fields.Values(),
+			Tool:      stageTools[spec.Name],
+			Command:   spec.Name,
+			Spec:      spec,
+			Review:    bound.Review(""),
+			Argv:      launchedWords(fields.Values()),
+			Directory: directory.path,
+			Undecided: undecided || directory.undecided,
+			Inputs:    inputs,
+			Check:     checks.judges(stmt.ID),
 		})
+		if spec.Name == "cd" {
+			directory.change(bound, undecided)
+		}
 	})
 	return out, nil
 }
 
-func staticCommandFields(words []commandsurface.DeferredWord) (fields Fields, dynamicHead bool, dynamicArg bool) {
-	if len(words) == 0 {
-		return nil, false, false
+// writtenPlan parses a program as the run does. release frees the plan.
+func writtenPlan(ctx context.Context, commandLine string) (snapshot *commandsurface.ProgramSnapshotLease, release func(), err error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return snapshot, nil, err
 	}
-	out := make(Fields, 0, len(words))
-	for i, w := range words {
-		text, ok := commandsurface.StaticWordText(w)
-		if !ok {
-			if i == 0 {
-				return nil, true, false
-			}
-			dynamicArg = true
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return snapshot, nil, err
+	}
+	parsed, err := commandsurface.ParseAdmitted(ctx, memory, []byte(commandLine), commandsurface.ParseOptions{SourceName: "preflight"})
+	if err != nil {
+		return snapshot, nil, err
+	}
+	snapshot, err = parsed.SnapshotWithMemory(ctx, memory)
+	if err != nil {
+		_ = parsed.Close()
+		return snapshot, nil, err
+	}
+	return snapshot, func() {
+		_ = snapshot.Close()
+		_ = parsed.Close()
+	}, nil
+}
+
+// UnknownValue stands in a written command for a value that only the run
+// supplies.
+const UnknownValue = "\uFFFD"
+
+// WrittenCommands are the words of every command in a program's text, at any
+// depth, whose name the text gives.
+func WrittenCommands(ctx context.Context, commandLine string) ([][]string, error) {
+	commandLine = strings.TrimSpace(commandLine)
+	if commandLine == "" {
+		return nil, nil
+	}
+	snapshot, release, err := writtenPlan(ctx, commandLine)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	var out [][]string
+	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+		words := make([]string, len(cmd.Words))
+		for i, word := range cmd.Words {
+			words[i], _ = commandsurface.WordText(word, UnknownValue)
+		}
+		if len(words) > 0 && !strings.Contains(words[0], UnknownValue) {
+			out = append(out, words)
+		}
+	})
+	return out, nil
+}
+
+// staticInputs returns the files the "<" redirects name. undecided reports that
+// only the run decides one of them.
+func staticInputs(redirects []commandsurface.ProgramRedirect) (inputs []string, undecided bool) {
+	for _, redirect := range redirects {
+		if redirect.Operator != "<" {
 			continue
 		}
-		out = append(out, Field{Value: text})
+		path, static, fixed := commandsurface.WrittenWord(redirect.Target)
+		undecided = undecided || !fixed
+		if static {
+			inputs = append(inputs, path)
+		}
 	}
-	return out, false, dynamicArg
+	return inputs, undecided
+}
+
+// launchedWords drops the explicit "external --" selector, which selects the
+// program and is not one of its words.
+func launchedWords(argv []string) []string {
+	if len(argv) >= 2 && toolcontract.IsExternalLaunchForm(argv[0]) && argv[1] == "--" {
+		return argv[2:]
+	}
+	return argv
+}
+
+// writtenFields is a command's fields as its text gives them, without the
+// words only the run can supply. undecided reports that a word was left out or
+// can still change. A command whose name is left out has no fields.
+func writtenFields(words []commandsurface.DeferredWord) (fields Fields, undecided bool) {
+	out := make(Fields, 0, len(words))
+	for i, w := range words {
+		text, static, fixed := commandsurface.WrittenWord(w)
+		if !static && i == 0 {
+			return nil, true
+		}
+		undecided = undecided || !fixed && i > 0
+		if static {
+			out = append(out, Field{Value: text})
+		}
+	}
+	return out, undecided
 }

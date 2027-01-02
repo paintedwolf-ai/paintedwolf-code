@@ -7,14 +7,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -105,16 +110,24 @@ func distinctReaderIndexes(n int, reader func(int) prompts.Reader) []int {
 }
 
 // kickOccurrenceProducible reports whether the host could deliver data to the
-// recipient: occurrence values naming tools or minted handles come from the
-// recipient's own offered tools and mints.
+// recipient: a finished scan has an id and an end state, and occurrence values
+// naming tools or minted handles come from the recipient's own offered tools
+// and mints.
 func kickOccurrenceProducible(kick string, data map[string]any, reader prompts.Reader, offered []string) bool {
+	if kick == "coordinator-scan-finished" {
+		id, _ := data["scan_id"].(string)
+		status, _ := data["scan_status"].(string)
+		if id == "" || status == "" {
+			return false
+		}
+	}
 	if tool, ok := data["tool"].(string); ok && kick == "coordinator-progress-missing" && tool != "" && !slices.Contains(offered, tool) {
 		return false
 	}
 	if named, ok := data["tools"].([]string); ok && slices.ContainsFunc(named, func(t string) bool { return !slices.Contains(offered, t) }) {
 		return false
 	}
-	if data["advance_when_gate_met"] == "coordinator" && !slices.Contains(offered, "workflow_advance") {
+	if data["advance_when_gate_met"] == "coordinator" && !reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	mints := reader.Mints()
@@ -184,11 +197,7 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	}
 	if kick == "coordinator-process-finished" {
 		// The settled handle stays live, so its control tools stay projected.
-		settled := recipient.jobSettled
-		if _, held := envBase["held_call_handle"]; held {
-			settled = recipient.heldCallSettled
-		}
-		auth, err := settled()
+		auth, err := recipient.jobSettled()
 		if err != nil {
 			return err
 		}
@@ -199,20 +208,11 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	var nextTurn *toolvocabtest.ActorAuthority
 	data := maps.Clone(envBase)
 	if kick == "coordinator-turn-closeout" || kick == "session-agent-enabled" {
-		if hasHeld, _ := data["has_held_calls"].(bool); kick == "session-agent-enabled" && hasHeld {
-			auth, err := recipient.heldCallSettled()
-			if err != nil {
-				return err
-			}
-			cr.auth = auth
-			reader = auth.Reader
-		} else {
-			closeR, err := recipient.closeoutReader()
-			if err != nil {
-				return err
-			}
-			reader = closeR
+		closeR, err := recipient.closeoutReader()
+		if err != nil {
+			return err
 		}
+		reader = closeR
 		active := cr.auth.ActorAuthority()
 		nextTurn = &active
 		writes := cr.state.SessionMode != api.SessionModeAsk && cr.auth.Reader.Held()["command_mutation"]
@@ -222,10 +222,6 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	if closeoutKicks[kick] && data["reason_text"] == nil {
 		// Closeout always states its cause; the default cause is the iteration cap.
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
-	}
-	if kick == "coordinator-citation-grounding" {
-		// The closeout retry sets it from the request's reach.
-		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
 	}
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, reader); err != nil {
 		return err
@@ -260,20 +256,52 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	return nil
 }
 
+// editorTurnReps are the readers of the two editor presets: turns in a chat the
+// user addresses, without a coordinator surface.
+func editorTurnReps(ctx context.Context, reps []workerRep) ([]workerRep, error) {
+	overlay, err := stockWorkerOverlay(reps)
+	if err != nil {
+		return nil, err
+	}
+	var out []workerRep
+	for _, profileID := range []string{editorturn.InspectToolProfileID, editorturn.ToolProfileID} {
+		rep, err := stockEditorRep(ctx, overlay, profileID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rep)
+	}
+	return out, nil
+}
+
 // workerKicks renders every worker kick for leg-holding workers, the canonical
 // fixture across every worker authority and each further fixture across one
-// worker per distinct reader.
+// worker per distinct reader. A notice shared with chats also renders for the
+// editor turns.
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
 	var holding []workerRep
 	for _, wr := range allReps {
-		if wr.auth.Reader.Held()["complete_leg"] {
+		if writesRow(wr.auth.Reader, "deliveries_insert") {
 			holding = append(holding, wr)
 		}
 	}
 	reps := newWorkerRecipients(holding)
+	editorReps, err := editorTurnReps(ctx, allReps)
+	if err != nil {
+		return err
+	}
+	editors := newWorkerRecipients(editorReps)
 	distinct := distinctReaderIndexes(len(reps), func(i int) prompts.Reader { return reps[i].auth.Reader })
 	for _, kick := range kicks {
+		shared := strings.HasPrefix(kick, "coordinator-")
 		for envIdx, envBase := range k.envelopes(anchorReg, kick) {
+			if shared {
+				for _, editor := range editors {
+					if err := k.workerKick(ctx, kick, envBase, editor); err != nil {
+						return err
+					}
+				}
+			}
 			indexes := distinct
 			if envIdx == 0 {
 				indexes = allIndexes(len(reps))
@@ -323,16 +351,16 @@ func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[str
 		if closeout {
 			var closeMetas []tools.ToolMeta
 			for _, m := range wr.auth.Metas {
-				if m.Name == "complete_leg" {
+				if m.Name == "command" {
 					closeMetas = append(closeMetas, m)
 				}
 			}
 			target.Metas = closeMetas
 			target.Schemas = map[string]map[string]any{}
 			if len(closeMetas) > 0 {
-				target.Schemas["complete_leg"] = closeMetas[0].ArgsSchema
+				target.Schemas["command"] = closeMetas[0].ArgsSchema
 			}
-			target.Offered = []string{"complete_leg"}
+			target.Offered = []string{"command"}
 		}
 		return checkClaimsOnce(k.s, label, text, target, wr.ws.ParentSessionMode, wr.ws.Posture, subj, followup, nil, nil, true)
 	})
@@ -376,15 +404,49 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 	return out
 }
 
+// prerequisiteEnvelopes is the data coordinatorcontrol.PrerequisiteBlocked
+// builds for each reason a prerequisite is blocked, with and without names.
+func prerequisiteEnvelopes(kick string) []map[string]any {
+	if kick != "coordinator-worker-prerequisite-blocked" {
+		return nil
+	}
+	reasons := []string{
+		jobstate.PrerequisiteFailed, jobstate.PrerequisiteClosed,
+		jobstate.PrerequisiteRejected, jobstate.PrerequisiteShelved,
+	}
+	var out []map[string]any
+	for _, reason := range reasons {
+		for _, waiting := range []string{"", "impl-1"} {
+			for _, producer := range []string{"", "scout-1"} {
+				out = append(out, map[string]any{"worker": waiting, "producer": producer, "producer_state": reason})
+			}
+		}
+	}
+	return out
+}
+
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	out = append(out, prerequisiteEnvelopes(kick)...)
+	if kick == "coordinator-leg-finished" {
+		// The producer names the leg on every surface, the host-advanced ones too.
+		out = append(out, map[string]any{"worker_result": map[string]any{"leg_id": "leg-alpha"}})
+	}
+	if kick == "coordinator-worker-task-finished" {
+		// A landed result can await acknowledgement when nothing else is open.
+		out = append(out, map[string]any{
+			"worker_result":       map[string]any{"worker": "impl-1", "leg_status": "complete", "result_handle": "res-1", "disposition": "landed"},
+			"direct_work_returns": true,
+		})
+	}
+	if kick == "coordinator-process-finished" {
+		out = append(out, commandEndEnvelopes()...)
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
-			map[string]any{"has_running_jobs": true, "has_held_calls": true},
 			map[string]any{"has_running_jobs": true},
-			map[string]any{"has_held_calls": true},
 			map[string]any{"has_active_workers": true},
 		)
 	}
@@ -401,13 +463,12 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"advance_when_gate_met":             "coordinator",
 		"completed_ago":                     "1m ago",
 		"workers":                           []map[string]any{{"worker": "w1", "state": "working"}, {"worker": "", "state": "queued"}},
-		"overlays":                          []map[string]any{{"worker": "w1", "id": "ov-1"}, {"worker": "", "id": "ov-2"}},
+		"overlays":                          []map[string]any{{"worker": "w1", "id": "ov-1", "files": []string{"app/a.go", "app/b.go"}}, {"worker": "", "id": "ov-2"}},
 		"label":                             "@secondary",
 		"command_external_changed":          true,
 		"command_external_shown":            true,
 		"offenders_omitted":                 2,
 		"resume_work_allowed":               true,
-		"held_call_handle":                  "held-1",
 		"command_completion":                "cmd-1 exited 0",
 		"command_refusal":                   "SANDBOX_TRY_WRITE_ROOT on /opt",
 		"run_report":                        true,
@@ -430,9 +491,10 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"partial_workers":                   0,
 		"batch_phase":                       "integrate",
 		"guidance":                          "Store secret via Den settings.",
-		"tools":                             []string{"command", "recall"},
+		"tools":                             []string{"command"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
+		"scan_status":                       "failed",
 		"introduced_by_edits_count":         2,
 		"introduced_by_edits":               []map[string]any{{"level": "high", "rule_id": "r1", "path": "a.go", "line": 10, "message": "issue"}, {"level": "low", "rule_id": "r2", "path": "b.go"}},
 		"introduced_by_edits_omitted_count": 1,
@@ -447,9 +509,10 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"cleared_omitted_count":             1,
 		"scan_categories":                   "sast",
 		"scan_findings_count":               3,
+		"watch_handle":                      "w_one",
+		"watch_unread":                      1,
 		"worker":                            "impl-1",
 		"producer":                          "scout-1",
-		"producer_state":                    "closed",
 		"notice_kind":                       "quiet",
 		"round_ordinal":                     2,
 		"workflow_work_id":                  "work-1",
@@ -458,8 +521,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                            4200,
 		"spend_under_cent":                  true,
 		"latest_message_seq":                4,
-		"worker_result":                     map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
-		"worker_digest":                     "2 files updated",
+		"worker_result":                     map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}, "leg_id": "leg-alpha", "earlier_rounds": []int{1, 2}},
 		"evidence_digest":                   "[read#1] a.go:1",
 		"last_worker_decision_request":      map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},
 		"repair_targets": []map[string]any{
@@ -474,6 +536,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"observed_urls_sample":      []string{"https://example.com"},
 		"observed_urls_omitted":     1,
 		"repair_observations":       true,
+		"source_needed":             true,
+		"link_directive":            "c1",
+		"refused_repairs":           []map[string]any{{"reason": "unknown_target", "target": "c9"}},
 		"drafted_synthesis":         "Draft body.",
 		"gate_obligations": []map[string]any{
 			{"id": "plan_stub_valid", "purpose": "Plan sections", "required": []string{"Goal"}, "missing": []string{"Goal missing"}, "satisfy": []string{"Add Goal"}},
@@ -482,17 +547,19 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	}
 	extraB := map[string]any{
 		"after_count":              0,
+		"watch_handle":             "w_many",
+		"watch_unread":             2,
 		"changes":                  []map[string]any{},
 		"changes_omitted":          0,
 		"primary_changed":          true,
 		"new_primary":              map[string]any{"label": "b", "variable": "b"},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
-		"producer_state":           "rejected",
 		"notice_kind":              "progress",
 		"in_flight":                "queued",
 		"spend_under_cent":         false,
 		"estimated_spend_usd":      "0.04",
+		"worker_result":            map[string]any{"worker": "impl-1", "leg_status": "complete", "result_handle": "res-2", "earlier_rounds": []int{1}},
 		"command_external_changed": true,
 		"command_external_shown":   false,
 		"advance_when_gate_met":    "host",
@@ -506,7 +573,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"pending_overlays":       0,
 		"partial_workers":        2,
 		"in_flight":              "model_call",
-		"producer_state":         "pending",
 	}
 	extraD := map[string]any{
 		"pending_overlays": 0,
@@ -518,6 +584,10 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"document_issues":  []map[string]any{{"message": "bad citation", "offenders": []string{"ungrounded-ref"}}},
 		"offenders_sample": []string{"ungrounded-ref"},
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
+	}
+	if kick == "coordinator-root-detach-canceled" {
+		// A chat can lose workers alone, changes alone, or nothing of its own.
+		out = append(out, map[string]any{"label": "web"}, map[string]any{"label": "web", "workers": extraA["workers"]}, map[string]any{"label": "web", "overlays": extraA["overlays"]})
 	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)
@@ -574,4 +644,25 @@ func phaseKickVariants(ctx context.Context) []map[string]any {
 		},
 		{},
 	}
+}
+
+// commandEndEnvelopes holds one ended command for each way an end is reported:
+// by itself, at its limit, and stopped by the agent, the person or the host.
+func commandEndEnvelopes() []map[string]any {
+	ends := []bgprocess.Completion{{TerminationReason: bgprocess.TerminationExited}, {TerminationReason: bgprocess.TerminationExited, ExitCode: 1}}
+	for _, reason := range []bgprocess.TerminationReason{
+		bgprocess.TerminationTimedOut, bgprocess.TerminationStopped, bgprocess.TerminationStoppedByAgent,
+		bgprocess.TerminationStoppedByUser, bgprocess.TerminationRootDetached,
+	} {
+		ends = append(ends, bgprocess.Completion{
+			TerminationReason: reason, ExitCode: 130,
+			ProgramStop: bgprocess.ProgramStop{Code: policycode.ToolOwnerInterrupted.String(), Feedback: "Rejected: The operation was interrupted."},
+		})
+	}
+	out := make([]map[string]any, len(ends))
+	for i, end := range ends {
+		end.Handle, end.OriginTool, end.Mode = "cmd-1", "command", bgprocess.JobModeBackground
+		out[i] = map[string]any{"commands_finished": true, "command_completion": processcontrol.CommandCompletionDigest(end)}
+	}
+	return out
 }

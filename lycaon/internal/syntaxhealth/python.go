@@ -1,47 +1,40 @@
 package syntaxhealth
 
 import (
-	"fmt"
+	"context"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 )
 
 // Grammar recovery can hide invalid Python string and statement structure.
-func pythonStructuralFaults(root *gotreesitter.Node, language *gotreesitter.Language, src []byte) []fault {
+func pythonStructuralFaults(ctx context.Context, root *gotreesitter.Node, language *gotreesitter.Language, src []byte) []fault {
 	var out []fault
-	gotreesitter.Walk(root, func(node *gotreesitter.Node, _ int) gotreesitter.WalkAction {
-		if node == nil {
-			return gotreesitter.WalkContinue
-		}
+	eachNode(ctx, root, func(node *gotreesitter.Node) {
 		typ := node.Type(language)
 		if typ == "string" {
 			out = append(out, pythonStringLineFaults(node, language, src)...)
 		}
 		if typ == "string_start" && node.Parent() != nil && node.Parent().Type(language) != "string" {
-			out = append(out, fault{node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticMissing})
-			return gotreesitter.WalkContinue
+			out = append(out, faultAt(node, DiagnosticMissing))
+			return
 		}
 		if node.ChildCount() != 0 || typ != "try" || string(node.Text(src)) != "try" {
-			return gotreesitter.WalkContinue
+			return
 		}
 		statement := node.Parent()
 		for statement != nil && statement.Type(language) != "try_statement" {
 			statement = statement.Parent()
 		}
 		if statement == nil || !pythonTryHasHandler(statement, language) {
-			out = append(out, fault{
-				node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError,
-			})
+			out = append(out, faultAt(node, DiagnosticError))
 		}
-		return gotreesitter.WalkContinue
 	})
 	return out
 }
 
 func pythonTryHasHandler(statement *gotreesitter.Node, language *gotreesitter.Language) bool {
-	for i := 0; i < statement.NamedChildCount(); i++ {
-		child := statement.NamedChild(i)
+	for _, child := range statement.Children() {
 		if child == nil {
 			continue
 		}
@@ -70,12 +63,12 @@ func pythonStringLineFaults(node *gotreesitter.Node, language *gotreesitter.Lang
 			continue
 		}
 		if pythonUnescapedLineBreak(string(src[start:child.StartByte()])) {
-			return []fault{{node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError}}
+			return []fault{faultAt(node, DiagnosticError)}
 		}
 		start = int(child.EndByte())
 	}
 	if pythonUnescapedLineBreak(string(src[start:node.EndByte()])) {
-		return []fault{{node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError}}
+		return []fault{faultAt(node, DiagnosticError)}
 	}
 	return nil
 }
@@ -93,26 +86,4 @@ func pythonUnescapedLineBreak(text string) bool {
 		}
 	}
 	return false
-}
-
-// PythonIndentLines reports the leading whitespace of each diagnosed Python line.
-// Quoting makes tabs and spaces distinguishable in the rendered policy feedback.
-func (r Report) PythonIndentLines(source string) []string {
-	if r.Language != "python" || len(r.Diagnostics) == 0 {
-		return nil
-	}
-	lines := strings.Split(source, "\n")
-	seen := make(map[int]bool)
-	var out []string
-	for _, d := range r.Diagnostics {
-		if d.Row < 1 || d.Row > len(lines) || seen[d.Row] {
-			continue
-		}
-		seen[d.Row] = true
-		line := lines[d.Row-1]
-		width := len(line) - len(strings.TrimLeft(line, " \t\f"))
-		preview := line[:min(width, syntaxSnippetMaxLen)]
-		out = append(out, fmt.Sprintf("line %d (%d leading bytes): %q", d.Row, width, preview))
-	}
-	return out
 }

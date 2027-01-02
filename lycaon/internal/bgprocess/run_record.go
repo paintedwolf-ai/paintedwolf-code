@@ -27,7 +27,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
-		StartedAt: proc.startedAt,
+		StartedAt: proc.startedAt, Backgrounded: !proc.silent,
 	})
 	if err != nil {
 		return err
@@ -54,14 +54,30 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 
 // refusalLocked reports why a job cannot enter the table now.
 func (r *processTable) refusalLocked(proc *Process, workDir string, capacity func() error) error {
-	if r.closed || r.drains[proc.SessionID] != nil {
-		return ErrRegistryClosed
+	if err := r.admissionLocked(proc, Folder{RootID: proc.rootID, Dir: workDir}); err != nil {
+		return err
 	}
-	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, Folder{RootID: proc.rootID, Dir: workDir}); !ok {
-		return r.teardownErrorLocked(proc.ProjectID, reason)
+	for _, stay := range proc.program.stays {
+		if stay.Ended() {
+			continue
+		}
+		if err := r.admissionLocked(proc, stay.folder); err != nil {
+			return err
+		}
 	}
 	r.pruneCompletedLocked(proc.SessionID)
 	return capacity()
+}
+
+// admissionLocked reports why proc cannot start work in place now.
+func (r *processTable) admissionLocked(proc *Process, place Folder) error {
+	if r.closed || r.drains[proc.SessionID] != nil {
+		return ErrRegistryClosed
+	}
+	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, place); !ok {
+		return r.teardownErrorLocked(proc.ProjectID, reason)
+	}
+	return nil
 }
 
 // teardownErrorLocked words the refusal checkAdmissionLocked gave.
@@ -108,7 +124,7 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	switch {
 	case stopped == TerminationAppQuit, errors.Is(cause, ErrRegistryClosed):
 		return processruns.ReasonHostStopping
-	case stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
+	case stopped == TerminationStopped, stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
 		return processruns.ReasonStartCanceled
 	case stopped == TerminationRootDetached, stopped.RunReason() == processruns.ReasonSessionEnded,
 		errors.Is(cause, ErrTeardownInProgress):
@@ -130,14 +146,19 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 
 // jobExit is what the host saw when a job ended.
 type jobExit struct {
+	failed   bool
 	code     int
 	signal   string
 	timedOut bool
+	// byItself says that the command had ended before a stop reached it.
+	byItself bool
 	stopCode string
 	failure  *hostcmd.ExecFailure
 	at       time.Time
 	// observation is what a program's own stages say about its boundary.
 	observation *confine.Observation
+	// returned marks a program whose starting call returned its end.
+	returned bool
 	// publish sets the facts that only this kind of job has.
 	publish func()
 }
@@ -165,14 +186,14 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	reason := proc.reason
 	if exit.timedOut {
 		reason = TerminationTimedOut
-	} else if !proc.stopped || reason == "" {
+	} else if !proc.stopped || exit.byItself || reason == "" {
 		reason = TerminationExited
 	}
 	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
 	r.finishOutput(ctx, proc)
 
-	end := processruns.Exited(exit.code == 0 && exit.failure == nil)
+	end := processruns.Exited(!exit.failed && exit.failure == nil)
 	failure := ""
 	if reason != TerminationExited {
 		end = processruns.Stopped(reason.RunReason())
@@ -183,6 +204,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 		end.ExitCode = &exit.code
 	}
 	end.Signal, end.At = exit.signal, exit.at
+	end.Returned = exit.returned
 	end.Refusals = confinement.SettledRefusals(ctx).Counted()
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
@@ -228,6 +250,8 @@ func (r *Output) recordEnd(ctx context.Context, proc *Process, end processruns.E
 // nothing stopped.
 func (r TerminationReason) RunReason() processruns.Reason {
 	switch r {
+	case TerminationStopped:
+		return processruns.ReasonStopped
 	case TerminationStoppedByAgent:
 		return processruns.ReasonStoppedByAgent
 	case TerminationStoppedByUser:

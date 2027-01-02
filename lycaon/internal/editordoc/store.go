@@ -47,6 +47,10 @@ func (s *Store) GetByIdentity(ctx context.Context, projectID string, branch sour
 	return s.get(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND path = ?`, projectID, branch, rootID, path)
 }
 
+func (s *Store) getUnsaved(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (*Document, error) {
+	return s.get(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND path = ? AND dirty = 1`, projectID, branch, rootID, path)
+}
+
 func (s *Store) ListProject(ctx context.Context, projectID, rootID string) ([]*Document, error) {
 	query := `SELECT ` + documentColumns + ` FROM editor_documents WHERE project_id = ?`
 	args := []any{projectID}
@@ -93,12 +97,21 @@ func (s *Store) scanDocument(ctx context.Context, row rowScanner) (*Document, er
 	return &d, nil
 }
 
+// Insert adds a document, or returns errPlaceTaken if its path has one.
 func (s *Store) Insert(ctx context.Context, d *Document) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO editor_documents (`+documentColumns+`, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO editor_documents (`+documentColumns+`, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(project_id, branch_id, root_id, path) DO NOTHING`,
 		d.ID, d.ProjectID, d.BranchID, d.FileID, d.RootID, d.Path, s.text(ctx, &d.ID, "draft", &d.Draft), s.text(ctx, &d.ID, "base_content", &d.BaseContent),
 		d.BaseSHA256, d.Encoding, d.SizeBytes, d.EOL, d.BaseEOL, d.MixedEOL, d.BaseMixedEOL,
 		d.Revision, d.Dirty, d.Diverged, d.CreatedAt.Format(time.RFC3339Nano), d.UpdatedAt.Format(time.RFC3339Nano),
 		d.HeldAgentVersionID, d.Absent, d.OutsideParentBinding, d.CreatedAt.Format(time.RFC3339Nano))
+	if err != nil {
+		return err
+	}
+	inserted, err := res.RowsAffected()
+	if err == nil && inserted == 0 {
+		return errPlaceTaken
+	}
 	return err
 }
 
@@ -117,8 +130,23 @@ func (s *Store) UpdateCAS(ctx context.Context, d *Document, expected int64) erro
 	return s.Tx(ctx, func(tx *sql.Tx) error { return s.UpdateCASTx(ctx, tx, d, expected) })
 }
 
+// requireDocument refuses a write that belongs to a document without a row. A
+// recorded move takes no document lock, so it can end a document between two
+// writes of one operation.
+func requireDocument(ctx context.Context, tx *sql.Tx, id string, refusal error) error {
+	var found int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM editor_documents WHERE id=?`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.Join(refusal, errDocumentRemoved)
+	}
+	return err
+}
+
 // UpdateCASTx advances the document inside the caller's transaction.
 func (s *Store) UpdateCASTx(ctx context.Context, tx *sql.Tx, d *Document, expected int64) error {
+	if err := requireDocument(ctx, tx, d.ID, ErrRevisionConflict); err != nil {
+		return err
+	}
 	if err := s.updateCAS(ctx, tx, d, expected); err != nil {
 		return err
 	}
@@ -176,6 +204,9 @@ func (s *Store) InsertMutation(ctx context.Context, m *Mutation) error {
 }
 
 func (s *Store) InsertMutationTx(ctx context.Context, tx *sql.Tx, m *Mutation) error {
+	if err := requireDocument(ctx, tx, m.DocumentID, ErrNotFound); err != nil {
+		return err
+	}
 	if err := s.insertMutation(ctx, tx, m); err != nil {
 		return err
 	}

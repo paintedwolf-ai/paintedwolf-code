@@ -149,13 +149,58 @@ func recordedRejectionCodes(source releaseSource) (map[string]retirementSuccesso
 	return rejectionRetirements(raw)
 }
 
+// checkReleasedRecords keeps every retirement a release published. A record
+// changes only when a successor it names has been retired too.
+func checkReleasedRecords(kind string, released, current map[string]retirementSuccessors) error {
+	for name, successors := range released {
+		now, ok := current[name]
+		if !ok {
+			return fmt.Errorf("released retirement %s %s was removed", kind, name)
+		}
+		if !reflect.DeepEqual(now, currentSuccessors(successors, current)) {
+			return fmt.Errorf("released retirement %s %s changed its successors", kind, name)
+		}
+	}
+	return nil
+}
+
+// currentSuccessors replaces each released successor that has been retired
+// since with what it was retired to. A content contract stands only when no
+// name is left.
+func currentSuccessors(released retirementSuccessors, retired map[string]retirementSuccessors) retirementSuccessors {
+	if released.Contract != nil {
+		return released
+	}
+	var current retirementSuccessors
+	seen := map[string]bool{}
+	for pending := slices.Clone(released.Names); len(pending) > 0; {
+		name := pending[0]
+		pending = pending[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		next, gone := retired[name]
+		switch {
+		case !gone:
+			current.Names = append(current.Names, name)
+		case next.Contract != nil:
+			current.Contract = next.Contract
+		default:
+			pending = slices.Concat(next.Names, pending)
+		}
+	}
+	if len(current.Names) > 0 {
+		current.Contract = nil
+	}
+	return current
+}
+
 // checkReleasedRetirements keeps every record a release published.
 func checkReleasedRetirements(previous, current vocabularyRetirements) error {
 	for kind, names := range previous.Vocabularies {
-		for name, successors := range names {
-			if !reflect.DeepEqual(current.Vocabularies[kind][name], successors) {
-				return fmt.Errorf("released retirement %s %s was removed", kind, name)
-			}
+		if err := checkReleasedRecords(kind, names, current.Vocabularies[kind]); err != nil {
+			return err
 		}
 	}
 	for name, prior := range previous.ContentContracts {

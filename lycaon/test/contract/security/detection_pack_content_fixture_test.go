@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/detectionpack"
@@ -15,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"gopkg.in/yaml.v3"
 )
 
 func contractToolEvent(
@@ -60,7 +61,7 @@ func contractFixtureMatchesRule(
 	source := detectionpack.NewGateSource(detectionpack.NewMatcher(&detectionpack.Catalog{Packs: []detectionpack.Pack{{
 		ID: pack.ID, Enabled: true, Rules: []detectionpack.Rule{rule},
 	}}}), semantics)
-	action := fixture.ProposedAction("s", "contract-fixture")
+	action := fixture.Action()
 	if detectionpack.EffectFromTags(rule.Tags).MintsCredential {
 		hit, ok := source.MintedCredentialRule(action)
 		return ok && hit.RuleID == rule.ID

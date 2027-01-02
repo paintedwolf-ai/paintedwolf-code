@@ -5,18 +5,20 @@ import "testing"
 func TestObservedKind(t *testing.T) {
 	cases := []struct {
 		called []string
+		did    Observed
 		want   string
 	}{
-		{nil, KindAnswerOnly},
-		{[]string{"read", "grep"}, KindInspect},
-		{[]string{"read", "command"}, KindRun},
-		{[]string{"command", "edit"}, KindChange},
-		{[]string{"edit", "instruct_worker"}, KindDelegate},
-		{[]string{"task"}, KindDelegate},
+		{nil, Observed{}, KindAnswerOnly},
+		{[]string{"read", "grep"}, Observed{}, KindInspect},
+		{[]string{"read", "command"}, Observed{}, KindRun},
+		{[]string{"read", "command"}, Observed{ChangedFiles: true}, KindChange},
+		{[]string{"command", "edit"}, Observed{}, KindChange},
+		{[]string{"command"}, Observed{ChangedFiles: true, DirectedWorker: true}, KindDelegate},
+		{[]string{"task"}, Observed{}, KindDelegate},
 	}
 	for _, c := range cases {
-		if got := ObservedKind(c.called); got != c.want {
-			t.Errorf("ObservedKind(%v) = %q, want %q", c.called, got, c.want)
+		if got := ObservedKind(c.called, c.did); got != c.want {
+			t.Errorf("ObservedKind(%v, %+v) = %q, want %q", c.called, c.did, got, c.want)
 		}
 	}
 }

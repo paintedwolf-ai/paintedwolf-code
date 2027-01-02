@@ -40,7 +40,7 @@
       "zero_program_effects": true,
       "whole_program_resubmit_allowed": true,
       "automatic_execution": false,
-      "remedy": "update_progress",
+      "remedy": "plan_row",
       "effect_certainty_required": true,
       "source_span_required": false,
       "owner_code": "PROGRESS_MISSING"

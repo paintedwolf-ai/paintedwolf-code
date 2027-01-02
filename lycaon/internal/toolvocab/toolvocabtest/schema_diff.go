@@ -299,6 +299,14 @@ func DiscoverPrunableSchemaIndex(ctx context.Context, eff *extpacks.EffectiveCat
 	if err != nil {
 		return nil, err
 	}
+	var specs []sessionprofiles.PostureSpec
+	for _, id := range api.AllSessionPostureValues() {
+		spec, err := postures.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		specs = append(specs, spec)
+	}
 	surfaces, err := surfacecatalog.Load()
 	if err != nil {
 		return nil, err
@@ -307,7 +315,7 @@ func DiscoverPrunableSchemaIndex(ctx context.Context, eff *extpacks.EffectiveCat
 	if err != nil {
 		return nil, err
 	}
-	snaps, err := collectProjectedSnapshots(ctx, schemas, reg, sandboxCfg, profiles, postures.List(), surfaces)
+	snaps, err := collectProjectedSnapshots(ctx, schemas, reg, sandboxCfg, profiles, specs, surfaces)
 	if err != nil {
 		return nil, err
 	}
@@ -335,9 +343,6 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 					if listErr != nil {
 						return nil, listErr
 					}
-					if askClamp {
-						metas = promptloop.ProjectAskToolMetas(metas)
-					}
 					snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("prof/%s/%s/%t/%t", prof.ID, posture.ID, askClamp, extHidden), metas))
 				}
 			}
@@ -352,29 +357,11 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 		}
 		snaps = append(snaps, coordSnaps...)
 	}
-	for i, prof := range profiles {
-		if len(prof.WaitConditions) == 0 {
-			continue
-		}
-		variants := [][]string{nil}
-		for _, cond := range prof.WaitConditions {
-			variants = append(variants, []string{cond})
-		}
-		for vIdx, conds := range variants {
-			cloned := slices.Clone(profiles)
-			cloned[i].WaitConditions = conds
-			metas, err := newExec(cloned, false).Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID, ProjectRootCount: 1})
-			if err != nil {
-				return nil, err
-			}
-			snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("wait/%s/%d", prof.ID, vIdx), metas))
-		}
-	}
 	return snaps, nil
 }
 
 func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegistry, exec *toolexecution.Executor, posture api.SessionPosture, surfaces surfacecatalog.Catalog) ([]ProjectedSchemaSnapshot, error) {
-	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) int { return 1 }})
+	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil }})
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect state"}}
 	var snaps []ProjectedSchemaSnapshot
 	for _, mode := range api.AllSessionModeValues() {
@@ -393,7 +380,7 @@ func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegi
 					return surface.ImplementSessionState{}
 				},
 				LoadedTools:        func(string) map[string]bool { return maps.Clone(loaded) },
-				ProjectRootCount:   func(context.Context, *api.Session) int { return 1 },
+				ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return 1, nil },
 				ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return true }},
 			}
 			sess := &api.Session{ID: "coord", Mode: mode, Posture: posture, AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/proj"}
@@ -784,7 +771,7 @@ func narrowPostureProfiles(profiles []sandbox.ToolProfile, allowed toolcontract.
 	}
 	out := slices.Clone(profiles)
 	for i := range out {
-		out[i].CommandEffects &= allowed
+		out[i].CommandEffects = out[i].CommandEffects.RestrictClasses(allowed)
 	}
 	return out, nil
 }

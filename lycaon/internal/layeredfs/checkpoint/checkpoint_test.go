@@ -104,7 +104,7 @@ func TestCheckpointScale2MLowerAndParentLayer(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewPublisher", err)
 
-	core.ResetStepStats()
+	before := core.Stats()
 	res, err := pub.Publish(context.Background(), PublishRequest{
 		CheckpointID: "chk-scale-1",
 		Trigger:      TriggerExplicitCapture,
@@ -113,9 +113,9 @@ func TestCheckpointScale2MLowerAndParentLayer(t *testing.T) {
 	testutil.FailErr(t, "Publish 1 change in 2M", err)
 
 	stats := core.Stats()
-	if stats.LowerDirReads != 0 || stats.LowerLookups != 0 {
+	if stats.LowerDirReads != before.LowerDirReads || stats.LowerLookups != before.LowerLookups {
 		t.Fatalf("expected 0 lower dir reads and 0 lower lookups during checkpoint publication, got DirReads=%d Lookups=%d",
-			stats.LowerDirReads, stats.LowerLookups)
+			stats.LowerDirReads-before.LowerDirReads, stats.LowerLookups-before.LowerLookups)
 	}
 	if len(res.Manifest.Entries) != 1 || res.Manifest.ResourceAccounting.ChangedFiles != 1 {
 		t.Fatalf("expected exactly 1 changed entry, got %+v", res.Manifest)
@@ -190,16 +190,28 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 	_, err = core.WriteFile(qp("a.txt"), []byte("v2-pending"), 0o644)
 	testutil.FailErr(t, "write v2", err)
 
+	const gitExport FaultStage = "git_export"
 	stages := []FaultStage{
+		gitExport,
 		FaultAfterBarrier,
 		FaultAfterBlobWrite,
 		FaultBeforeManifestSync,
 		FaultOnRetentionCommit,
 	}
 	for _, stage := range stages {
+		id := "chk-2-failed-" + string(stage)
 		_, fErr := pub.Publish(context.Background(), PublishRequest{
-			CheckpointID: "chk-2-failed-" + string(stage),
+			CheckpointID: id,
 			Trigger:      TriggerExplicitCapture,
+			Git: testGit{finish: func() (PrivateGitSnapshot, error) {
+				objects := CheckpointGitObjectsDir(store.RootDir(), id, "")
+				testutil.FailErr(t, "export objects", os.MkdirAll(objects, 0o700))
+				testutil.FailErr(t, "export objects", os.WriteFile(filepath.Join(objects, "part"), []byte("part"), 0o600))
+				if stage == gitExport {
+					return PrivateGitSnapshot{}, errors.New("injected fault in the export")
+				}
+				return PrivateGitSnapshot{}, nil
+			}},
 			FaultInjector: func(s FaultStage) error {
 				if s == stage {
 					return fmt.Errorf("injected fault at %s", stage)
@@ -209,6 +221,11 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 		})
 		if fErr == nil {
 			t.Fatalf("expected failure at stage %s", stage)
+		}
+		for _, left := range []string{filepath.Join(store.checkpointsDir, id), filepath.Join(store.retentionDir, id+".json")} {
+			if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a failure at %s left %s: %v", stage, left, err)
+			}
 		}
 		if stage == FaultOnRetentionCommit && !errors.Is(fErr, ErrRetentionFailed) {
 			t.Fatalf("expected ErrRetentionFailed on retention fault, got %v", fErr)

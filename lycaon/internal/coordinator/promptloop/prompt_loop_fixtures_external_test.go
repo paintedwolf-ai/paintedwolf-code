@@ -25,17 +25,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func staticCompactionConfig(context.Context, *api.Session) compaction.CompactionConfig {
-	return compaction.DefaultCompactionConfig()
+func staticCompactionConfig(context.Context, *api.Session) (compaction.CompactionConfig, error) {
+	return compaction.DefaultCompactionConfig(), nil
 }
 
 type recordingToolPolicy struct {
 	listCalls []string
 }
 
-func (p *recordingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (p *recordingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	p.listCalls = append(p.listCalls, profileID)
-	return promptLoopFixtureTools()
+	return promptLoopFixtureTools(), nil
 }
 
 func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -44,12 +44,12 @@ func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Sess
 
 type denyToolPolicy struct{}
 
-func (denyToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return []tools.ToolMeta{{Name: "read"}}
+func (denyToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "read"}}, nil
 }
 
 func promptLoopFixtureTools() []tools.ToolMeta {
-	names := []string{"command", "edit", "read", "write", "state_start", "task", "summarize"}
+	names := []string{"command", "restore_version", "read", "write", "skills_read", "python", "web_search"}
 	metas := make([]tools.ToolMeta, len(names))
 	for i, name := range names {
 		metas[i] = tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}}
@@ -82,8 +82,8 @@ func investigateCoordinatorContext() staticCoordinatorContext {
 	}}
 }
 
-func (p *fixedToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p *fixedToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (p *fixedToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -200,8 +200,8 @@ type listedEvaluatingPolicy struct {
 	evaluator toolpolicy.Engine
 }
 
-func (p listedEvaluatingPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p listedEvaluatingPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (p listedEvaluatingPolicy) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -237,11 +237,12 @@ type publishedProgress struct {
 
 type observedMessageStreams struct {
 	promptloop.MessageStreams
-	project func(context.Context, string, api.Message) error
+	live func(content string, tokens []string)
 }
 
-func (s *observedMessageStreams) Project(ctx context.Context, sessionID string, message api.Message) error {
-	return s.project(ctx, sessionID, message)
+func (s *observedMessageStreams) CacheLive(sessionID, messageID, content string, tokens []string, generating int) {
+	s.live(content, tokens)
+	s.MessageStreams.CacheLive(sessionID, messageID, content, tokens, generating)
 }
 
 func phaseTestBlockPlane(t *testing.T) *toolfeedback.BlockPlane {

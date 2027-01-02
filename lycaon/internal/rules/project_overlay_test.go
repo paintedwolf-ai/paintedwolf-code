@@ -72,7 +72,7 @@ rules:
 		}
 	}
 
-	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}})
+	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "blueprint_plans.insert", ProjectDir: dir, ProjectID: "p1"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if !stillAllow.Allowed {
 		t.Fatalf("expected bundled allow for delegation, got %q", stillAllow.Code)
@@ -274,5 +274,40 @@ func writeProjectRule(t *testing.T, rootDir, message string) {
 	body := "rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: " + message + "\n"
 	if err := os.WriteFile(filepath.Join(rulesDir, "rules.yaml"), []byte(body), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
+	}
+}
+
+func TestProjectPostureErrorsBlockCachedRulesUntilCorrected(t *testing.T) {
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
+	catalog, declared := projectDeclaringCatalog()
+	overlay := rules.NewProjectRulesOverlay(reg, catalog)
+	dir := t.TempDir()
+	root := rules.ProjectRulesDir(dir)
+	testutil.FailErr(t, "create rule directory", os.MkdirAll(root, 0o755))
+	write := func(expr string) {
+		data := "rules:\n  - when: " + expr + "\n    code: FIRST\n  - when: tool_is_write\n    code: " + projectDeclaredCode + "\n"
+		testutil.FailErr(t, "write project rules", os.WriteFile(filepath.Join(root, "site.yaml"), []byte(data), 0o644))
+	}
+	eval := rules.EvalContext{EvalContext: conditions.EvalContext{
+		SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir,
+	}}
+	write("posture_is:spec")
+	testutil.FailErr(t, "warm project rules", overlay.WarmOverlays([]string{dir}))
+	for _, expr := range []string{"not posture_is:spce", "not posture_is_spce"} {
+		write(expr)
+		if err := overlay.WarmOverlays([]string{dir}); !conditions.IsUnknownCondition(err) {
+			t.Fatalf("loading %s returned %v, want unknown condition", expr, err)
+		}
+		if out, err := overlay.Evaluate(t.Context(), reg, eval); out != nil || !conditions.IsUnknownCondition(err) {
+			t.Fatalf("invalid configuration yielded %+v, %v", out, err)
+		}
+		write("posture_is:spec")
+		out, err := overlay.Evaluate(t.Context(), reg, eval)
+		testutil.FailErr(t, "reload corrected rules", err)
+		if out.Allowed || out.Code != declared {
+			t.Fatalf("corrected configuration yielded %+v, want project denial", out)
+		}
 	}
 }

@@ -11,7 +11,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -171,6 +174,73 @@ func TestRestoreBringsBackADeletedFolder(t *testing.T) {
 	}
 }
 
+// keptContent is a history that keeps each file but the withheld one.
+type keptContent struct{ withheld string }
+
+func (k keptContent) GitMutationContext(ctx context.Context, _ string, _ []sourceledger.RootSpec, _ sourceledger.Contributor) context.Context {
+	return gitstate.WithContentKeeper(ctx, func(_ context.Context, _, path string) (bool, error) { return path != k.withheld, nil })
+}
+
+// An ignored file is replaced only if the review shows it and a rewind can
+// return it.
+func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		place  func(t *testing.T, path string)
+		kept   keptContent
+		reason git.RefusalReason
+		// tracked files stood below the ignored one's place.
+		tracked bool
+	}{
+		"folder": {reason: git.RefusedIgnoredFilesNotShown, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "folder", os.MkdirAll(path, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(path, "private"), []byte("typed\n"), 0o600))
+		}},
+		"too large": {reason: git.RefusedIgnoredFilesTooLarge, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, sourceblob.MaxRevisionContentBytes+1), 0o600))
+		}},
+		"withheld": {reason: git.RefusedIgnoredFilesNotKept, kept: keptContent{withheld: "sub/b.txt"}, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
+		}},
+		"withheld in the folder's place": {reason: git.RefusedIgnoredFilesNotKept, kept: keptContent{withheld: "sub"}, tracked: true, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
+		}},
+		"unreadable": {reason: git.RefusedIgnoredFilesUnreadable, place: func(t *testing.T, path string) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads every file")
+			}
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o000))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "-q", "--hard")
+			name := "sub"
+			if !tc.tracked {
+				name = "sub/b.txt"
+				h.git("rm", "-q", "--cached", name)
+			}
+			h.write(".git/info/exclude", "/"+name+"\n")
+			target := filepath.Join(h.root, filepath.FromSlash(name))
+			testutil.FailErr(t, "make room", os.RemoveAll(target))
+			tc.place(t, target)
+			before, err := os.Lstat(target)
+			testutil.FailErr(t, "read what is in the way", err)
+			h.tc.Source.GitMutations = tc.kept
+			reviewed := h.reviewed()
+			r := h.exec("git", "restore", "-s", "HEAD", "sub/b.txt")
+			reject := toolrejection.AsToolReject(r.err)
+			if reject == nil || reject.Data["reason"] != string(tc.reason) || len(*reviewed) != 0 {
+				t.Fatalf("restore: %+v err=%v, reviewed %q, want %s", r.result, r.err, *reviewed, tc.reason)
+			}
+			if after, err := os.Lstat(target); err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+				t.Fatalf("a refused restore changed the file: %v", err)
+			}
+		})
+	}
+}
+
 // Git removes a file or link that stands where a restored folder belongs.
 func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 	t.Parallel()
@@ -210,6 +280,7 @@ func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 			}
 			h.git("reset", "-q")
 			h.write(".gitignore", tc.ignored)
+			h.tc.Source.GitMutations = keptContent{}
 			var shown []tools.FileChange
 			h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 				for _, change := range changes {

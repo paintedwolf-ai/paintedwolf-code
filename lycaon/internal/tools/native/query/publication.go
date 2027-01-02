@@ -5,6 +5,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/docedit"
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
@@ -37,22 +39,47 @@ func (w *queryWorking) Close() {
 	w.bytes = 0
 }
 
-func (inv *invocation) publishBytes(source *source, destination toolcontract.ExecutionRevision, data []byte) error {
+// openDocument parses a text for an edit within the command's memory.
+func (inv *invocation) openDocument(displayPath, format, text string) (*nativejq.Document, error) {
 	work := &queryWorking{inv: inv}
-	defer work.Close()
-	if err := work.resize(int64(len(data))); err != nil {
-		return err
+	inv.releases = append(inv.releases, work.Close)
+	if err := work.resize(2*int64(len(text)) + (64 << 10)); err != nil {
+		return nil, err
 	}
-	return inv.publishText(source, destination, string(data), work)
+	doc, err := nativejq.OpenDocument(displayPath, format, text)
+	if err != nil {
+		return nil, err
+	}
+	doc.SpellWith(inv.fileQuoter())
+	return doc, nil
 }
 
-// publishedOperation names jq-edit's own identity; yq -i publishes as a plain
-// write because its operation is a query, not a content mutation.
-func (inv *invocation) publishedOperation() string {
-	if inv.name() == "jq-edit" {
-		return inv.owners.ops[inv.name()]
+// fileQuoter spells managed secrets, those this command resolved and those a
+// file already held, so that later screens find them in the written file.
+func (inv *invocation) fileQuoter() docedit.Quoter {
+	resolved, stored := inv.tc.Effects.Secrets, inv.owners.SecretMatcher.FileQuoter(inv.ctx)
+	if resolved == nil && stored == nil {
+		return nil
 	}
-	return ""
+	return func(text string) (string, error) {
+		quoted, err := resolved.QuoteForFile(text)
+		if quoted != "" || err != nil || stored == nil {
+			return quoted, err
+		}
+		return stored(text)
+	}
+}
+
+// respelled is a printed document with its managed secrets in that spelling.
+func (inv *invocation) respelled(displayPath, format, text string) (string, error) {
+	if inv.fileQuoter() == nil {
+		return text, nil
+	}
+	doc, err := inv.openDocument(displayPath, format, text)
+	if err != nil {
+		return "", err
+	}
+	return doc.Respelled()
 }
 
 // publishText preserves an accepted document's authority or a disk file's
@@ -66,7 +93,7 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	if err := work.resize(int64(len(text))); err != nil {
 		return err
 	}
-	input := native.WriteInput{Operation: inv.publishedOperation(), Path: source.abs, Content: text, Admission: native.WriteExecutionPinned, Destination: destination, Sources: []toolcontract.ExecutionRevision{source.revision}, Memory: inv.owners.Revisions.Memory}
+	input := native.WriteInput{Path: source.abs, Content: text, Admission: native.WriteExecutionPinned, Destination: destination, Sources: []toolcontract.ExecutionRevision{source.revision}, Memory: inv.owners.Revisions.Memory}
 	sourceBytes, err := textfile.EncodedSize(source.text, source.encoding)
 	if err != nil {
 		return err
@@ -77,17 +104,13 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	}
 	preserveTextGates := source.revision.Mode == toolcontract.AcceptedDocumentRevision || (int64(len(text)) <= readcaps.MaxMutationBytes && sourceBytes <= readcaps.MaxMutationBytes && encodedBytes <= readcaps.MaxMutationBytes)
 	if !preserveTextGates {
-		encodedBound, err := textfile.EncodedSize(text, source.encoding)
-		if err != nil {
-			return err
-		}
-		if encodedBound > maximum {
-			return tools.CommandLimitExceeded("whole_file_bytes", maximum, encodedBound)
+		if encodedBytes > maximum {
+			return tools.CommandLimitExceeded("whole_file_bytes", maximum, encodedBytes)
 		}
 		release := func() {}
 		if memory := inv.owners.Revisions.Memory; memory != nil {
 			var err error
-			release, err = memory.ReserveProgramState(inv.ctx, encodedBound)
+			release, err = memory.ReserveProgramState(inv.ctx, encodedBytes)
 			if err != nil {
 				return err
 			}
@@ -101,8 +124,5 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	}
 	result, err := inv.owners.Write.Apply(inv.ctx, input, inv.tc)
 	inv.published = inv.published || result.Accepted || result.Saved
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }

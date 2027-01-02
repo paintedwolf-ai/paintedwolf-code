@@ -48,9 +48,10 @@ type BranchEntry struct {
 }
 
 type BranchChanges struct {
-	Entries  []BranchEntry
-	Roots    []projectroot.RootRef
-	verified verifiedTree
+	Entries     []BranchEntry
+	Roots       []projectroot.RootRef
+	RefsChanged bool
+	verified    verifiedTree
 }
 
 func (changes BranchChanges) Paths() []string {
@@ -142,11 +143,20 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	}
 	if layered && use == SettleBranch {
 		// A view reopened only for browsing cannot publish private repositories.
-		branchClaimsMu.RLock()
-		view := branchClaimStates[filepath.Clean(root)].layered
-		branchClaimsMu.RUnlock()
+		rec, leave, err := enterFolder(ctx, root, sharedUse)
+		if err != nil {
+			return BranchChanges{}, err
+		}
+		defer leave()
+		view := rec.layered
 		if view == nil {
 			return BranchChanges{}, fmt.Errorf("branch %s has no checkpoint publisher", root)
+		}
+		if len(changes.Entries) == 0 {
+			changes.RefsChanged, err = view.refsChanged(ctx, root, evidence)
+			if err != nil {
+				return BranchChanges{}, err
+			}
 		}
 	}
 	if use == ReleaseEmptyBranch {
@@ -208,7 +218,7 @@ func viewChanges(ctx context.Context, root string, use BranchUse, evidence Branc
 		return paths, true, err
 	}
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
-		paths, err := eng.DivergenceChanges(ctx)
+		paths, err := eng.DivergenceChanges()
 		return paths, true, err
 	}
 	return materializedChanges(ctx, evidence.StateRoot, root, use, evidence.Storage)

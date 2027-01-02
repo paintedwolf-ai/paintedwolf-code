@@ -227,7 +227,7 @@ func (r *Reader) baselineText(ctx context.Context, path string, before File, inB
 	if before.Opaque || before.SHA256 == "" {
 		return "", false
 	}
-	text, _, err := r.content(ctx, path, before)
+	text, err := r.text(ctx, path, before)
 	if err != nil {
 		return "", false
 	}

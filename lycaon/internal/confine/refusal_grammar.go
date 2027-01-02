@@ -14,6 +14,10 @@ const refusalTagPrefix = "pwc1 "
 // file-write-create deny rules so macOS reports identify refused mkdir calls.
 const refusalDirectoryMarker = "dir"
 
+// listenMarker follows the action tag, before the port, on the allow rules of
+// an approved listener. macOS reports such a rule when a socket starts to listen.
+const listenMarker = "listen "
+
 // refusalMarkPrefix leads the host's own marker messages in the stream.
 const refusalMarkPrefix = "pwc1-mark "
 
@@ -21,12 +25,18 @@ const refusalMarkPrefix = "pwc1-mark "
 // the rule message after a long target is lost with the rest.
 const truncatedReportSuffix = "<…>"
 
+// forbiddenSandboxReinitOp is the kernel operation reported on macOS when a
+// sandboxed process attempts to initialize a nested sandbox; the kernel emits
+// it without a rule message or action tag.
+const forbiddenSandboxReinitOp = "forbidden-sandbox-reinit"
+
 // These delimit the macOS Sandbox report grammar. parseStreamLine authenticates
 // the kernel sender before this grammar can produce a refusal fact.
 const (
 	kernelReportPrefix    = "Sandbox: "
 	kernelDuplicateReport = " for " + kernelReportPrefix
 	kernelDenyDelimiter   = ") deny("
+	kernelListenReport    = ") allow network-inbound "
 )
 
 // kernelRefusal is one kernel sandbox report, attributed by its rule tag, or
@@ -60,6 +70,7 @@ const sandboxSenderSuffix = "/Sandbox.kext/Contents/MacOS/Sandbox"
 // streamLine is one decoded line of the log stream.
 type streamLine struct {
 	refusal kernelRefusal
+	listen  kernelListen
 	mark    string
 	// lost reports messages the log dropped before delivery.
 	lost bool
@@ -78,6 +89,9 @@ func parseStreamLine(line []byte, selfPID int) (streamLine, bool) {
 	case ev.EventType != "logEvent":
 		return streamLine{}, false
 	case ev.ProcessImagePath == "/kernel" && strings.HasSuffix(ev.SenderImagePath, sandboxSenderSuffix):
+		if listen, ok := parseKernelListen(ev.EventMessage); ok {
+			return streamLine{listen: listen}, true
+		}
 		refusal, ok := parseKernelRefusal(ev.EventMessage)
 		return streamLine{refusal: refusal}, ok
 	case ev.ProcessID == selfPID && strings.HasPrefix(ev.EventMessage, refusalMarkPrefix):
@@ -85,6 +99,31 @@ func parseStreamLine(line []byte, selfPID int) (streamLine, bool) {
 	default:
 		return streamLine{}, false
 	}
+}
+
+// kernelListen is one kernel report of an approved port a process listens on.
+type kernelListen struct {
+	Tag  string
+	Port uint16
+}
+
+// parseKernelListen reads the report of an approved listener:
+//
+//	[<n> duplicate report(s) for ]Sandbox: <process>(<pid>) allow network-inbound <target>
+//	<rule message>
+func parseKernelListen(message string) (kernelListen, bool) {
+	report, ruleMessage, _ := strings.Cut(message, "\n")
+	rest, tagged := strings.CutPrefix(strings.TrimSpace(ruleMessage), refusalTagPrefix)
+	tag, marker, _ := strings.Cut(rest, " ")
+	named, marked := strings.CutPrefix(marker, listenMarker)
+	if !tagged || !marked || !validRefusalTag(tag) || !strings.Contains(report, kernelListenReport) {
+		return kernelListen{}, false
+	}
+	port, err := strconv.ParseUint(named, 10, 16)
+	if err != nil || port == 0 {
+		return kernelListen{}, false
+	}
+	return kernelListen{Tag: tag, Port: uint16(port)}, true
 }
 
 // parseKernelRefusal reads the kernel's report grammar:
@@ -97,6 +136,7 @@ func parseStreamLine(line []byte, selfPID int) (streamLine, bool) {
 func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	out := kernelRefusal{Count: 1}
 	report, ruleMessage, found := strings.Cut(message, "\n")
+	requireReinit := false
 	switch {
 	case found:
 		rest, ok := strings.CutPrefix(strings.TrimSpace(ruleMessage), refusalTagPrefix)
@@ -117,6 +157,8 @@ func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	case strings.HasSuffix(message, truncatedReportSuffix):
 		out.Truncated = true
 		report = strings.TrimSuffix(message, truncatedReportSuffix)
+	case strings.Contains(message, forbiddenSandboxReinitOp):
+		requireReinit = true
 	default:
 		return kernelRefusal{}, false
 	}
@@ -156,6 +198,9 @@ func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	}
 	operation, target, _ := strings.Cut(strings.TrimSpace(rest), " ")
 	if operation == "" {
+		return kernelRefusal{}, false
+	}
+	if requireReinit && operation != forbiddenSandboxReinitOp {
 		return kernelRefusal{}, false
 	}
 	out.Operation = operation

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,7 +34,7 @@ func TestCommitBlueprintApprovalSealsEvent(t *testing.T) {
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "plan",
 		BlueprintPath: ".paintedwolf/blueprints/auth.md",
 	}
-	testutil.FailErr(t, "create run", store.State.CreateState(ctx, run, projectDir, map[string]any{}))
+	testutil.FailErr(t, "create run", runstatetest.Start(ctx, store, run, projectDir, map[string]any{}))
 	testutil.FailErr(t, "commit approval",
 		store.Blueprints.CommitBlueprintApproval(ctx, run, projectDir, map[string]any{}, "digest-1", runstate.ApprovalChannelChat))
 
@@ -86,7 +87,7 @@ func TestCommitBlueprintApprovalClearsPriorEndOfGrant(t *testing.T) {
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "plan",
 		BlueprintPath: ".paintedwolf/blueprints/auth.md",
 	}
-	testutil.FailErr(t, "create run", store.State.CreateState(ctx, run, projectDir, map[string]any{}))
+	testutil.FailErr(t, "create run", runstatetest.Start(ctx, store, run, projectDir, map[string]any{}))
 	testutil.FailErr(t, "commit approval",
 		store.Blueprints.CommitBlueprintApproval(ctx, run, projectDir, map[string]any{}, "digest-1", runstate.ApprovalChannelChat))
 	_, err := sqlDB.ExecContext(ctx, `

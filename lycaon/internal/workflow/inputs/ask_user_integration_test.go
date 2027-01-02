@@ -6,14 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -51,7 +55,8 @@ type askUserFixture struct {
 	wfMgr        *workflow.RunManager
 	sessMgr      *session.Host
 	sess         *wire.Session
-	toolReg      *tools.DefaultRegistry
+	db           *db.Store
+	calls        int
 	pending      bool
 	kicks        []string
 	ctx          context.Context
@@ -96,9 +101,7 @@ func setupAskUserIntegration(t *testing.T) *askUserFixture {
 		sessMgr.Coordinator.Guidance.Emit(context.Background(), sessionID, anchor.FeedbackReceived, anchor.Envelope{})
 	}
 
-	toolReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "workflowinputs.RegisterAskUserTool", workflowinputs.RegisterAskUserTool(toolReg, wfMgr.Asks, nil))
-	fx.toolReg = toolReg
+	fx.db = sqlDB
 
 	dir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
@@ -107,17 +110,83 @@ func setupAskUserIntegration(t *testing.T) *askUserFixture {
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	fx.sess = sess
-	sessMgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	sessMgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	return fx
 }
 
-// runAskUser opens and announces the question; callers append tool rows separately.
+// runAskUser asks and announces the question; callers append tool rows
+// separately.
 func (fx *askUserFixture) runAskUser(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	out, err := fx.toolReg.Run(ctx, "ask_user", args, tctx)
+	out, err := fx.askByRow(ctx, args, tctx)
 	if err == nil {
 		fx.wfMgr.Asks.AnnouncePendingAsk(ctx, tctx.Identity.SessionID)
 	}
 	return out, err
+}
+
+// askByRow asks by a row of a command and returns what the tests keep as the
+// command's result.
+func (fx *askUserFixture) askByRow(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	values := map[string]any{"question": args["prompt"]}
+	for _, column := range []string{"response_type", "purpose"} {
+		if args[column] != nil {
+			values[column] = args[column]
+		}
+	}
+	operation := "user_questions.insert"
+	for _, column := range []string{"options", "artifacts", "secret"} {
+		if args[column] == nil {
+			continue
+		}
+		text, err := json.Marshal(args[column])
+		if err != nil {
+			return "", err
+		}
+		values[column] = string(text)
+		if column == "secret" {
+			operation = "user_questions.insert_secret"
+		}
+	}
+	relation, _ := recordrelations.Lookup(string(recordrelations.UserQuestions))
+	op, ok := relation.Write.OperationByID(operation)
+	if !ok {
+		return "", fmt.Errorf("user_questions declares no %s", operation)
+	}
+	fx.calls++
+	id := fmt.Sprintf("ask-%d", fx.calls)
+	values["question_id"] = id
+	request := op.Request(recordrelations.UserQuestions, recordrelations.WriteRequest{Op: recordrelations.RequestInsert, ID: id, Values: values})
+	store := recordcommits.New(fx.db, db.New(fx.db), recordcommits.Options{
+		Services: map[string]recordcommits.Service{request.Service: &workflowinputs.QuestionRows{Asks: fx.wfMgr.Asks}},
+	})
+	callID := tctx.Identity.ToolCallID
+	if callID == "" {
+		callID = id
+	}
+	call := store.Begin(tctx.Identity.SessionID, callID, string(tctx.Identity.Agent))
+	proposal, err := call.Propose(ctx, id, []recordrelations.WriteRequest{request}, recordcommits.Admission{
+		Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+			return map[string]recordcommits.Preparer{request.Service: workflowinputs.QuestionPreparer{Asks: fx.wfMgr.Asks, Tool: tctx}}, nil
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	record, err := call.Commit(ctx, proposal)
+	ended, endErr := call.End(ctx)
+	if err := errors.Join(err, record.Err(), endErr); err != nil {
+		return "", err
+	}
+	for _, r := range ended {
+		if err := r.Err(); err != nil {
+			return "", err
+		}
+		if r.EndOutcome != nil && len(r.EndOutcome.Rows) == 1 {
+			body, err := json.Marshal(map[string]any{"status": "pending", "phase_id": r.EndOutcome.Rows[0].RowID})
+			return string(body), err
+		}
+	}
+	return "", errors.New("the row asked nothing")
 }
 
 func TestAskUserTextResolveAndKick(t *testing.T) {
@@ -133,11 +202,11 @@ func TestAskUserTextResolveAndKick(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_text"}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
-	if !strings.HasPrefix(phaseID, "ask-") {
+	if phaseID == "" {
 		t.Fatalf("phase_id = %q body=%s", phaseID, out)
 	}
 	if !fx.pending {
@@ -148,7 +217,7 @@ func TestAskUserTextResolveAndKick(t *testing.T) {
 		Role:    wire.MessageRoleTool,
 		Content: out,
 		ToolResult: &wire.ToolResult{
-			Tool:       "ask_user",
+			Tool:       "command",
 			ToolCallID: "call_text",
 			Content:    out,
 		},
@@ -165,22 +234,9 @@ func TestAskUserTextResolveAndKick(t *testing.T) {
 	if _, still := vars["last_user_ask_response"]; still {
 		t.Fatal("last_user_ask_response latch must not be stamped")
 	}
-	msgs, err := fx.repositories.Transcript.GetMessages(ctx, fx.sess.ID)
-	testutil.FailErr(t, "GetMessages after", err)
-	var answered bool
-	for _, m := range msgs {
-		if m.Role != wire.MessageRoleTool || m.ToolResult == nil || m.ToolResult.ToolCallID != "call_text" {
-			continue
-		}
-		var got map[string]any
-		testutil.FailErr(t, "unmarshal answer", json.Unmarshal([]byte(m.Content), &got))
-		if got["status"] != "answered" || got["response"] != "GraphQL please" || got["resolved_by"] != "user" {
-			t.Fatalf("answered body = %v", got)
-		}
-		answered = true
-	}
-	if !answered {
-		t.Fatal("ask_user tool row not rewritten")
+	got := takeAnswer(t, fx.wfMgr, fx.repositories, fx.sess.ID, "call_text")
+	if got.Response != "GraphQL please" || got.ResolvedBy != "user" {
+		t.Fatalf("answered body = %+v", got)
 	}
 	gotPending, gotReceived := false, false
 	for _, id := range fx.kicks {
@@ -222,13 +278,13 @@ func TestAskUserSecretNeverPersistsTheRawResponse(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_secret"}})
-	testutil.FailErr(t, "ask_user secret", err)
+	testutil.FailErr(t, "ask secret", err)
 	var pending map[string]any
 	testutil.FailErr(t, "decode pending", json.Unmarshal([]byte(out), &pending))
 	phaseID, _ := pending["phase_id"].(string)
 	testutil.FailErr(t, "append ask tool row", fx.repositories.Transcript.AppendMessages(ctx, fx.sess.ID, wire.Message{
 		ID: "msg-ask-secret", Role: wire.MessageRoleTool, Content: out,
-		ToolResult: &wire.ToolResult{Tool: "ask_user", ToolCallID: "call_secret", Content: out},
+		ToolResult: &wire.ToolResult{Tool: "command", ToolCallID: "call_secret", Content: out},
 	}))
 
 	_, err = fx.wfMgr.Asks.ResolveUserSecret(ctx, fx.sess.ID, run.ID, phaseID, raw)
@@ -265,7 +321,7 @@ func TestAskUserSecretDiscardsNewCapabilityWhenThePendingAskTurnsStale(t *testin
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_secret_stale"}})
-	testutil.FailErr(t, "ask_user secret", err)
+	testutil.FailErr(t, "ask secret", err)
 	var pending map[string]any
 	testutil.FailErr(t, "decode pending", json.Unmarshal([]byte(out), &pending))
 	phaseID, _ := pending["phase_id"].(string)
@@ -315,7 +371,7 @@ func TestAskUserSingleChoiceSyntheticResolve(t *testing.T) {
 		"options":       []any{"REST", "GraphQL"},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent: orchestration.ProfileCoordinator}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -337,12 +393,12 @@ func TestAskUserCardOrdFollowsToolRow(t *testing.T) {
 	})
 	testutil.FailErr(t, "StartHuman", err)
 
-	out, err := fx.toolReg.Run(ctx, "ask_user", map[string]any{
+	out, err := fx.askByRow(ctx, map[string]any{
 		"prompt": "REST or GraphQL?",
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_ord"}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -353,7 +409,7 @@ func TestAskUserCardOrdFollowsToolRow(t *testing.T) {
 		Role:    wire.MessageRoleTool,
 		Content: out,
 		ToolResult: &wire.ToolResult{
-			Tool:       "ask_user",
+			Tool:       "command",
 			ToolCallID: "call_ord",
 			Content:    out,
 		},
@@ -388,21 +444,10 @@ func askUserOrdPair(t *testing.T, fx *askUserFixture, ctx context.Context, phase
 		}
 	}
 	if toolOrd == 0 {
-		t.Fatalf("ask_user tool row %q missing or unstamped ord", toolCallID)
+		t.Fatalf("question tool row %q missing or unstamped ord", toolCallID)
 	}
 	if cardOrd == 0 {
 		t.Fatalf("workflow_feedback card for %q missing or unstamped ord", phaseID)
 	}
 	return toolOrd, cardOrd
-}
-
-func TestAskUserCoordinatorOnly(t *testing.T) {
-	fx := setupAskUserIntegration(t)
-	_, err := fx.toolReg.Run(context.Background(), "ask_user", map[string]any{
-		"prompt": "x",
-	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
-		Agent: "implementer"}})
-	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "coordinator") {
-		t.Fatalf("err = %v", err)
-	}
 }

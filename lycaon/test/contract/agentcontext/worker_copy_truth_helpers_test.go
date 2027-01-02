@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -45,7 +46,7 @@ func derivedWorkerStateMatrix() []workerStateMatrixCell {
 	for _, closed := range []bool{false, true} {
 		for _, unusable := range []bool{false, true} {
 			for _, planned := range []bool{false, true} {
-				for _, recovery := range []bool{false, true} {
+				for _, recovery := range []workerstate.RecoveryCause{workerstate.NoRecovery, workerstate.RecoveryNeeded, workerstate.RecordUnavailable} {
 					for _, role := range []workerstate.Role{workerstate.RoleUnbound, workerstate.RoleReviewer, workerstate.RolePlanned} {
 						for _, r := range rounds {
 							if planned && r != nil {
@@ -72,13 +73,13 @@ func derivedWorkerStateMatrix() []workerStateMatrixCell {
 									for _, op := range v.Ops {
 										opsKey = append(opsKey, string(op))
 									}
-									key := fmt.Sprintf("%s|%s|%s|%s|%t|%s", v.State, v.Reason, role, strings.Join(opsKey, ","), unaccounted, changeKind)
+									key := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%s", v.State, v.Reason, recovery, role, strings.Join(opsKey, ","), unaccounted, changeKind)
 									if seen[key] {
 										continue
 									}
 									seen[key] = true
 									out = append(out, workerStateMatrixCell{
-										name:  fmt.Sprintf("%s_%s_%s_%s", v.State, v.Reason, role, changeKind),
+										name:  fmt.Sprintf("%s_%s_%s_%s_%s", v.State, v.Reason, recovery, role, changeKind),
 										facts: f,
 										view:  v,
 									})
@@ -109,14 +110,22 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 		"reason":          string(cell.view.Reason),
 		"about":           "verify auth boundary",
 		"read":            []string{"internal/auth/token.go"},
+
+		"takes_instruction": cell.view.Admits(workerstate.OpInstruct), "has_conversation": true,
+		"awaits_acknowledgement": cell.view.Reason == workerstate.ReasonUnaccounted,
 	}
-	if cell.view.State == workerstate.Asking {
+	var ops []string
+	for _, op := range cell.view.Ops {
+		ops = append(ops, string(op))
+	}
+	row["result_ops"] = ops
+	if cell.view.State == api.WorkerStateAsking {
 		row["question"] = "Which audience claim applies?"
 	}
 	if cell.facts.Latest != nil && cell.facts.Latest.Parked {
 		row["parked_reason"] = "process_done"
 	}
-	if handle != "" && (cell.facts.OpenChanges || cell.facts.ShelvedChanges || cell.facts.UnaccountedComplete || cell.view.State == workerstate.Failed) {
+	if handle != "" && (cell.facts.OpenChanges || cell.facts.ShelvedChanges || cell.facts.UnaccountedComplete || cell.view.State == api.WorkerStateFailed) {
 		disp := "accounted"
 		switch {
 		case cell.facts.OpenChanges:
@@ -136,25 +145,28 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 	return row
 }
 
-var workerToolOps = map[string]workerstate.Operation{
-	"instruct_worker": workerstate.OpInstruct,
-	"answer_decision": workerstate.OpAnswer,
-	"preview_overlay": workerstate.OpPreview,
-	"promote_overlay": workerstate.OpPromote,
-	"reject_overlay":  workerstate.OpReject,
-	"shelve_overlay":  workerstate.OpShelve,
-	"worker_history":  workerstate.OpHistory,
+// workerActs maps the statement of each act to the operation it needs.
+var workerActs = map[string]workerstate.Operation{
+	"INTO instructions":   workerstate.OpInstruct,
+	"FROM result_changes": workerstate.OpPreview,
+	"INTO landings":       workerstate.OpPromote,
+	"INTO rejections":     workerstate.OpReject,
+	"INTO shelvings":      workerstate.OpShelve,
 }
 
 var volatilePromptVars = map[string]bool{
 	"workers": true, "workers_omitted": true, "workers_asking": true,
 	"workers_delivered": true, "workers_failed": true, "workers_idle": true,
-	"worker_result": true, "worker_digest": true, "last_worker_decision_request": true,
+	"delivered_nothing_to_land": true, "failed_workers_to_send_on": true,
+	"workers_to_correct_changes": true, "workers_to_correct_findings": true,
+	"write_workers_to_return_to": true, "read_workers_to_return_to": true, "working_workers_to_redirect": true,
+	"worker_result": true, "last_worker_decision_request": true,
 	"message_count": true, "has_needs_reply": true, "round_instructions": true,
 	"quiet_minutes": true, "model_calls": true, "estimated_spend_usd": true,
-	"spend_under_cent": true, "latest_message_seq": true, "progress_snapshot": true,
+	"spend_under_cent": true, "latest_message_seq": true, "progress_snapshot": true, "open_plan_item": true,
 	"progress_closure_armed": true, "earlier_results": true, "instruction_count": true,
-	"prior_change": true,
+	"prior_change": true, "results_to_preview": true,
+	"results_to_promote": true, "results_to_reject": true, "results_to_shelve": true,
 }
 
 var (
@@ -223,9 +235,9 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	jobs := admissionJobMap{}
 	decs := admissionDecisionMap{}
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	svc := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
-		WakeParked: func(context.Context, string) error { return nil },
+	svc := &workerops.Service{Coordination: admissiontest.Allow(),
+		Reader:           workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
 			case "implementer":

@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func compileTestRuleYAML(t *testing.T, loader *Loader, code, src string) *Rule {
@@ -65,6 +66,7 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 		"paintedwolf.capability_contract_known",
 		"paintedwolf.next_steps",
 		"paintedwolf.database_resume",
+		"paintedwolf.verdict_kept_open",
 		"paintedwolf.reason_cause",
 		"paintedwolf.reason_fix",
 		"paintedwolf.credential_length",
@@ -182,7 +184,7 @@ requires_facts:
   - mcp_call_ok
 when: >-
   tool == "command"
-  && paintedwolf.operation == "survey_repo"
+  && paintedwolf.operation == "git_commit"
   && paintedwolf.batch_phase == "dispatch"
   && paintedwolf.scope_mode == "write"
   && paintedwolf.network_mode == "isolated"
@@ -244,7 +246,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		{
 			name:               "run-a-distinct-sibling-values",
 			tool:               "command",
-			nativeOp:           "survey_repo",
+			nativeOp:           "git_commit",
 			batchPhase:         batch.PhaseDispatch,
 			scopeMode:          string(api.TaskScopeModeWrite),
 			networkMode:        "isolated",
@@ -267,7 +269,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		},
 		{
 			name:               "run-b-swapped-sibling-values",
-			tool:               "summarize",
+			tool:               "python",
 			nativeOp:           "",
 			batchPhase:         batch.PhaseIntegrate,
 			scopeMode:          string(api.TaskScopeModeRead),
@@ -328,10 +330,8 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 					act["paintedwolf.progress_open_items"],
 					act["paintedwolf.active_worker_count"], act["paintedwolf.settled_processes"])
 			}
-			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) ||
-				act["paintedwolf.receiving_tool_summarize"] != (tc.tool == "summarize") {
-				t.Fatalf("derived bool fields mismatched: one_open=%v summarize=%v",
-					act["paintedwolf.progress_has_one_open_item"], act["paintedwolf.receiving_tool_summarize"])
+			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) {
+				t.Fatalf("derived bool field mismatched: one_open=%v", act["paintedwolf.progress_has_one_open_item"])
 			}
 
 			res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gc)
@@ -340,8 +340,8 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			if fired != tc.wantFire {
 				t.Fatalf("fired = %v, want %v (trace=%+v)", fired, tc.wantFire, res.Trace)
 			}
-			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=survey_repo mcp=srv-alpha" {
-				t.Fatalf("copy[cause] = %q, want phase=dispatch op=survey_repo mcp=srv-alpha", res.Decision.Copy["cause"])
+			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=git_commit mcp=srv-alpha" {
+				t.Fatalf("copy[cause] = %q, want phase=dispatch op=git_commit mcp=srv-alpha", res.Decision.Copy["cause"])
 			}
 		})
 	}
@@ -354,7 +354,7 @@ func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
 	gcSwapped.Session.SessionID = "sess-swapped"
 	gcSwapped.ObserveCoordinatorSessionRole()
 	gcSwapped.Invocation.Tool = "command"
-	gcSwapped.Invocation.NativeOperation = "survey_repo"
+	gcSwapped.Invocation.NativeOperation = "git_commit"
 	gcSwapped.DeriveToolClassFacts()
 	gcSwapped.Workflow.BatchPhase = batch.PhaseDispatch
 	gcSwapped.Workers.ScopeMode = string(api.TaskScopeModeWrite)
@@ -399,7 +399,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"bare_repo_scope":       true,
+		"unpaginated_survey":    true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 
@@ -418,8 +418,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	if act["fire_count"] != int64(5) {
 		t.Fatalf("fire_count = %v, want 5", act["fire_count"])
 	}
-	if act["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("legitimate diagnostic flag bare_repo_scope = %v, want true", act["paintedwolf.bare_repo_scope"])
+	if act["paintedwolf.unpaginated_survey"] != true {
+		t.Fatalf("legitimate diagnostic flag unpaginated_survey = %v, want true", act["paintedwolf.unpaginated_survey"])
 	}
 	if _, exists := act["paintedwolf.undeclared_extra_key"]; exists {
 		t.Fatal("undeclared diagnostic key must not be published as an OAR fact")
@@ -442,21 +442,21 @@ kind: policy
 selector: {}
 effect: warn
 requires_facts:
-  - paintedwolf.task_callable
-when: paintedwolf.task_callable && fire_count == 0
+  - paintedwolf.command_external_reachable
+when: paintedwolf.command_external_reachable && fire_count == 0
 on_fire:
   - increment_counter
-what: "task callable"
+what: "external programs reachable"
 `)
 	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
 	gcA := NewGuardContext()
 	gcA.Session.SessionID = "sess-a"
-	RegisterRecoveryProvider(gcA, KeyTaskCallable, func(*GuardContext) bool { return true })
+	RegisterRecoveryProvider(gcA, KeyCommandExternalReachable, func(*GuardContext) bool { return true })
 	gcB := NewGuardContext()
 	gcB.Session.SessionID = "sess-b"
-	RegisterRecoveryProvider(gcB, KeyTaskCallable, func(*GuardContext) bool { return false })
+	RegisterRecoveryProvider(gcB, KeyCommandExternalReachable, func(*GuardContext) bool { return false })
 
 	resA1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcA)
 	testutil.FailErr(t, "EvaluateBlock sess-a #1", err)
@@ -474,11 +474,11 @@ what: "task callable"
 		t.Fatalf("sess-a second occurrence should see fire_count == 1 and not fire: %+v", resA2.Decision)
 	}
 
-	// A fresh session with task_callable == true must start at fire_count == 0,
+	// A fresh session where the fact is true must start at fire_count == 0,
 	// fire once, and then be suppressed on its own second occurrence.
 	gcBTrue := NewGuardContext()
 	gcBTrue.Session.SessionID = "sess-b-fresh"
-	RegisterRecoveryProvider(gcBTrue, KeyTaskCallable, func(*GuardContext) bool { return true })
+	RegisterRecoveryProvider(gcBTrue, KeyCommandExternalReachable, func(*GuardContext) bool { return true })
 	resBTrue1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcBTrue)
 	testutil.FailErr(t, "EvaluateBlock sess-b-fresh #1", err)
 	if resBTrue1.Decision == nil {
@@ -493,7 +493,7 @@ what: "task callable"
 	// Verify wrong source symbol on lazy observation is rejected.
 	gcBad := NewGuardContext()
 	gcBad.Anchor = AnchorToolPreInvoke
-	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
+	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.command_external_reachable", true)
 	if _, err := activationWithDeclaration(gcBad, InstalledEngineDeclaration()); err == nil {
 		t.Fatal("wrong source symbol for lazy observation must be rejected")
 	}
@@ -511,16 +511,6 @@ func TestClosedFactValueVocabulariesMatchDomainSSOT(t *testing.T) {
 	for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
 		if err := ValidateConditionFactValues(`paintedwolf.scope_mode == "`+string(mode)+`"`, nil); err != nil {
 			t.Errorf("scope_mode %q rejected: %v", mode, err)
-		}
-	}
-	for _, order := range []api.WorkerPromoteOrderKind{
-		api.WorkerPromoteOrderIndependent,
-		api.WorkerPromoteOrderCleanIfFirst,
-		api.WorkerPromoteOrderSequential,
-		api.WorkerPromoteOrderCleanAfter,
-	} {
-		if err := ValidateConditionFactValues(`paintedwolf.promote_order == "`+string(order)+`"`, nil); err != nil {
-			t.Errorf("promote_order %q rejected: %v", order, err)
 		}
 	}
 	profile := oarcore.StandardProfiles()[oarcopy.ProfileContentSafety]
@@ -765,8 +755,8 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcAbsent.Anchor = AnchorToolPreInvoke
 	actAbsent, err := activationWithDeclaration(gcAbsent, decl)
 	testutil.FailErr(t, "absent activation", err)
-	if _, present := actAbsent["paintedwolf.command_form"]; present {
-		t.Fatal("command_form must be absent when producer leaves it unset")
+	if _, present := actAbsent["paintedwolf.python_outside_route_command"]; present {
+		t.Fatal("python_outside_route_command must be absent when producer leaves it unset")
 	}
 	if _, present := actAbsent["paintedwolf.mode_denied"]; present {
 		t.Fatal("mode_denied must be absent when producer leaves it unset")
@@ -776,14 +766,14 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcAbsentWithFixture.Anchor = AnchorToolPreInvoke
 	gcAbsentWithFixture.FromScenario = true
 	gcAbsentWithFixture.fixtureInputs = map[string]any{
-		"paintedwolf.command_form": "read_file",
+		"paintedwolf.python_outside_route_command": true,
 	}
 	pubAbsent, _, err := publishOccurrence(gcAbsentWithFixture, decl)
 	testutil.FailErr(t, "publishOccurrence absent with fixture", err)
-	if got := pubAbsent.writtenBy["paintedwolf.command_form"]; got != "oar.conformance.fixture" {
+	if got := pubAbsent.writtenBy["paintedwolf.python_outside_route_command"]; got != "oar.conformance.fixture" {
 		t.Fatalf("fixture source = %q, want oar.conformance.fixture (must not impersonate runtime source)", got)
 	}
-	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
+	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.python_outside_route_command", `paintedwolf.python_outside_route_command`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
 	testutil.FailErr(t, "absent filled by fixture", err)
 	if resAbsent.Decision == nil || resAbsent.Decision.Rule != "ABSENT_FILLED" {
 		t.Fatalf("absent optional fact should accept valid fixture input, got %+v", resAbsent.Decision)
@@ -792,11 +782,11 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture := NewGuardContext()
 	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
 	gcPresentWithFixture.FromScenario = true
-	gcPresentWithFixture.Invocation.NativeOperation = "survey_repo"
+	gcPresentWithFixture.Invocation.PythonOutsideReadRoute = PythonOutsideReadRouteCommand
 	gcPresentWithFixture.fixtureInputs = map[string]any{
-		"paintedwolf.command_form": "spoofed_form",
+		"paintedwolf.python_outside_route_command": false,
 	}
-	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "repo-map"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.python_outside_route_command", `paintedwolf.python_outside_route_command`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
 	if resPresent.Decision == nil || resPresent.Decision.Rule != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)

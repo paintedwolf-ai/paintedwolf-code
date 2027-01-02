@@ -1,11 +1,14 @@
 package guidance
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 func TestEvaluateFindingSummaryRefusesZeroAndOverflowLineNumbers(t *testing.T) {
@@ -25,13 +28,13 @@ func TestEvaluateFindingSummaryRefusesZeroAndOverflowLineNumbers(t *testing.T) {
 	ev.ByPath["pkg/app.go"] = []string{"read#1"}
 
 	// Valid positive line passes.
-	if res := EvaluateFindingSummary("", "Run exists", "read#1:2", ev); !res.Grounded {
+	if res := EvaluateFindingSummary(evidence.CitationRoots{}, "Run exists", "read#1:2", ev); !res.Grounded {
 		t.Fatalf("valid read#1:2 unexpectedly refused: %+v", res)
 	}
 
 	// Zero and overflowing line numbers must be refused rather than silently dropped.
 	for _, ref := range []string{"read#1:0", "read#1:99999999999999999999"} {
-		res := EvaluateFindingSummary("", "bad line ref", ref, ev)
+		res := EvaluateFindingSummary(evidence.CitationRoots{}, "bad line ref", ref, ev)
 		if res.Grounded || res.Code != policycode.FindingUngrounded {
 			t.Fatalf("ref %q should be refused as ungrounded, got %+v", ref, res)
 		}
@@ -60,7 +63,7 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 			Excerpt:  "return errUniqueQuoteMismatch",
 			Evidence: "read#99",
 		}
-		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+		res := bindLooseCitation(evidence.CitationRoots{}, finding, ev, evidence.Resolution{
 			Path:    "pkg/service.go",
 			Line:    1,
 			Verdict: evidence.VerdictUnverifiable,
@@ -94,7 +97,7 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 			Excerpt:  "return errRepeatedQuoteHere",
 			Evidence: "read#99",
 		}
-		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+		res := bindLooseCitation(evidence.CitationRoots{}, finding, ev, evidence.Resolution{
 			Path:    "pkg/service.go",
 			Line:    1,
 			Verdict: evidence.VerdictUnverifiable,
@@ -138,7 +141,7 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 			Excerpt:  "return errRepeatedAcrossHandles",
 			Evidence: "read#99",
 		}
-		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+		res := bindLooseCitation(evidence.CitationRoots{}, finding, ev, evidence.Resolution{
 			Path:    "pkg/service.go",
 			Line:    1,
 			Verdict: evidence.VerdictUnverifiable,
@@ -218,5 +221,21 @@ func TestFormatOffenderReportRespectsTwoByteSeparatorLimit(t *testing.T) {
 	}
 	if report.Omitted == 0 {
 		t.Fatalf("expected at least one omitted token to stay within %d bytes, got %+v", MaxOffenderSampleChars, report)
+	}
+}
+
+// A quote is found in the record of its file in whichever attached folder the file is.
+func TestLooseCitationBindsInAnAttachedFolder(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	roots := evidence.CitationRoots{ActiveRootID: "first", ProjectDir: first, Roots: []projectroot.RootRef{
+		{ID: "first", Label: "first", Path: first, IsPrimary: true}, {ID: "second", Label: "second", Path: second},
+	}}
+	guide := evidencetest.NumberedDelivery(t, "read#1", "guide.md", 1, "# guide", "the limit is forty requests", "")
+	guide.RootID = "second"
+	evidence.StampDisplayKeys(roots, &guide)
+	finding := WorkerFindingInput{Path: filepath.Join(second, "guide.md"), Line: 2, Excerpt: "the limit is forty requests", Evidence: "read#99"}
+	res := bindLooseCitation(roots, finding, evidence.AssembleLedger([]evidence.Record{guide}), evidence.Resolution{Verdict: evidence.VerdictUnverifiable})
+	if res.Verdict != evidence.VerdictBound || res.Handle != "read#1" {
+		t.Fatalf("resolution = %+v, want the record of the attached folder", res)
 	}
 }

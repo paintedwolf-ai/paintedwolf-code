@@ -1,0 +1,37 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_TARGET_MISMATCH
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.chat_worktree, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.project_folder, paintedwolf.rejection_code, paintedwolf.requested_path, paintedwolf.root_label, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_MISMATCH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land in this workspace.'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}.'
+cause: '{% if paintedwolf.requested_path %}The chat now uses `{{ paintedwolf.requested_path }}` instead.{% else %}This chat does not use that folder now.{% endif %}'
+why: Landing the result would change a folder that this chat does not use now.
+fix: '{% if paintedwolf.project_folder %}Only the user can switch this chat: in the Git tab they choose Return to project folder, which removes the chat''s worktree and needs its changes committed first. Tell the user this and keep the result pending or shelved. Once that is done, land it again with the same `overlay_id`.{% else %}{% if paintedwolf.chat_worktree %}Only the user can give this chat its worktree at that path again: they move away what is there now and choose Create worktree in the Git tab. Tell the user this and keep the result pending or shelved. Once that is done, land it again with the same `overlay_id`.{% else %}The result can land only while this chat uses that same folder. Tell the user this and keep the result pending or shelved.{% endif %}{% endif %}{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: 'Do not make the changes again or land them another way unless the user asks for it.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      overlay_id: result-legacy
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      requested_path: /tmp/worktree
+      project_folder: true
+  - id: left_worktree
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      requested_path: /tmp/project
+      chat_worktree: true
+  - id: project_unread
+    vars:
+      overlay_id: result-legacy
+      path: /tmp/project

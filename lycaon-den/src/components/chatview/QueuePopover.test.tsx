@@ -486,58 +486,86 @@ describe("QueuePopover", () => {
     expect(h.onEndArrange).toHaveBeenCalledOnce();
   });
 
-  it("keeps the first editor open when switching rows during a save, staying open on failure or rejection and switching on success", async () => {
-    let settle!: (ok: boolean) => void;
-    let rejectSave!: (err: Error) => void;
-    let mode: "resolve" | "reject" = "reject";
+  it("keeps the editor open with user text when update fails, and keeps B open when A's delayed save resolves", async () => {
+    let resolveA!: (ok: boolean) => void;
     const h = handlers();
-    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve, reject) => {
-      settle = resolve;
-      rejectSave = reject;
-    }));
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { resolveA = resolve; }));
     render(() => (
-      <QueuePopover items={[item("a", "first"), item("b", "second")]} running={false} paused={false} {...h} />
+      <QueuePopover
+        items={[item("a", "first"), item("b", "second")]}
+        running={false}
+        paused={false}
+        {...h}
+      />
     ));
 
-    // Start editing row A and submit an async save.
-    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    // Edit A, submit with Enter (delayed), and reject: editor stays open with edited text and no endArrange.
+    const editButtons = screen.getAllByTestId("queue-edit");
+    flush(() => fireEvent.click(editButtons[0]!));
+    const inputA = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    inputA.value = "first-edited";
+    fireEvent.input(inputA);
+    fireEvent.keyDown(inputA, { key: "Enter" });
+    resolveA(false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first-edited");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    // Retry Enter (delayed), then click edit on B while A's save is still in flight.
+    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
+    const remainingEditButtons = screen.getAllByTestId("queue-edit");
+    flush(() => fireEvent.click(remainingEditButtons[remainingEditButtons.length - 1]!));
+    expect(h.onBeginArrange).toHaveBeenCalledTimes(2);
+    expect(h.onEndArrange).toHaveBeenCalledTimes(1);
+
+    // When A's save resolves, B's editor stays open and endArrange is not called a second time.
+    resolveA(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("second");
+    expect(h.onEndArrange).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the editor open if the user types more or reopens the same item while a save is in flight", async () => {
+    let resolveSave!: (ok: boolean) => void;
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave = resolve; }));
+    const { unmount } = render(() => (
+      <QueuePopover items={[item("a", "first")]} running={false} paused={false} {...h} />
+    ));
+
+    // (1) User presses Enter, then keeps typing while the save is in flight.
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
-    input.value = "first edited";
+    input.value = "first-v1";
     fireEvent.input(input);
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(h.onUpdate).toHaveBeenCalledWith("a", "first edited");
-
-    // Click Edit on row B while row A's save is still in flight -> row A stays open.
-    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
-    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first edited");
+    input.value = "first-v2";
+    fireEvent.input(input);
+    resolveSave(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first-v2");
     expect(h.onEndArrange).not.toHaveBeenCalled();
+    unmount();
 
-    // Rejecting the save promise counts as a failure: row A stays open with its text.
-    if (mode === "reject") {
-      rejectSave(new Error("network down"));
-      mode = "resolve";
-    }
-    await Promise.resolve();
-    await Promise.resolve();
-    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first edited");
-    expect(h.onEndArrange).not.toHaveBeenCalled();
-
-    // Retry row A and click Edit on row B again; this time save returns false -> still stays on row A.
-    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
-    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
-    settle(false);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first edited");
-    expect(h.onEndArrange).not.toHaveBeenCalled();
-
-    // Retry row A and click Edit on row B again; save succeeds -> closes row A and opens row B.
-    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
-    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
-    settle(true);
-    await waitFor(() =>
-      expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("second"),
-    );
-    expect(h.onEndArrange).toHaveBeenCalledOnce();
+    // (2) User presses Enter, cancels with Escape, and reopens the same item while the save is in flight.
+    let resolveSave2!: (ok: boolean) => void;
+    const h2 = handlers();
+    h2.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave2 = resolve; }));
+    render(() => (
+      <QueuePopover items={[item("a", "first")]} running={false} paused={false} {...h2} />
+    ));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input2.value = "first-v1";
+    fireEvent.input(input2);
+    fireEvent.keyDown(input2, { key: "Enter" });
+    flush(() => fireEvent.keyDown(input2, { key: "Escape" }));
+    expect(h2.onEndArrange).toHaveBeenCalledTimes(1);
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    expect(h2.onBeginArrange).toHaveBeenCalledTimes(2);
+    resolveSave2(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+    expect(h2.onEndArrange).toHaveBeenCalledTimes(1);
   });
 });

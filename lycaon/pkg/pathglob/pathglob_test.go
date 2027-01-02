@@ -32,6 +32,14 @@ func TestMatchRecursiveAndWholeRoot(t *testing.T) {
 }
 
 func TestScopeMatchesRecordedNames(t *testing.T) {
+	names := []string{"a", "a ", " a", " a ", "a\t", "a\u2002"}
+	for _, pattern := range names {
+		for _, name := range names {
+			if covers := pathglob.Covers(pattern, name); covers != (name == pattern) || pathglob.Covers(pattern, name+"/b") != covers {
+				t.Errorf("scope %q covers %q or its child incorrectly", pattern, name)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		path          string
 		literal, glob bool
@@ -42,10 +50,10 @@ func TestScopeMatchesRecordedNames(t *testing.T) {
 		{"a /b", false, false},
 		{"a/b", true, false},
 	} {
-		if got := pathglob.Covers(" a ", tc.path); got != tc.literal {
+		if got := pathglob.Covers("a", tc.path); got != tc.literal {
 			t.Errorf("literal scope for %q = %v", tc.path, got)
 		}
-		if got := pathglob.Covers(" a* ", tc.path); got != tc.glob {
+		if got := pathglob.Covers("a*", tc.path); got != tc.glob {
 			t.Errorf("glob scope for %q = %v", tc.path, got)
 		}
 	}

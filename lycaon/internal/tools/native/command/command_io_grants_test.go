@@ -13,14 +13,17 @@ func TestCommandIORedirectUsesReviewedWriteRoots(t *testing.T) {
 	// A nonexistent root exercises resolution without external filesystem writes.
 	root := filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "approved-command-output", t.Name())
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{
-		{ID: "implement", Tools: map[string]bool{"write": true, "command": true, "verify": true}},
+		{ID: "implement", Tools: map[string]bool{"write": true, "command": true}},
 	})
-	for _, tool := range []string{"command", "verify"} {
-		for _, field := range []string{"stdout_to", "stderr_to"} {
-			t.Run(tool+"/"+field, func(t *testing.T) {
+	for _, tool := range []string{"command"} {
+		for _, operator := range []string{">", "2>"} {
+			t.Run(tool+"/"+operator, func(t *testing.T) {
 				tc := testToolContext(t.TempDir())
 				path := filepath.Join(root, "output.txt")
-				args := map[string]any{field: path}
+				redirectTo := func(path string) map[string]any {
+					return map[string]any{"command": "true " + operator + " '" + path + "'"}
+				}
+				args := redirectTo(path)
 				if _, err := commandIOFor(t.Context(), boundary, tc, args, tool); err == nil {
 					t.Fatal("unapproved external redirect was accepted")
 				}
@@ -37,11 +40,11 @@ func TestCommandIORedirectUsesReviewedWriteRoots(t *testing.T) {
 					filepath.Join(root+"-sibling", "output.txt"),
 					filepath.Join(root, ".git", "config"),
 				} {
-					if _, err := commandIOFor(t.Context(), boundary, tc, map[string]any{field: rejected}, tool); err == nil {
+					if _, err := commandIOFor(t.Context(), boundary, tc, redirectTo(rejected), tool); err == nil {
 						t.Fatalf("write-root grant covered refused redirect %q", rejected)
 					}
 				}
-				_, err = commandIOFor(t.Context(), boundary, tc, map[string]any{field: filepath.Join(root, ".paintedwolf", "approvals.yaml")}, tool)
+				_, err = commandIOFor(t.Context(), boundary, tc, redirectTo(filepath.Join(root, ".paintedwolf", "approvals.yaml")), tool)
 				testutil.FailErr(t, "resolve policy output for commit-time diff review", err)
 				tc.Files.GrantedWriteRoots = nil
 				if _, err := commandIOFor(t.Context(), boundary, tc, args, tool); err == nil {

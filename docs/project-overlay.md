@@ -68,11 +68,38 @@ An unknown surface id is refused rather than given a fallback meaning. Read base
 
 ## Policy files
 
+A path pattern covers the same files in every rule: review rules, workflow review policies, and approval rules share one path-matching contract.
+
+### `review.yaml` — edit review
+
+Project rules add to the bundled and device rules. The host reads the current rules before deciding whether a person must review an edit. If the project file cannot be read, the host requires review and refuses to overwrite the file in Settings.
+
+A review exception applies only to the file the person named. For a folder operation, any covered file without its own exception still requires review. If part of the folder cannot be inspected, the host asks for review. If the list of exceptions cannot be read, none apply. Workflow review takes precedence over exceptions. A change waits when the host cannot determine the workflow requirement.
+
+### `rules/*.yaml` — refusals
+
+A rule names the calls it refuses in `when`. One that matches because a call changes files (`tool_is_write`) holds for every way of changing them: commands, Python, started programs, restored versions, and files taken over from a worker. Started programs are held by the sandbox ([limit](security.md#trust-boundaries)). Files stay readable, and what Git records in `.git` stays open. Nobody is asked about a refused change, and no approval opens it. When a condition cannot be read, the call is refused. `phase_required` has no effect.
+
 ### `approvals.yaml` — additive tightening
 
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
+
+A rule's `path` names files by their place in a folder of the project, and covers everything below each match:
+
+| Pattern | Covers |
+|---|---|
+| `secrets`, `*.pem` | that name at any depth, in the project and outside it |
+| `secrets/**`, `./*` | places counted from each folder of the project |
+| `@app/secrets` | a place in the folder labelled `app`; `@scratch` and `@output` are the chat's own folders |
+| `/srv/keys`, `~/keys` | a place on this computer |
+
+A name counts from the project folder: when that folder, or one above it, has the name, the project's files are not covered by it. Inside another attached folder, an attached folder's own name counts too. An unknown label reads as an ordinary folder name, so `@types/**` is a folder called `@types`. Device rules and the primary folder's rules hold in every folder of the project. Another folder's path rules hold for its own files; one that starts with `/` or `~` holds for every call of a project with that folder attached.
+
+The host compares the pattern with the file an operation reaches, however the call spells it: links are followed, a worker's copy has the place of its original, and moving, removing or copying a folder counts for the files inside. A folder is covered when every file in it would be, so `secrets/**` also holds for listing or searching `secrets`. A search or listing that starts further up leaves covered files out, and its result names them and the rule. A call that names one of them asks, or is refused where the rule denies. A command that changes several files asks once, before the first change; when one of them is denied or declined, none changes.
+
+A saved approval answers such a rule only for the files or folders it was given for, and only the rule of the folder that its card named; allowing a tool or a command does not. A Git object named by hash counts as the files holding it in the index or `HEAD`. For other versions, the host checks history and current files. Every path rule covers contents with no known location. Type and size stay readable. The rules hold alike for file tools, for the commands that carry out their own reads and writes, for the bundled Python, and, through the sandbox, for the programs a command starts.
 
 ### `limits.yaml` — spend tightening only
 

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,6 +34,18 @@ type CheckpointStop interface {
 type WatchStop interface {
 	FenceWatches(ctx context.Context, sessionIDs []string) error
 	ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error)
+}
+
+// RecordStop keeps record commits of stopped sessions from starting work.
+type RecordStop interface {
+	Stop(ctx context.Context, sessionIDs []string) error
+}
+
+// SetRecordStop wires the record commits that a stop ends.
+func (m *Service) SetRecordStop(stop RecordStop) {
+	if m != nil {
+		m.recordStop = stop
+	}
 }
 
 // SetWorkflowStop wires workflow teardown.
@@ -56,6 +69,13 @@ func (m *Service) SetWatchStop(stop WatchStop) {
 	}
 }
 
+// SetStopEnded wires what waits for a stop to end, whatever its outcome.
+func (m *Service) SetStopEnded(ended func(context.Context)) {
+	if m != nil {
+		m.stopEnded = ended
+	}
+}
+
 // Abort stops a session tree and retains its queued turns.
 func (m *Service) Abort(ctx context.Context, id, reason string) error {
 	id = strings.TrimSpace(id)
@@ -66,10 +86,10 @@ func (m *Service) Abort(ctx context.Context, id, reason string) error {
 		return fmt.Errorf("session manager not configured")
 	}
 	stopCtx := context.WithoutCancel(ctx)
-	if _, err := m.sessionStore.Get(stopCtx, id); err != nil {
+	rootID, err := sessiontree.RootOf(stopCtx, m.sessionStore, id)
+	if err != nil {
 		return err
 	}
-	rootID := m.gate.RootID(stopCtx, id)
 	flight, leader := m.gate.Begin(rootID)
 	if !leader {
 		return flight.Wait(ctx)
@@ -96,9 +116,19 @@ func (m *Service) runSessionStopLeader(ctx context.Context, rootID string, fligh
 		if m.stopped != nil {
 			m.stopped(ctx, rootID)
 		}
+		if m.stopEnded != nil {
+			m.stopEnded(ctx)
+		}
 	}()
 	err = m.stopSessionTree(ctx, rootID, reason, options)
 	return err
+}
+
+func (m *Service) stopTreeRecords(ctx context.Context, rootID string, tree []store.SessionTreeMember, errs []error) []error {
+	if m.recordStop == nil {
+		return errs
+	}
+	return appendStopError(errs, "stop record commits", rootID, m.recordStop.Stop(ctx, treeSessionIDs(tree)))
 }
 
 func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, options sessionStopOptions) error {
@@ -113,6 +143,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 	if m.watchStop != nil {
 		errs = appendStopError(errs, "fence watches", rootID, m.watchStop.FenceWatches(ctx, treeSessionIDs(tree)))
 	}
+	errs = m.stopTreeRecords(ctx, rootID, tree, errs)
 	m.cancelTreeTurns(ctx, tree)
 
 	errs = m.stopTreeWorkers(ctx, tree, reason, errs)
@@ -125,6 +156,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 		if m.watchStop != nil {
 			errs = appendStopError(errs, "fence refreshed watches", rootID, m.watchStop.FenceWatches(ctx, treeSessionIDs(tree)))
 		}
+		errs = m.stopTreeRecords(ctx, rootID, tree, errs)
 		m.cancelTreeTurns(ctx, tree)
 	}
 
@@ -159,11 +191,11 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 	}
 	if !watchReconcileFailed {
 		for _, sess := range tree {
-			if err := m.sessionStore.SetSessionStatus(ctx, sess.ID, api.SessionStatusIdle); err != nil {
+			if err := m.sessionStore.SetSessionIdle(ctx, sess.ID, api.SessionIdleDispositionUserStopped); err != nil {
 				errs = appendStopError(errs, "mark session idle", sess.ID, err)
 			}
 		}
-		m.status.PublishIdle(ctx, rootID, api.SessionIdleDispositionUserStopped)
+		m.status.PublishIdle(ctx, rootID)
 	}
 	m.QueueChecklistReconcileNudge(ctx, rootID)
 	return errors.Join(errs...)
@@ -241,7 +273,7 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 		errs = appendStopError(errs, "settle prompts", sess.ID, settleErr)
 	}
 	if isWorkerChild {
-		errs = appendStopError(errs, "dispose runtime", sess.ID, m.chats.DisposeRuntime(ctx, sess.ID))
+		errs = appendStopError(errs, "reset runtime", sess.ID, m.chats.ResetRuntime(ctx, sess.ID))
 	} else {
 		errs = appendStopError(errs, "release runtime", sess.ID, m.chats.ReleaseRuntime(ctx, sess.ID))
 	}

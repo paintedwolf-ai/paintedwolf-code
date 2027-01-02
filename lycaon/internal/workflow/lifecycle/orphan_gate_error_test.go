@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,7 +79,7 @@ func TestReconcileOrphanedRunsProtectsOnLateGateReadErrorsAndControls(t *testing
 				WorkflowID:      "plan",
 				WorkflowVersion: "1.0.1",
 				Status:          api.WorkflowRunStatusRunning,
-				CurrentPhase:    "intake",
+				CurrentPhase:    "research",
 				Revision:        1,
 				CreatedAt:       old,
 				UpdatedAt:       old,
@@ -89,7 +90,7 @@ func TestReconcileOrphanedRunsProtectsOnLateGateReadErrorsAndControls(t *testing
 				Phase:    run.CurrentPhase,
 				WakeOwed: tc.wakeOwed,
 			})
-			testutil.FailErr(t, "create run", mgr.Store.State.CreateState(ctx, run, sess.WorkspacePath, vars))
+			testutil.FailErr(t, "create run", runstatetest.Start(ctx, mgr.Store, run, sess.WorkspacePath, vars))
 
 			mgr.Recovery.Busy = func(context.Context, string) bool { return false }
 			mgr.Recovery.Before = time.Now().UTC()

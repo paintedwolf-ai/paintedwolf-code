@@ -5,7 +5,8 @@ description_effects:
   mutation: >-
     File creation, edits, and redirects.
   external_exec: >-
-    Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open `tool-output/...` paths. `"$(native_path -- PATH)"`
+    End a command that checks the work with `| verify`. It records whether the commands piped into it passed; `verify --help` has other forms.
+    Bare python and python3 use the installed interpreter on the command PATH, for the project's own environment, packages and tests. Installed programs and `&` jobs cannot open `tool-output/...` paths. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_read: >-
     Pipe `cat PATH | program`.
@@ -18,105 +19,11 @@ schema:
   type: object
   properties:
     secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
-    verification: {type: boolean, default: false, description: Whole-program verdict.}
-    objective_id: {type: string, pattern: '^p[1-9][0-9]*$', description: "Progress objective; requires verification:true."}
     until_complete: {type: boolean, default: false, description: "Park on timeout until terminal result."}
     command: {type: string, description: Bash source.}
-    progress_update:
-      type: object
-      minProperties: 1
-      additionalProperties: false
-      description: "Settle progress changes once before gated effects."
-      properties:
-        replace:
-          type: array
-          minItems: 1
-          maxItems: 48
-          description: "Replace rows; mint p<N>, optional last. Exclusive with add/update/remove."
-          items:
-            type: object
-            additionalProperties: false
-            required: [label]
-            properties:
-              label:
-                type: string
-                minLength: 1
-                maxLength: 240
-                description: "Deliverable outcome; include final CLI/UI snapshot row."
-              state:
-                type: string
-                enum: [pending, done, na, optional]  # codegen:ProgressItemState
-                default: pending
-                description: "State (na=descoped; optional=note)."
-        add:
-          type: array
-          minItems: 1
-          maxItems: 48
-          description: "Insert rows before optional unless after_id is set."
-          items:
-            type: object
-            additionalProperties: false
-            required: [label]
-            properties:
-              label:
-                type: string
-                minLength: 1
-                maxLength: 240
-                description: Deliverable.
-              state:
-                type: string
-                enum: [pending, optional]  # codegen:ProgressItemState.initial
-                default: pending
-                description: Initial state.
-              after_id:
-                type: string
-                pattern: '^(start|p[1-9][0-9]*)$'
-                description: "Insert after row ID, or start."
-        update:
-          type: array
-          minItems: 1
-          maxItems: 48
-          description: "Patch rows by ID; omit unchanged fields."
-          items:
-            type: object
-            additionalProperties: false
-            required: [id]
-            properties:
-              id:
-                type: string
-                pattern: '^p[1-9][0-9]*$'
-                description: Row ID.
-              state:
-                type: string
-                enum: [pending, done, na, optional]  # codegen:ProgressItemState
-                description: "State (done=verified; na=descoped)."
-              label:
-                type: string
-                minLength: 1
-                maxLength: 240
-                description: Label.
-        remove:
-          type: array
-          minItems: 1
-          maxItems: 48
-          uniqueItems: true
-          description: Row IDs to delete.
-          items:
-            type: string
-            pattern: '^p[1-9][0-9]*$'
-        acknowledge_results:
-          type: array
-          minItems: 1
-          maxItems: 32
-          uniqueItems: true
-          description: "Reviewed result_handle values."
-          items:
-            type: string
-            minLength: 1
-            maxLength: 128
     cwd: {type: string, description: "Empty: session folder. Use $name[/sub], @label[/sub], or abs path."}
     terminal_capture: {type: object, additionalProperties: false, description: "One-shot PTY screen for one literal executable; no chains, pipes, redirects, or folder vars. Omit for text checks.", properties: {winsize: {type: object, additionalProperties: false, description: Dimensions., required: [cols, rows], properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}, caption: {type: string, maxLength: 240, description: Label.}}}
-    snapshot_capture: {type: object, additionalProperties: false, description: "Use {} with bare GUI executable; host sets APP_SNAPSHOT and attaches PNG on zero exit.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
+    snapshot_capture: {type: object, additionalProperties: false, description: "Picture drawn by a GUI program's own code: the command writes a PNG to $APP_SNAPSHOT and exits 0; {} suffices. Host sets the path and attaches the PNG.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

@@ -4,6 +4,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -26,6 +27,14 @@ func skillTestReader(t *testing.T, host HostFacts, turn TurnProjection) Reader {
 		turn.Declared = true
 	}
 	host.WebSearch = true
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			host.RecordServices = append(host.RecordServices, op.Service)
+		}
+	}
 	reader, err := NewReader(host, turn)
 	testutil.FailErr(t, "new reader", err)
 	return reader
@@ -48,8 +57,8 @@ func TestSkillVarsCoordinatorSurface(t *testing.T) {
 	if vars["profile_has_command"] != true {
 		t.Fatalf("profile_has_command = %v", vars["profile_has_command"])
 	}
-	if vars["profile_has_task"] != true {
-		t.Fatalf("coordinator floor must offer task: %v", vars["profile_has_task"])
+	if writes, _ := vars["can_write"].(map[string]bool); !writes["workers_insert"] {
+		t.Fatalf("a coordinator can start workers: can_write = %v", writes)
 	}
 	if _, ok := vars["on_worker_branch"]; !ok {
 		t.Fatal("on_worker_branch must be set")
@@ -79,8 +88,8 @@ func TestSkillVarsWorkerProfile(t *testing.T) {
 	if vars["profile_has_command"] != true {
 		t.Fatalf("profile_has_command = %v", vars["profile_has_command"])
 	}
-	if vars["profile_has_task"] != false {
-		t.Fatalf("worker must not hold task: %v", vars["profile_has_task"])
+	if writes, _ := vars["can_write"].(map[string]bool); writes["workers_insert"] {
+		t.Fatal("a worker cannot start workers")
 	}
 	if vars["surface_id"] != "" {
 		t.Fatalf("worker vars must not carry coordinator surface_id: %v", vars["surface_id"])
@@ -120,15 +129,15 @@ func TestSkillVarsCallerShapeSurvivesMerges(t *testing.T) {
 }
 
 func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
-	offered := []string{"command", "held_result"}
-	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "worker_readonly", Offered: offered})
+	offered := []string{"command", "page_open"}
+	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "implement", Offered: offered})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_held_result"] != true {
-		t.Fatalf("offered deferred tool must render as held: %v", vars["profile_has_held_result"])
+	if vars["profile_has_page_open"] != true {
+		t.Fatalf("offered deferred tool must render as held: %v", vars["profile_has_page_open"])
 	}
-	if vars["profile_has_held_stop"] != false {
-		t.Fatalf("deferred tool outside Offered must stay requestable: %v", vars["profile_has_held_stop"])
+	if vars["profile_has_page_act"] != false {
+		t.Fatalf("deferred tool outside Offered must stay requestable: %v", vars["profile_has_page_act"])
 	}
 	if vars["profile_has_command"] != true {
 		t.Fatalf("sticky tool must render as held: %v", vars["profile_has_command"])
@@ -139,13 +148,10 @@ func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
 	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_scan_query"] != true {
-		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_scan_query"])
+	if vars["profile_has_command"] != true {
+		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_command"])
 	}
-	if vars["profile_has_command_output"] != true {
-		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_command_output"])
-	}
-	if vars["profile_has_task"] != true {
-		t.Fatalf("offered tool must render as held: %v", vars["profile_has_task"])
+	if vars["profile_has_page_open"] != true {
+		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_page_open"])
 	}
 }

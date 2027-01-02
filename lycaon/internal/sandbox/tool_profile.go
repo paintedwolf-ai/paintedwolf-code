@@ -2,13 +2,13 @@ package sandbox
 
 import (
 	"fmt"
-	"strings"
+	"slices"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/watchkind"
-	"gopkg.in/yaml.v3"
 )
 
 // ToolProfile is a loaded tool permission profile.
@@ -19,22 +19,34 @@ type ToolProfile struct {
 	// StickyTools always load their schemas.
 	StickyTools map[string]bool
 	// DeferredTools load their schemas through request_tools.
-	DeferredTools   map[string]bool
-	DenyTools       []string
-	MCPDeny         []string
-	ReadGlobs       []string
-	WriteGlobs      []string
-	WaitConditions  []string
-	WatchConditions []string
-	CommandEffects  toolcontract.CommandEffects
+	DeferredTools map[string]bool
+	DenyTools     []string
+	MCPDeny       []string
+	ReadGlobs     []string
+	WriteGlobs    []string
+	// CommandEffects holds the effect classes and the tokens the profile allows.
+	CommandEffects toolcontract.CommandEffects
+	// HeldByPosture holds the effect classes that the session's posture took
+	// out of CommandEffects.
+	HeldByPosture toolcontract.CommandEffects
 	// MergeReconcileWrites lets the profile write the paths an overlay
 	// promotion registered as conflicts for its session, outside WriteGlobs.
 	MergeReconcileWrites bool
 	// Records narrows which of the five closed record kinds this profile reads.
 	// Nil (omitted in YAML) means all five kinds.
-	Records       []recordrelations.Kind
-	CommandScope  recordrelations.CommandScope
-	RootRelations []string
+	Records []recordrelations.Kind
+	// RecordWriteOperations lists the record operations this profile grants. A
+	// profile that grants a released tool grants the operations that stand for it.
+	RecordWriteOperations []string
+	// DenyRecordWriteOperations lists catalog operation IDs explicitly withheld
+	// from this profile (including operations translated at load from released
+	// deny_tools selectors such as handoff_*).
+	DenyRecordWriteOperations []string
+	CommandScope              recordrelations.CommandScope
+	RootRelations             []string
+	// WithoutFolder says that CommandScope is narrow because the session has no
+	// folder, and not by the profile's own choice.
+	WithoutFolder bool
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -116,22 +128,23 @@ func (m *ToolMode) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type toolProfileFile struct {
-	ID                   string                            `yaml:"id"`
-	Description          string                            `yaml:"description"`
-	Tools                map[string]ToolMode               `yaml:"tools"`
-	DenyTools            []string                          `yaml:"deny_tools"`
-	MCPDeny              []string                          `yaml:"mcp_deny"`
-	ReadScope            string                            `yaml:"read_scope"`
-	WriteScope           string                            `yaml:"write_scope"`
-	ReadScopes           []string                          `yaml:"read_scopes"`
-	WriteScopes          []string                          `yaml:"write_scopes"`
-	WaitConditions       []string                          `yaml:"wait_conditions"`
-	WatchConditions      []string                          `yaml:"watch_conditions"`
-	CommandEffects       []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	MergeReconcileWrites bool                              `yaml:"merge_reconcile_writes"`
-	Records              []recordrelations.Kind            `yaml:"records"`
-	CommandScope         recordrelations.CommandScope      `yaml:"command_scope"`
-	RootRelations        []string                          `yaml:"root_relations"`
+	ID                    string                            `yaml:"id"`
+	Description           string                            `yaml:"description"`
+	Tools                 map[string]ToolMode               `yaml:"tools"`
+	DenyTools             []string                          `yaml:"deny_tools"`
+	MCPDeny               []string                          `yaml:"mcp_deny"`
+	ReadScope             string                            `yaml:"read_scope"`
+	WriteScope            string                            `yaml:"write_scope"`
+	ReadScopes            []string                          `yaml:"read_scopes"`
+	WriteScopes           []string                          `yaml:"write_scopes"`
+	WaitConditions        []string                          `yaml:"wait_conditions"`
+	CommandEffects        []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	CommandTokens         []toolcontract.CommandToken       `yaml:"command_tokens"`
+	MergeReconcileWrites  bool                              `yaml:"merge_reconcile_writes"`
+	Records               []recordrelations.Kind            `yaml:"records"`
+	CommandScope          recordrelations.CommandScope      `yaml:"command_scope"`
+	RootRelations         []string                          `yaml:"root_relations"`
+	RecordWriteOperations []string                          `yaml:"record_write_operations"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -147,15 +160,37 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err != nil {
 		return ToolProfile{}, fmt.Errorf("profile %q command effects: %w", raw.ID, err)
 	}
+	tokens, err := toolcontract.NewCommandTokens(raw.CommandTokens...)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q command tokens: %w", raw.ID, err)
+	}
+	if tokens != 0 && effects == 0 {
+		return ToolProfile{}, fmt.Errorf("profile %q allows command tokens but declares no command_effects", raw.ID)
+	}
 	readGlobs, writeGlobs, err := resolveProfileScopes(raw, scopes)
 	if err != nil {
 		return ToolProfile{}, err
+	}
+	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWriteOperations, raw.CommandScope, raw.RootRelations); err != nil {
+		return ToolProfile{}, err
+	}
+	tokens, err = releasedCommandTokens(raw, effects, tokens)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q: %w", raw.ID, err)
+	}
+	granted, err := grantReleasedOperations(raw.Tools, raw.RecordWriteOperations)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q: %w", raw.ID, err)
+	}
+	denied, err := TranslateReleasedSelectors(raw.DenyTools, nil, nil, nil)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q: %w", raw.ID, err)
 	}
 	tools := make(map[string]bool, len(raw.Tools))
 	var sticky, deferred map[string]bool
 	for name, mode := range raw.Tools {
 		tools[name] = true
-		if mode.Sticky {
+		if mode.Sticky || startedBySticky(raw.Tools, name) {
 			if sticky == nil {
 				sticky = make(map[string]bool)
 			}
@@ -170,17 +205,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if deferred["request_tools"] {
 		return ToolProfile{}, fmt.Errorf("profile %q: request_tools is the deferral recovery path and cannot itself defer — mark it sticky or omit it", raw.ID)
 	}
-	waitConditions, err := validateWaitConditions(raw.ID, tools, raw.WaitConditions)
-	if err != nil {
-		return ToolProfile{}, err
-	}
-	watchConditions, err := validateWatchConditions(raw.ID, tools, raw.WatchConditions)
-	if err != nil {
-		return ToolProfile{}, err
-	}
-	if err := validateRecordsContract(raw.ID, raw.Records, raw.CommandScope, raw.RootRelations); err != nil {
-		return ToolProfile{}, err
-	}
 	// Deferred profiles require request_tools.
 	if len(deferred) > 0 && !tools["request_tools"] {
 		tools["request_tools"] = true
@@ -189,31 +213,28 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		}
 		sticky["request_tools"] = true
 	}
-	var records []recordrelations.Kind
-	if raw.Records != nil {
-		records = append([]recordrelations.Kind(nil), raw.Records...)
-	}
 	return ToolProfile{
-		ID:                   raw.ID,
-		Description:          raw.Description,
-		Tools:                tools,
-		StickyTools:          sticky,
-		DeferredTools:        deferred,
-		DenyTools:            raw.DenyTools,
-		MCPDeny:              raw.MCPDeny,
-		ReadGlobs:            readGlobs,
-		WriteGlobs:           writeGlobs,
-		WaitConditions:       waitConditions,
-		WatchConditions:      watchConditions,
-		CommandEffects:       effects,
-		MergeReconcileWrites: raw.MergeReconcileWrites,
-		Records:              records,
-		CommandScope:         raw.CommandScope,
-		RootRelations:        append([]string(nil), raw.RootRelations...),
+		ID:                    raw.ID,
+		Description:           raw.Description,
+		Tools:                 tools,
+		StickyTools:           sticky,
+		DeferredTools:         deferred,
+		DenyTools:             raw.DenyTools,
+		MCPDeny:               raw.MCPDeny,
+		ReadGlobs:             readGlobs,
+		WriteGlobs:            writeGlobs,
+		CommandEffects:        effects | tokens,
+		MergeReconcileWrites:  raw.MergeReconcileWrites,
+		Records:               slices.Clone(raw.Records),
+		CommandScope:          raw.CommandScope,
+		RootRelations:         slices.Clone(raw.RootRelations),
+		RecordWriteOperations: granted,
+
+		DenyRecordWriteOperations: denied,
 	}, nil
 }
 
-func validateRecordsContract(profileID string, records []recordrelations.Kind, scope recordrelations.CommandScope, rootRelations []string) error {
+func validateRecordsContract(profileID string, records []recordrelations.Kind, writeOperations []string, scope recordrelations.CommandScope, rootRelations []string) error {
 	if !recordrelations.ValidCommandScope(scope) {
 		return fmt.Errorf("profile %q has unknown command_scope %q", profileID, scope)
 	}
@@ -230,6 +251,11 @@ func validateRecordsContract(profileID string, records []recordrelations.Kind, s
 		}
 		seenKind[k] = true
 	}
+	for _, op := range writeOperations {
+		if !recordrelations.ValidWriteOperation(op) {
+			return fmt.Errorf("profile %q has unknown record_write_operations entry %q", profileID, op)
+		}
+	}
 	seenOwner := map[string]bool{}
 	for _, owner := range rootRelations {
 		if !recordrelations.ValidOwner(owner) {
@@ -243,50 +269,15 @@ func validateRecordsContract(profileID string, records []recordrelations.Kind, s
 	return nil
 }
 
-func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) ([]string, error) {
-	if len(conditions) > 0 && !tools["wait"] {
-		return nil, fmt.Errorf("profile %q declares wait_conditions without the wait tool", profileID)
-	}
-	if len(conditions) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(conditions))
-	normalized := make([]string, 0, len(conditions))
-	for _, condition := range conditions {
-		condition = strings.TrimSpace(condition)
-		if k, ok := watchkind.Lookup(condition); !ok || !k.Wait {
-			return nil, fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
+// startedBySticky reports whether a sticky tool starts the resource name acts
+// on, so a profile offers a launcher's controls from the first request.
+func startedBySticky(tools map[string]ToolMode, name string) bool {
+	for launcher, mode := range tools {
+		if mode.Sticky && toolcontract.StartsResourceOf(launcher, name) {
+			return true
 		}
-		if _, duplicate := seen[condition]; duplicate {
-			return nil, fmt.Errorf("profile %q repeats wait condition %q", profileID, condition)
-		}
-		seen[condition] = struct{}{}
-		normalized = append(normalized, condition)
 	}
-	return normalized, nil
-}
-
-func validateWatchConditions(profileID string, tools map[string]bool, conditions []string) ([]string, error) {
-	if len(conditions) > 0 && !tools["watch"] {
-		return nil, fmt.Errorf("profile %q declares watch_conditions without the watch tool", profileID)
-	}
-	if len(conditions) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(conditions))
-	normalized := make([]string, 0, len(conditions))
-	for _, condition := range conditions {
-		condition = strings.TrimSpace(condition)
-		if k, ok := watchkind.Lookup(condition); !ok || !k.Watch {
-			return nil, fmt.Errorf("profile %q has unknown watch condition %q", profileID, condition)
-		}
-		if _, duplicate := seen[condition]; duplicate {
-			return nil, fmt.Errorf("profile %q repeats watch condition %q", profileID, condition)
-		}
-		seen[condition] = struct{}{}
-		normalized = append(normalized, condition)
-	}
-	return normalized, nil
+	return false
 }
 
 func resolveProfileScopes(raw toolProfileFile, scopes PathScopeRegistry) (read, write []string, err error) {

@@ -6,16 +6,18 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
-	"github.com/paintedwolf-ai/snib"
-	"gopkg.in/yaml.v3"
 )
 
 const surfaceFile = "lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml"
@@ -101,7 +103,6 @@ func phaseExits(r *invariants.Run) {
 func KickFixture() map[string]any {
 	return map[string]any{
 		"batch_phase":                       "integrate",
-		"worker_digest":                     "ENV report: 2 files changed, build green.",
 		"topology_output":                   "Recon pack: 3 risks surfaced.",
 		"evidence_digest":                   "## Evidence digest (curated)\n[grep#1] main.go:1 — package main\nselected/total: 1/1",
 		"options_criterion":                 "Prefer minimal long-term surface area.",
@@ -129,10 +130,12 @@ func KickFixture() map[string]any {
 		"scan_categories":                   "sast, secret",
 		"scan_findings_count":               7,
 		"failed_leaves":                     []string{"hitl_consulted:intake"},
+		"watch_handle":                      "w_fixture",
+		"watch_unread":                      2,
 		"gate_obligations": []map[string]any{{
 			"id":      "hitl_consulted:intake",
 			"purpose": "Plan intake is freeform must-consult.",
-			"satisfy": []string{"Call ask_user with task-appropriate questions when no host card is pending."},
+			"satisfy": []string{"Ask the user with task-appropriate questions when no host card is pending."},
 		}},
 	}
 }
@@ -144,7 +147,7 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 		return prompts.Reader{}, err
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  stock.Profiles,
+		Profiles:  sandbox.ProfilesFor(stock.Profiles, roots > 0),
 		RootCount: roots,
 		WebSearch: true,
 	}, prompts.TurnProjection{
@@ -156,7 +159,7 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 }
 
 // mutationMention matches a file-mutating command form named as a call.
-var mutationMention = regexp.MustCompile("`(?:edit|replace-lines|replace_lines|code-rewrite|code_rewrite|jq-edit|jq_edit)(?:`|\\(|\\s|$)")
+var mutationMention = regexp.MustCompile("`(?:write|tee|sed -i|yq -i)(?:`|\\(|\\s|$)")
 
 var (
 	hostPathVar      = regexp.MustCompile(`\b(?:project_dir|session_scratch_dir|worker_workspace_path|(?:r|c|root|new_primary|active_root)\.path|c\.old_path)\b`)
@@ -191,17 +194,17 @@ func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exi
 	}
 	var out []exitChannel
 	if workflowdef.EffectiveAdvancePolicy(m, phase) == api.AdvanceWhenGateMetCoordinator {
-		out = append(out, exitChannel{"workflow_advance", "advance.when_gate_met: coordinator"})
+		out = append(out, exitChannel{"command", "advance.when_gate_met: coordinator"})
 	}
 	if phase.ReviewLoop != nil {
-		out = append(out, exitChannel{"submit_verdict", "review_loop verdict"})
+		out = append(out, exitChannel{"command", "review_loop verdict"})
 	}
 	if slices.ContainsFunc(phase.Gates, func(g string) bool { return strings.HasPrefix(g, "hitl_consulted") }) {
-		out = append(out, exitChannel{"ask_user", "a hitl_consulted gate"})
+		out = append(out, exitChannel{"command", "a hitl_consulted gate"})
 	}
 	for _, tr := range phase.Transitions {
 		if slices.Contains(tr.Actors, workflowdef.TransitionActorCoordinator) {
-			out = append(out, exitChannel{"workflow_transition", "coordinator transition " + tr.ID})
+			out = append(out, exitChannel{"command", "coordinator transition " + tr.ID})
 		}
 	}
 	return out

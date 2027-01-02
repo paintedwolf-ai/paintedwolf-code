@@ -8,10 +8,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 
 	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,6 +47,20 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 	s.Fail(w, wire.ApiErrorCodeInternalError, "internal server error")
 }
 
+// SettingsSaveError answers a failed save of a settings file of this device. It
+// says which file the person has to repair when that is the cause.
+func (s *Responder) SettingsSaveError(w http.ResponseWriter, r *http.Request, err error) {
+	broken, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err)
+	if !ok {
+		s.InternalError(w, r, err)
+		return
+	}
+	s.Logger.WarnContext(r.Context(), "settings file cannot be read", "error", err)
+	file, reason := filepath.Base(broken.Path), broken.Reason()
+	s.FailDetails(w, wire.ApiErrorCodeDeviceSettingsNeedRepair, map[string]any{"file": file, "reason": reason},
+		fmt.Sprintf("Not saved: %s in the settings folder cannot be read (%s). Fix the file, then save again.", file, reason))
+}
+
 func (s *Responder) DecodeError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(r.Context().Err(), context.Canceled) {
 		w.WriteHeader(StatusClientClosedRequest)
@@ -58,10 +76,20 @@ func (s *Responder) DecodeError(w http.ResponseWriter, r *http.Request, err erro
 	case errors.Is(err, ErrBodyTooLarge) || IsBodyTooLarge(err):
 		s.Fail(w, wire.ApiErrorCodeBodyTooLarge, "request body too large")
 	case errors.As(err, &typeErr) && typeErr.Field != "":
-		s.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": typeErr.Field}, "request field has the wrong type")
+		s.InvalidField(w, typeErr.Field, "has the wrong type")
 	default:
 		s.Fail(w, wire.ApiErrorCodeInvalidJson, "invalid JSON body")
 	}
+}
+
+// Refuse answers with the notice of what happened, rendered from its facts.
+func (s *Responder) Refuse(w http.ResponseWriter, refused refusal.Refusal) {
+	s.FailDetails(w, refused.Code(), refused.Facts(), "")
+}
+
+// Explain is the notice's message, for a failure reported inside a resource.
+func (s *Responder) Explain(refused refusal.Refusal) string {
+	return s.ErrorResponse(refused.Code(), refused.Facts(), "").Message
 }
 
 // Fail uses the status declared by code and its rendered notice.
@@ -140,9 +168,9 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// InvalidQueryParam rejects one query parameter with host-authored reason copy.
+// InvalidQueryParam rejects one query parameter; the notice puts reason after its name.
 func (s *Responder) InvalidQueryParam(w http.ResponseWriter, param, reason string) {
-	s.InvalidQuery(w, &QueryParameterError{Parameter: param, Reason: reason})
+	s.Refuse(w, refusal.InvalidQuery{Param: param, Reason: reason})
 }
 
 func (s *Responder) InvalidQuery(w http.ResponseWriter, err error) {
@@ -151,10 +179,7 @@ func (s *Responder) InvalidQuery(w http.ResponseWriter, err error) {
 		s.Fail(w, wire.ApiErrorCodeInvalidQuery, "query parameter is invalid")
 		return
 	}
-	s.FailDetails(w, wire.ApiErrorCodeInvalidQuery, map[string]any{
-		"param":  queryErr.Parameter,
-		"reason": queryErr.Reason,
-	}, queryErr.Error())
+	s.InvalidQueryParam(w, queryErr.Parameter, queryErr.Reason)
 }
 
 // ModelAssignmentError answers a refused provider and model assignment. Only stable
@@ -162,27 +187,32 @@ func (s *Responder) InvalidQuery(w http.ResponseWriter, err error) {
 func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request, err error) {
 	var unavailable *llm.ModelCatalogUnavailableError
 	var declined *llm.ModelAssignmentError
-	code := wire.ApiErrorCodeInvalidRequest
 	switch {
 	case errors.As(err, &unavailable):
-		code = wire.ApiErrorCodeProviderCatalogUnavailable
-		declined = &llm.ModelAssignmentError{
-			Ref:  llm.ModelRef{ProviderID: unavailable.ProviderID, Model: unavailable.Model},
-			Role: unavailable.Role, Code: string(code), Reason: "Check the provider connection and try again.",
-		}
+		s.modelCatalogUnavailable(w, r, unavailable)
+		return
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		s.InternalError(w, r, err)
 		return
 	case !errors.As(err, &declined):
-		s.FailReason(w, code, "Check the model settings and try again.")
+		s.Refuse(w, refusal.InvalidRequest{Reason: "The model settings are not valid."})
 		return
 	}
-	label := llm.PolicySlotLabel(declined.Role)
-	reason := fmt.Sprintf("Could not assign %q from %q as %s. %s", declined.Ref.Model, declined.Ref.ProviderID, label, declined.Reason)
 	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", declined.Role, "reject_code", declined.Code)
+	s.Refuse(w, refusal.ModelAssignmentRefused{
+		Model: declined.Ref.Model, ProviderID: declined.Ref.ProviderID,
+		Role: llm.PolicySlotLabel(declined.Role), Reason: declined.Reason,
+	})
+}
+
+func (s *Responder) modelCatalogUnavailable(w http.ResponseWriter, r *http.Request, unavailable *llm.ModelCatalogUnavailableError) {
+	const code = wire.ApiErrorCodeProviderCatalogUnavailable
+	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", unavailable.Role, "reject_code", string(code))
+	reason := fmt.Sprintf("Could not assign %q from %q as %s. Check the provider connection and try again.",
+		unavailable.Model, unavailable.ProviderID, llm.PolicySlotLabel(unavailable.Role))
 	s.FailDetails(w, code, map[string]any{
-		"provider_id": declined.Ref.ProviderID, "model": declined.Ref.Model, "role": declined.Role,
-		"reject_code": declined.Code, "reason": reason,
+		"provider_id": unavailable.ProviderID, "model": unavailable.Model, "role": unavailable.Role,
+		"reject_code": string(code), "reason": reason,
 	}, reason)
 }
 
@@ -190,19 +220,16 @@ func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request,
 func (s *Responder) RequireJSONObjectKeys(w http.ResponseWriter, raw map[string]any, keys ...string) bool {
 	for _, k := range keys {
 		if _, ok := raw[k]; !ok {
-			s.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
-				"field":  k,
-				"reason": fmt.Sprintf("missing required field %q", k),
-			}, fmt.Sprintf("missing required field %q", k))
+			s.InvalidField(w, k, "is required")
 			return false
 		}
 	}
 	return true
 }
 
-// InvalidField rejects one request body field with host-authored reason copy.
+// InvalidField rejects one request body field; the notice puts reason after its name.
 func (s *Responder) InvalidField(w http.ResponseWriter, field, reason string) {
-	s.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field, "reason": reason}, field+" "+reason)
+	s.Refuse(w, refusal.InvalidRequest{Field: field, Reason: reason})
 }
 
 // RequireJSONObjectAnyKey rejects a body that includes none of the named keys.

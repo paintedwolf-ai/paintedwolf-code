@@ -102,7 +102,7 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 		var err, tagErr error
 		go func() {
 			tagErr = repomap.BorrowFacts(ctx, *entry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
-				tags = facts.FileTags(f.Path, entry.Name, src)
+				tags = facts.FileTags(f.Path, entry.Name)
 				return nil
 			})
 		}()
@@ -136,18 +136,23 @@ func TestPrepareParsersDeduplicatesAndHonorsCancel(t *testing.T) {
 	}
 }
 
-func TestRejectConflictingRouting(t *testing.T) {
+// The listing decides a file's language. A grammar outside the supported ones
+// parses nothing.
+func TestUnsupportedLanguageIsNotParsed(t *testing.T) {
 	ctx, parses := countParses(t.Context())
-	_, err := New().Parse(ctx, graph.File{Path: "sample.ts", Lang: "python"}, []byte("pass"))
-	if err == nil || parses.Load() != 0 {
-		t.Fatalf("accepted conflicting grammar: %v", err)
+	for _, lang := range []string{"", "zig", "unknown"} {
+		_, err := New().Parse(ctx, graph.File{Path: "app.any", Lang: lang}, []byte("const a = 1"))
+		if err == nil || parses.Load() != 0 {
+			t.Errorf("%q: parsed with error %v", lang, err)
+		}
 	}
 }
 
 func TestCairoModuleBoundary(t *testing.T) {
 	parser := New()
 	modules := []struct{ path, text, kind, target string }{
-		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_definition", "fn f() -> felt252 { 1 }"},
+		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_item", "fn f() -> felt252 { 1 }"},
+		{"pub.cairo", "pub fn f() -> felt252 { 1 }\n", "visibility_modifier", "pub"},
 		{"b.cairo", "use a::f;\nfn g() -> felt252 { f() }\n", "scoped_identifier", "a::f"},
 	}
 	for _, m := range modules {
@@ -159,18 +164,11 @@ func TestCairoModuleBoundary(t *testing.T) {
 	}
 }
 
-func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
+func TestScriptsWithMarkupKeepTheirCalls(t *testing.T) {
 	const code = "function f(){return 1} function View(){return <div>π{f()}</div>}"
 	p := New()
-	if filekind.LanguageForPath("app.tsx") != "" {
-		t.Fatal("TSX needs a registered provider and independent grammar cases")
-	}
-	ctx, parses := countParses(t.Context())
-	if _, err := p.Parse(ctx, graph.File{Path: "app.tsx", Lang: "typescript"}, []byte(code)); err == nil || parses.Load() != 0 {
-		t.Fatal("accepted TSX as TypeScript")
-	}
-	for _, path := range []string{"app.jsx", "app.js"} {
-		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: "javascript"}, []byte(code))
+	for _, path := range []string{"app.jsx", "app.js", "app.tsx"} {
+		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: filekind.LanguageForPath(path)}, []byte(code))
 		testutil.FailErr(t, "parse JSX", err)
 		if syn.Malformed || !slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == "call_expression" && code[n.Start:n.End] == "f()" }) {
 			t.Fatalf("lost JSX expression or byte coordinates for %s: %+v", path, syn)

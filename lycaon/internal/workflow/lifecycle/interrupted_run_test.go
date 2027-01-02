@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,7 +71,7 @@ func TestReconcileOrphanedRunsInterruptsChildImplement(t *testing.T) {
 	ambient.Status = api.WorkflowRunStatusPausedOnChild
 	ambient.CompletedAt = nil
 	ambient.UpdatedAt = now
-	testutil.FailErr(t, "pause ambient parent", mgr.Store.State.Update(ctx, ambient))
+	testutil.FailErr(t, "pause ambient parent", runstatetest.Save(ctx, mgr.Store, ambient))
 
 	parentID := ambient.ID
 	child := &api.WorkflowRun{
@@ -83,8 +84,8 @@ func TestReconcileOrphanedRunsInterruptsChildImplement(t *testing.T) {
 		Status:          api.WorkflowRunStatusRunning,
 		CurrentPhase:    "boot",
 	}
-	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(ctx, child, sess.WorkspacePath, nil))
-	testutil.FailErr(t, "bind child_run.id on ambient parent", mgr.Store.State.UpdateVars(ctx, ambient, sess.WorkspacePath, workflow.SetChildRunIDVar(nil, child.ID)))
+	testutil.FailErr(t, "create child", runstatetest.Start(ctx, mgr.Store, child, sess.WorkspacePath, nil))
+	testutil.FailErr(t, "bind child_run.id on ambient parent", runstatetest.SaveVars(ctx, mgr.Store, ambient, sess.WorkspacePath, workflow.SetChildRunIDVar(nil, child.ID)))
 	testutil.FailErr(t, "reconcile", mgr.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
 
 	gotChild, err := mgr.Store.Runs.Get(ctx, child.ID)

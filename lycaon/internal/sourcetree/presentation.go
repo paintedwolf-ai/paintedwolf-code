@@ -31,10 +31,9 @@ type presentationWorkerRoot struct {
 
 type presentationWorker struct {
 	workspace WorkerWorkspace
-	expanded  bool
+	open      bool
 	mounted   bool
 	marks     *workerworkspace.ChangeMarks
-	rows      int64
 	roots     []presentationWorkerRoot
 }
 
@@ -66,8 +65,7 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 	}
 	result := &Presentation{revision: frame.revision, extent: pagedview.Extent{Rows: frame.total(), Complete: true}}
 	result.refs.Store(1)
-	for i := range frame.roots {
-		root := &frame.roots[i]
+	for root := range frame.folderRoots {
 		pin, err := root.projection.Navigation.Retain()
 		if err != nil {
 			result.Close()
@@ -81,10 +79,9 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 		w := &frame.workers[i]
 		pw := presentationWorker{
 			workspace: w.workspace,
-			expanded:  w.expanded,
+			open:      w.open,
 			mounted:   w.mounted,
 			marks:     w.marks,
-			rows:      w.rows,
 		}
 		for j := range w.roots {
 			rp := &w.roots[j]
@@ -163,10 +160,9 @@ func (p *Presentation) snapshot(ctx context.Context) (*snapshot, error) {
 	for _, w := range p.workers {
 		wp := workerWorkspaceProjection{
 			workspace: w.workspace,
-			expanded:  w.expanded,
+			open:      w.open,
 			mounted:   w.mounted,
 			marks:     w.marks,
-			rows:      w.rows,
 		}
 		for _, rp := range w.roots {
 			nav, err := rp.pin.OpenNavigation(ctx)
@@ -192,6 +188,7 @@ func (p *Presentation) snapshot(ctx context.Context) (*snapshot, error) {
 		}
 		frame.workers = append(frame.workers, wp)
 	}
+	frame.nestWorkerFolders()
 	return frame, nil
 }
 

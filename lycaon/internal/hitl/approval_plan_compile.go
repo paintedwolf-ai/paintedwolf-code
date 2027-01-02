@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -66,7 +66,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	if declared == nil {
 		subject, err = genericApprovalSubject(displayAction, title)
 	} else {
-		if hasSpecializedExecutionSubject(action, req) {
+		if hasSpecializedExecutionSubject(action, req) || opensSandbox(action) {
 			return nil, fmt.Errorf("declared destinations cannot be combined with another approval subject")
 		}
 		subject, err = declared.approvalSubject(title, action)
@@ -78,7 +78,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	primaryGate, cited, reasons := PresentDecision(req.Decision)
 	presentation := ApprovalPresentation{
 		FileChanges: fileChanges,
-		Action:      actionLabel(displayAction), Tool: firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool), Command: displayAction.Presentation.Command,
+		Action:      actionLabel(displayAction), Tool: presentedTool(displayAction), Command: displayAction.Presentation.Command,
 		Impact: firstNonEmpty(displayAction.Presentation.EstimatedImpact, "Allow the agent to perform this exact action."),
 		Lead:   leadFact(primaryGate, cited),
 		Gate:   primaryGate, Cited: cited, GrantDelta: req.GrantDelta,
@@ -92,8 +92,13 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.IfWrong = text.explanation.IfWrong
 		presentation.AllowLine = text.explanation.AllowLine
 	}
+	// The sentence of the gate that asks does not replace the row's own.
+	if row := displayAction.Invocation.Row; row != nil {
+		presentation.IfWrong = joinCapabilityCopy(row.IfWrong, presentation.IfWrong)
+	}
 
-	options := approvalOptionsFromOffers(req.GrantOffers, true)
+	options := coverFurtherStages(approvalOptionsFromOffers(req.GrantOffers, true), displayAction.Presentation.FurtherStages)
+	asksExecution := asksExecutionBoundary(action, req)
 	switch {
 	case action.Execution.PackageExecution != nil:
 		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
@@ -121,7 +126,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		default:
 			return nil, fmt.Errorf("%w: %T", errUndeclaredApprovalPayload, payload)
 		}
-	case action.Execution.Contained.HostExecution:
+	case asksExecution && action.Execution.Contained.HostExecution:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
@@ -130,7 +135,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
 		presentation.AllowLine = ExecutionAllowLine
-	case action.Execution.Contained.ProcessControl:
+	case asksExecution && action.Execution.Contained.ProcessControl:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
@@ -139,7 +144,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
 		presentation.AllowLine = ExecutionAllowLine
-	case action.Execution.Contained.CredentialStore:
+	case asksExecution && action.Execution.Contained.CredentialStore:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
@@ -204,9 +209,18 @@ func presentSecretScreen(presentation *ApprovalPresentation, screen *SecretScree
 
 func hasSpecializedExecutionSubject(action ProposedAction, req CheckpointRequest) bool {
 	return PayloadAs[*SecretScreen](req.Payload) != nil || PayloadAs[*SocketCapability](req.Payload) != nil || PayloadAs[*DirectIPCapability](req.Payload) != nil ||
-		action.Execution.PackageExecution != nil ||
-		action.Execution.Contained.HostExecution || action.Execution.Contained.ProcessControl ||
-		action.Execution.Contained.CredentialStore
+		action.Execution.PackageExecution != nil || asksExecutionBoundary(action, req)
+}
+
+func opensSandbox(action ProposedAction) bool {
+	contained := action.Execution.Contained
+	return contained.HostExecution || contained.ProcessControl || contained.CredentialStore
+}
+
+// asksExecutionBoundary reports whether the card asks to open the sandbox. A
+// call that was already allowed to can still ask about a file it changes.
+func asksExecutionBoundary(action ProposedAction, req CheckpointRequest) bool {
+	return req.Decision.IsExecutionBoundary() && opensSandbox(action)
 }
 
 // filesystemPathSubjects returns the path subjects of a checkpoint that asks
@@ -215,12 +229,11 @@ func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) ([]pat
 	if PayloadAs[*DeclaredEndpoints](req.Payload) != nil || hasSpecializedExecutionSubject(action, req) || !gate.IsFilesystem(req.Decision.Primary) {
 		return nil, nil
 	}
-	if selected := req.Decision.File; selected != nil && filepath.IsAbs(selected.Path) {
-		subject, ok := SelectedFileSubject(action, *selected)
-		if !ok {
-			return nil, errors.New("selected file no longer matches the reviewed action")
+	if req.Decision.File != nil {
+		subjects, err := SelectedFileSubjects(action, *req.Decision.File)
+		if err != nil || len(subjects) > 0 {
+			return subjects, err
 		}
-		return []pathgrant.Subject{subject}, nil
 	}
 	for _, offer := range req.GrantOffers {
 		if offer.Grant.Predicate.Path != nil {
@@ -231,17 +244,23 @@ func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) ([]pat
 }
 
 func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction ProposedAction, req CheckpointRequest, rules []ApprovalRuleMatch) (*ApprovalPlan, error) {
+	var programRead *OptionCopy
+	if req.Explanation != nil {
+		programRead = req.Explanation.ProgramRead
+	}
 	return PathAccessPlan(
 		subjects,
 		action,
 		WithPathDecision(req.Decision),
 		WithPathPresentation(
-			firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool),
+			presentedTool(displayAction),
 			displayAction.Presentation.Command,
 			req.ConsequenceBand,
 			req.ConsequenceCode,
 			rules,
 		),
+		WithPathProgramRead(programRead),
+		withPathRow(displayAction.Invocation.Row),
 		WithPathQuietOptions(checkpointQuietOptions(action, req)),
 	)
 }
@@ -272,9 +291,19 @@ func redactedApprovalAction(action ProposedAction) (ProposedAction, error) {
 		return action.Invocation.NativeInputs.inspectAction(action)
 	}
 	action.Invocation.Tool = observability.RedactCaptureText(action.Invocation.Tool)
+	if action.Invocation.Row != nil {
+		row := *action.Invocation.Row
+		row.Text = observability.RedactCaptureText(row.Text)
+		row.Files = slices.Clone(row.Files)
+		for i := range row.Files {
+			row.Files[i].Path = observability.RedactCaptureText(row.Files[i].Path)
+		}
+		action.Invocation.Row = &row
+	}
 	action.Presentation.PresentationTool = observability.RedactCaptureText(action.Presentation.PresentationTool)
 	action.Presentation.Command = observability.RedactCaptureText(action.Presentation.Command)
 	action.Presentation.EstimatedImpact = observability.RedactCaptureText(action.Presentation.EstimatedImpact)
+	action.Presentation.FurtherStages = observability.RedactCaptureText(action.Presentation.FurtherStages)
 	action.Scope.ProjectDir = observability.RedactCaptureText(action.Scope.ProjectDir)
 	action.Invocation.Files = append([]string(nil), action.Invocation.Files...)
 	for i := range action.Invocation.Files {
@@ -435,6 +464,24 @@ func approvalOptionsFromOffers(offers []ApprovalGrantOffer, includeCurrent bool)
 	return options
 }
 
+// coverFurtherStages states on each choice about the exact action that it also
+// covers the program's further stages in this command.
+func coverFurtherStages(options []ApprovalOption, program string) []ApprovalOption {
+	if program == "" {
+		return options
+	}
+	for i := range options {
+		switch option := &options[i]; {
+		case option.Kind == ApprovalOptionCurrentAction:
+			option.Coverage = CoverageFurtherStages(program)
+			option.ExpiresWhen, option.ReaskWhen = ExpiresWhenCommandEnds, ReaskWhenAnotherCommandRunsIt
+		case option.Coverage == CoverageOnlyExactActionArgs:
+			option.Coverage += "; in this command, " + CoverageFurtherStages(program)
+		}
+	}
+	return options
+}
+
 // secretRedactedOption is the redacted send this surface allows. Contested
 // cards keep it disabled, in place.
 func secretRedactedOption(secret *SecretScreen) ApprovalOption {
@@ -472,6 +519,12 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 			Kind:    ApprovalSubjectAction,
 			Title:   firstNonEmpty(title, "Allow network: "+host),
 			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindDestination, Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		}, nil
+	}
+	if row := action.Invocation.Row; row != nil {
+		return ApprovalSubject{
+			Kind: ApprovalSubjectAction, Title: row.Title,
+			Targets: []ApprovalTarget{row.target()},
 		}, nil
 	}
 	label := strings.TrimSpace(action.Presentation.Command)
@@ -551,10 +604,21 @@ func actionLabel(action ProposedAction) string {
 	if strings.TrimSpace(action.Presentation.Command) != "" {
 		return "Run command"
 	}
+	if action.Invocation.Row != nil {
+		return action.Invocation.Row.Title
+	}
 	if action.Invocation.Tool == "" {
 		return "Run action"
 	}
 	return "Use " + action.Invocation.Tool
+}
+
+// presentedTool is what a card calls the action's tool. A row has its title.
+func presentedTool(action ProposedAction) string {
+	if action.Invocation.Row != nil {
+		return action.Invocation.Row.Title
+	}
+	return firstNonEmpty(action.Presentation.PresentationTool, action.Invocation.Tool)
 }
 
 func firstNonEmpty(values ...string) string {

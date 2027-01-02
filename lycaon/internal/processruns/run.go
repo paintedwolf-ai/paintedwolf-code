@@ -32,6 +32,7 @@ const (
 type Reason string
 
 const (
+	ReasonStopped        Reason = "stopped"
 	ReasonStoppedByAgent Reason = "stopped_by_agent"
 	ReasonStoppedByUser  Reason = "stopped_by_user"
 	ReasonTimedOut       Reason = "timed_out"
@@ -59,6 +60,8 @@ type Start struct {
 	Handle                              string
 	SessionID, RootSessionID, ProjectID string
 	Mode                                string
+	// Backgrounded marks a run whose starting call can return before its end.
+	Backgrounded bool
 	// Command is screened by the recorder before it is stored.
 	Command   string
 	StartedAt time.Time
@@ -84,7 +87,19 @@ type End struct {
 	Signal string
 	// Refusals is nil when reports of them were lost.
 	Refusals *int
+	// Returned marks a run whose starting call returned its end.
+	Returned bool
 	At       time.Time
+}
+
+// owed reports whether the session has yet to learn of the end. An agent that
+// stopped its command has nothing to learn, whatever the sandbox had refused it.
+func (e End) owed() bool {
+	switch {
+	case e.Returned, e.SubState == SubStateUnavailable, e.Reason == ReasonSessionEnded, e.Reason == ReasonStoppedByAgent:
+		return false
+	}
+	return true
 }
 
 // Exited ends a run that finished on its own.
@@ -109,13 +124,14 @@ func Unavailable(reason Reason) End {
 // Recorder commits each record before it returns.
 type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
+	// Background records that the starting call returned before the run's end.
+	Background(ctx context.Context, run Run) error
 	// End writes the attempt's first terminal record and reports whether this
 	// call wrote it. Later reports, and reports from another boot, write nothing.
 	// An end that could not be written stays owed.
 	End(ctx context.Context, run Run, end End) (bool, error)
-	// Unrecorded returns, by handle, the ends of the session's runs that are
-	// still owed.
-	Unrecorded(sessionID string) map[string]End
+	// Unrecorded returns the ends that are still owed.
+	Unrecorded() map[Run]End
 	// WriteOwed writes the ends that are still owed. One that is refused again
 	// stays owed and keeps no other from its record.
 	WriteOwed(ctx context.Context) error
@@ -129,6 +145,7 @@ type discard struct{}
 func (discard) Start(_ context.Context, start Start) (Run, error) {
 	return Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}, nil
 }
+func (discard) Background(context.Context, Run) error       { return nil }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
-func (discard) Unrecorded(string) map[string]End            { return nil }
+func (discard) Unrecorded() map[Run]End                     { return nil }
 func (discard) WriteOwed(context.Context) error             { return nil }

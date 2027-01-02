@@ -3,14 +3,15 @@ package toolpolicy
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
@@ -23,8 +24,15 @@ import (
 
 // Engine answers whether a tool may appear in the LLM schema and whether it may run.
 type Engine interface {
-	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
+	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
+}
+
+// ChangeRules answers which rule forbids a call to change the project's files.
+// What a command or a program changes is known only when it does so, so a call
+// that the rules let start can still be held at each change.
+type ChangeRules interface {
+	ForbidsChanges(ctx context.Context, sess *api.Session, toolName string, args map[string]any) (*tools.ProjectChangeRule, error)
 }
 
 // RuleEvaluator evaluates scaffold rules before tool execution.
@@ -37,18 +45,16 @@ type PreInvokeGuard func(ctx context.Context, sess *api.Session, toolName string
 
 // EngineDeps wires prompt and invocation policy.
 type EngineDeps struct {
-	PythonSource     func(context.Context, *api.Session) toolcontract.PythonSource
 	ToolLister       tools.ToolProfileLister
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
 	Postures         func(context.Context, *api.Session) (PostureRegistry, error)
-	ToolAccess       func(context.Context, *api.Session) sandbox.ToolAccess
+	ToolAccess       func(context.Context, *api.Session) (sandbox.ToolAccess, error)
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
-	ProjectRootCount func(context.Context, *api.Session) int
-	ProjectChat      func(context.Context, *api.Session) bool
-	OverlayRootPaths func(context.Context, *api.Session) []string
+	ProjectRootCount func(context.Context, *api.Session) (int, error)
+	OverlayRootPaths func(context.Context, *api.Session) ([]string, error)
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
@@ -61,34 +67,64 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
-func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+// NewChangeRules constructs the same policy's answer for what a call changes.
+func NewChangeRules(deps EngineDeps) ChangeRules {
+	return &engine{deps: deps}
+}
+
+// ForbidsChanges judges the whole call once more as one that changes files, so
+// a rule with further conditions keeps its meaning.
+func (e *engine) ForbidsChanges(ctx context.Context, sess *api.Session, tool string, args map[string]any) (*tools.ProjectChangeRule, error) {
+	if sess == nil || e.deps.Rules == nil {
+		return nil, nil
+	}
+	facts, err := capturePolicyFacts(ctx, e.deps, sess)
+	if err != nil {
+		return nil, err
+	}
+	eval := facts.forTool(sess, tool, args)
+	eval.ChangesFiles = true
+	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
+	if err != nil || outcome == nil || outcome.Allowed || outcome.Project == nil {
+		return nil, err
+	}
+	named := pathrule.Rule{Named: outcome.Project.Code, Message: outcome.Project.Message, File: outcome.Project.File}
+	return &tools.ProjectChangeRule{Rule: named, Reject: ruleReject(ctx, tool, eval, *outcome)}, nil
+}
+
+type pythonSourceKey struct{}
+
+// WithPythonSource gives a tool listing the workspace already observed for its reader.
+func WithPythonSource(ctx context.Context, source toolcontract.PythonSource) context.Context {
+	return context.WithValue(ctx, pythonSourceKey{}, source)
+}
+
+func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	if e == nil || e.deps.ToolLister == nil {
-		return nil
+		return nil, nil
 	}
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
 	}
-	var pythonSource toolcontract.PythonSource
-	if sess.IsWorkerChild() && e.deps.PythonSource != nil {
-		pythonSource = e.deps.PythonSource(ctx, sess)
-	}
+	pythonSource, _ := ctx.Value(pythonSourceKey{}).(toolcontract.PythonSource)
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
-		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
+		access, err := e.deps.ToolAccess(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ToolAccess = access
 	}
 	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
-		filter.ProjectRootCount = e.deps.ProjectRootCount(ctx, sess)
+		count, err := e.deps.ProjectRootCount(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ProjectRootCount = count
 		filter.Rootless = filter.ProjectRootCount == 0
-	}
-	if profileID != toolcontract.CoordinatorProfileID {
-		filter.OmitStandingDraft = true
-	} else if e.deps.ProjectChat != nil && sess != nil {
-		filter.OmitStandingDraft = !e.deps.ProjectChat(ctx, sess)
-	} else if sess != nil && strings.TrimSpace(sess.ProjectID) == "" {
-		filter.OmitStandingDraft = true
 	}
 	base := tools.ListToolsForProfile(ctx, e.deps.ToolLister, filter)
 	workerChild := sess.IsWorkerChild()
@@ -113,7 +149,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		}
 		out = append(out, meta)
 	}
-	return out
+	return out, nil
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -164,9 +200,13 @@ func refusalProfile(ctx context.Context, sess *api.Session) string {
 	return toolcontract.CoordinatorProfileID
 }
 
-// Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
-func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
-	tr := &toolrejection.ToolReject{Code: rejectCodeFor(outcome), FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
+// ruleReject is the typed refusal of a rule that holds for the call.
+func ruleReject(ctx context.Context, tool string, eval rules.EvalContext, outcome rules.RuleOutcome) *toolrejection.ToolReject {
+	startable := eval.AllowedAgents
+	if roster := AgentRosterFromContext(ctx); roster != nil {
+		startable = roster.Effective
+	}
+	reject := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
 		"tool":                    tool,
 		"reason":                  outcome.Message,
 		"min_required":            outcome.MinRequired,
@@ -175,18 +215,24 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"max_playbook":            outcome.MaxPlaybook,
 		"next_action":             eval.PlanProgress.NextAction,
 		"progress":                eval.PlanProgress.ProgressChecklist,
-		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
+		"workflow_allowed_agents": append([]string{}, startable...),
 	}}
-	profile := refusalProfile(ctx, sess)
-	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
-	if err == nil {
-		err = toolrejection.RenderReject(tr, nil)
+	if rule := outcome.Project; rule != nil {
+		reject.Data["rule_category"], reject.Data["rule_pattern"] = "project", rule.Code
+		reject.Data["rule_message"], reject.Data["rule_file"], reject.Data["rule_unread"] = rule.Message, rule.File, rule.Unread
 	}
+	return reject
+}
+
+// Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
+func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
+	tr := ruleReject(ctx, tool, eval, outcome)
+	err := e.reject(ctx, sess, tool, args, tr)
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || strings.TrimSpace(outcome.PhaseRequired) == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
+	if !ok || outcome.PhaseRequiredName == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
 		return err
 	}
-	block, renderErr := e.deps.RejectFormatter.FormatBlock(ctx, sess.ID, tool, rejectOutcomeView(outcome), eval.PlanProgress, refusal.Copy)
+	block, renderErr := e.deps.RejectFormatter.FormatBlock(ctx, sess.ID, tool, outcome, eval.PlanProgress, refusal.Copy)
 	if renderErr != nil {
 		return err
 	}
@@ -194,13 +240,12 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 	return refusal
 }
 
-// rejectCodeFor is the code this refusal raises: the explicit reject code when
-// the rule declared one, else the rule's own code.
-func rejectCodeFor(outcome rules.RuleOutcome) policycode.Code {
-	if code := outcome.RejectCode; !code.IsZero() {
-		return code
+// reject renders a refusal for the session's profile.
+func (e *engine) reject(ctx context.Context, sess *api.Session, tool string, args map[string]any, tr *toolrejection.ToolReject) error {
+	if err := e.deps.BlockPlane.RejectObservation(ctx, tool, refusalProfile(ctx, sess), args, tr); err != nil {
+		return err
 	}
-	return outcome.Code
+	return toolrejection.RenderReject(ctx, tr, nil)
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -209,13 +254,3 @@ func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolN
 	}
 	return e.deps.PreInvoke(ctx, sess, toolName, args)
 }
-
-type rejectOutcomeView rules.RuleOutcome
-
-func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode.String()) }
-func (v rejectOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.PhaseRequired) }
-func (v rejectOutcomeView) GetPhaseRequiredName() string {
-	return strings.TrimSpace(v.PhaseRequiredName)
-}
-func (v rejectOutcomeView) GetMinRequired() string { return strings.TrimSpace(v.MinRequired) }
-func (v rejectOutcomeView) GetMaxPlaybook() string { return strings.TrimSpace(v.MaxPlaybook) }

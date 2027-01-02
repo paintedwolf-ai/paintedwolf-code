@@ -52,6 +52,10 @@ func (m *settledJoinHITL) PatchPendingToolApprovalJoined(context.Context, string
 func (m *settledJoinHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *settledJoinHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *settledJoinHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

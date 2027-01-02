@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/ingestion"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -96,15 +98,16 @@ func TestManagedSecretAndPythonHostProductionAuthorities(t *testing.T) {
 		py                hoststate.PythonHostClass
 		wantPySecrets     bool
 		wantProcessEnvAdm bool
+		loading           hoststate.WorkerLoadingMode
 	}
 	workerCases := []workerCase{
-		{"impl_on_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostInstalledProject, true, true},
-		{"impl_on_branch_no_resolver", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoResolver, false, true},
-		{"impl_on_branch_no_runtime", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoRuntime, false, true},
-		{"impl_on_branch_unavailable", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostUnavailable, false, true},
-		{"impl_on_branch_no_project", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoProject, false, true},
-		{"impl_main_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, true},
-		{"researcher_ask_full", "repo-researcher", api.SessionModeAsk, api.SessionPostureSpec, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, false},
+		{"impl_on_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostInstalledProject, true, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_no_resolver", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoResolver, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_no_runtime", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoRuntime, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_unavailable", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostUnavailable, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_no_project", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoProject, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_main_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"researcher_ask_full", "repo-researcher", api.SessionModeAsk, api.SessionPostureSpec, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, false, hoststate.WorkerLoadingStickyOnly},
 	}
 
 	var posWorkerAuth, negWorkerAuth hoststate.TurnAuthority
@@ -115,7 +118,7 @@ func TestManagedSecretAndPythonHostProductionAuthorities(t *testing.T) {
 			Posture:           tc.posture,
 			BranchView:        tc.branch,
 			RootCount:         1,
-			Loading:           hoststate.WorkerLoadingAllLoaded,
+			Loading:           tc.loading,
 			ParentSessionMode: tc.parentMode,
 			WebSearch:         true,
 			ApprovalPosture:   gate.PostureBalanced,
@@ -313,44 +316,27 @@ func checkManagedSecretUnitText(label, rendered string, envAdmitted bool) error 
 	return nil
 }
 
-// TestSecretUsageForTurnOfferedToolMatrix closes GAP-12 by verifying
-// native.SecretUsageForTurn across both explicit offered-tool combinations
-// (command, verify, terminal_open, terminal_send, python, arg tools) and real
-// production FreezeTurnAuthority / FreezeWorkerAuthority turns (Agent, Ask,
-// mutating and read-only workers), plus a negative control proving broken
-// secret-usage disclosure fails the gate.
+// The usage of a secret names every offered tool that takes one, and no other,
+// over each combination of those tools and over real coordinator and worker turns.
 func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	ctx := t.Context()
 	domains, err := hoststate.DefaultSeedDomains()
 	contractcheck.FailErr(t, "seed domains", err)
 
-	// 1. Explicit offered-tool matrix covering every branch of SecretUsageForTurn.
-	explicitCases := []struct {
-		name     string
-		offered  []string
-		variable string
-	}{
-		{"verify_only", []string{"verify", "secret_generate"}, "API_TOKEN"},
-		{"command_and_verify", []string{"command", "verify", "secret_generate"}, "API_TOKEN"},
-		{"terminal_open_named", []string{"terminal_open", "secret_generate"}, "API_TOKEN"},
-		{"terminal_open_default_key", []string{"terminal_open", "secret_generate"}, ""},
-		{"terminal_send_only", []string{"terminal_send", "secret_generate"}, "API_TOKEN"},
-		{"terminal_open_and_send", []string{"terminal_open", "terminal_send", "secret_generate"}, "API_TOKEN"},
-		{"python_only", []string{"python", "secret_generate"}, "API_TOKEN"},
-		{"python_command_edit", []string{"python", "command", "edit", "secret_generate"}, "API_TOKEN"},
-		{"http_request_arg_tool", []string{"http_request", "secret_generate"}, "API_TOKEN"},
-	}
-	for _, tc := range explicitCases {
-		var tctx tools.ToolContext
-		tctx.Turn.TurnOfferedToolNames = tc.offered
-		got := native.SecretUsageForTurn(tctx, tc.variable)
-		if err := checkSecretUsageForOffered(tc.name, tc.offered, tc.variable, got); err != nil {
+	takers := append(secretTakingTools(), ingestion.MCPToolPrefix+"fixture_inspect")
+	for set := range 1 << len(takers) {
+		offered := []string{"secret_generate"}
+		for i, tool := range takers {
+			if set&(1<<i) != 0 {
+				offered = append(offered, tool)
+			}
+		}
+		if err := checkSecretUsageForOffered(offered); err != nil {
 			t.Error(err)
 		}
 	}
 
-	// 2. Real production coordinator and worker turns (Agent, Ask, mutating, read-only).
 	coordSeeds := []struct {
 		name    string
 		mode    api.SessionMode
@@ -362,21 +348,20 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 		{"coord_agent_spec_floor", api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly},
 	}
 	for _, cs := range coordSeeds {
-		st, err := hoststate.ResolveCoordinatorSeed(domains, hoststate.CoordinatorSeed{
-			OverlayIndex: 0, SessionMode: cs.mode, Posture: cs.posture,
-			WorkflowState: hoststate.WorkflowAmbientIdle, RootTopology: hoststate.RootsSingleGit,
-			Loading: cs.loading, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
-			TempState: hoststate.TempScratchOnly, MCPState: hoststate.MCPNone,
-			PythonHostClass: hoststate.PythonHostInstalledProject,
-		})
-		contractcheck.FailErr(t, "resolve "+cs.name, err)
-		auth, err := hoststate.FreezeTurnAuthority(ctx, st)
-		contractcheck.FailErr(t, "freeze "+cs.name, err)
-		var tctx tools.ToolContext
-		tctx.Turn.TurnOfferedToolNames = auth.Offered
-		got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
-		if err := checkSecretUsageForOffered(cs.name, auth.Offered, "SERVICE_KEY", got); err != nil {
-			t.Error(err)
+		for _, mcp := range domains.MCPStates {
+			st, err := hoststate.ResolveCoordinatorSeed(domains, hoststate.CoordinatorSeed{
+				OverlayIndex: 0, SessionMode: cs.mode, Posture: cs.posture,
+				WorkflowState: hoststate.WorkflowAmbientIdle, RootTopology: hoststate.RootsSingleGit,
+				Loading: cs.loading, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
+				TempState: hoststate.TempScratchOnly, MCPState: mcp,
+				PythonHostClass: hoststate.PythonHostInstalledProject,
+			})
+			contractcheck.FailErr(t, "resolve "+cs.name, err)
+			auth, err := hoststate.FreezeTurnAuthority(ctx, st)
+			contractcheck.FailErr(t, "freeze "+cs.name, err)
+			if err := checkSecretUsageForOffered(auth.Offered); err != nil {
+				t.Errorf("%s with MCP %s: %v", cs.name, mcp, err)
+			}
 		}
 	}
 
@@ -401,62 +386,36 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 		contractcheck.FailErr(t, "resolve "+wsCase.name, err)
 		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
 		contractcheck.FailErr(t, "freeze "+wsCase.name, err)
-		var tctx tools.ToolContext
-		tctx.Turn.TurnOfferedToolNames = auth.Offered
-		got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
-		if err := checkSecretUsageForOffered(wsCase.name, auth.Offered, "SERVICE_KEY", got); err != nil {
-			t.Error(err)
+		if err := checkSecretUsageForOffered(auth.Offered); err != nil {
+			t.Errorf("%s: %v", wsCase.name, err)
 		}
-	}
-
-	// 3. Negative control: naming an unoffered tool or omitting "$VAR" when command is offered must fail.
-	if err := checkSecretUsageForOffered("neg_unoffered_terminal", []string{"python", "secret_generate"}, "API_TOKEN",
-		"In terminal_open, pass the reference token. The host resolves it only after policy and approval checks."); err == nil {
-		t.Fatal("negative control failed: checkSecretUsageForOffered accepted unoffered terminal_open")
-	}
-	if err := checkSecretUsageForOffered("neg_missing_var", []string{"command", "secret_generate"}, "API_TOKEN",
-		"Pass the reference token to a supported tool field. The host resolves it only after policy and approval checks."); err == nil {
-		t.Fatal("negative control failed: checkSecretUsageForOffered accepted missing $API_TOKEN when command is offered")
 	}
 }
 
-func checkSecretUsageForOffered(label string, offered []string, variable, got string) error {
-	has := func(name string) bool { return slices.Contains(offered, name) }
-	if !strings.Contains(got, "after policy and approval checks.") {
-		return fmt.Errorf("%s: missing approval/policy footer in %q", label, got)
-	}
-	hasCmd, hasVerify := has("command"), has("verify")
-	hasTermOpen, hasTermSend := has("terminal_open"), has("terminal_send")
-	hasArg := has("edit") || has("write") || has("replace_lines") || has("jq_edit") || has("http_request")
+// secretTakingTools are the native tools a turn can offer that take a secret.
+func secretTakingTools() []string {
+	return slices.DeleteFunc(toolcontract.ContractNames(), func(name string) bool {
+		c, _ := toolcontract.Lookup(name)
+		return !c.AcceptsSecretReferences() || toolcontract.IsCommandOperation(name)
+	})
+}
 
-	if variable != "" && (hasCmd || hasVerify) {
-		if !strings.Contains(got, fmt.Sprintf(`"$%s"`, variable)) {
-			return fmt.Errorf("%s: expected \"$%s\" when command/verify offered, got %q", label, variable, got)
+func checkSecretUsageForOffered(offered []string) error {
+	var tctx tools.ToolContext
+	tctx.Turn.TurnOfferedToolNames, tctx.Turn.TurnOfferedToolBindings = offered, map[string]string{}
+	for _, name := range offered {
+		if ingestion.IsMCPToolName(name) {
+			tctx.Turn.TurnOfferedToolBindings[name] = tools.ToolSourceMCP + ":fixture"
 		}
-		if hasCmd && !strings.Contains(got, "command") {
-			return fmt.Errorf("%s: expected command mention, got %q", label, got)
+	}
+	got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
+	for _, name := range secretTakingTools() {
+		if want := slices.Contains(offered, name); want != strings.Contains(got, "In "+name) {
+			return fmt.Errorf("usage names %s=%t, want %t: %q", name, !want, want, got)
 		}
-		if hasVerify && !strings.Contains(got, "verify") {
-			return fmt.Errorf("%s: expected verify mention, got %q", label, got)
-		}
-	} else if !hasTermOpen && strings.Contains(got, `"$`+variable+`"`) && variable != "" {
-		return fmt.Errorf("%s: unexpected \"$%s\" when neither command nor verify offered: %q", label, variable, got)
 	}
-	if !hasCmd && strings.Contains(got, "In command") {
-		return fmt.Errorf("%s: named unoffered command: %q", label, got)
-	}
-	if !hasVerify && strings.Contains(got, "verify") {
-		return fmt.Errorf("%s: named unoffered verify: %q", label, got)
-	}
-	if hasTermOpen != strings.Contains(got, "terminal_open") {
-		return fmt.Errorf("%s: terminal_open mention=%t, want %t in %q", label, strings.Contains(got, "terminal_open"), hasTermOpen, got)
-	}
-	wantTermSend := !hasTermOpen && hasTermSend
-	if wantTermSend != strings.Contains(got, "terminal_send") {
-		return fmt.Errorf("%s: terminal_send mention=%t, want %t in %q", label, strings.Contains(got, "terminal_send"), wantTermSend, got)
-	}
-	if hasArg != strings.Contains(got, "argument tools") {
-		return fmt.Errorf("%s: argument tools mention=%t, want %t in %q", label, strings.Contains(got, "argument tools"), hasArg, got)
+	if want := slices.ContainsFunc(offered, ingestion.IsMCPToolName); want != strings.Contains(got, ingestion.MCPToolPrefix) {
+		return fmt.Errorf("usage names connected tools=%t, want %t: %q", !want, want, got)
 	}
 	return nil
 }

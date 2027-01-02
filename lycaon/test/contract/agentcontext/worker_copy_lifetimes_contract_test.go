@@ -25,17 +25,18 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(engine)
 
 	roundBranches := map[string]bool{}
-	for _, ws := range []string{"", "refreshed", "reset", "retained"} {
+	for _, ws := range []string{"", "refreshed", "reset", "restarted", "retained"} {
 		for _, prior := range []string{"", "shelved", "open"} {
 			for _, withInst := range []bool{false, true} {
 				var inst []inject.WorkerMessageLine
 				if withInst {
 					inst = []inject.WorkerMessageLine{{Seq: 1, Body: "check"}}
 				}
-				block := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
+				block, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
 					Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "goal"}, Instructions: inst, Workspace: ws, PriorChange: prior,
 					EarlierResults: []string{"res-1"},
 				})
+				contractcheck.FailErr(t, "RenderWorkerRoundBlock", err)
 				if block.Header == "" {
 					t.Fatalf("empty worker round header for ws=%q prior=%q", ws, prior)
 				}
@@ -48,12 +49,15 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	}
 
 	msgBranches := map[string]bool{}
-	for _, recipient := range []inject.WorkerMessageRecipient{inject.RecipientCoordinator, inject.RecipientWorker} {
+	for recipient, scope := range map[inject.WorkerMessageRecipient]string{inject.RecipientCoordinator: prompts.CoordinatorProfileID, inject.RecipientWorker: "implementer"} {
+		reader, err := prompts.DeclaredReader(nil, scope)
+		contractcheck.FailErr(t, "DeclaredReader "+scope, err)
 		for _, needsReply := range []bool{false, true} {
 			for _, more := range []bool{false, true} {
-				block := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
-					{Worker: "w1", Seq: 1, ReplyToSeq: 1, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
-				}, more)
+				block, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, reader, "s-msg", recipient, []inject.WorkerMessageLine{
+					{Worker: "w1", Seq: 1, ReplyTo: []int64{1}, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
+				}, more, 0)
+				contractcheck.FailErr(t, "render worker messages", err)
 				parts := inject.WorkerMessagesParts(block, recipient)
 				if len(parts) != 2 {
 					t.Fatalf("expected 2 message parts for %s, got %d", recipient, len(parts))
@@ -156,7 +160,9 @@ func TestWorkerCopyLifetimesAndSkillHistory(t *testing.T) {
 				t.Errorf("skill %s reads volatile fact %q", sk.Name, v)
 			}
 		}
-		for _, rel := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		contractcheck.FailErr(t, "list skill references", walkErr)
+		for _, rel := range refs {
 			body, err := sk.ReadResource(rel)
 			contractcheck.FailErr(t, "read skill resource", err)
 			for _, v := range extractTemplateRootVars(string(body)) {
@@ -245,12 +251,16 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 		t.Fatalf("expected empty turn-state block with no workers or gates, got %q", emptyTurnState)
 	}
 
-	emptyMsgs := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-empty", "worker", nil, false)
+	workerReader, err := prompts.DeclaredReader(nil, "implementer")
+	contractcheck.FailErr(t, "DeclaredReader worker", err)
+	emptyMsgs, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, workerReader, "s-empty", "worker", nil, false, 0)
+	contractcheck.FailErr(t, "render no messages", err)
 	if emptyMsgs.Header != "" || emptyMsgs.Messages != "" || inject.WorkerMessagesParts(emptyMsgs, "worker") != nil {
 		t.Fatalf("expected empty message block when no messages exist, got %+v", emptyMsgs)
 	}
 
-	emptyRound := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})
+	emptyRound, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})
+	contractcheck.FailErr(t, "RenderWorkerRoundBlock empty", err)
 	if emptyRound.Header != "" || emptyRound.Messages != "" {
 		t.Fatalf("expected empty round block when no brief or instructions exist, got %+v", emptyRound)
 	}

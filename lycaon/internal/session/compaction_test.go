@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,7 +76,7 @@ func TestHugePasteCompaction(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "what failed?")
 	testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// The transcript stays canonical: GetMessages returns the originals untouched,
 	// so Den renders the real text and FTS indexes it.
@@ -142,7 +143,7 @@ func TestLongSessionCompaction(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "continue")
 	testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// Canonical history is not collapsed — the 40 seeded messages remain in the store.
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -188,7 +189,7 @@ func TestCompactionViewSplicesNewMessages(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "continue")
 	testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	sess, err = store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "store.Get failed", err)
@@ -255,7 +256,7 @@ func TestPromptHistorySeeksAfterCompactionWatermark(t *testing.T) {
 		t.Fatalf("assembled history = %+v, want summary plus new-user", assembled)
 	}
 	covered[0].Content = "edited old request"
-	_, err = sessionStore.Transcript.UpdateMessage(ctx, sess.ID, covered[0].ID, covered[0])
+	_, err = storetest.ReplaceMessage(ctx, sessionStore.Transcript, sess.ID, covered[0].ID, covered[0])
 	testutil.FailErr(t, "edit covered message", err)
 	canonical, err := mgr.Runner.History.Load(ctx, sess)
 	testutil.FailErr(t, "load after covered edit", err)
@@ -309,9 +310,14 @@ func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
 	suffix, err := mgr.Runner.History.Load(ctx, sess)
 	testutil.FailErr(t, "load prompt suffix", err)
 	assembled := mgr.Runner.History.ApplyView(ctx, sess, suffix)
-	got := workercompletion.CompleteActionableResults(assembled)
-	if len(got) != 1 || got[0].JobID != "job-post-watermark" || got[0].ResultID != "new" {
-		t.Fatalf("CompleteActionableResults(ApplyView) = %v, want [job-post-watermark] (job-compacted-by-view must be excluded)", got)
+	var shown []string
+	for _, msg := range assembled {
+		if msg.WorkerSummary != nil {
+			shown = append(shown, msg.WorkerSummary.WorkerID)
+		}
+	}
+	if !slices.Equal(shown, []string{"job-post-watermark"}) {
+		t.Fatalf("worker results in the view = %v, want only job-post-watermark", shown)
 	}
 }
 
@@ -345,7 +351,11 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 	loaded, err := mgr.Runner.History.Load(t.Context(), sess)
 	testutil.FailErr(t, "load bounded history", err)
 	// The bound follows the window the session resolves, plus two coverage notices and the active request.
-	bound := history.TailRows(mgr.Runner.History.Limits.Compaction(t.Context(), sess)) + 3
+	resolvedLimits, lookupErr := mgr.Runner.History.Limits.Compaction(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	bound := history.TailRows(resolvedLimits) + 3
 	if len(loaded) > bound || len(loaded) >= len(rows) || probe.fullReads != 0 {
 		t.Fatalf("unbounded prompt load: rows=%d bound=%d full reads=%d", len(loaded), bound, probe.fullReads)
 	}
@@ -498,6 +508,7 @@ func TestForceCompactHTTP(t *testing.T) {
 func TestCompactOversizedSplitReadsInSession(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 20000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -522,7 +533,7 @@ func TestCompactOversizedSplitReadsInSession(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, sess); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession failed", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// Canonical reads are untouched in the store — full bytes stay searchable.
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -573,6 +584,7 @@ func TestCompactOversizedSplitReadsInSession(t *testing.T) {
 func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 40000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -598,7 +610,7 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, sess); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession failed", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	view := appliedView(t, mgr, store, sess.ID)
 	seen := make([]string, 0, 2)
@@ -633,6 +645,7 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 func TestWorkerChildSessionDietsOversizedToolResultsInView(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 20000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -661,7 +674,7 @@ func TestWorkerChildSessionDietsOversizedToolResultsInView(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, child); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// Canonical rows stay full-fidelity in the store.
 	msgs, err := store.Transcript.GetMessages(ctx, child.ID)

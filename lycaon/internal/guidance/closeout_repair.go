@@ -1,12 +1,15 @@
 package guidance
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -28,7 +31,9 @@ const citationRepairKeyField = "citation_repair_key"
 // CloseoutRepairHintData names the rejected occurrences by repair ID and offers
 // observed choices. Valid occurrences need no mention: the host retains them.
 func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, resolved DraftCitationResolution, ev CloseoutEvidence, offenders []string) map[string]any {
-	data := GroundingHintData(offenders, ev.Ledger)
+	data := draftHintData(offenders, ev.Ledger)
+	links := linkableURLs(ev.Ledger)
+	citationID, linkID, linkURL, sourceNeeded := "", "", "", false
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
 		outcomes[outcome.OccurrenceIndex] = outcome
@@ -65,18 +70,56 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 					}
 				}
 			}
+			if occurrence.Kind == citationmd.KindWebLink {
+				if occurrence.Link.Form == citationmd.LinkAutolink {
+					target["address"] = occurrence.Link.Destination
+				}
+				if linkID == "" && len(links) > 0 {
+					linkID, linkURL = occurrence.RepairID, links[0]
+				}
+			} else {
+				if citationID == "" {
+					citationID = occurrence.RepairID
+				}
+				_, usable := target["use"]
+				_, several := target["candidates"]
+				sourceNeeded = sourceNeeded || !usable && !several
+			}
 			targets = append(targets, target)
 		case occurrence.Owner != DraftFieldSynthesis:
 			document = append(document, occurrence.Owner+": "+occurrence.Token)
 		}
 	}
 	data["repair_targets"] = targets
+	data["citation_directive"], data["link_directive"], data["link_directive_url"] = citationID, linkID, linkURL
+	data["source_needed"] = sourceNeeded
+	data["refused_repairs"] = []map[string]any{}
+	data["repair_observations"] = ""
 	data["document_citation_targets"] = document
 	data["retained_document"] = ReportDocumentFence(draft)
-	if raw, err := json.Marshal(citationRepairObservations(roots, ev.Ledger, rejected)); err == nil {
-		data["repair_observations"] = string(raw)
+	if choices := citationRepairObservations(roots, ev.Ledger, rejected); len(choices) > 0 {
+		if raw, err := json.Marshal(choices); err == nil {
+			data["repair_observations"] = string(raw)
+		}
 	}
 	return data
+}
+
+// draftHintData is GroundingHintData for Markdown, where a web citation is a link the
+// reader can follow.
+func draftHintData(offenders []string, ev evidence.Ledger) map[string]any {
+	data := GroundingHintData(offenders, ev)
+	report := FormatOffenderReport(linkableURLs(ev))
+	data["observed_urls_count"], data["observed_urls_sample"], data["observed_urls_omitted"] = report.Count, report.Sample, report.Omitted
+	return data
+}
+
+// linkableURLs lists the observed URLs a link can cite. A page on this machine is
+// cited by its handle, as is a capture of a project file, which has no address.
+func linkableURLs(ev evidence.Ledger) []string {
+	return slices.DeleteFunc(evidence.ObservedURLsSorted(ev), func(observed string) bool {
+		return namesThisMachine(observed) || strings.HasPrefix(observed, egress.StaticCaptureOrigin)
+	})
 }
 
 // citedFileOperand is the command word that opens the file a citation names, or
@@ -88,6 +131,12 @@ func citedFileOperand(roots evidence.CitationRoots, ev evidence.Ledger, citation
 			path = rec.PrimaryLedgerPath()
 		}
 	}
+	return fileOperand(roots, ev, path)
+}
+
+// fileOperand is the command word that names an existing file of an attached
+// folder, or "" when path names none or several.
+func fileOperand(roots evidence.CitationRoots, ev evidence.Ledger, path string) string {
 	path, candidates := resolveWrittenPath(roots, ev, path)
 	if len(candidates) > 0 {
 		return ""
@@ -134,9 +183,12 @@ func citationTargetsUnavailableBody(ev evidence.Ledger, citation citationmd.Cita
 }
 
 // citationRepairOffer names a replacement the model can actually send for a refused
-// coordinate: the path form when the path's numbered records cover the lines, and
-// otherwise the bare handle of its newest record. A coordinate on a worker's record may
-// have no other repair, since nothing lets the coordinator re-read for that worker.
+// coordinate: the path form with the cited lines the path's numbered records showed,
+// and when they showed none of them the bare handle of the newest record that showed
+// text of the file. A record that only concerns the file, such as a page served from
+// it, is no source for its lines and is never offered for them. A coordinate on a
+// worker's record may have no other repair, since nothing lets the coordinator re-read
+// for that worker. It names only what settles when it is sent back.
 func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) map[string]any {
 	if citation.Line <= 0 && citation.Path == "" {
 		return nil
@@ -159,32 +211,36 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 		path = cited.Path
 	}
 	end := max(citation.EndLine, citation.Line)
-	var active []evidence.Record
+	active := currentRecords(ev, path)
 	newest := ""
-	handles := ev.ByPath[path]
-	for i := len(handles) - 1; i >= 0; i-- {
-		rec, ok := evidence.ResolveHandle(ev, handles[i])
-		if !ok || rec.SupersededBy != "" || rec.IsGate() {
-			continue
-		}
-		active = append(active, rec)
-		if newest == "" && !rec.Survey {
-			newest = handles[i]
+	if i := slices.IndexFunc(active, func(rec evidence.Record) bool { return evidence.ShowsText(rec, path) }); i >= 0 {
+		newest = active[i].Handle
+	}
+	if run, ok := evidence.LongestObservedRun(active, path, citation.Line, end); ok {
+		if shown := (citationmd.Citation{Path: path, Line: run.Start, EndLine: run.End}); citationSettles(roots, ev, shown) {
+			return map[string]any{"use": shown.Token()}
 		}
 	}
-	if citation.Line > 0 && evidence.UnionObserved(active, path, citation.Line, end) {
-		return map[string]any{"use": citationmd.Citation{Path: path, Line: citation.Line, EndLine: citation.EndLine}.Token()}
+	namesFile := citation.Path != ""
+	if cited := (citationmd.Citation{Path: citation.Path, Line: citation.Line, EndLine: citation.EndLine}); namesFile && citation.Handle != "" && citationSettles(roots, ev, cited) {
+		return map[string]any{"use": cited.Token()}
 	}
-	if newest == "" && known && cited.SupersededBy == "" && !cited.IsGate() && !cited.Survey && !ev.BodyUnavailable(citation.Handle) {
+	if newest == "" && !namesFile && known && cited.SupersededBy == "" && !cited.IsGate() && !cited.Survey && !ev.BodyUnavailable(citation.Handle) {
 		newest = citation.Handle
 	}
-	if newest == "" && len(ev.ByPath) == 0 {
+	if newest == "" && !namesFile && len(ev.ByPath) == 0 {
 		newest = newestCitableHandle(ev)
 	}
-	if newest == "" {
+	if newest == "" || !citationSettles(roots, ev, citationmd.Citation{Handle: newest}) {
 		return nil
 	}
 	return map[string]any{"use": newest, "worker_output": strings.Contains(newest, ":")}
+}
+
+// citationSettles reports whether the host accepts a citation it is about to offer.
+func citationSettles(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) bool {
+	outcome := classifyDraftFinding(roots, WorkerFindingInput{Evidence: citation.Handle, Path: citation.Path, Line: citation.Line, EndLine: citation.EndLine, Excerpt: citation.Excerpt}, ev)
+	return outcome.class == closeoutCitationGrounded || outcome.class == closeoutCitationSurvey
 }
 
 func newestCitableHandle(ev evidence.Ledger) string {
@@ -238,6 +294,11 @@ func CitationRepairRefusalData(defects []RepairDefect) map[string]any {
 	}
 	data := OffenderHintData(offenders)
 	data[citationRepairKeyField] = strings.Join(keys, ",")
+	refused := make([]map[string]any, 0, len(defects))
+	for _, defect := range defects {
+		refused = append(refused, map[string]any{"target": defect.Target, "value": defect.Value, "reason": string(defect.Reason)})
+	}
+	data["refused_repairs"] = refused
 	return data
 }
 
@@ -303,75 +364,96 @@ func observedLineRanges(rec evidence.Record) string {
 	return strings.Join(ranges, ",")
 }
 
-// citedHandleRangeLimit bounds the citations a refusal describes.
-const citedHandleRangeLimit = 8
+const (
+	// citationFaultLine bounds the observed text that a refusal repeats.
+	citationFaultLine = 200
+	// citationFaultReadings bounds the readings named for one place.
+	citationFaultReadings = 4
+)
 
-// CitedHandleRanges describes rejected provenance and, when unique, the captured
-// source observation that matches it. Suggestions never change the report.
-func CitedHandleRanges(resolutions []evidence.Resolution, ev evidence.Ledger) string {
-	var parts []string
+// Rejection facts that list the refused citations by what the round observed
+// where they point. Each citation stands in one of them, with the result and what
+// that result shows in parentheses.
+const (
+	CitationsUnobserved  = "citations_unobserved"   // no result of the round fits
+	CitationsWithoutFile = "citations_without_file" // the named result shows no file; only its handle is listed
+	CitationsOtherFile   = "citations_other_file"   // the named result shows another file
+	CitationsOtherText   = "citations_other_text"   // the line reads differently
+	CitationsOtherLines  = "citations_other_lines"  // other lines of the file were read
+	CitationsNoLines     = "citations_no_lines"     // the file is known, and no line of it was read
+)
+
+// CitationFaults lists every refused citation under what this round observed at
+// the place it names. The worker can then correct all of them at once. The
+// observation never changes the report.
+func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) map[string][]string {
+	faults := map[string][]string{}
 	seen := map[string]bool{}
-	for _, res := range resolutions {
-		if res.Verdict != evidence.VerdictUnverifiable {
+	for i, res := range eval.Resolutions {
+		if i >= len(findings) || res.Verdict.Grounded() {
 			continue
 		}
-		part := workerCitationRepairObservation(res, ev)
-		if part == "" || seen[part] {
+		offender := FormatResolutionOffender(res, findings[i])
+		if seen[offender] || !slices.Contains(eval.Offenders, offender) {
 			continue
 		}
-		seen[part] = true
-		parts = append(parts, part)
-		if len(parts) == citedHandleRangeLimit {
-			break
+		seen[offender] = true
+		fact, shown := observedAtPlace(roots, findings[i], ev)
+		switch {
+		case fact == CitationsWithoutFile:
+			offender = shown
+		case shown != "":
+			offender += " (" + shown + ")"
+		}
+		if !slices.Contains(faults[fact], offender) {
+			faults[fact] = append(faults[fact], offender)
 		}
 	}
-	return strings.Join(parts, "; ")
+	return faults
 }
 
-func workerCitationRepairObservation(res evidence.Resolution, ev evidence.Ledger) string {
-	var observation string
-	if rec, ok := evidence.ResolveHandle(ev, res.Handle); ok {
-		if len(rec.LineRanges) > 0 {
-			ranges := make([]string, 0, len(rec.LineRanges))
-			for _, r := range rec.LineRanges {
-				ranges = append(ranges, fmt.Sprintf("%d-%d", r.Start, r.End))
-			}
-			observation = fmt.Sprintf("%s %s lines %s", res.Handle, rec.PrimaryLedgerPath(), strings.Join(ranges, ","))
-		} else {
-			observation = fmt.Sprintf("%s shape %s", res.Handle, evidence.RecordShape(rec))
+// observedAtPlace is the fact that lists the finding, and what the round's
+// readings show where it points.
+func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (fact, shown string) {
+	path, line := strings.TrimSpace(finding.Path), finding.Line
+	if p, n, ok := evidence.SplitPathLineToken(path); ok {
+		path, line = p, cmp.Or(line, n)
+	}
+	key := evidence.LedgerPathKey(roots, path, ev.ByPath)
+	if path == "" || key == "" {
+		rec, known := evidence.ResolveHandle(ev, finding.Evidence)
+		switch {
+		case !known:
+			return CitationsUnobserved, ""
+		case rec.PrimaryLedgerPath() == "":
+			return CitationsWithoutFile, rec.Handle
+		default:
+			return CitationsOtherFile, rec.Handle + ": " + rec.PrimaryLedgerPath()
 		}
 	}
-	if res.Reason != "" {
-		observation = strings.TrimSpace(observation + " reason=" + res.Reason)
-	}
-	if handle := matchingSourceObservation(res, ev); handle != "" {
-		match := fmt.Sprintf("%s:%d excerpt matches %s; use that handle in evidence for this source citation", res.Path, res.Line, handle)
-		if observation != "" {
-			return observation + "; " + match
-		}
-		return match
-	}
-	return observation
-}
-
-func matchingSourceObservation(res evidence.Resolution, ev evidence.Ledger) string {
-	if res.Path == "" || res.Line <= 0 || strings.TrimSpace(res.Excerpt) == "" {
-		return ""
-	}
-	var match string
-	for _, handle := range ev.ByPath[res.Path] {
+	var readings []string
+	for _, handle := range slices.Backward(ev.ByPath[key]) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
-		if !ok || rec.Survey || evidence.RecordShape(rec) != evidence.ShapeFileRegion {
+		if !ok || rec.Survey || rec.SupersededBy != "" {
 			continue
 		}
-		claim := evidence.Claim{Handle: handle, Path: res.Path, Line: res.Line, Excerpt: res.Excerpt}
-		if verified, _ := evidence.VerifyRecord(rec, claim); !verified {
-			continue
+		if text, found := rec.LineAt(key, line); found && line > 0 {
+			return CitationsOtherText, fmt.Sprintf("%s: %q", rec.Handle, shortLine(text))
 		}
-		if match != "" && match != handle {
-			return ""
+		if ranges := observedLineRanges(rec); ranges != "" && len(readings) < citationFaultReadings {
+			readings = append(readings, rec.Handle+": "+ranges)
 		}
-		match = handle
 	}
-	return match
+	if len(readings) == 0 {
+		return CitationsNoLines, ""
+	}
+	return CitationsOtherLines, strings.Join(readings, ", ")
+}
+
+func shortLine(text string) string {
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) > citationFaultLine {
+		return string(runes[:citationFaultLine]) + "…"
+	}
+	return string(runes)
 }

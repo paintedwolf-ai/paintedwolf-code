@@ -36,6 +36,8 @@ export type ClientNoticeKind =
   | "fetch_failure"
   | "file_chooser_denied"
   | "file_chooser_unavailable"
+  | "folder_removal_incomplete"
+  | "folder_removal_unconfirmed"
   | "host_incompatible"
   | "installation_unverified"
   | "model_catalog_refresh_failed"
@@ -46,6 +48,7 @@ export type ClientNoticeKind =
   | "project_removal_unconfirmed"
   | "provider_check_unfinished"
   | "readiness_recheck_failed"
+  | "removal_left_merged_files"
   | "session_create_failed"
   | "session_load_failed"
   | "standing_watch_disabled"
@@ -57,7 +60,6 @@ export type ClientNoticeKind =
   | "store_incompatible_restore_failed"
   | "store_incompatible_schema"
   | "store_incompatible_schema_no_snapshot"
-  | "store_incompatible_snapshot_incompatible"
   | "store_insufficient_space"
   | "store_locked"
   | "store_storage_full"
@@ -172,6 +174,16 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     suggestedAction: "Start the desktop portal and its file chooser backend, then try again.",
     scope: "app",
   },
+  folder_removal_incomplete: {
+    title: "Folder was not removed",
+    message: "The folder is still part of the project.",
+    scope: "app",
+  },
+  folder_removal_unconfirmed: {
+    title: "Removal outcome is unknown",
+    message: "The removal outcome could not be confirmed. The request may already have completed. Reconnect and try again if the project still lists the folder.",
+    scope: "app",
+  },
   host_incompatible: {
     title: "This app can't use this engine",
     message: "The engine speaks a version of the app contract this build does not support. Update the app or the engine so they match, then try again.",
@@ -225,6 +237,11 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   readiness_recheck_failed: {
     title: "Could not check again",
     message: "The app could not verify whether this issue has changed.",
+    scope: "app",
+  },
+  removal_left_merged_files: {
+    title: "Files changed by an interrupted merge",
+    message: "An interrupted merge was changing files that cannot be restored.",
     scope: "app",
   },
   session_create_failed: {
@@ -284,11 +301,6 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   store_incompatible_schema_no_snapshot: {
     title: "This app can't open your data",
     message: "Your conversation history uses a different data format, and no recovery snapshot is available. Restore a compatible backup to continue.",
-    scope: "app",
-  },
-  store_incompatible_snapshot_incompatible: {
-    title: "That snapshot cannot be restored",
-    message: "The recovery snapshot uses a different data format. Restore a compatible backup instead.",
     scope: "app",
   },
   store_insufficient_space: {

@@ -52,6 +52,7 @@ func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bo
 			RecordReaders: b.recordsReaders,
 			Reach:         b.reach,
 			Validate:      func(context.Context) error { return nil },
+			Authorize:     func(context.Context, string) error { return nil },
 			Close:         func() error { return nil },
 		}, nil
 	case "root.db":
@@ -67,6 +68,12 @@ func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bo
 			RecordReaders: b.rootReaders,
 			Reach:         b.reach,
 			Validate: func(context.Context) error {
+				if b.rootRemoved.Load() {
+					return workspace.ErrUnavailable
+				}
+				return nil
+			},
+			Authorize: func(context.Context, string) error {
 				if b.rootRemoved.Load() {
 					return workspace.ErrUnavailable
 				}
@@ -150,9 +157,9 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 	rootReaders := &recordrelations.Readers{
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
-				{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "issue 1"},
-				{Fingerprint: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Summary: "issue 2"},
-				{Fingerprint: "f3", ScanId: "scan-1", Severity: "low", RuleId: "R3", Summary: "issue 3"},
+				{Fingerprint: "f1", ScanId: "scan-1", Kind: "sast", Severity: "high", RuleId: "R1", Summary: "issue 1"},
+				{Fingerprint: "f2", ScanId: "scan-1", Kind: "sast", Severity: "high", RuleId: "R2", Summary: "issue 2"},
+				{Fingerprint: "f3", ScanId: "scan-1", Kind: "sast", Severity: "low", RuleId: "R3", Summary: "issue 3"},
 			}, nil, nil
 		}, GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.GitCommitsRow{
@@ -181,7 +188,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 					Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 					Broker:    broker,
 					Budget:    p,
-					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 					Refusal:   testGuestRefusal,
 				}
 			}},
@@ -216,8 +223,8 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 	if resp.DocumentEvidence != nil && len(resp.DocumentEvidence.Publications()) != 0 {
 		t.Fatalf("unexpected document publications from read-only records query: %+v", resp.DocumentEvidence.Publications())
 	}
-	if resp.EvidenceSummary != nil && len(resp.EvidenceSummary.ReadGroups) != 0 {
-		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
+	if resp.DocumentEvidence != nil && len(resp.DocumentEvidence.Reads()) != 0 {
+		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.DocumentEvidence.Reads())
 	}
 
 	assertRefusedQueriesNeverStop(t, runCode)
@@ -326,7 +333,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Roots:     map[string]string{"src.db": "private"},
 			Broker:    p,
 			Budget:    p,
-			Validate: func(ctx context.Context) error {
+			Validate: func(ctx context.Context, _ ...string) error {
 				if revoked.Load() {
 					return workspace.ErrUnavailable
 				}
@@ -335,7 +342,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Refusal: testGuestRefusal,
 		}, pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
+		t.Cleanup(func() { _ = d.end(t.Context()) })
 		return d, revoked
 	}
 
@@ -358,7 +365,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("%v Stat succeeded after revocation", body["action"])
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatalf("%v close succeeded after revocation", body["action"])
 		}
 	}
@@ -367,13 +374,11 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 	{
 		d, revoked := newDev()
 		s := d.session
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
-			testutil.FailErr(t, "connect", err)
-		}
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2)"}); err != nil {
-			testutil.FailErr(t, "execute", err)
-		}
-		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 1})
+		opened, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+		testutil.FailErr(t, "connect", err)
+		rows, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: opened.Connection, SQL: "VALUES(1),(2)"})
+		testutil.FailErr(t, "execute", err)
+		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": opened.Connection, "cursor": rows.Cursor, "count": 1})
 		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
 			t.Fatalf("fetch seek errno=%v", errno)
 		}
@@ -383,7 +388,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatal("close succeeded after buffered fetch revocation")
 		}
 	}
@@ -407,7 +412,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
@@ -470,7 +475,7 @@ except sqlite3.DatabaseError as e:
 		Roots: []pythondocuments.HostRootConfig{{
 			ID:  "r1",
 			Dir: rootDir,
-			AdmitPath: func(_ context.Context, rel string, _, _ bool) error {
+			AdmitPath: func(_ context.Context, rel string, _ pythondocuments.PathUse, _ bool) error {
 				if rel == "trigger_remove" {
 					broker.rootRemoved.Store(true)
 				}
@@ -484,7 +489,7 @@ except sqlite3.DatabaseError as e:
 				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 				Broker:    broker,
 				Budget:    p,
-				Validate: func(ctx context.Context) error {
+				Validate: func(ctx context.Context, _ ...string) error {
 					if broker.rootRemoved.Load() {
 						return workspace.ErrUnavailable
 					}
@@ -518,7 +523,7 @@ func shallowRecordsDatabase(p *deviceProbe) Databases {
 	}
 	return Databases{
 		Namespace: "db", Order: []string{"root.db"}, Roots: map[string]string{"root.db": "root.db"},
-		Broker: broker, Budget: p, Validate: context.Context.Err, Refusal: testGuestRefusal,
+		Broker: broker, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }, Refusal: testGuestRefusal,
 	}
 }
 
@@ -576,11 +581,15 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		s := newWorkspaceSession(t.Context(), shallowRecordsDatabase(p), pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
-		_, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/root.db"})
+		t.Cleanup(func() {
+			_ = d.end(context.Background())
+			s.closeStages()
+			s.cancel()
+		})
+		connected, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/root.db"})
 		testutil.FailErr(t, "connect", err)
 		const sql = "SELECT 'first' UNION ALL SELECT sha FROM git_commits WHERE sha = 'missing'"
-		_, cursor, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: sql})
+		_, cursor, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: connected.Connection, SQL: sql})
 		testutil.FailErr(t, "execute", err)
 		if cursor.Incomplete() {
 			t.Fatal("reached shallow history before fetch")
@@ -588,13 +597,103 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		n := len(`{"rows":[[{"t":"s","v":"first"}]]}`)
 		partial := 0
 		if wantGap {
-			n += len(`,"incomplete":true`)
+			n += len(`,"incomplete":true,"incomplete_reasons":["shallow_history"]`)
 			partial++
 		}
 		s.usage.Bytes = workspaceTotal - n
-		page := workspaceFetch(t, s, 2)
+		page := workspaceFetch(t, s, connected.Connection, 2)
 		if page.Done || len(page.Rows) != 1 || page.Incomplete != wantGap || cursor.Incomplete() != wantGap || s.usage.Partial != partial {
 			t.Fatalf("gap=%t: page=%+v cursor gap=%t usage=%+v", wantGap, page, cursor.Incomplete(), s.usage)
+		}
+	}
+}
+
+// TestWorkspaceRecordsWarnsForEachIncompleteReason verifies that Python warns
+// for every distinct incomplete reason code reached during one execution—both
+// row-by-row and all-at-once, and even when a later arm yields no rows—while
+// keeping cursor.incomplete as a plain boolean flag.
+func TestWorkspaceRecordsWarnsForEachIncompleteReason(t *testing.T) {
+	svc := requireRecordsGuestService(t)
+	broker := &recordsGuestBroker{
+		recordsReaders: &recordrelations.Readers{},
+		rootReaders: &recordrelations.Readers{
+			GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+				return []recordrelations.GitCommitsRow{
+					{Sha: "c1", AuthorTime: "2026-12-20T00:00:00Z", CommitTime: "2026-12-20T00:00:00Z", Subject: "first", ParentCount: 0},
+				}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "r1", Count: 1}}, nil
+			},
+			GitRefs: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitRefsRow, []recordrelations.Incomplete, error) {
+				if req.Equal["name"] == "missing" {
+					return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: "r1", Count: 1}}, nil
+				}
+				return []recordrelations.GitRefsRow{
+					{Name: "refs/heads/main", Kind: "branch", Sha: "c1", IsHead: 1},
+				}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: "r1", Count: 1}}, nil
+			},
+		},
+		reach: &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
+	}
+
+	rootDir := t.TempDir()
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+
+	code := `import os, sqlite3, warnings
+from pathlib import Path
+db_dir = Path(os.environ["db"])
+conn = sqlite3.connect(db_dir / "root.db")
+cur = conn.cursor()
+
+cases = [
+    ("row_two_rows", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs", False, ("shallow_history", "ledger_unavailable"), [("c1",), ("refs/heads/main",)]),
+    ("all_two_rows", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs", True, ("shallow_history", "ledger_unavailable"), [("c1",), ("refs/heads/main",)]),
+    ("row_empty_second", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs WHERE name = 'missing'", False, ("shallow_history", "budget"), [("c1",)]),
+    ("all_empty_second", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs WHERE name = 'missing'", True, ("shallow_history", "budget"), [("c1",)]),
+]
+
+for label, sql, all_at_once, want_reasons, want_rows in cases:
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        cur.execute(sql)
+        if all_at_once:
+            rows = cur.fetchall()
+        else:
+            rows = []
+            while True:
+                row = cur.fetchone()
+                if row is None:
+                    break
+                rows.append(row)
+    assert type(cur.incomplete) is bool and cur.incomplete is True, f"{label}: incomplete={cur.incomplete!r}"
+    assert rows == want_rows, f"{label}: rows={rows!r}, want {want_rows!r}"
+    msgs = [str(w.message) for w in seen if w.category is sqlite3.PartialResultWarning]
+    for code in want_reasons:
+        hits = sum(1 for m in msgs if code in m)
+        assert hits == 1, f"{label}: reason {code!r} warned {hits} times in {msgs!r}"
+    print(f"OK {label} {len(msgs)}")
+`
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		RawArgs: map[string]any{"code": code},
+		CallID:  "records-incomplete-reasons", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
+			return Databases{
+				Namespace: "db",
+				Order:     []string{"records.db", "root.db"},
+				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
+				Broker:    broker,
+				Budget:    p,
+				Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
+				Refusal:   testGuestRefusal,
+			}
+		}},
+	})
+	testutil.FailErr(t, "execute incomplete reasons guest", err)
+	if resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("incomplete reasons guest: exit=%d clean=%v stdout=%q stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr)
+	}
+	for _, want := range []string{"OK row_two_rows", "OK all_two_rows", "OK row_empty_second", "OK all_empty_second"} {
+		if !strings.Contains(resp.Stdout, want) {
+			t.Fatalf("missing %q in stdout=%q stderr=%q", want, resp.Stdout, resp.Stderr)
 		}
 	}
 }

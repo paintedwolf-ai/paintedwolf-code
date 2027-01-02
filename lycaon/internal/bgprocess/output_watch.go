@@ -19,32 +19,48 @@ type ProcessOutputState struct {
 }
 
 // SetWatchOutputHook registers a callback invoked whenever screened output advances,
-// a handle exits, or a handle is evicted/disposed.
+// a handle exits, or a handle is evicted/disposed while evictCtx is live.
 func (r *Output) SetWatchOutputHook(evictCtx context.Context, fn func(ctx context.Context, sessionID, handle string)) {
+	r.setChangeHooks(evictCtx, func() { r.watchOutput = fn })
+}
+
+// SetChangedHook registers what learns of every change of a session's commands.
+// beyondOutput says that more than the output of one that already wrote changed.
+func (r *Output) SetChangedHook(evictCtx context.Context, fn func(sessionID string, beyondOutput bool)) {
+	r.setChangeHooks(evictCtx, func() { r.changed = fn })
+}
+
+func (r *Output) setChangeHooks(evictCtx context.Context, set func()) {
 	if r == nil {
 		return
 	}
 	r.jobs.mu.Lock()
-	r.watchOutput = fn
-	if fn == nil {
-		r.jobs.onHandleEvicted = nil
-	} else {
+	defer r.jobs.mu.Unlock()
+	set()
+	r.jobs.onHandleEvicted = nil
+	if r.watchOutput != nil || r.changed != nil {
 		r.jobs.onHandleEvicted = func(sessionID, handle string) {
-			fn(evictCtx, sessionID, handle)
+			// A stopped host can neither read nor retry its watches.
+			if evictCtx.Err() != nil {
+				return
+			}
+			r.notifyChanged(evictCtx, sessionID, handle, true)
 		}
 	}
-	r.jobs.mu.Unlock()
 }
 
-func (r *Output) notifyWatchOutput(ctx context.Context, sessionID, handle string) {
+func (r *Output) notifyChanged(ctx context.Context, sessionID, handle string, beyondOutput bool) {
 	if r == nil || sessionID == "" || handle == "" {
 		return
 	}
 	r.jobs.mu.Lock()
-	fn := r.watchOutput
+	watch, changed := r.watchOutput, r.changed
 	r.jobs.mu.Unlock()
-	if fn != nil {
-		fn(ctx, sessionID, handle)
+	if watch != nil {
+		watch(ctx, sessionID, handle)
+	}
+	if changed != nil {
+		changed(sessionID, beyondOutput)
 	}
 }
 

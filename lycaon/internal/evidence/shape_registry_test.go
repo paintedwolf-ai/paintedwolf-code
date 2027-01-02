@@ -118,21 +118,18 @@ func TestVerifyURLObserved(t *testing.T) {
 
 func TestVerifyURLObservedForOpaqueMCPURL(t *testing.T) {
 	want := "https://docs.example.com/from-mcp"
-	ev := ledgertest.BuildFromMessages("", []api.Message{
-		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{
-			{Name: "mcp_custom_fetch", ID: "c1", Args: map[string]any{}},
-		}},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
-			Outcome: api.ToolResultOutcomeCompleted,
-			Content: `{"result":{"url":"` + want + `"}}`,
-		}},
-	})
-	rec, ok := evidence.ResolveHandle(ev, evidence.MCPServerKindPrefix+"customfetch#1")
-	if !ok || rec.Shape != evidence.ShapeOpaque {
-		t.Fatalf("opaque MCP record = %+v ok=%v", rec, ok)
-	}
-	if !evidence.VerifyURLObserved(ev, want) {
-		t.Fatalf("MCP URL %q must share host and agent observation eligibility", want)
+	body := `{"result":{"url":"` + want + `"}}`
+	for _, structured := range []bool{false, true} {
+		output := evidence.ToolOutput{Body: body}
+		if structured {
+			output.MCP = &evidence.MCPContent{StructuredBytes: len(body)}
+		}
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "mcp_custom_fetch", nil, output)
+		rec.Handle = evidence.FormatHandle(rec.Kind, 1)
+		ev := evidence.AssembleLedger([]evidence.Record{rec})
+		if rec.Shape != evidence.ShapeOpaque || evidence.VerifyURLObserved(ev, want) != structured {
+			t.Fatalf("structured=%v, shape=%v, observed=%v", structured, rec.Shape, evidence.ObservedURLsForRecord(rec))
+		}
 	}
 }
 
@@ -184,11 +181,11 @@ func TestVerifyURLObservedIgnoresFetchBodyLinks(t *testing.T) {
 // read, and that standing survives the store round trip.
 func TestStandingOfURLSeparatesSourcesFromDisplayedLinks(t *testing.T) {
 	body := "# Page\n\nsee also https://example.com/other?p=2 and [x](https://third.example/x)\n"
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "fetch_url", map[string]any{"url": "https://example.com/page"}, body)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "fetch_url", map[string]any{"url": "https://example.com/page"}, evidence.ToolOutput{Body: body})
 	rec.Handle = "web#1"
 	restored := evidence.Record{Handle: rec.Handle, Kind: rec.Kind, Shape: rec.Shape, URL: rec.URL}
 	evidence.ApplyRecordAux(&restored, evidence.CloneRecordForStore(rec))
-	search := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "web_search", map[string]any{"query": "q"}, `{"results":[{"url":"https://hit.example/a","title":"A"}]}`)
+	search := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "web_search", map[string]any{"query": "q"}, evidence.ToolOutput{Body: `{"results":[{"url":"https://hit.example/a","title":"A"}]}`})
 	search.Handle = "web#2"
 
 	for name, page := range map[string]evidence.Record{"built": rec, "restored": restored} {
@@ -217,9 +214,6 @@ func TestVerificationAndOverlayOutcomesProduceCitableReceipts(t *testing.T) {
 	for _, tc := range []struct{ tool, handle, body string }{
 		{"verify", "command#1", `{"outcome":"passed","command":"python3 -m unittest","exit_code":0}`},
 		{"verify", "command#1", `{"outcome":"failed","command":"python3 -m unittest","exit_code":1}`},
-		{"preview_overlay", "overlay_receipt#1", `{"job_id":"job","mode":"preview","merge_status":"pending","paths":["status.py"]}`},
-		{"promote_overlay", "overlay_receipt#1", `[host:overlay-promote-event] {"job_id":"job","mode":"merge","merge_status":"merged","applied":["status.py"]}`},
-		{"reject_overlay", "overlay_receipt#1", `{"job_id":"job","merge_status":"rejected"}`},
 	} {
 		t.Run(tc.tool+tc.body, func(t *testing.T) {
 			ev := ledgertest.BuildFromMessages("", []api.Message{
@@ -249,8 +243,8 @@ func TestVerificationAndOverlayOutcomesProduceCitableReceipts(t *testing.T) {
 func TestDispatchToolsRecordTaskEvidence(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"task"} {
-		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, map[string]any{"path": "ignored.go"}, `{"job_id":"w1","status":"enqueued"}`)
-		if rec.Kind != evidence.KindTask || rec.Shape != evidence.ShapeStructuredEvent || rec.Survey || rec.Path != "" {
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, map[string]any{"path": "ignored.go"}, evidence.ToolOutput{Body: `{"job_id":"w1","status":"enqueued"}`})
+		if rec.Kind != "task" || rec.Shape != evidence.ShapeStructuredEvent || rec.Survey || rec.Path != "" {
 			t.Fatalf("%s record = %+v", tool, rec)
 		}
 		if body := strings.Join(rec.Body, "\n"); !strings.Contains(body, `"job_id":"w1"`) || !strings.Contains(body, `"status":"enqueued"`) {

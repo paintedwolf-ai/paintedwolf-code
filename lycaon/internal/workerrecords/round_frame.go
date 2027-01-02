@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -17,6 +18,9 @@ const (
 	WorkspaceRetained  = "retained"
 	WorkspaceRefreshed = "refreshed"
 	WorkspaceReset     = "reset"
+	// WorkspaceRestarted is a workspace prepared for this round, because the
+	// last one ended before any of its work was kept.
+	WorkspaceRestarted = "restarted"
 )
 
 // Bounds keep a worker's round frame and its resident cache bounded across
@@ -32,39 +36,64 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
-	Ordinal             int64
-	Charter             api.WorkerTaskCharter
+	WorkerID  string
+	Ordinal   int64
+	JobID     string
+	StartedBy api.WorkerRoundStartedBy
+	Charter   api.WorkerTaskCharter
+	// BriefDoneIn is the earlier round that completed the charter; zero while
+	// the charter is still the task. The instructions are then the task, and a
+	// round the host continued keeps those of the round before it.
+	BriefDoneIn         int64
 	Instructions        []Message
 	InstructionsOmitted int
-	// Workspace is retained, refreshed or reset; empty on a first round.
+	// Workspace is retained, refreshed, reset or restarted; empty on a first round.
 	Workspace string
 	// PriorChange is landed, undone, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
 	PriorChange string
+	// StartRejected reports that the workspace was prepared without the result
+	// the worker was started on, because a rejection took it out.
+	StartRejected bool
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
 	EarlierResults []string
+	// ResultsAhead is the worker's current bound on unhandled results.
+	ResultsAhead int64
+	// UnhandledResults is the count of this worker's results neither accounted
+	// for nor landed, rejected, or shelved.
+	UnhandledResults int64
 }
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
+	for i := range f.Instructions {
+		f.Instructions[i].ReplyTo = append([]int64(nil), f.Instructions[i].ReplyTo...)
+	}
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
-	f.Charter = normalizeCharter(f.Charter)
+	f.Charter.KnownFacts = slices.Clone(f.Charter.KnownFacts)
+	f.Charter.Constraints = slices.Clone(f.Charter.Constraints)
+	f.Charter.DoneWhen = slices.Clone(f.Charter.DoneWhen)
+	f.Charter.ContextRefs = slices.Clone(f.Charter.ContextRefs)
 	return f
 }
 
 type roundFrameRevKey struct {
-	WorkerID       string
-	UpdatedAt      string
-	Charter        string
-	NextRoundOrd   int64
-	NextMessageSeq int64
-	RoundOrdinal   int64
-	PrepGeneration int64
-	PrepCreatedAt  string
-	PriorResultID  string
-	PriorSettledAt string
-	PriorChange    string
+	WorkerID         string
+	UpdatedAt        string
+	Charter          string
+	NextRoundOrd     int64
+	NextMessageSeq   int64
+	RoundOrdinal     int64
+	RoundJobID       string
+	StartedBy        string
+	PrepGeneration   int64
+	PrepCreatedAt    string
+	PriorResultID    string
+	PriorSettledAt   string
+	PriorChange      string
+	ResultsAhead     int64
+	UnhandledResults int64
 }
 
 type roundFrameCacheEntry struct {
@@ -159,6 +188,9 @@ func (c *roundFrameCache) delete(workerID string) {
 func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, error) {
 	w, err := s.Self(ctx, actor)
 	if err != nil {
+		if w.Damage != nil {
+			s.frameCache.delete(w.ID)
+		}
 		return RoundFrame{}, false, err
 	}
 	current, err := s.q.GetUnsettledWorkerRound(ctx, w.ID)
@@ -173,13 +205,29 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
+	unhandled, err := s.q.CountWorkerUnhandledResults(ctx, w.ID)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
 	rev := roundFrameRevKey{
-		WorkerID:       w.ID,
-		UpdatedAt:      w.UpdatedAt,
-		Charter:        charter,
-		NextRoundOrd:   w.NextRoundOrdinal,
-		NextMessageSeq: w.NextMessageSeq,
-		RoundOrdinal:   current.Ordinal,
+		WorkerID:         w.ID,
+		UpdatedAt:        w.UpdatedAt,
+		Charter:          charter,
+		NextRoundOrd:     w.NextRoundOrdinal,
+		NextMessageSeq:   w.NextMessageSeq,
+		RoundOrdinal:     current.Ordinal,
+		RoundJobID:       current.JobID,
+		StartedBy:        current.StartedBy,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
+	}
+	prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
+	if prepErr != nil && !db.IsNoRows(prepErr) {
+		return RoundFrame{}, false, prepErr
+	}
+	if prepErr == nil {
+		rev.PrepGeneration = prep.Generation
+		rev.PrepCreatedAt = prep.CreatedAt
 	}
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
@@ -193,26 +241,28 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			rev.PriorSettledAt = prior.SettledAt
 			rev.PriorChange = CurrentChange(prior.ChangeState, prior.UndoneAt)
 		}
-		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
-		if prepErr != nil && !db.IsNoRows(prepErr) {
-			return RoundFrame{}, false, prepErr
-		}
-		if prepErr == nil {
-			rev.PrepGeneration = prep.Generation
-			rev.PrepCreatedAt = prep.CreatedAt
-		}
 	}
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
-	})
+	frame := RoundFrame{
+		WorkerID:         w.ID,
+		Ordinal:          current.Ordinal,
+		JobID:            current.JobID,
+		StartedBy:        api.WorkerRoundStartedBy(current.StartedBy),
+		Charter:          w.Charter,
+		PriorChange:      rev.PriorChange,
+		StartRejected:    prepErr == nil && prep.StartLeftOut != 0,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
+	}
+	frame.BriefDoneIn, frame.Instructions, frame.InstructionsOmitted, err = s.roundTask(ctx, w.ID, w.Charter.Goal, current.Ordinal)
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
-	frame.Instructions, frame.InstructionsOmitted = boundRoundInstructions(rows)
+	if err := attachReplyMetadata(ctx, s.q, w.ID, frame.Instructions); err != nil {
+		return RoundFrame{}, false, err
+	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,
@@ -229,6 +279,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			}
 		}
 		frame.Workspace = WorkspaceRetained
+		if rev.PrepCreatedAt > current.CreatedAt {
+			frame.Workspace = WorkspaceRestarted
+		}
 		// A preparation made after the earlier change settled was this round's.
 		if rev.PrepCreatedAt != "" && rev.PriorSettledAt != "" && rev.PrepCreatedAt > rev.PriorSettledAt {
 			switch frame.PriorChange {
@@ -241,6 +294,53 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	}
 	s.frameCache.put(rev, frame)
 	return frame, true, nil
+}
+
+// frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
+// frame's instruction list ("Instructions:\n").
+const frameInstructionsHeaderBytes = len("Instructions:\n")
+
+// roundTask reads what a round works on: the round that completed its brief,
+// zero while the brief still holds, and its instructions.
+func (s *Store) roundTask(ctx context.Context, workerID, goal string, ordinal int64) (doneIn int64, kept []Message, omitted int, err error) {
+	done, err := s.q.GetLatestCompleteWorkerRoundBefore(ctx, db.GetLatestCompleteWorkerRoundBeforeParams{WorkerID: workerID, BeforeOrdinal: ordinal})
+	if err != nil && !db.IsNoRows(err) {
+		return 0, nil, 0, err
+	}
+	if err == nil && goal != "" && done.Brief == goal {
+		rows, err := s.q.ListCurrentWorkerInstructions(ctx, db.ListCurrentWorkerInstructionsParams{WorkerID: workerID, AfterRound: done.Ordinal, Round: ordinal})
+		if err != nil {
+			return 0, nil, 0, err
+		}
+		if kept, omitted = boundRoundInstructions(rows); len(kept) > 0 {
+			return done.Ordinal, kept, omitted, nil
+		}
+	}
+	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{WorkerID: workerID, Round: ordinal})
+	if err != nil {
+		return 0, nil, 0, err
+	}
+	kept, omitted = boundRoundInstructions(rows)
+	return 0, kept, omitted, nil
+}
+
+// RoundRequest is what the round of jobID was asked to do: its brief, or the
+// current instructions once an earlier round completed the brief.
+func (s *Store) RoundRequest(ctx context.Context, jobID string) (string, bool, error) {
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	brief := strings.TrimSpace(round.Brief)
+	doneIn, instructions, _, err := s.roundTask(ctx, round.WorkerID, round.Brief, round.Ordinal)
+	if err != nil || doneIn == 0 {
+		return brief, brief != "", err
+	}
+	bodies := make([]string, len(instructions))
+	for i, m := range instructions {
+		bodies[i] = m.Body
+	}
+	return strings.Join(bodies, "\n\n"), true, nil
 }
 
 // boundRoundInstructions keeps instructions within count and byte limits,
@@ -355,4 +455,25 @@ func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, erro
 	}
 	slices.Reverse(ids)
 	return ids, nil
+}
+
+// StartBase identifies the settled job a stacked worker's first lane starts from.
+type StartBase struct {
+	JobID string
+}
+
+// StartBase returns the base job recorded for workerID's start, if any.
+func (s *Store) StartBase(ctx context.Context, actor Actor, workerID string) (StartBase, bool, error) {
+	if err := actor.check(); err != nil {
+		return StartBase{}, false, err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return StartBase{}, false, err
+	}
+	jobID, err := s.q.GetWorkerStartBase(ctx, w.ID)
+	if db.IsNoRows(err) {
+		return StartBase{}, false, nil
+	}
+	return StartBase{JobID: jobID}, err == nil, err
 }

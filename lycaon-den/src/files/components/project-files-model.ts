@@ -56,7 +56,9 @@ export function retargetPathUnderPath(
   path: string,
   fromPath: string,
   toPath: string,
+  staying: readonly string[] = [],
 ): string | null {
+  if (staying.includes(path)) return null;
   if (path === fromPath) return toPath;
   if (fromPath !== "." && path.startsWith(`${fromPath}/`)) {
     return `${toPath}${path.slice(fromPath.length)}`;

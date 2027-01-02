@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
@@ -151,8 +153,8 @@ func ResolveProjectWithCheckoutScope(storeReader Sessions, ctx context.Context, 
 			Branch:       row.Branch,
 			BaseBranch:   row.BaseBranch,
 		}
-		if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
-			return SessionProject{}, sessionscope.ErrWorktreeStale
+		if err := sessionscope.CheckWorktree(ctx, git.NewManager(), binding); err != nil {
+			return SessionProject{}, err
 		}
 		roots = project.SubstituteWorktreeRoots(roots, binding)
 		scope.Project = project.WithWorktree(p, binding)
@@ -203,8 +205,8 @@ func ResolveProjectWithCheckoutScope(storeReader Sessions, ctx context.Context, 
 				Branch:       row.Branch,
 				BaseBranch:   row.BaseBranch,
 			}
-			if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
-				return SessionProject{}, sessionscope.ErrWorktreeStale
+			if err := sessionscope.CheckWorktree(ctx, git.NewManager(), binding); err != nil {
+				return SessionProject{}, err
 			}
 			roots = project.SubstituteWorktreeRoots(roots, binding)
 			curProject = project.WithWorktree(curProject, binding)
@@ -320,7 +322,7 @@ func writeSessionProjectError(responses *httpio.Responder, w http.ResponseWriter
 	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
 		responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
 	case errors.Is(err, sessionscope.ErrWorktreeStale):
-		responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing or invalid. Unbind it in the Git tab to continue.")
+		responses.Refuse(w, refusal.WorktreeStale{})
 	case errors.Is(err, store.ErrSessionNotFound):
 		responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "Session not found.")
 	default:

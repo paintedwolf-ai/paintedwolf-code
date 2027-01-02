@@ -2,36 +2,93 @@ spec_version: "1.0"
 id: RESULT_CHANGES_NOT_ADMITTED
 kind: schema
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {argument: overlay_id}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker]
+selector: {}
+requires_facts: [paintedwolf.change_action, paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:promote_overlay
-message: The worker that holds these changes does not admit this now.
-what: The worker that holds these changes is {{ paintedwolf.state }}, which does not admit this now.
-cause: Changes are resolved only while their worker is between rounds and they are still open.
-why: A worker's changes move only between its rounds, while they are still open; landed and rejected changes are final.
+x-paintedwolf-emit: guard:tool
+message: The result does not take this now.
+what: 'Result `{{ paintedwolf.overlay_id }}` of worker {{ paintedwolf.worker }} (changes {{ paintedwolf.result_change }}, worker {{ paintedwolf.state }}) does not take this now.'
+cause: '{% if paintedwolf.promotion_in_flight %}Changes that this result shares are landing right now.{% else %}{% if paintedwolf.later_round_unsettled %}A later round of the worker builds on these changes and has not ended, so they are not rejected or shelved before the worker is stopped.{% else %}Changes that are open or shelved can be looked at, landed or rejected, and open ones can be shelved. Nothing more is decided about changes that landed or were rejected.{% endif %}{% endif %}'
+why: 'Each result is decided on its own, once.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code RESULT_CHANGES_NOT_ADMITTED; do not retry until the worker's state changes
+instead: 'Do not repeat the same statement.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: reject
       state: working
-  - id: asking
+      result_change: open
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: asking_reject_open
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: reject
       state: asking
-  - id: delivered
+      result_change: open
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: working_preview_landed
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: reject_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: preview
+      state: working
+      result_change: landed
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: promote_in_flight
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      overlay_id: result-1
+      tool: command
+      change_action: promote
+      state: working
+      result_change: open
+      later_round_unsettled: true
+      promotion_in_flight: true
+  - id: shelve_already_shelved
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      overlay_id: result-1
+      tool: command
+      change_action: shelve
+      state: working
+      result_change: shelved
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: delivered_none
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      overlay_id: result-1
+      tool: command
+      change_action: promote
       state: delivered
+      result_change: none
+      later_round_unsettled: false
+      promotion_in_flight: false
+  - id: closed_promote_landed
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      overlay_id: result-1
+      tool: command
+      change_action: promote
+      state: closed
+      result_change: landed
+      later_round_unsettled: false
+      promotion_in_flight: false

@@ -4,10 +4,10 @@ description: >-
   sandbox, and declaring the resources each run needs.
 slot: execution
 order: 30
-attaches: [command_mutation, verify, terminal_open]
+attaches: [command_mutation, terminal_open]
 modes: [investigate, orchestrate]
 hosts: [coordinator]
 ---
 ### Sandbox and worker checks
 
-Finish shared setup before dispatching dependent workers; workers run source checks in isolated branches. {% if profile_has_task %}Use `task` for independent work;{% else %}Independent work belongs to workers;{% endif %} review results{% if profile_has_wait %}, resolve decisions or `wait` for a result{% else %} and resolve decisions{% endif %}. Workers cannot expand the access available to this chat.
+Finish shared setup before dispatching dependent workers; workers run source checks in isolated branches. Review results and resolve decisions. Workers cannot expand the access available to this chat.

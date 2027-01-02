@@ -137,6 +137,7 @@ func newVersionFixture(t *testing.T) *versionFixture {
 		Root:      tctx.Source.Roots[0],
 		AllRoots:  tctx.Source.Roots,
 		Branch:    sourcebranch.Trunk,
+		OutputDir: outputDir,
 		History:   tctx.Source.History,
 		Readable:  everyPath,
 	})
@@ -152,11 +153,11 @@ func newVersionFixture(t *testing.T) *versionFixture {
 	if f.edited.VersionPath == nil || f.edited.ParentVersionPath == nil {
 		t.Fatalf("expected non-NULL version paths for retained versions, got %+v", f.edited)
 	}
-	ref, ok := sourcerelations.ParseVersionPath((*f.edited.VersionPath)[len("@output/"):])
+	var ok bool
+	f.editedPath, ok = sourcerelations.StoredVersionRel(outputDir, *f.edited.VersionPath)
 	if !ok {
 		t.Fatalf("failed to parse version path %q", *f.edited.VersionPath)
 	}
-	f.editedPath = "versions/" + ref.Version + "/" + ref.Label + "/" + ref.RelPath
 	return f
 }
 
@@ -217,13 +218,14 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 		authority sourcerelations.VersionAuthority
 		// hidden refusals look like a missing file; the rest name the refusal.
 		hidden bool
+		code   policycode.Code
 	}{
 		{name: "no evaluator", authority: sourcerelations.ResolveVersionAuthority(t.Context(), nil, f.tctx)},
 		{name: "unresolved profile", authority: resolve(staticBoundary{})},
 		{name: "no visible root", authority: positiveAuth(), hidden: true},
 		{name: "no read scope", authority: sourcerelations.VersionAuthority{Reach: positiveAuth("r1").Reach}},
-		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, deniedPaths: map[string]bool{"src/server.go": true}}), hidden: true},
-		{name: "root records withheld", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}})},
+		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}, deniedPaths: map[string]bool{"src/server.go": true}}), code: policycode.SurveyPathEscape},
+		{name: "root records denied", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, tc.authority, f.outputDir, f.editedPath)
@@ -233,9 +235,13 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 				}
 				return
 			}
+			want := tc.code
+			if want == (policycode.Code{}) {
+				want = policycode.CommandRecordsNotAvailable
+			}
 			var tr *toolrejection.ToolReject
-			if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-				t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE, got %v", err)
+			if !errors.As(err, &tr) || tr.Code != want {
+				t.Fatalf("expected %s, got %v", want, err)
 			}
 		})
 	}

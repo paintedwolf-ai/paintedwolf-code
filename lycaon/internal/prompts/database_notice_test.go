@@ -190,7 +190,7 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 	}
 }
 
-func TestDatabaseClaimAskModeAndRecordsOperand(t *testing.T) {
+func TestDatabaseClaimAskMode(t *testing.T) {
 	refs := []projectroot.RootRef{
 		{ID: "a", Label: "one", Variable: "one", Path: "/one", IsPrimary: true},
 	}
@@ -246,20 +246,6 @@ func TestDatabaseClaimAskModeAndRecordsOperand(t *testing.T) {
 			if !ok || got != want {
 				t.Fatalf("mode=%s database claim = %+v (ok=%t), want %+v", tc.mode, got, ok, want)
 			}
-
-			gotRecords := prompts.RecordsOperand(reader.WithWorkspaceRoots(makeRows()))
-			if gotRecords != recordsOperand || gotRecords == folderOperand {
-				t.Fatalf("mode=%s RecordsOperand() = %q, want %q (distinct from folder %q)", tc.mode, gotRecords, recordsOperand, folderOperand)
-			}
 		})
-	}
-
-	noCommandReader, err := prompts.NewReader(
-		prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: "agent"},
-		prompts.TurnProjection{ProfileID: profile.ID, Plan: toolsurface.Compile([]string{"recall"}, nil), Offered: []string{"recall"}},
-	)
-	testutil.FailErr(t, "NewReader without command", err)
-	if got := prompts.RecordsOperand(noCommandReader.WithWorkspaceRoots(makeRows())); got != "" {
-		t.Fatalf("RecordsOperand() without command = %q, want empty", got)
 	}
 }

@@ -37,14 +37,14 @@ func BuildPromptProvenance(
 		})
 	}
 
-	standingEnd, historyEnd := provenanceTierBounds(messages)
+	standingEnd, historyEnd := MessageTierBounds(messages)
 	for i, msg := range messages {
-		tier := provenanceTierForIndex(i, standingEnd, historyEnd)
+		tier := MessageTier(i, standingEnd, historyEnd)
 		digest, n := provenanceMessageDigest(msg)
 		prov.Sources = append(prov.Sources, PromptSourceEntry{
-			SourceID:        provenanceSourceID(tier, i, msg),
+			SourceID:        MessageSourceID(tier, i, msg),
 			Tier:            tier,
-			RowKind:         provenanceRowKind(tier, msg),
+			RowKind:         MessageRowKind(tier, msg),
 			OrdFrom:         msg.Ord,
 			OrdThrough:      msg.Ord,
 			Lineage:         sessionID,
@@ -53,12 +53,14 @@ func BuildPromptProvenance(
 			ByteLen:         n,
 			MessageIndex:    i,
 			CacheBreakpoint: msg.PromptCacheBreakpoint,
+			Inputs:          msg.RequestAssembly.Inputs,
 		})
 	}
 	return prov
 }
 
-func provenanceTierBounds(messages []api.Message) (standingEnd, historyEnd int) {
+// MessageTierBounds returns where the standing prefix and stable history end.
+func MessageTierBounds(messages []api.Message) (standingEnd, historyEnd int) {
 	standingEnd = len(messages)
 	for i, m := range messages {
 		if m.Role != api.MessageRoleSystem || isHostConversationEvent(m) {
@@ -94,7 +96,8 @@ func isHostConversationEvent(m api.Message) bool {
 	return m.Origin == api.MessageOriginHost && m.Visibility == api.MessageVisibilityInternal && m.Kind != ""
 }
 
-func provenanceTierForIndex(idx, standingEnd, historyEnd int) PromptSourceTier {
+// MessageTier returns the tier of the row at idx.
+func MessageTier(idx, standingEnd, historyEnd int) PromptSourceTier {
 	switch {
 	case idx < standingEnd:
 		return PromptSourceTierStanding
@@ -105,13 +108,18 @@ func provenanceTierForIndex(idx, standingEnd, historyEnd int) PromptSourceTier {
 	}
 }
 
-func isCompactionSummaryMessage(m api.Message) bool {
-	return len(m.ContentParts) == 1 && m.ContentParts[0].Source == "compaction_summary"
-}
-
-func provenanceSourceID(tier PromptSourceTier, idx int, msg api.Message) string {
+// MessageSourceID names the logical source of a request row. The name stays the
+// same for as long as the row stands for the same thing: project guidance is its
+// file and an omission notice is its interval, whatever else the request holds.
+func MessageSourceID(tier PromptSourceTier, idx int, msg api.Message) string {
+	if rootID, path, ok := messageview.ProjectGuidanceFile(msg); ok {
+		return fmt.Sprintf("%s:guidance:%s:%s", tier, rootID, path)
+	}
+	if signal := strings.TrimSpace(msg.HostSignalID); signal != "" && messageview.IsHistoryCoverageNotice(msg) {
+		return fmt.Sprintf("%s:%s", tier, signal)
+	}
 	if id := strings.TrimSpace(msg.ID); id != "" {
-		if isCompactionSummaryMessage(msg) {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
 			return "history:summary:" + id
 		}
 		return fmt.Sprintf("%s:%s", tier, id)
@@ -128,8 +136,9 @@ func provenanceSourceID(tier PromptSourceTier, idx int, msg api.Message) string 
 	return fmt.Sprintf("%s:%s:%d", tier, msg.Role, idx)
 }
 
-func provenanceRowKind(tier PromptSourceTier, msg api.Message) string {
-	if isCompactionSummaryMessage(msg) {
+// MessageRowKind names what kind of row msg is in its tier.
+func MessageRowKind(tier PromptSourceTier, msg api.Message) string {
+	if messageview.IsCompactionSummary(msg.ContentParts) {
 		return "compaction_summary"
 	}
 	if messageview.IsHistoryCoverageNotice(msg) {
@@ -164,9 +173,9 @@ func provenanceMessageDigest(m api.Message) ([sha256.Size]byte, int) {
 	payload := struct {
 		Role      api.MessageRole
 		Content   string
-		Calls     []api.ToolCall
+		Calls     []api.ToolCall `json:",omitempty"`
 		Result    *api.ToolResult
-		Artifacts []string
+		Artifacts []string `json:",omitempty"`
 		Reasoning *api.ModelReasoning
 	}{m.Role, m.Content, m.ToolCalls, m.ToolResult, m.ArtifactIDs, m.ModelReasoning}
 	raw, err := json.Marshal(payload)

@@ -25,7 +25,10 @@ export const MESSAGE_KIND_MODEL_HISTORY: Readonly<Record<MessageKind, "included"
   "host_secret_redaction_notice": "included",
   "user_continuation": "included",
   "worker_assignment": "included",
+  "worker_card": "excluded",
+  "worker_continuation": "included",
   "worker_decision_answer": "included",
+  "person_decision": "included",
   "closeout_blocked": "excluded",
   "prompt_not_restored": "excluded",
 };
@@ -82,7 +85,10 @@ export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, Message
   "host_secret_redaction_notice": "hidden",
   "user_continuation": "user",
   "worker_assignment": "user",
+  "worker_card": "tool",
+  "worker_continuation": "hidden",
   "worker_decision_answer": "workflow_feedback",
+  "person_decision": "hidden",
   "closeout_blocked": "host_notice",
   "prompt_not_restored": "host_notice",
 };

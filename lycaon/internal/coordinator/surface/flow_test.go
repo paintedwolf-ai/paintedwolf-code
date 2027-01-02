@@ -121,82 +121,82 @@ var ruleReachabilityCases = []ruleReachabilityCase{
 		wantRule: 4,
 	},
 	{
-		name:     "worker_delivered",
-		facts:    SurfaceFacts{WorkersDelivered: 1},
-		wantSurf: SurfaceImplementOverlayPromote,
-		wantRule: 5,
-	},
-	{
 		name:     "host_held_person_turn",
 		facts:    SurfaceFacts{PhaseHostHeld: true, VisibleUserTurn: true, ManifestBoundSurface: "observe_investigate"},
 		wantSurf: toolcontract.SurfaceAwaitHost,
-		wantRule: 6,
+		wantRule: 5,
 	},
 	{
 		name:     "host_held_host_turn_keeps_manifest_surface",
 		facts:    SurfaceFacts{PhaseHostHeld: true, HostCycleTurn: true, ManifestBoundSurface: "observe_investigate"},
 		wantSurf: "observe_investigate",
-		wantRule: 7,
+		wantRule: 6,
 	},
 	{
 		name:     "manifest_bound",
 		facts:    SurfaceFacts{ManifestBoundSurface: "plan_research"},
 		wantSurf: "plan_research",
-		wantRule: 7,
+		wantRule: 6,
 	},
 	{
 		name:     "manifest_bound_keeps_surface_when_reviewer_delivered",
 		facts:    SurfaceFacts{ManifestBoundSurface: "decision_adjudicate", WorkersDelivered: 1},
 		wantSurf: "decision_adjudicate",
-		wantRule: 7,
+		wantRule: 6,
 	},
 	{
 		name:     "child_subroutine_visible_user",
 		facts:    SurfaceFacts{ChildSubroutineBlocksInvestigate: true, VisibleUserTurn: true},
 		wantSurf: SurfaceImplementDispatch,
-		wantRule: 8,
+		wantRule: 7,
 	},
 	{
 		name:     "declared_orchestrate_visible_user",
 		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate, VisibleUserTurn: true},
 		wantSurf: SurfaceImplementDispatch,
-		wantRule: 9,
+		wantRule: 8,
 	},
 	{
 		// A later call of the same request, after a refused dispatch, keeps `task`.
 		name:     "declared_orchestrate_continuation_before_dispatch",
 		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate},
 		wantSurf: SurfaceImplementDispatch,
-		wantRule: 9,
+		wantRule: 8,
 	},
 	{
 		name:     "declared_orchestrate_workers_park",
 		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate, WorkersInFlight: 1},
 		wantSurf: SurfaceImplementPark,
-		wantRule: 10,
+		wantRule: 9,
 	},
 	{
 		name:     "declared_investigate",
 		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeInvestigate, InvestigateHardBlock: false},
 		wantSurf: toolcontract.SurfaceImplementInvestigate,
-		wantRule: 11,
+		wantRule: 10,
 	},
 	{
 		name:     "investigate_default_eligible",
 		facts:    SurfaceFacts{InvestigateDefaultEligible: true, InvestigateHardBlock: false},
 		wantSurf: toolcontract.SurfaceImplementInvestigate,
-		wantRule: 12,
+		wantRule: 11,
 	},
 	{
 		name:     "worker_finished_dispatch",
 		facts:    SurfaceFacts{WorkerTaskFinishedTurn: true, WorkersInFlight: 2},
 		wantSurf: SurfaceImplementDispatch,
-		wantRule: 13,
+		wantRule: 12,
 	},
 	{
 		name:     "workers_park",
 		facts:    SurfaceFacts{WorkersInFlight: 1},
 		wantSurf: SurfaceImplementPark,
+		wantRule: 13,
+	},
+	{
+		name:     "nothing_to_land",
+		facts:    SurfaceFacts{WorkersDelivered: 1, WrapupGatesLoaded: true, BatchReadyForSynthesis: true},
+		wantSurf: toolcontract.SurfaceImplementInvestigate,
 		wantRule: 14,
 	},
 	{
@@ -245,7 +245,7 @@ var ruleReachabilityCases = []ruleReachabilityCase{
 		name:     "visible_user_investigate",
 		facts:    SurfaceFacts{VisibleUserTurn: true, InvestigateDefaultEligible: true, InvestigateHardBlock: false},
 		wantSurf: toolcontract.SurfaceImplementInvestigate,
-		wantRule: 12,
+		wantRule: 11,
 	},
 	{
 		name:     "default_investigate",
@@ -291,9 +291,8 @@ func TestResolveAskTurnProfileUsesReadOnlyCatalog(t *testing.T) {
 	}
 	plan, err := CompileToolPlan(profile, 1)
 	testutil.FailErr(t, "compile Ask tool plan", err)
-	if !plan.Immediate("command") || !plan.Immediate("summarize") || !plan.Immediate("survey_repo") ||
-		!plan.Addressable("command_output") || !plan.Addressable("command_stop") ||
-		plan.Addressable("verify") || plan.Addressable("code_rewrite") || plan.Addressable("promote_overlay") {
+	if !plan.Immediate("command") ||
+		plan.Addressable("terminal_open") || plan.Addressable("restore_version") {
 		t.Fatalf("Ask tool plan = %v", plan.AddressableNames())
 	}
 }
@@ -363,8 +362,8 @@ func TestReviewAdjudicateUsesVerdictModeContract(t *testing.T) {
 	testutil.FailErr(t, "read review adjudicate mode", err)
 	text := string(body)
 	// Field and citation shapes come from the offered schema; the mode names the
-	// exit tool and the host pause state it must honor.
-	for _, want := range []string{"`submit_verdict`", "`review_blocked`"} {
+	// verdict rows and the host pause state it must honor.
+	for _, want := range []string{"`verdicts`", "`review_blocked`"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("review adjudicate mode missing %q", want)
 		}

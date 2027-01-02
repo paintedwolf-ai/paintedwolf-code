@@ -1,0 +1,30 @@
+spec_version: "1.0"
+id: SANDBOX_RECOVERY_STORE_REFUSED
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.confine_applied, paintedwolf.refused_recovery_paths, paintedwolf.sandbox_advice_applies, paintedwolf.worker_leg]
+when: >-
+  paintedwolf.confine_applied && size(paintedwolf.refused_recovery_paths) > 0 && paintedwolf.sandbox_advice_applies
+effect: warn
+x-paintedwolf-category: control-plane
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
+message: the recovery store stayed unchanged
+what: The sandbox refused changes to {{ paintedwolf.refused_recovery_paths }}.
+cause: The app keeps copies for restoring a project in the `.paintedwolf/recovery` folder.
+why: A change there could leave earlier work impossible to restore.
+fix: 'Leave these paths as they are. To bring back earlier work, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to rewind the chat in the app.'
+instead: Continue with the project's own files
+x-paintedwolf-scenarios:
+  - id: program_write
+    vars:
+      tool: command
+      refused_recovery_paths: [/work/project/.paintedwolf/recovery/copy]
+  - id: worker_leg
+    vars:
+      tool: command
+      refused_recovery_paths: [/work/project/.paintedwolf/recovery/copy]
+      worker_leg: true

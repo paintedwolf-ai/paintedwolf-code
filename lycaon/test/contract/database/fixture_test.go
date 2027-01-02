@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -60,13 +61,8 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 	)
 	testutil.FailErr(t, "compile profile effects", err)
 	allowed := map[string]bool{
-		"command":      true,
-		"python":       true,
-		"verify":       true,
-		"summarize":    true,
-		"survey_repo":  true,
-		"code_rewrite": true,
-		"wait":         true,
+		"command": true,
+		"python":  true,
 	}
 	for _, name := range toolsEnabled {
 		allowed[name] = true
@@ -74,7 +70,6 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 	profile := sandbox.ToolProfile{
 		ID:             "fixture",
 		Tools:          allowed,
-		WaitConditions: []string{"process_done"},
 		CommandEffects: classes,
 	}
 	f := &databaseFixture{
@@ -139,16 +134,6 @@ func callComposedProgram(t *testing.T, f *databaseFixture, source string) comman
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(raw), &outcome))
 	return outcome
 }
-
-func databaseCacheBudget(t *testing.T) relation.Budget {
-	t.Helper()
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	testutil.FailErr(t, "catalog program memory limits", err)
-	mem, err := toolcontract.NewProgramMemory(limits)
-	testutil.FailErr(t, "program memory", err)
-	return projectpaths.DatabaseBudget{Memory: mem}
-}
-
 func recordsFixture(t *testing.T, labels []string) (*databaseFixture, string, *workspace.Frame, *atomic.Int32) {
 	t.Helper()
 	f := newComposedProgramFixture(t)
@@ -176,9 +161,18 @@ func recordsFixture(t *testing.T, labels []string) (*databaseFixture, string, *w
 		if len(sources) > 0 {
 			tc.Source.Roots = sources
 		}
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 	}
 	return f, private, frame, &launches
+}
+
+func databaseCacheBudget(t *testing.T) relation.Budget {
+	t.Helper()
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "catalog program memory limits", err)
+	mem, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	return projectpaths.DatabaseBudget{Memory: mem}
 }
 
 func expectedGuestRefusal(err error) string {

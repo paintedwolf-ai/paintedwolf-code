@@ -23,7 +23,7 @@ type choice struct {
 func (pass *flowPass) versionChoice(i int) (choice, bool) {
 	d := pass.doc
 	var branch choice
-	for prev, p := i, d.unit.nodes[i].Parent; p > 0 && p != d.enclosing[i]; prev, p = p, d.unit.nodes[p].Parent {
+	for prev, p := i, d.unit.nodes[i].Parent; p > 0 && p != d.owner[i]; prev, p = p, d.unit.nodes[p].Parent {
 		switch d.unit.nodes[p].Kind {
 		case "if_statement", "if_expression":
 			if branch.arm != 0 || d.unit.file.Lang != "python" {
@@ -51,16 +51,16 @@ func (pass *flowPass) versionChoice(i int) (choice, bool) {
 // consumes older versions even when no single writer dominates the read.
 func (pass *flowPass) reaches(i int, name string) {
 	d := pass.doc
-	possible := pass.ambiguousFlow[d.enclosing[i]]
+	possible := pass.ambiguousFlow[d.owner[i]]
 	use, _ := pass.versionChoice(i)
-	for enclosing := d.enclosing[i]; ; enclosing = d.enclosing[enclosing] {
-		writes := d.masks[symbol{enclosing, name}]
+	for f := range d.frames(i) {
+		writes := f.writes(name)
 		end, defining := slices.BinarySearch(writes, i)
 		if defining {
 			return
 		}
-		capture := enclosing != d.enclosing[i]
-		possible = possible || pass.ambiguousFlow[enclosing]
+		capture := f.owner != d.scope[i]
+		possible = possible || pass.ambiguousFlow[f.owner] || f.unsettled(name)
 		if capture {
 			// A closure may run after later assignments in its defining
 			// scope. Source order alone cannot pick one captured version.
@@ -117,9 +117,6 @@ func (pass *flowPass) reaches(i int, name string) {
 			}
 			return
 		}
-		if enclosing == 0 {
-			break
-		}
 	}
 }
 
@@ -152,7 +149,7 @@ func (pass *flowPass) versionLimits() {
 			}
 		}
 		if reason != "" {
-			pass.ambiguousFlow[d.enclosing[i]] = true
+			pass.ambiguousFlow[d.owner[i]] = true
 			d.gap(i, "edges", reason)
 		}
 	}

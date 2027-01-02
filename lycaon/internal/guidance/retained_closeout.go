@@ -22,8 +22,7 @@ type RetainedCloseout struct {
 	DocumentAttempt int
 	// PrevKey identifies the latest refusal's offenders, to notice a repeat.
 	PrevKey string
-	// Draft is the retained typed draft: the first narrative with the latest
-	// accepted repairs.
+	// Draft is the latest kept answer with its accepted repairs.
 	Draft CloseoutDraft
 	// Revision counts retained source changes. RepairIDs records the revision
 	// each repair ID last named an occurrence in, so an older ID is stale.

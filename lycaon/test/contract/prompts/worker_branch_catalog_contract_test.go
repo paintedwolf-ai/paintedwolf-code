@@ -23,10 +23,10 @@ func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 		catalog[name] = struct{}{}
 	}
 	required := map[string]struct{}{
-		"write": {}, "edit": {}, "replace_lines": {}, "restore_version": {}, "code_rewrite": {},
+		"write": {}, "restore_version": {},
 		"delete": {}, "mkdir": {}, "copy": {}, "move": {}, "chmod": {}, "chown": {},
 		"extract_archive": {}, "git_commit": {}, "git_restore": {},
-		"command": {}, "verify": {}, "terminal_open": {},
+		"command": {}, "terminal_open": {},
 	}
 	for name := range required {
 		if _, ok := catalog[name]; !ok {

@@ -1,0 +1,26 @@
+spec_version: "1.0"
+id: FZF_HISTORY_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: command_surface}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_HISTORY_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_history_refused
+message: fzf history file cannot be used
+what: '`{{ tool }}()` refused fzf history file access.'
+cause: The fzf history file is a protected credential path, exceeds the history size limit, or has no available write handler.
+why: fzf history persistence only uses ordinary non-credential files within the history size budget through an authorized write handler.
+fix: Omit `--history` or use a smaller, non-credential history file path.
+instead: Run fzf without `--history` or choose a different history file path
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

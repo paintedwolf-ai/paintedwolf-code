@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -20,18 +20,22 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -40,20 +44,6 @@ import (
 
 func (b *serveBuilder) wireCoordinatorRuntime() error {
 	b.server.Coordinator = b.sessions.Manager.Coordinator.Runtime
-	waitConditions := make(map[string]map[string]bool, len(b.agents.ToolProfiles))
-	watchConditions := make(map[string]map[string]bool, len(b.agents.ToolProfiles))
-	for _, profile := range b.agents.ToolProfiles {
-		allowed := make(map[string]bool, len(profile.WaitConditions))
-		for _, condition := range profile.WaitConditions {
-			allowed[condition] = true
-		}
-		waitConditions[profile.ID] = allowed
-		allowedWatch := make(map[string]bool, len(profile.WatchConditions))
-		for _, condition := range profile.WatchConditions {
-			allowedWatch[condition] = true
-		}
-		watchConditions[profile.ID] = allowedWatch
-	}
 	waitStore := &awaitstore.Store{DB: b.storage.Database}
 	subscriptions := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions
 	authority := func(ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
@@ -68,7 +58,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 			b.sessions.Manager.Verification.Evidence.SetWatchMatches(watchStore)
 		}
 	}
-	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions, b.server.Coordinator.CoordinatorLoop())
+	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions)
 	if watchStore != nil {
 		if b.execution.Host != nil && b.execution.Host.Commands != nil {
 			b.execution.Host.Commands.SetDerivedWatches(derivedCommandWatchAdapter{store: watchStore})
@@ -76,46 +66,10 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		wireWatchProducers(b, watchStore)
 		wireStandingWatchHost(b, watchStore)
 	}
-	workerKnownFn := loopwake.WaitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
-	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
-		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
-		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
-		WorkerKnown: workerKnownFn,
-	}); err != nil {
-		return fmt.Errorf("wait tool: %w", err)
-	}
-	if err := watch.RegisterWatchTools(b.execution.Host.Registry, watch.ToolDeps{
-		Store:             watchStore,
-		ProfileConditions: watchConditions,
-		SecretMatcher:     b.security.Matcher,
-		WorkerKnown: func(sessionID, handle string) bool {
-			return workerKnownFn == nil || workerKnownFn(b.startup.ctx, sessionID, handle)
-		},
-		ProcessKnown: func(sessionID, handle string) bool {
-			if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Processes == nil || b.sessions.Manager.Processes.Background == nil {
-				return true
-			}
-			known, _ := b.sessions.Manager.Processes.Background.State(sessionID, handle)
-			return known
-		},
-		ProjectChat: func(ctx context.Context, projectID string) bool {
-			if b.storage.Projects == nil || projectID == "" {
-				return false
-			}
-			p, err := b.storage.Projects.Get(ctx, projectID)
-			return err == nil && p != nil && !p.IsDraft
-		},
-		StandingWatchExists: func(projectID, watchID string) bool {
-			return watchStore != nil && watchStore.Standing().Exists(b.startup.ctx, projectID, watchID)
-		},
-		OverlappingStanding: func(ctx context.Context, projectID string, conditions []awaitstore.Condition) []watch.OverlappingStandingWatch {
-			if watchStore == nil {
-				return []watch.OverlappingStandingWatch{}
-			}
-			return watchStore.Standing().Overlapping(ctx, projectID, conditions)
-		},
-	}); err != nil {
-		return fmt.Errorf("watch tools: %w", err)
+	subscriptions.Connect(loopwake.WaitDeps{WaitReports: b.worker.cfg.Wait, Store: waitStore, Watches: watchStore})
+	b.wireWatchQueries(watchStore)
+	if watchStore != nil && b.sessions.Manager.Stops != nil {
+		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: b.queryEngine()})
 	}
 	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
 		return err
@@ -132,6 +86,16 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		return fmt.Errorf("serve wiring: %w", err)
 	}
 	return nil
+}
+
+// projectChat reports a chat of a project that keeps its settings, which a draft
+// does not.
+func (b *serveBuilder) projectChat(ctx context.Context, projectID string) bool {
+	if b.storage.Projects == nil || projectID == "" {
+		return false
+	}
+	p, err := b.storage.Projects.Get(ctx, projectID)
+	return err == nil && p != nil && !p.IsDraft
 }
 
 func newCoordinatorWatchStore(
@@ -156,10 +120,9 @@ func newCoordinatorWatchStore(
 				subscriptions.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, true)
 			}
 			if workerRuntime != nil && workerRuntime.Queue != nil {
-				watchStore.Deliveries().RunOrRetry(ctx, "resume_ready_waits:"+lease.WorkerJobID, func(retryCtx context.Context) error {
-					_, err := workerRuntime.Queue.ResumeReadyWaits(retryCtx)
-					return err
-				})
+				if _, err := workerRuntime.Queue.ResumeReadyWaits(ctx); err != nil {
+					slog.WarnContext(ctx, "a ready worker resumes with the next queue pass", "job_id", lease.WorkerJobID, "error", err)
+				}
 			}
 			return
 		}
@@ -170,11 +133,26 @@ func newCoordinatorWatchStore(
 	return watchStore
 }
 
+// ambientWakeGate admits the turns that watches start, with and without a
+// workflow. firesOwed reports whether a watched query owes the session a turn.
+func ambientWakeGate(mgr *session.Host, coordLoop *loopwake.LoopEngine, firesOwed func(ctx context.Context, sessionID string) (bool, error)) watch.AmbientWakeGate {
+	return watch.AmbientWakeGate{
+		QueryFires:      firesOwed,
+		SessionEligible: mgr.Submissions.AmbientWakeEligible,
+		WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
+		DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
+			return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
+				_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
+				return err
+			})
+		},
+	}
+}
+
 func wireCoordinatorWatchDelivery(
 	watchStore *watch.Store,
 	database *db.Store,
 	sessRuntime *sessions.Runtime,
-	coordLoop *loopwake.LoopEngine,
 ) {
 	if watchStore == nil || database == nil || sessRuntime == nil || sessRuntime.Manager == nil {
 		return
@@ -193,103 +171,48 @@ func wireCoordinatorWatchDelivery(
 			return jobID
 		},
 	})
-	if coordLoop != nil {
-		watchStore.SetAmbientWakeGate(watch.AmbientWakeGate{
-			SessionEligible: mgr.Submissions.AmbientWakeEligible,
-			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
-			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
-				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
-					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
-					return err
-				})
-			},
-		})
-	}
-	if mgr.Coordinator.Guidance != nil {
-		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
-			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				watchStore.Deliveries().RunOrRetry(ctx, "mark_presentation:"+sessionID+":"+subject+":"+receiptID, func(retryCtx context.Context) error {
-					return watch.MarkPresentationAdmittedByHandle(retryCtx, watchStore, sessionID, subject, receiptID)
-				})
-			}
-		})
-	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
-		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
-			return gate.InProgress(context.Background(), sessionID)
-		})
-	}
-	if mgr.Stops != nil {
-		mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore})
+		watchStore.SetTreeStoppingFunc(gate.InProgress)
 	}
 	if mgr.Runner != nil && mgr.Runner.Instructions != nil {
 		mgr.Runner.Instructions.SetWatchFenceClearer(watchStore.ClearSessionStopFence)
 	}
 }
 
-// wakeParkedWorker makes a worker job runnable when it is parked with an
-// unread instruction.
-func (b *serveBuilder) wakeParkedWorker(ctx context.Context, jobID string) error {
-	woken, err := b.server.Coordinator.CoordinatorLoop().Subscriptions.WakeParkedWorker(ctx, jobID)
-	if err != nil || !woken {
-		return err
-	}
-	_, err = b.workerRuntime.Queue.ResumeReadyWaits(ctx)
-	return err
-}
-
 func (b *serveBuilder) registerCoordinatorTools() error {
-	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
-		return fmt.Errorf("blueprint worker plan tools: %w", err)
-	}
 	workerOps := &workerops.Service{
-		Reader:     b.boards.WorkerReader(),
-		Agents:     prompts.AgentMutationCapable,
-		Accounted:  b.boards.ReleaseAccounted,
-		WakeParked: b.wakeParkedWorker,
+		Coordination:     b.workerRuntime.Topology.Coordination,
+		Reader:           b.boards.WorkerReader(),
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
-	taskDeps := taskToolDeps(b)
-	taskDeps.Reviews = workerOps
-	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
+	lanes := workerLanes(b)
+	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
+	starts := startDeps(b)
+	starts.Lanes = lanes
+	starts.Reviews = workerOps
+	starts.Coordination = workerOps.Coordination
+	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(starts.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
 	}
-	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
-		return fmt.Errorf("task tool: %w", err)
-	}
-	if err := worker.RegisterAnswerDecisionTool(b.execution.Host.Registry, worker.AnswerDecisionToolDeps{
-		Answer: b.boards.AnswerDecision, Workers: workerOps,
-	}); err != nil {
-		return fmt.Errorf("answer_decision tool: %w", err)
-	}
-	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
-	}); err != nil {
-		return fmt.Errorf("worker tools: %w", err)
-	}
-	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
-	lanes := &worker.WorkerLanes{
-		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
-		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
-	}
-	if b.workerRuntime.Recovery != nil {
-		lanes.Checkpoints = b.workerRuntime.Recovery
-	}
-	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
+	b.boards.DecisionAnswers.Workers = workerOps
+	b.execution.Host.Boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: b.sessions.Manager.Promotion, ReadTask: b.workerRuntime.Tasks.ReadTask})
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
+		SessionRoots: b.workerRuntime.SessionRoots,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
-		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
+		DataDir: b.storage.Directory,
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
+		Deliveries:  b.storage.Sessions.Deliveries,
 		Workspaces:  b.sessions.Manager.Workers.Workspaces,
 		JobMessages: b.storage.Sessions.Transcript.GetWorkerJobMessages,
 		SourceRuns:  b.sessions.Manager.Verification.WorkerSourceRuns,
@@ -300,7 +223,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},
 	}
-	b.worker.merge = workerMergeSvc
+	b.workerRuntime.Merge, b.workerRuntime.Ops = workerMergeSvc, workerOps
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -308,19 +231,36 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return err
 	}
-	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, worker.CancelToolDeps{
-		Cancel:  b.workerRuntime.Cancel,
-		Workers: workerOps,
+	if err := b.registerRecovery(bootrecovery.Entry{
+		// What became of a decision is known once its commit and its landing are settled.
+		Name: "result-decisions", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"record-commits", "worker-merge-applies"},
+		Run:   b.storage.Sessions.ResultDecisions.SettleLeft,
 	}); err != nil {
-		return fmt.Errorf("worker_cancel tool: %w", err)
+		return err
 	}
-	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
-	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
-		Merge:   workerMergeSvc,
-		Results: workerOps,
-	}); err != nil {
-		return fmt.Errorf("overlay tools: %w", err)
+	rounds := &worker.NextRounds{
+		Lanes: lanes, Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg,
+		Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}
+	stops := worker.StopDeps{Cancel: b.workerRuntime.Cancel, Workers: workerOps}
+	guards := b.sessions.Manager.Coordinator.Guards
+	guard := worker.RowGuard{
+		Start: func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
+			return guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
+		},
+		Instruct: guards.BeforeInstructionRow,
+		Rules:    guards.BeforeRow,
+	}
+	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
+	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
+	rows.SetScratchHandover(b.sessions.Scratch, b.workflows.Manager.Fanout)
+	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
+	b.workerRuntime.Rows = rows
+	if err := b.bindRecordWrites(decided); err != nil {
+		return err
+	}
+	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
 	if err := tools.ValidateBootToolClaimsHonest(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("boot tool claims: %w", err)
 	}
@@ -334,20 +274,34 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	return nil
 }
 
-// taskToolDeps wires the task tool to the queue, the workflow's planned legs,
-// and the worker assignment prompt.
-func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
-	return worker.TaskToolDeps{
-		Queue:            b.workerRuntime.Queue,
-		Agents:           b.agents.Registry,
-		Workers:          b.worker.cfg,
-		BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask,
-		WorkflowWork:     b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:      b.workerRuntime.Tasks.TaskReceipt,
-		WorkerRecords:    b.boards.WorkerRecords,
-		Plan:             b.workerRuntime.Plan,
-		HeadSHA:          b.git.mgr,
-		ComposePrompt:    b.composeWorkerAssignment,
+// workerLanes wires the folders that workers keep between their rounds.
+func workerLanes(b *serveBuilder) *worker.WorkerLanes {
+	lanes := &worker.WorkerLanes{
+		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
+		Records: b.boards.WorkerRecords,
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
+		Folders: worker.ChatFolders{Projects: b.storage.Projects, Sessions: b.workerRuntime.SessionRoots, DataDir: b.storage.Directory},
+	}
+	if b.workerRuntime.Recovery != nil {
+		lanes.Checkpoints = b.workerRuntime.Recovery
+	}
+	return lanes
+}
+
+// startDeps wires worker starts to the queue, the workflow's planned legs, and
+// the worker assignment prompt.
+func startDeps(b *serveBuilder) worker.StartDeps {
+	return worker.StartDeps{
+		Queue:         b.workerRuntime.Queue,
+		Tasks:         b.workerRuntime.Tasks,
+		Agents:        b.agents.Registry,
+		Workers:       b.worker.cfg,
+		Workflow:      b.workflows.Manager.Fanout,
+		WorkflowWork:  b.workflows.Manager.Fanout.WorkflowWork,
+		WorkerRecords: b.boards.WorkerRecords,
+		Plan:          b.workerRuntime.Plan,
+		HeadSHA:       b.git.mgr,
+		ComposePrompt: b.composeWorkerAssignment,
 		WebSearchEnabled: func() bool {
 			if b.boards == nil || b.boards.WebRuntime.Config == nil {
 				return true
@@ -429,7 +383,12 @@ func (b *serveBuilder) wireMCP() error {
 				Recorder: recorder, Blobs: blobstore.Store{Root: b.storage.Directory}, Projector: captureProjector,
 				Progress: b.sessions.Manager.Coordinator.Guards, Sessions: b.storage.Sessions.Sessions,
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
-				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				RecordSources:  b.recordSources,
+				UnreadMessages: b.boards.WorkerMessages.Unread,
+				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				Owed: func(ctx context.Context, sessionID string) ([]owedresults.Row, error) {
+					return owedresults.Open(ctx, b.storage.Database, sessionID)
+				},
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {
 				return err
@@ -449,6 +408,8 @@ func (b *serveBuilder) wireMCP() error {
 			b.execution.Host.Executor.Secrets.SetSecretMatcher(matcher)
 			b.execution.Host.Executor.Secrets.SetSecretIgnores(b.security.Ignores)
 		}
+		releaseCatalogMatcher := sourcecatalog.Process().SetSecretMatcher(matcher)
+		b.startup.resources.Track("source-catalog-secret-matcher", 160, func(context.Context) error { releaseCatalogMatcher(); return nil })
 		// Editor spans preview outbound screening.
 		b.security.Spans = secretspan.New(matcher)
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
@@ -487,16 +448,28 @@ func (b *serveBuilder) wireMCP() error {
 	return nil
 }
 
+// watchTreeStopAdapter ends both kinds of watch when a person stops a session.
 type watchTreeStopAdapter struct {
-	store *watch.Store
+	store   *watch.Store
+	queries *queryengine.Engine
 }
 
 func (a watchTreeStopAdapter) FenceWatches(ctx context.Context, sessionIDs []string) error {
-	return a.store.FenceSessions(ctx, sessionIDs)
+	if a.queries == nil {
+		return a.store.FenceSessions(ctx, sessionIDs)
+	}
+	if err := a.store.FenceSessions(ctx, sessionIDs, a.queries.EndStoppedSessionsTx); err != nil {
+		return err
+	}
+	return a.queries.SessionsStopped(ctx, sessionIDs)
 }
 
 func (a watchTreeStopAdapter) ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error) {
 	summary, err := a.store.ReconcileStoppedSessions(ctx, sessionIDs...)
+	if a.queries != nil {
+		// A registration that committed just before the stop is indexed by now.
+		err = errors.Join(err, a.queries.SessionsStopped(ctx, sessionIDs))
+	}
 	return summary.CanceledCount, err
 }
 
@@ -504,15 +477,7 @@ type derivedCommandWatchAdapter struct {
 	store *watch.Store
 }
 
-func (a derivedCommandWatchAdapter) HandoffCommand(
-	ctx context.Context,
-	tc tools.ToolContext,
-	commandHandle string,
-	outputCursor int64,
-) (command.DerivedCommandHandoff, bool, error) {
-	if !a.store.Configured() {
-		return command.DerivedCommandHandoff{}, false, nil
-	}
+func (a derivedCommandWatchAdapter) WatchCommand(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
 	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	var rootPaths []string
 	for _, root := range tc.Source.Roots {
@@ -525,27 +490,6 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 		RootPaths:     rootPaths,
 		LoopbackPorts: append([]uint16(nil), tc.Local.LoopbackConnectPorts...),
 	}
-	h, err := a.store.HandoffDerivedCommand(ctx, owner, authority, commandHandle, outputCursor)
-	if err != nil {
-		return command.DerivedCommandHandoff{}, false, err
-	}
-	return command.DerivedCommandHandoff{
-		Handle:        h.Handle,
-		WatchHandle:   h.WatchHandle,
-		WaitCondition: h.WaitCondition,
-		OutputCursor:  h.OutputCursor,
-	}, true, nil
-}
-
-func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
-	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
-	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
-}
-
-func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	if !a.store.Configured() {
-		return nil
-	}
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
+	_, err := a.store.WatchDerivedCommand(ctx, owner, authority, commandHandle)
+	return err
 }

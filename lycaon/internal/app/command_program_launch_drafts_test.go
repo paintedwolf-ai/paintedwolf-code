@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,8 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 const diskReader = `external -- python3 -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
@@ -138,8 +135,8 @@ func TestProgramLaunchReadsTheBytesNativeReadsServe(t *testing.T) {
 }
 
 func TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
-		t.Run(tool, func(t *testing.T) {
+	for name, check := range map[string]string{"command": "", "check": " | verify"} {
+		t.Run(name, func(t *testing.T) {
 			f, service, p := documentProgram(t)
 			attached := t.TempDir()
 			testdbseed.InsertProjectRootWithID(t, f.Database, p.ID, "r2", attached)
@@ -153,16 +150,9 @@ func TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding(t *testing.T) {
 			secondary := typeEncodedLaunchDraft(t, service, p, p.Roots[1], textfile.UTF16BE, textfile.UTF16BE, "Attached é\n")
 			secondaryPath := filepath.Join(attached, "draft.txt")
 			quotedPath := "'" + strings.ReplaceAll(secondaryPath, "'", `'\''`) + "'"
-			source := `cd nested && external -- python3 -c 'import pathlib,sys; print(*(pathlib.Path(p).read_bytes().hex() for p in sys.argv[1:]))' ../draft.txt ` + quotedPath
+			source := `cd nested && external -- python3 -c 'import pathlib,sys; print(*(pathlib.Path(p).read_bytes().hex() for p in sys.argv[1:]))' ../draft.txt ` + quotedPath + check
 
-			var result command.ProgramOutcome
-			if tool == "verify" {
-				raw, err := f.Invoke(t, t.Context(), tool, map[string]any{"command": source}, (&native.VerifyTool{Programs: f.Runtime}).Run)
-				testutil.FailErr(t, "verify launch", err)
-				testutil.FailErr(t, "decode verify result", json.Unmarshal([]byte(raw), &result))
-			} else {
-				result = callDocumentProgram(t, f, source)
-			}
+			result := callDocumentProgram(t, f, source)
 
 			primaryBytes := assertEncodedLaunchDraftSaved(t, service, p, p.Roots[0], primary)
 			secondaryBytes := assertEncodedLaunchDraftSaved(t, service, p, p.Roots[1], secondary)

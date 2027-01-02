@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/configdir"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
@@ -113,7 +114,7 @@ func (s *Handler) HandleReplaceScannerSlot(w http.ResponseWriter, r *http.Reques
 	}
 	category := strings.TrimSpace(chi.URLParam(r, "category"))
 	if !scancatalog.IsSlotCategory(category) {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "category", "reason": "unknown scanner slot"}, "unknown scanner slot")
+		s.responses.InvalidField(w, "category", "names an unknown scanner slot")
 		return
 	}
 	if err := s.scannerCatalogStore(homeDir).SelectScannerForCategory(
@@ -122,6 +123,7 @@ func (s *Handler) HandleReplaceScannerSlot(w http.ResponseWriter, r *http.Reques
 		s.writeScannerStoreError(w, r, err)
 		return
 	}
+	s.applyScannerSelection(r.Context())
 	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(s.ModuleRoot, "", homeDir)
 	if err != nil {
 		s.responses.InternalError(w, r, err)

@@ -1,9 +1,11 @@
 # Code history routing reference
 
-{% if can_git_read %}Native Git commands in `command` provide committed history.{% if profile_has_source_history %} `source_history` provides the live source ledger for uncommitted work.{% endif %}{% else %}This folder does not inspect the main tree's Git history directly{% if not has_git %}{% if can_any_git_read %} (pass `cwd="@<label>"` in `command` for the attached Git folder){% elif has_any_git_root %} (primary folder has no `.git`; an attached folder does){% else %} (no `.git` metadata){% endif %}{% endif %}, so Git rows below do not apply to the default folder. {% if profile_has_source_history %}`source_history()` and `source_history(path, mode=diff)` provide the live change history here. {% endif %}{% if can_request_git_read %}Call `request_tools(need="command")` first to inspect committed Git history.{% elif not profile_has_source_history %}Report the historical question for a read worker or the coordinator to resolve against main-tree Git metadata.{% endif %}{% endif %}
+{% if can_git_read %}Native Git commands in `command` provide committed history.{% if can_read.source_changes %} The folder's database under Workspace folders holds every recorded change, also uncommitted ones.{% endif %}{% else %}This folder does not inspect the main tree's Git history directly{% if not has_git %}{% if can_any_git_read %} (pass `cwd="@<label>"` in `command` for the attached Git folder){% elif has_any_git_root %} (primary folder has no `.git`; an attached folder does){% else %} (no `.git` metadata){% endif %}{% endif %}, so Git rows below do not apply to the default folder. {% if can_read.source_changes %}The folder's database under Workspace folders holds the recorded changes of the files here. {% endif %}{% if can_request_git_read %}Call `request_tools(need="command")` first to inspect committed Git history.{% elif not can_read.source_changes %}Report the historical question as open: only main-tree Git answers it.{% endif %}{% endif %}
 
 ## Choose the evidence
 
+{% if can_read.source_changes %}Run the `SELECT` statements with `sqlite3 -readonly` on the folder's database. A path in them is the path inside that folder.
+{% endif %}
 | Question | Evidence |
 |---|---|
 {% if can_git_read %}| Is the change only local? | `git status --short` and `git diff -- path` in `command` |
@@ -16,12 +18,13 @@
 | Where did a branch point before a reset or rebase? | `command`: `git reflog -n 20 [REF]`; `git show` the earlier entry before restoring anything |
 | Which files or objects exist at a revision? | `command`: `git ls-tree -r --name-only REV`, `git cat-file -t`/`-p REV:PATH`; Read the current file before comparing |
 | Which code changes often, and what calls it? | The folder's database with `sqlite3` in `command`: [churn and structure](references/churn-and-structure.md) |
-{% endif %}{% if profile_has_source_history %}| What changed on this branch this session, by anyone? | `source_history()` |
-| What has this file changed since the session began? | `source_history(path, mode=diff)` |
-| Who changed this file during live work? | `source_history(path)` |
-| What did an uncommitted version contain or change? | `source_history(path, mode=version, version_id=…)` or `mode=diff` with `version_id` |
-| Who wrote these uncommitted lines? | `source_history(path, mode=lines, start_line, end_line)` |
-| What has this session changed? | `source_history(mode=mine)` |
+{% endif %}{% if can_read.source_changes %}| What changed in this session, whoever changed it? | `SELECT path, last_actor, change_count, unrecorded FROM source_files` |
+| What has this file changed since the session began? | `SELECT op, text FROM source_diff('<path>', 'baseline', 'head')` |
+| Who changed this file, and when? | `SELECT seq, timestamp, actor, detail, effect_kind, version_id FROM source_changes WHERE path = '<path>' ORDER BY seq DESC` |
+| What did an earlier version contain? | `SELECT version_path FROM source_changes WHERE version_id = '<version_id>'`, then read that file |
+| What did one change do? | `SELECT op, text FROM source_diff('<path>', '<parent_version_id>', '<version_id>')` |
+| Who wrote these lines? | `SELECT start_line, end_line, actor, detail FROM source_lines WHERE path = '<path>'` |
+| Which files did I change myself? | `SELECT DISTINCT path FROM source_changes WHERE actor = 'you'` |
 {% endif %}{% if profile_has_restore_version %}| How do I undo a retained file change? | `restore_version(path)` or with `version_id`, only when requested |{% else %}| How do I undo a retained file change? | Not available on this reader — record the file and version in your report |{% endif %}
 {% if can_git_read %}
 Discover local branches with `git branch --list` in `command`. Local refs do not establish remote state, PR status or CI results.
@@ -32,7 +35,7 @@ Discover local branches with `git branch --list` in `command`. Local refs do not
 - Formatting and mechanical rewrites can replace the useful blame commit with a low-signal one.
 - A commit message records an author's statement, not proof that the change achieved it.
 - Renames, squashes, shallow clones, and rewritten history can make provenance incomplete.
-- Uncommitted or staged changes sit outside ordinary commit history{% if profile_has_source_history %}; `source_history` covers them from the host ledger, with each change actor-classified (you / agent / user / external / mixed). An absent ledger record is unknown provenance, not proof of no change{% endif %}.
+- Uncommitted or staged changes sit outside ordinary commit history{% if can_read.source_changes %}; `source_changes` has them, each with its `actor` (you, agent, user, external, mixed or unknown). A missing record is unknown provenance, not proof of no change{% endif %}.
 - Old code may have been made irrelevant by a later caller, configuration, or guard.
 
 When attribution is uncertain, report the competing commits or missing history instead of selecting one by narrative fit.

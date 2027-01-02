@@ -29,12 +29,22 @@ type WriteSubject struct {
 
 // ClassifyBlockedWrite resolves a denied path against credential policy.
 func ClassifyBlockedWrite(blockedPath string) WriteSubject {
-	path := filepath.Clean(strings.TrimSpace(blockedPath))
+	if strings.TrimSpace(blockedPath) == "" {
+		return WriteSubject{Kind: WriteSubjectOrdinary}
+	}
+	path := filepath.Clean(blockedPath)
 	if path == "" || path == "." || !filepath.IsAbs(path) {
 		return WriteSubject{Kind: WriteSubjectOrdinary}
 	}
 	// Canonical on both sides: the catalogs resolve the same way.
-	path = fspath.CanonicalPath(path)
+	return classifySubject(fspath.CanonicalPath(path))
+}
+
+// ClassifyBlockedEntry is ClassifyBlockedWrite for a change of the entry at a
+// canonical path, whatever a link there points at.
+func ClassifyBlockedEntry(entry string) WriteSubject { return classifySubject(entry) }
+
+func classifySubject(path string) WriteSubject {
 	// Classification checks descendants, not capability-bearing ancestors.
 	if underKeyMaterial(path) {
 		return WriteSubject{Kind: WriteSubjectKeyMaterial}
@@ -74,7 +84,10 @@ func underCredentialStore(path string) bool { return underAny(path, CredentialSt
 
 // ProtectedPathsWithin returns protected paths at or below root.
 func ProtectedPathsWithin(root string) []string {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." || !filepath.IsAbs(p) {
 		return nil
 	}
@@ -94,7 +107,10 @@ func ProtectedPathsWithin(root string) []string {
 
 // KeyMaterialPath reports whether path sits at or under the key-material floor.
 func KeyMaterialPath(path string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." || !filepath.IsAbs(p) {
 		return false
 	}

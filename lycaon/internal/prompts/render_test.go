@@ -88,8 +88,7 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 			"board-orientation", "command-jobs", "source-changes",
 			"coordinator-iterations-low", "coordinator-spend-runway-low",
 			"utility/command-output-omitted", "compaction/continuation-record",
-			"recall/body-missing", "enrich/overlay-rebase-conflict",
-			"survey/grep-specifics",
+			"enrich/overlay-rebase-conflict",
 		} {
 			if _, err := gr.Render(ctx, ref, nil); err == nil {
 				t.Fatalf("GuidanceRenderer.Render accepted non-structural ref %q without Reader or toolreach.Request", ref)
@@ -104,7 +103,7 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 				t.Fatalf("InjectRenderer.Render accepted non-structural ref %q without Reader", ref)
 			}
 		}
-		for _, key := range []string{"profile_has_command", "command_available", "recall_available", "can_sed_read"} {
+		for _, key := range []string{"profile_has_command", "command_available", "can_sed_read", "can_read_bytes"} {
 			if _, err := gr.Render(ctx, "reject/_reject", map[string]any{key: true}); err == nil {
 				t.Fatalf("GuidanceRenderer.Render accepted capability key %q in occurrence map", key)
 			}
@@ -137,9 +136,9 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 
 		// An actionable instruction in a partial a structural fragment includes fails the render.
 		seededEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-		testutil.FailErr(t, "register seeded structural guidance", seededEngine.Register("guidance/survey/jq-zoom.md", "Count {{ count }}. {% include \"partials/seeded-action.md\" %}"))
+		testutil.FailErr(t, "register seeded structural guidance", seededEngine.Register("guidance/utility/reserved-paths-unread.md", "Count {{ count }}. {% include \"partials/seeded-action.md\" %}"))
 		testutil.FailErr(t, "register seeded partial", seededEngine.Register("partials/seeded-action.md", "Inspect with (sed -n '1,10p' {{ path }})."))
-		if _, err := prompts.NewGuidanceRenderer(seededEngine).Render(ctx, "survey/jq-zoom", map[string]any{"count": 3}); err == nil {
+		if _, err := prompts.NewGuidanceRenderer(seededEngine).Render(ctx, "utility/reserved-paths-unread", map[string]any{"count": 3}); err == nil {
 			t.Fatal("GuidanceRenderer.Render accepted seeded transitive actionable partial in structural fragment")
 		}
 	})

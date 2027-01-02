@@ -10,10 +10,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -207,18 +209,18 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	} else if bound {
 		return ErrSessionWorktreeBound
 	}
-	tree, err := m.sessionStore.SessionTreeIDs(ctx, id)
+	deleteSet, err := m.sessionStore.SessionDeleteSet(ctx, id)
 	if err != nil {
 		return err
 	}
-	scratchNames, err := m.scratchNames(ctx, tree)
+	scratchNames, err := m.scratchNames(ctx, deleteSet)
 	if err != nil {
 		return err
 	}
 	if m.processes != nil {
-		scopeIDs := make([]string, 0, len(tree)+1)
+		scopeIDs := make([]string, 0, len(deleteSet)+1)
 		scopeIDs = append(scopeIDs, id)
-		scopeIDs = append(scopeIDs, tree...)
+		scopeIDs = append(scopeIDs, deleteSet...)
 		releaseFence, err := m.processes.BeginSessionDeletion(scopeIDs, mode == DeleteAdmissionReviewed, expected)
 		if err != nil {
 			return err
@@ -227,27 +229,26 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted)
 	if m.workers != nil {
-		if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "session deleted"); err != nil {
+		if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "session deleted"); err != nil && !exec.OnlyProgramsLeft(err) {
 			return fmt.Errorf("dispose session workers: %w", err)
 		}
 	}
-	if err := m.DisposeRuntime(ctx, id); err != nil {
-		return fmt.Errorf("dispose session runtime: %w", err)
+	if err := m.disposeTree(ctx, deleteSet, func() {}); err != nil {
+		return err
 	}
-	if m.queue != nil {
-		m.queue.Clear(id)
+	if m.settlements != nil {
+		if err := m.settlements.StopSettlements(ctx, deleteSet); err != nil {
+			return fmt.Errorf("stop unfinished file changes: %w", err)
+		}
 	}
 	checkpointStore, checkpointErr := m.Captures.ForSession(ctx, id)
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.deleteStoredTree(ctx, id, tree); err != nil {
+	if err := m.deleteStoredTree(ctx, id, deleteSet); errors.Is(err, workerrecords.ErrRoundUnsettled) {
+		return errors.Join(ErrSessionBusy, err)
+	} else if err != nil {
 		return err
-	}
-	if m.resources != nil {
-		if err := m.resources.ForgetDisposed(resourcelifecycle.SessionScope(id)); err != nil {
-			slog.WarnContext(ctx, "forget deleted session resource scope", "session_id", id, "error", err)
-		}
 	}
 	if checkpointErr == nil && checkpointStore != nil {
 		checkpointErr = m.Captures.Capture.DropSession(ctx, checkpointStore, id)
@@ -255,8 +256,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if checkpointErr != nil {
 		slog.WarnContext(ctx, "remove deleted session checkpoints", "session_id", id, "error", checkpointErr)
 	}
-	m.removeScratch(ctx, scratchNames)
-	m.Gate.Forget(id)
+	m.forgetTree(ctx, deleteSet, scratchNames)
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)
 	}
@@ -269,19 +269,76 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	return nil
 }
 
+// disposeTree ends the runtime of every session of a tree that is being deleted,
+// while the sessions can still be read. disposed is called after each one.
+func (m *Service) disposeTree(ctx context.Context, tree []string, disposed func()) error {
+	for _, id := range tree {
+		if err := m.disposeDeleted(ctx, id); err != nil {
+			return err
+		}
+		disposed()
+	}
+	return nil
+}
+
+// forgetTree drops what the host still holds of sessions that are gone.
+func (m *Service) forgetTree(ctx context.Context, tree, scratchNames []string) {
+	m.removeScratch(ctx, tree, scratchNames)
+	for _, id := range tree {
+		if m.resources != nil {
+			if err := m.resources.ForgetDisposed(resourcelifecycle.SessionScope(id)); err != nil {
+				slog.WarnContext(ctx, "forget deleted session resource scope", "session_id", id, "error", err)
+			}
+		}
+		m.Gate.Forget(id)
+	}
+}
+
 // deleteStoredTree releases command history only after the tree is gone.
 // A finished worker's runtime may have been disposed long before its parent.
-func (m *Service) deleteStoredTree(ctx context.Context, id string, tree []string) error {
+func (m *Service) deleteStoredTree(ctx context.Context, id string, deleteSet []string) error {
+	if m.queue != nil {
+		for _, sessionID := range deleteSet {
+			m.queue.Clear(sessionID)
+		}
+	}
 	if err := m.sessionStore.Delete(ctx, id); err != nil {
 		return err
 	}
 	if m.processes != nil {
 		reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted)
-		for _, sessionID := range tree {
+		for _, sessionID := range deleteSet {
 			if err := m.processes.Lifecycle.DisposeSession(ctx, sessionID, reason); err != nil {
 				slog.WarnContext(ctx, "release deleted chat output", "session_id", sessionID, "error", err)
 			}
 		}
+	}
+	return nil
+}
+
+// StopPrograms ends every program that the session's commands started, and returns
+// exec.ErrStopIncomplete if one may be left. The chat keeps its place in the
+// numbered output until it is deleted from the store.
+func (m *Service) StopPrograms(ctx context.Context, id string) error {
+	if m == nil || m.processes == nil {
+		return nil
+	}
+	return m.processes.Lifecycle.DrainSession(ctx, id, bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted))
+}
+
+// disposeDeleted ends the runtime of a session that is being deleted. A program that
+// cannot be ended does not keep the chat, only the scratch folder that it may use.
+func (m *Service) disposeDeleted(ctx context.Context, id string) error {
+	err := m.StopPrograms(ctx, id)
+	if exec.OnlyProgramsLeft(err) {
+		slog.WarnContext(ctx, "a program of a deleted chat may still run", "session_id", id, "err", err)
+		err = nil
+	}
+	if err == nil {
+		err = m.DisposeRuntime(ctx, id)
+	}
+	if err != nil {
+		return fmt.Errorf("dispose session runtime: %w", err)
 	}
 	return nil
 }
@@ -291,6 +348,13 @@ func (m *Service) DisposeRuntime(ctx context.Context, id string) error {
 		return nil
 	}
 	return m.resources.Dispose(ctx, resourcelifecycle.SessionScope(id))
+}
+
+func (m *Service) ResetRuntime(ctx context.Context, id string) error {
+	if m == nil || m.resources == nil {
+		return nil
+	}
+	return m.resources.Reset(ctx, resourcelifecycle.SessionScope(id))
 }
 
 func (m *Service) ReleaseRuntime(ctx context.Context, id string) error {

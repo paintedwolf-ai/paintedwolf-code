@@ -43,7 +43,7 @@ func TestResolveAgentRosterEmptyRepoExcludesWithCode(t *testing.T) {
 		t.Fatal("empty repo must attribute exclusions")
 	}
 	for _, ex := range empty.Excluded {
-		if ex.Code != policycode.RepoEmptyReadOnlyWorker.String() {
+		if ex.Code != policycode.RepoEmptyReadOnlyWorker {
 			t.Fatalf("exclusion %q code = %q want %q", ex.Name, ex.Code, policycode.RepoEmptyReadOnlyWorker)
 		}
 	}
@@ -61,7 +61,7 @@ func TestResolveAgentRosterWebSearchOff(t *testing.T) {
 	for _, ex := range roster.Excluded {
 		if ex.Name == "web-researcher" {
 			found = true
-			if ex.Code != policycode.WebSearchDisabled.String() {
+			if ex.Code != policycode.WebSearchDisabled {
 				t.Fatalf("code = %q want %q", ex.Code, policycode.WebSearchDisabled)
 			}
 		}
@@ -76,7 +76,7 @@ func TestBuildActiveWorkflowInjectDataUsesRoster(t *testing.T) {
 		Roster: &AgentRoster{
 			Declared:  []string{"implementer", "repo-researcher"},
 			Effective: []string{"implementer"},
-			Excluded:  []ExcludedAgent{{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()}},
+			Excluded:  []ExcludedAgent{{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker}},
 		},
 	}
 	frame.RunContext.WorkflowID = "wf"
@@ -85,7 +85,18 @@ func TestBuildActiveWorkflowInjectDataUsesRoster(t *testing.T) {
 	if !reflect.DeepEqual(data.AllowedAgents, []string{"implementer"}) {
 		t.Fatalf("allowed = %v want effective roster only", data.AllowedAgents)
 	}
-	if len(data.ExcludedAgents) != 1 || data.ExcludedAgents[0].Code != policycode.RepoEmptyReadOnlyWorker.String() {
+	if len(data.ExcludedAgents) != 1 || data.ExcludedAgents[0].Code != policycode.RepoEmptyReadOnlyWorker {
 		t.Fatalf("excluded = %+v", data.ExcludedAgents)
+	}
+}
+
+// No step starts only one kind of worker. After a writer stopped, a reader can
+// look at what it left.
+func TestEveryStepStartsReadersAndWriters(t *testing.T) {
+	agents := []string{"implementer", "repo-researcher"}
+	for _, surfaceID := range []string{spawn.SurfaceImplementRouting, spawn.SurfaceImplementDispatch, spawn.SurfaceImplementSynthesis} {
+		if roster := ResolveAgentRoster(surfaceID, agents, 1, false, true); !reflect.DeepEqual(roster.Effective, agents) {
+			t.Errorf("%s starts %v, want %v", surfaceID, roster.Effective, agents)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -17,16 +18,21 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -35,11 +41,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -122,11 +129,12 @@ func (h overlayStaticScanHook) PrepareOverlayPromotion(_ context.Context, task a
 func (overlayStaticScanHook) PublishObligation(context.Context, obligation.Plan) error { return nil }
 
 type overlayPendingSessionLister struct {
+	merge *MergeService
 	queue *SQLQueue
 	ids   []string
 }
 
-func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
+func (l overlayPendingSessionLister) pending(sessionID string) []api.WorkerTask {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
 		task, ok := l.queue.reads.Get(id)
@@ -140,14 +148,30 @@ func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context
 			out = append(out, *task)
 		}
 	}
-	return out, nil
+	return out
 }
 
-func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	return l.ListPendingOverlayPromote(ctx, sessionID)
+func (l overlayPendingSessionLister) OpenResults(ctx context.Context, _, sessionID, skip string) ([]overlayplan.LatestResult, error) {
+	var results []overlayplan.LatestResult
+	for _, task := range l.pending(sessionID) {
+		if task.ID == skip {
+			continue
+		}
+		result := overlayplan.LatestResult{Handle: task.ID, Jobs: []api.WorkerTask{task}}
+		if l.merge != nil && l.merge.Names != nil {
+			name, _, err := l.merge.Names.NamesByJob(ctx, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			result.Worker, result.Handle = name.Worker, name.Handle
+		}
+		results = append(results, result)
+	}
+	return results, nil
 }
 
 // =============================================================================
+
 // Changed-path proof, grounding, and baseline enforcement
 // =============================================================================
 
@@ -248,7 +272,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
 	}
 
@@ -256,7 +280,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
@@ -342,16 +366,18 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 }
 
 // =============================================================================
+
 // Dispositions (landed, rejected, shelved) and typed refusals
 // =============================================================================
 
 type overlayDispositionHarness struct {
+	checkpoints *checkpoint.Store
 	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
 	decisions sessiondecisions.Store
 	ops       *workerops.Service
-	reg       *tools.DefaultRegistry
+	rowHost   RowHost
 	coord     workerrecords.Actor
 }
 
@@ -366,25 +392,25 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
+		Coordination:     admissiontest.Allow(),
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
-	}))
-	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
-		Merge: f.merge, Results: ops,
-	}))
+	rounds := &NextRounds{Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt}
+	mgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+	coord, err := mgr.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoint coordinator", err)
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
+		checkpoints:       coord.CheckpointStore(),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
 		ops:               ops,
-		reg:               reg,
+		rowHost:           RowHost{DB: f.sqlDB, Rounds: rounds, Queue: f.svcs.Queue},
 		coord:             workerrecords.Actor{SessionID: f.parent, Role: workerrecords.RoleCoordinator, PrincipalID: f.parent},
 	}
 }
@@ -444,8 +470,12 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+			CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+		}, nil))
+		report := BuildChangeReport(ctx, *claimed, ChangeReportDeps{})
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -462,25 +492,29 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	return w.WorkerID, child.ID, overlaySingleResultID(t, h.sqlDB, jobID)
 }
 
-func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
+// decide reads the changes of a result or decides on it by a row.
+func (h *overlayDispositionHarness) decide(t *testing.T, relation recordrelations.Name, callID string, values map[string]any) (string, error) {
 	t.Helper()
-	var roster tools.TurnWorkerRoster
-	if toolName == InstructWorkerTool && h.ops != nil {
-		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
-		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
-		testutil.FailErr(t, "observe worker roster", err)
-		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
-	}
-	return h.reg.Run(t.Context(), toolName, args, tools.ToolContext{
+	return decideByRow(t, h.sqlDB, h.merge, h.ops, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
-		Turn:     tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	})
+	}, relation, values)
 }
 
-// Drive results to landed, rejected, and shelved through real coordinator tools
-// (promote_overlay, reject_overlay, shelve_overlay, instruct_worker) and reach every typed refusal:
+func (h *overlayDispositionHarness) instruct(t *testing.T, callID string, args map[string]any) (recordcommits.RowResult, error) {
+	t.Helper()
+	aff, err := h.ops.Reader.SessionAffordances(t.Context(), h.coord)
+	testutil.FailErr(t, "observe worker roster", err)
+	return h.rowHost.Write(t, InstructRow, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}},
+	}, args)
+}
+
+// Drive results to landed, rejected, and shelved through the coordinator's rows
+// and a later round, and reach every typed refusal:
 // OVERLAY_PROMOTE_NOT_PENDING, OVERLAY_PROMOTE_NO_PATHS, OVERLAY_REJECT_WORKER_WORKING,
 // SHELVE_OVERLAY_NO_CHANGES, RESULT_CHANGES_NOT_ADMITTED, and RESULT_HANDLE_UNKNOWN.
 func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
@@ -491,11 +525,11 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 		"c.go": []byte("package p\nconst C = 1\n"),
 	})
 
-	// 1. Landed disposition via promote_overlay (addressed by result handle).
+	// 1. Landed disposition by a row (addressed by result handle).
 	_, _, handleLand := h.createWorkerAndRound(t, "w-land", "implementer", "write", "overlay-land",
 		[]string{"a.go"}, map[string][]byte{"a.go": []byte("package p\nconst A = 2\n")})
-	_, err := h.runTool(t, "promote_overlay", "call-land", map[string]any{"overlay_id": handleLand})
-	testutil.FailErr(t, "promote_overlay landed", err)
+	_, err := h.decide(t, recordrelations.Landings, "call-land", map[string]any{"overlay_id": handleLand})
+	testutil.FailErr(t, "land", err)
 	rawA, err := os.ReadFile(filepath.Join(h.primary, "a.go"))
 	testutil.FailErr(t, "read landed a.go", err)
 	if string(rawA) != "package p\nconst A = 2\n" {
@@ -510,16 +544,16 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 	}
 	// Re-promoting an already-landed result hits RESULT_CHANGES_NOT_ADMITTED (via tool)
 	// and OVERLAY_PROMOTE_NOT_PENDING (via MergeService directly).
-	_, err = h.runTool(t, "promote_overlay", "call-land-dup", map[string]any{"overlay_id": handleLand})
+	_, err = h.decide(t, recordrelations.Landings, "call-land-dup", map[string]any{"overlay_id": handleLand})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.merge.PromoteOverlay(ctx, h.parent, "overlay-land", api.PromoteOverlayInput{})
 	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
-	// 2. Rejected disposition via reject_overlay — primary untouched, child session survives.
+	// 2. Rejected disposition by a row — primary untouched, child session survives.
 	_, childReject, handleReject := h.createWorkerAndRound(t, "w-reject", "implementer", "write", "overlay-reject",
 		[]string{"b.go"}, map[string][]byte{"b.go": []byte("package p\nconst B = 99\n")})
-	_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handleReject, "reason": "not needed"})
-	testutil.FailErr(t, "reject_overlay", err)
+	_, err = h.decide(t, recordrelations.Rejections, "call-reject", map[string]any{"overlay_id": handleReject, "reason": "not needed"})
+	testutil.FailErr(t, "reject", err)
 	rawB, err := os.ReadFile(filepath.Join(h.primary, "b.go"))
 	testutil.FailErr(t, "read rejected b.go", err)
 	if string(rawB) != "package p\nconst B = 1\n" {
@@ -536,14 +570,14 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 		t.Fatalf("rejected change_state = %q, want rejected", rejectState)
 	}
 
-	// 3. Shelved disposition via shelve_overlay; a later round via instruct_worker ends shelved state.
+	// 3. Shelved disposition by a row; a later round via instruct_worker ends shelved state.
 	_, _, handleShelve := h.createWorkerAndRound(t, "w-shelve", "implementer", "write", "overlay-shelve",
 		[]string{"c.go"}, map[string][]byte{"c.go": []byte("package p\nconst C = 3\n")})
-	shelveOut, err := h.runTool(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": handleShelve, "reason": "defer for now"})
-	testutil.FailErr(t, "shelve_overlay", err)
+	shelveOut, err := h.decide(t, recordrelations.Shelvings, "call-shelve", map[string]any{"overlay_id": handleShelve, "reason": "defer for now"})
+	testutil.FailErr(t, "shelve", err)
 	var shelveReceipt map[string]any
 	testutil.FailErr(t, "decode shelve receipt", json.Unmarshal([]byte(shelveOut), &shelveReceipt))
-	if shelveReceipt["status"] != "shelved" || shelveReceipt["accounted"] != true {
+	if shelveReceipt["accounted"] != true {
 		t.Fatalf("shelve receipt = %s", shelveOut)
 	}
 	rawC, err := os.ReadFile(filepath.Join(h.primary, "c.go"))
@@ -558,33 +592,33 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 
 	_, _, handleNoChanges := h.createWorkerAndRound(t, "w-noop", "implementer", "write", "overlay-noop",
 		[]string{"a.go"}, nil)
-	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-noop", map[string]any{"overlay_id": handleNoChanges, "reason": "empty"})
+	_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-noop", map[string]any{"overlay_id": handleNoChanges, "reason": "empty"})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.merge.PreviewForSession(ctx, h.parent, "overlay-noop", "summary", nil)
 	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
 	// 5. RESULT_CHANGES_NOT_ADMITTED: read-only worker result cannot be promoted or shelved.
 	_, _, handleReadOnly := h.createWorkerAndRound(t, "w-read", "repo-researcher", "read", "overlay-read", nil, nil)
-	_, err = h.runTool(t, "promote_overlay", "call-promote-ro", map[string]any{"overlay_id": handleReadOnly})
+	_, err = h.decide(t, recordrelations.Landings, "call-promote-ro", map[string]any{"overlay_id": handleReadOnly})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-ro", map[string]any{"overlay_id": handleReadOnly, "reason": "nope"})
+	_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-ro", map[string]any{"overlay_id": handleReadOnly, "reason": "nope"})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 
 	// 6. Starting a later round on the shelved worker ends the shelved state and transitions it to working;
 	// while that later round is active, RejectOverlay on the earlier round hits OVERLAY_REJECT_WORKER_WORKING.
-	instructOut, err := h.runTool(t, InstructWorkerTool, "call-shelve-next", map[string]any{
-		"worker": "w-shelve", "instructions": "continue with revised approach", "agent_type": "implementer",
+	instructed, err := h.instruct(t, "call-shelve-next", map[string]any{
+		"worker_id": "w-shelve", "text": "continue with revised approach", "agent_type": "implementer",
 	})
-	testutil.FailErr(t, "instruct_worker after shelve", err)
-	if !strings.Contains(instructOut, `"outcome":"started"`) {
-		t.Fatalf("instruct after shelve = %s", instructOut)
+	testutil.FailErr(t, "instruct after shelve", err)
+	if instructed.Outcome != workerStarted {
+		t.Fatalf("instruct after shelve = %+v", instructed)
 	}
 	_, err = h.merge.RejectOverlay(ctx, h.parent, "overlay-shelve", "cannot reject while working")
 	overlayRequireRejectCode(t, err, policycode.OverlayRejectWorkerWorking.String())
 
-	// 7. RESULT_HANDLE_UNKNOWN: stale/unknown handle rejected across all overlay disposition tools.
-	for _, toolName := range []string{"promote_overlay", "reject_overlay", ShelveOverlayTool} {
-		_, err = h.runTool(t, toolName, "call-unknown-"+toolName, map[string]any{
+	// 7. RESULT_HANDLE_UNKNOWN: stale/unknown handle rejected for every decision.
+	for _, relation := range []recordrelations.Name{recordrelations.Landings, recordrelations.Rejections, recordrelations.Shelvings} {
+		_, err = h.decide(t, relation, "call-unknown-"+string(relation), map[string]any{
 			"overlay_id": "result-does-not-exist", "reason": "stale",
 		})
 		overlayRequireRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
@@ -592,6 +626,7 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 }
 
 // =============================================================================
+
 // Verification receipts & multi-worker overlay merge plan
 // =============================================================================
 
@@ -699,13 +734,12 @@ func (m overlayJobNamesMap) NamesByJob(_ context.Context, jobID string) (workerr
 	return names, ok, nil
 }
 
-// Multi-worker overlay merge plan (overlayplan.Build / promote_sequence)
-// across disjoint and overlapping overlays, ordered promotion, and conflict resolution
-// without silent overwrite.
-func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
+// The merge plan and landing of disjoint and overlapping results, with conflicts
+// resolved and nothing overwritten silently.
+func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("disjoint_overlays_follow_promote_sequence", func(t *testing.T) {
+	t.Run("disjoint_overlays", func(t *testing.T) {
 		f := overlayNewSQLFixture(t, map[string][]byte{
 			"one.go": []byte("package p\nconst One = 1\n"),
 			"two.go": []byte("package p\nconst Two = 1\n"),
@@ -716,34 +750,29 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		f.seedPendingWorker(t, "overlay-plan-2", []string{"two.go"}, map[string][]byte{
 			"two.go": []byte("package p\nconst Two = 20\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
-		t1, _ := f.svcs.Queue.reads.Get("overlay-plan-1")
-		t2, _ := f.svcs.Queue.reads.Get("overlay-plan-2")
+		t1, _ := f.svcs.Tasks.Get("overlay-plan-1")
+		t2, _ := f.svcs.Tasks.Get("overlay-plan-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-1", "summary", nil)
 		testutil.FailErr(t, "preview plan-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-2", "summary", nil)
 		testutil.FailErr(t, "preview plan-2", err)
 
-		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-plan-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
-			"overlay-plan-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
+		if len(p1.OverlapOverlayIDs)+len(p2.OverlapOverlayIDs) > 0 || p1.UnknownOverlap != nil || p2.UnknownOverlap != nil {
+			t.Fatal("disjoint changes reported as overlapping")
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+		latest := []overlayplan.LatestResult{
+			{Worker: "w-1", Handle: "r-plan-1", Jobs: []api.WorkerTask{*t1}},
+			{Worker: "w-2", Handle: "r-plan-2", Jobs: []api.WorkerTask{*t2}},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
-		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
-			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
+		plan := overlayplan.Build(latest)
+		if plan.PendingCount != 2 || len(plan.Entries) != 2 || len(plan.SharedPaths) != 0 {
+			t.Fatalf("unexpected disjoint plan %+v", plan)
 		}
-
-		// Follow promote_sequence in order; both overlays land cleanly.
-		for _, handle := range plan.PromoteSequence {
+		for _, entry := range plan.Entries {
+			handle := entry.OverlayID
 			out, err := f.merge.PromoteOverlay(ctx, f.parent, handleToJob[handle], api.PromoteOverlayInput{})
 			testutil.FailErr(t, "promote "+handle, err)
 			if out.Status != api.WorkerMergeStatusMerged {
@@ -760,7 +789,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 	})
 
-	t.Run("overlapping_overlays_order_and_explicit_resolution", func(t *testing.T) {
+	t.Run("overlapping_overlays_and_explicit_resolution", func(t *testing.T) {
 		f := overlayNewSQLFixture(t, map[string][]byte{
 			"shared.go": []byte("package p\nconst Shared = \"base\"\n"),
 		})
@@ -772,50 +801,30 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"shared.go":  []byte("package p\nconst Shared = \"from-2\"\n"),
 			"b_extra.go": []byte("package p\nconst BExtra = 2\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
 		f.merge.Names = overlayJobNamesMap{
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
-		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
-		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
-		// The folders now agree, but saving either capture would conflict with the other.
-		if t1.WorkspaceOverlayPath == "" || t2.WorkspaceOverlayPath == "" {
-			t.Fatal("both pending workers need a sealed result")
-		}
-		testutil.FailErr(t, "edit after capture", os.WriteFile(filepath.Join(t2.WorkspaceRoot, "shared.go"), []byte("package p\nconst Shared = \"from-1\"\n"), 0o600))
+		t1, _ := f.svcs.Tasks.Get("overlay-ov-1")
+		t2, _ := f.svcs.Tasks.Get("overlay-ov-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
 		testutil.FailErr(t, "preview ov-2", err)
-		if p2.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p2.BlockedBy) != 1 || p2.BlockedBy[0] != "r-ov-1" {
-			t.Fatalf("second capture order = %q, blocked by %v", p2.PromoteOrder, p2.BlockedBy)
+		if !slices.Equal(p1.OverlapOverlayIDs, []string{"r-ov-2"}) || !slices.Equal(p2.OverlapOverlayIDs, []string{"r-ov-1"}) {
+			t.Fatalf("shared file results %v %v", p1.OverlapOverlayIDs, p2.OverlapOverlayIDs)
 		}
-		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
-			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
+		latest := []overlayplan.LatestResult{
+			{Worker: "w-ov-1", Handle: "r-ov-1", Jobs: []api.WorkerTask{*t1}},
+			{Worker: "w-ov-2", Handle: "r-ov-2", Jobs: []api.WorkerTask{*t2}},
 		}
-
-		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-ov-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"overlay-ov-2"}, CleanPaths: p1.CleanPaths},
-			"overlay-ov-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
+		plan := overlayplan.Build(latest)
+		if len(plan.Entries) != 2 {
+			t.Fatalf("pending: %+v", plan)
 		}
-		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
-		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
-		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
-			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
-		}
-
-		// Step 1: First overlay in promote_sequence lands cleanly.
-		firstJob := handleToJob[plan.PromoteSequence[0]]
-		secondJob := handleToJob[plan.PromoteSequence[1]]
+		firstJob, secondJob := "overlay-ov-1", "overlay-ov-2"
 		out1, err := f.merge.PromoteOverlay(ctx, f.parent, firstJob, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote first in sequence", err)
 		if out1.Status != api.WorkerMergeStatusMerged {
@@ -863,6 +872,152 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
 		}
 	})
+}
+
+func TestPreviewOverlapCoversOnlySelectedPaths(t *testing.T) {
+	ctx := t.Context()
+	files := func(x, y string) map[string][]byte {
+		return map[string][]byte{"x.txt": []byte(x + "\n"), "y.txt": []byte(y + "\n")}
+	}
+	f := overlayNewSQLFixture(t, files("now", "base"))
+	paths := []string{"x.txt", "y.txt"}
+	f.seedPendingWorker(t, "a", paths, files("mine", "mine"), nil)
+	overlayWriteFiles(t, f.primary, files("now", "now"))
+	f.seedPendingWorker(t, "b", paths, files("rival", "base"), nil)
+	roster := overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"a", "b"}}
+	f.merge.Sessions = roster
+	f.merge.Names = overlayJobNamesMap{"b": {Handle: "result-b"}}
+	for _, selection := range [][]string{paths[:1], paths[1:], nil} {
+		preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", selection)
+		testutil.FailErr(t, "preview selected paths", err)
+		if selection == nil {
+			selection = paths
+		}
+		if len(preview.PathStatus) != len(selection) {
+			t.Fatalf("preview %v %+v", selection, preview.PathStatus)
+		}
+		for i, row := range preview.PathStatus {
+			if row.Path != selection[i] || !slices.Equal(row.OverlapOverlayIDs, []string{"result-b"}) {
+				t.Fatalf("wrong file or handles %+v", row)
+			}
+		}
+		for _, c := range preview.Conflicts {
+			if !slices.Equal(c.OverlapOverlayIDs, []string{"result-b"}) {
+				t.Fatalf("conflict missing sibling %+v", c)
+			}
+		}
+	}
+	f.merge.Names = overlayJobNamesMap{}
+	preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", nil)
+	testutil.FailErr(t, "preview without result name", err)
+	summary, err := ProjectOverlayToolResult(preview)
+	testutil.FailErr(t, "preview with missing handle", err)
+	if summary.OverlapGuidance == "" {
+		t.Fatal("missing guidance on unknown overlap")
+	}
+	if preview.UnknownOverlap == nil || preview.UnknownOverlap.UnnamedCount != 1 || len(preview.OverlapOverlayIDs) > 0 {
+		t.Fatalf("missing result name across two paths: %+v, %v", preview.UnknownOverlap, preview.OverlapOverlayIDs)
+	}
+}
+
+func TestPreviewOverlapsNameOnlyPendingResultsOnTheSamePath(t *testing.T) {
+	f := overlayNewSQLFixture(t, map[string][]byte{"base.txt": []byte("base")})
+	paths := []string{"books/chapter", "notes", "separate"}
+	f.seedPendingWorker(t, "chosen", paths, map[string][]byte{"books/chapter": []byte("chapter"), "notes": []byte("mine"), "separate": []byte("local")}, nil)
+	f.seedPendingWorker(t, "editor", []string{"books", "notes"}, map[string][]byte{"books": []byte("book"), "notes": []byte("edited")}, nil)
+	f.seedPendingWorker(t, "author", []string{"books/chapter", "notes/page"}, map[string][]byte{"books/chapter": []byte("first"), "notes/page": []byte("page")}, nil)
+	f.merge.Names = overlayJobNamesMap{"author": {Handle: "r-author"}, "editor": {Handle: "r-editor"}}
+	for _, jobs := range [][]string{nil, {"author"}, {"editor"}, {"author", "editor"}} {
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: append([]string{"chosen"}, jobs...)}
+		var want []string
+		for _, id := range jobs {
+			want = append(want, "r-"+id)
+		}
+		result, err := f.merge.PreviewForSession(t.Context(), f.parent, "chosen", "summary", nil)
+		testutil.FailErr(t, "preview shared paths", err)
+		if result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
+			t.Fatalf("jobs %v: handles %v, unknown %+v", jobs, result.OverlapOverlayIDs, result.UnknownOverlap)
+		}
+		summary, err := ProjectOverlayToolResult(result)
+		testutil.FailErr(t, "summarize shared paths", err)
+		if (summary.OverlapGuidance != "") != (len(jobs) > 0) {
+			t.Fatalf("guidance presence for jobs %v", jobs)
+		}
+		if len(jobs) == 0 {
+			if len(summary.SharedCleanPaths) > 0 {
+				t.Fatal("no other pending results")
+			}
+			continue
+		}
+		if len(summary.SharedCleanPaths) != 2 {
+			t.Fatalf("jobs %v: shared clean paths %+v, all statuses %+v", jobs, summary.SharedCleanPaths, result.PathStatus)
+		}
+		for i, row := range summary.SharedCleanPaths {
+			if row.Path != paths[i] || !slices.Equal(row.OverlapOverlayIDs, want) {
+				t.Fatalf("jobs %v: shared row %+v", jobs, row)
+			}
+		}
+	}
+}
+
+func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
+	ctx := t.Context()
+	f := overlayNewSQLFixture(t, map[string][]byte{"conflict": []byte("base\n"), "clean": []byte("base\n")})
+	names := overlayJobNamesMap{"chosen": {Handle: "r-chosen"}, "a": {Handle: "r-a"}, "b": {Handle: "r-b"}}
+	var latest []overlayplan.LatestResult
+	for _, id := range []string{"chosen", "a", "b"} {
+		edits := map[string][]byte{}
+		if id != "b" {
+			edits["conflict"] = []byte(id + "\n")
+		}
+		if id != "a" {
+			edits["clean"] = []byte(id + "\n")
+		}
+		f.seedPendingWorker(t, id, []string{"."}, edits, nil)
+		task, ok := f.svcs.Tasks.Get(id)
+		if !ok || task.Result == nil {
+			t.Fatalf("missing result for %s", id)
+		}
+		report := BuildChangeReport(ctx, *task, ChangeReportDeps{})
+		task.Result.ChangeReport = &report
+		latest = append(latest, overlayplan.LatestResult{Worker: id, Handle: names[id].Handle, Jobs: []api.WorkerTask{*task}})
+	}
+	f.merge.Names = names
+	f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"chosen", "a", "b"}}
+	before := overlayplan.Build(latest)
+	if len(before.SharedPaths) != 2 {
+		t.Fatalf("recorded shares %+v", before)
+	}
+	first, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
+	testutil.FailErr(t, "initial preview", err)
+	if len(first.Conflicts) != 0 {
+		t.Fatalf("initial conflicts %+v", first.Conflicts)
+	}
+	overlayWriteFiles(t, f.primary, map[string][]byte{"conflict": []byte("newer\n")})
+	second, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
+	testutil.FailErr(t, "fresh preview", err)
+	if len(second.Conflicts) != 1 || !slices.Equal(second.Conflicts[0].OverlapOverlayIDs, []string{"r-a"}) {
+		t.Fatalf("fresh conflicts %+v", second.Conflicts)
+	}
+	if after := overlayplan.Build(latest); !reflect.DeepEqual(before, after) {
+		t.Fatalf("recorded rows changed after preview %+v", after)
+	}
+	for _, known := range []bool{true, false} {
+		if !known {
+			delete(names, "a")
+		}
+		refused, err := f.merge.PromoteOverlay(ctx, f.parent, "chosen", api.PromoteOverlayInput{})
+		rejection := overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		ids, _ := rejection.Data["overlap_overlay_ids"].([]string)
+		if known && !slices.Equal(ids, []string{"r-a"}) || !known && len(ids) != 0 {
+			t.Errorf("conflict names include unrelated clean paths: %v", ids)
+		}
+		projected, err := ProjectOverlayToolResult(refused)
+		testutil.FailErr(t, "project refusal", err)
+		if projected.OverlapGuidance == "" || !known && (projected.UnknownOverlap == nil || projected.UnknownOverlap.UnnamedCount != 1) {
+			t.Errorf("missing conflict guidance or names %+v", projected)
+		}
+	}
 }
 
 func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
@@ -935,12 +1090,15 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					t.Fatal("SetWorkerWorkspace returned false")
 				}
 				overlayWriteFiles(t, branch, map[string][]byte{"main.go": []byte(editedMain)})
+				testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+					CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+				}, nil))
 				claimed.WorkspaceRoot = branch
 				claimed.WorkspaceBaselinePath = baseline
 
 				settleWithChanges := func() {
 					comp, err := h.svcs.Queue.store.CompleteJob(
-						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
+						ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
 						claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 					)
 					testutil.FailErr(t, "CompleteJob", err)
@@ -953,8 +1111,8 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					settleWithChanges()
 					if tc.shelveBefore {
 						handleBefore := overlaySingleResultID(t, h.sqlDB, jobID)
-						_, err = h.runTool(t, "shelve_overlay", "call-shelve-before", map[string]any{"overlay_id": handleBefore, "reason": "set aside before rework"})
-						testutil.FailErr(t, "shelve_overlay before phase re-entry", err)
+						_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-before", map[string]any{"overlay_id": handleBefore, "reason": "set aside before rework"})
+						testutil.FailErr(t, "shelve before phase re-entry", err)
 					}
 				}
 
@@ -997,16 +1155,16 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 
 				handle := overlaySingleResultID(t, h.sqlDB, jobID)
 				if tc.shelveAfter {
-					_, err = h.runTool(t, "shelve_overlay", "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
-					testutil.FailErr(t, "shelve_overlay after phase re-entry", err)
+					_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
+					testutil.FailErr(t, "shelve after phase re-entry", err)
 				}
-				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain)
+				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain, tc.shelveBefore || tc.shelveAfter)
 			})
 		}
 	}
 }
 
-func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarness, jobID, handle, action, origMain, editedMain string) {
+func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarness, jobID, handle, action, origMain, editedMain string, shelved bool) {
 	t.Helper()
 	ctx := t.Context()
 	// Coordinator roster surfaces the superseded worker's decidable changes (open or shelved).
@@ -1015,35 +1173,41 @@ func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarnes
 	testutil.FailErr(t, "build roster", err)
 	foundOnRoster := false
 	for _, row := range roster.Rows {
-		if row.Name == "builder" && row.State == workerstate.Closed && row.Result != nil && row.Result.Handle == handle {
+		if row.Name == "builder" && row.State == api.WorkerStateClosed && row.Result != nil && row.Result.Handle == handle {
 			foundOnRoster = true
 		}
 	}
 	if !foundOnRoster {
 		t.Fatalf("superseded worker with undecided changes missing from roster: %+v", roster.Rows)
 	}
-	latest, err := rosterSrc.LatestResults(ctx, h.parent)
+	tasks, err := h.svcs.Tasks.ListBySession(ctx, testdbseed.DefaultProjectID, h.parent)
+	testutil.FailErr(t, "read superseded worker", err)
+	latest, err := rosterSrc.LatestResults(ctx, h.parent, tasks, "")
 	testutil.FailErr(t, "LatestResults", err)
-	if latest[jobID].Handle != handle {
-		t.Fatalf("LatestResults[%s] = %+v, want handle %q", jobID, latest[jobID], handle)
+	if shelved {
+		if len(latest) != 0 {
+			t.Fatalf("shelved result appears open: %+v", latest)
+		}
+	} else if len(latest) != 1 || latest[0].Handle != handle || len(latest[0].Jobs) != 1 || latest[0].Jobs[0].ID != jobID {
+		t.Fatalf("open results %+v, want %s as %s", latest, jobID, handle)
 	}
 
 	// Coordinator previews, then lands or rejects through the real tools.
-	_, err = h.runTool(t, "preview_overlay", "call-preview", map[string]any{"overlay_id": handle})
-	testutil.FailErr(t, "preview_overlay on superseded worker", err)
+	_, err = h.decide(t, recordrelations.ResultChanges, "call-preview", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "preview on superseded worker", err)
 
 	switch action {
 	case "promote":
-		_, err = h.runTool(t, "promote_overlay", "call-promote", map[string]any{"overlay_id": handle})
-		testutil.FailErr(t, "promote_overlay on superseded worker", err)
+		_, err = h.decide(t, recordrelations.Landings, "call-promote", map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "land on superseded worker", err)
 		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
 		testutil.FailErr(t, "read landed main.go", err)
 		if string(raw) != editedMain {
 			t.Fatalf("primary main.go = %q, want %q", string(raw), editedMain)
 		}
 	case "reject":
-		_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
-		testutil.FailErr(t, "reject_overlay on superseded worker", err)
+		_, err = h.decide(t, recordrelations.Rejections, "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
+		testutil.FailErr(t, "reject on superseded worker", err)
 		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
 		testutil.FailErr(t, "read untouched main.go", err)
 		if string(raw) != origMain {
@@ -1083,4 +1247,198 @@ func (h *overlayDispositionHarness) recordsWorkerIDForJob(t *testing.T, jobID st
 		t.Context(), `SELECT worker_id FROM worker_rounds WHERE job_id = ? LIMIT 1`, jobID,
 	).Scan(&workerID))
 	return workerID
+}
+
+func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
+	ctx := t.Context()
+	realDir := t.TempDir()
+	secondDir := t.TempDir()
+	otherDir := t.TempDir()
+	linkDir := filepath.Join(t.TempDir(), "linked-root")
+	testutil.FailErr(t, "symlink target", os.Symlink(realDir, linkDir))
+	missingDir := filepath.Join(t.TempDir(), "gone")
+	regularFile := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "write regular file", os.WriteFile(regularFile, []byte("x"), 0o600))
+	unreadableDir := filepath.Join(regularFile, "child")
+
+	t.Run("two folders untouched missing lands and touched missing fails closed", func(t *testing.T) {
+		svc := &MergeService{}
+		roots := []projectroot.RootRef{
+			{ID: "out", Path: missingDir, Outside: true},
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+			{ID: "r2", Label: "foreign", Path: missingDir},
+		}
+		if err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, checkpoint.Manifest{}, false, []string{"only_primary.go"}); err != nil {
+			t.Fatalf("validatePromoteTargets(untouched missing) = %v, want nil", err)
+		}
+		if err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, checkpoint.Manifest{}, false, nil); err != nil {
+			t.Fatalf("validatePromoteTargets(empty paths) = %v, want nil", err)
+		}
+		err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, checkpoint.Manifest{}, false, []string{"@foreign/edit.go"})
+		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
+		if rej.Data["root_status"] != "missing" || rej.Data["root_label"] != "foreign" || rej.Data["path"] != missingDir {
+			t.Fatalf("missing target data = %+v", rej.Data)
+		}
+	})
+
+	t.Run("unreadable and non-directory target folders distinguish from missing", func(t *testing.T) {
+		svc := &MergeService{}
+		err := svc.validatePromoteTargets(ctx, "j-unreadable", &api.WorkerTask{ID: "j-unreadable"}, []projectroot.RootRef{
+			{ID: "r1", Label: "repo", Path: unreadableDir, IsPrimary: true},
+		}, checkpoint.Manifest{}, false, []string{"a.go"})
+		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
+		if rej.Data["root_status"] != "inaccessible" || rej.Data["reason"] == "" {
+			t.Fatalf("inaccessible target data = %+v, want root_status=inaccessible with reason", rej.Data)
+		}
+
+		err = svc.validatePromoteTargets(ctx, "j-file", &api.WorkerTask{ID: "j-file"}, []projectroot.RootRef{
+			{ID: "r1", Label: "repo", Path: regularFile, IsPrimary: true},
+		}, checkpoint.Manifest{}, false, []string{"a.go"})
+		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
+		if rej.Data["root_status"] != "not a directory" {
+			t.Fatalf("not a directory target data = %+v, want root_status='not a directory'", rej.Data)
+		}
+	})
+
+	t.Run("only touched folders are compared with those of the chat", func(t *testing.T) {
+		twoRoots := []projectroot.RootRef{
+			{ID: "out", Path: missingDir, Outside: true},
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+			{ID: "r2", Label: "foreign", Path: secondDir},
+		}
+		recorded, err := workerWorkspaceRoots(twoRoots[1:])
+		testutil.FailErr(t, "record folders", err)
+		task := &api.WorkerTask{ID: "j-two", ParentSessionID: "chat-1", WorkspaceRoots: recorded}
+
+		matching := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return []projectroot.RootRef{
+					{ID: "r1", Label: "repo", Path: linkDir, IsPrimary: true},
+					{ID: "r2", Label: "foreign", Path: otherDir},
+				}, nil
+			},
+		}
+		if err := matching.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"}); err != nil {
+			t.Fatalf("validatePromoteTargets(untouched folder changed) = %v, want nil", err)
+		}
+
+		err = matching.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
+		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		if rej.Data["root_label"] != "foreign" || rej.Data["path"] != filepath.Clean(secondDir) || rej.Data["requested_path"] != otherDir {
+			t.Fatalf("mismatch data = %+v", rej.Data)
+		}
+
+		detached := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return []projectroot.RootRef{{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true}}, nil
+			},
+		}
+		err = detached.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
+		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		if rej.Data["requested_path"] != "" {
+			t.Fatalf("detached folder has a replacement: %+v", rej.Data)
+		}
+
+		withGone := []projectroot.RootRef{twoRoots[1], {ID: "r2", Label: "foreign", Path: missingDir}}
+		for name, service := range map[string]*MergeService{"used": {
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) { return withGone, nil },
+		}, "detached": detached} {
+			err = service.validatePromoteTargets(ctx, task.ID, task, withGone, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
+			rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
+			if uses := rej.Data["chat_uses_folder"] == true; uses != (name == "used") || rej.Data["requested_path"] != nil && rej.Data["requested_path"] != "" {
+				t.Fatalf("missing folder that is %s: %+v", name, rej.Data)
+			}
+		}
+
+		errored := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return nil, errors.New("session gone")
+			},
+		}
+		err = errored.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
+		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
+		if rej.Data["chat_folders_unread"] != true {
+			t.Fatalf("session error data = %+v", rej.Data)
+		}
+
+		empty := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return nil, nil
+			},
+		}
+		err = empty.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
+		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		if rej.Data["chat_folders_unread"] != nil || rej.Data["requested_path"] != "" {
+			t.Fatalf("empty session roots data = %+v", rej.Data)
+		}
+
+		if got := workerlane.FirstNonOutsideRoot([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
+			t.Fatalf("FirstNonOutsideRoot(outside only) = %q, want empty", got)
+		}
+		if got := workerlane.RootLabel(projectroot.RootRef{Path: realDir}); got != filepath.Base(realDir) {
+			t.Fatalf("RootLabel(path only) = %q, want %q", got, filepath.Base(realDir))
+		}
+	})
+
+	t.Run("workspace root conversions validate whole list and reject incomplete entries", func(t *testing.T) {
+		if got, err := workerWorkspaceRoots(nil); err != nil || got != nil {
+			t.Fatalf("workerWorkspaceRoots(nil) = (%+v, %v), want (nil, nil)", got, err)
+		}
+		if _, err := workerWorkspaceRoots([]projectroot.RootRef{
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+			{ID: "r2", Path: " "},
+		}); err == nil {
+			t.Fatal("expected workerWorkspaceRoots to reject entry missing path")
+		}
+		if _, err := workerWorkspaceRoots([]projectroot.RootRef{
+			{ID: "", Path: realDir, IsPrimary: true},
+		}); err == nil {
+			t.Fatal("expected workerWorkspaceRoots to reject entry missing id")
+		}
+		original := []projectroot.RootRef{
+			{ID: "r1", Label: "repo", Variable: "main", Path: realDir, IsPrimary: true},
+			{ID: "r2", Label: "external", Variable: "data", Path: secondDir, External: true},
+			{ID: "r3", Path: otherDir, Outside: true},
+		}
+		converted, err := workerWorkspaceRoots(original)
+		testutil.FailErr(t, "capture workspace", err)
+		task := &api.WorkerTask{WorkspaceRoots: converted, WorkspaceRootID: "r1", WorkspacePath: realDir}
+		if refs := TaskRootRefs(ctx, task, nil); !reflect.DeepEqual(refs, original) {
+			t.Fatalf("restored folders changed roles or paths: %+v", refs)
+		}
+		task.WorkspaceRoots[1].Path = " "
+		if refs := TaskRootRefs(ctx, task, nil); refs != nil {
+			t.Fatalf("incomplete record fell back to a partial workspace: %+v", refs)
+		}
+	})
+}
+
+func TestTouchedPromoteRootsFromEffectiveManifest(t *testing.T) {
+	realDir := t.TempDir()
+	secondDir := t.TempDir()
+	twoRoots := []projectroot.RootRef{
+		{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+		{ID: "r2", Label: "foreign", Path: secondDir},
+	}
+	eff := checkpoint.Manifest{
+		Entries: []checkpoint.ManifestEntry{{Path: layeredfs.QualifiedPath{RootID: "r1", Rel: "a.go"}}},
+		PrivateGit: checkpoint.PrivateGitSnapshot{
+			Roots: map[string]checkpoint.RootGitRefs{
+				"r2": {Refs: map[string]string{"refs/heads/feature": "deadbeef"}},
+			},
+		},
+	}
+	got := touchedPromoteRoots(twoRoots, eff, true, nil)
+	if len(got) != 2 || got[0].ID != "r1" || got[1].ID != "r2" {
+		t.Fatalf("touchedPromoteRoots(effective with secondary git refs) = %+v, want [r1 r2]", got)
+	}
+	onlyPrimaryRefs := checkpoint.Manifest{
+		PrivateGit: checkpoint.PrivateGitSnapshot{
+			Refs: map[string]string{"refs/heads/main": "deadbeef"},
+		},
+	}
+	got = touchedPromoteRoots(twoRoots, onlyPrimaryRefs, true, nil)
+	if len(got) != 1 || got[0].ID != "r1" {
+		t.Fatalf("touchedPromoteRoots(primary git refs only) = %+v, want [r1]", got)
+	}
 }

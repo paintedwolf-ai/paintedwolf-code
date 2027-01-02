@@ -277,10 +277,12 @@ webE2e.describe("session tabs in the stage title bar", () => {
       await expect(stageTab(page, id)).toBeVisible();
     }
 
-    // The icons end the title bar, at the stage's right edge.
+    // The icons end the title bar, at the stage's right edge or the window controls drawn there.
     const stage = await page.getByTestId("split-col-stage").boundingBox();
+    const controls = page.getByTestId("window-controls-right").filter({ visible: true });
+    const end = await controls.count() ? (await controls.first().boundingBox())!.x : stage!.x + stage!.width;
     const last = await stageTab(page, "workers").boundingBox();
-    expect(stage!.x + stage!.width - (last!.x + last!.width)).toBeLessThan(40);
+    expect(end - (last!.x + last!.width)).toBeLessThan(40);
 
     await page
       .locator('[data-testid="focused-session-list"] [data-session-id][aria-current="true"]')

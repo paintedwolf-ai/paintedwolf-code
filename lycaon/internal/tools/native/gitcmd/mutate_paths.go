@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -71,8 +72,11 @@ func resolveCommandRepo(ctx context.Context, p Prepared, tc tools.ToolContext, s
 	if err != nil || status != 0 {
 		return "", gitrepo.Repo{}, status, err
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil && !errors.Is(err, gitrepo.ErrNotRepository) {
+		return "", gitrepo.Repo{}, 0, err
+	}
+	if err != nil {
 		if !write && tc.Effects.GitNoRepository != nil && strings.TrimSpace(tc.Source.WorkerBranchRoot) != "" {
 			tc.Effects.GitNoRepository.Store(true)
 		}
@@ -209,19 +213,25 @@ func matchesDirPrefix(path, dirRel string) bool {
 	return path == dirRel || strings.HasPrefix(path, dirRel+"/")
 }
 
-func withRepoRoot(tc tools.ToolContext, repoRoot string) tools.ToolContext {
+func withRepoRoot(tc tools.ToolContext, repoRoot string) (tools.ToolContext, error) {
 	cleanRepo := filepath.Clean(repoRoot)
-	if filepath.Clean(tc.ActiveRootPath()) == cleanRepo {
-		return tc
+	if tc.Source.WorkerBranchRoot != "" {
+		// Policy and history use the original project roots. Select the project
+		// without replacing its path with the worker's private directory.
+		root, rel, ok := tc.SourceLocation(cleanRepo)
+		if !ok || rel != "." {
+			return tc, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": repoRoot, "tool": "git"}}
+		}
+		tc.Source.ActiveRootID = root.ID
+		return tc, nil
 	}
-	// An attached repository already has a workspace identity. Keep that
-	// identity when the Git owner binds its paths to the delivered policy.
-	if tc.Source.WorkerBranchRoot == "" {
-		for _, root := range tc.Source.Roots {
-			if !root.External && !root.Outside && filepath.Clean(root.Path) == filepath.Clean(repoRoot) {
-				tc.Source.ActiveRootID = root.ID
-				return tc
-			}
+	if filepath.Clean(tc.ActiveRootPath()) == cleanRepo {
+		return tc, nil
+	}
+	for _, root := range tc.Source.Roots {
+		if !root.External && !root.Outside && filepath.Clean(root.Path) == cleanRepo {
+			tc.Source.ActiveRootID = root.ID
+			return tc, nil
 		}
 	}
 	roots := append([]projectroot.RootRef(nil), tc.Source.Roots...)
@@ -240,20 +250,10 @@ func withRepoRoot(tc tools.ToolContext, repoRoot string) tools.ToolContext {
 		roots[matchIdx].Path = cleanRepo
 		tc.Source.ActiveRootID = roots[matchIdx].ID
 	} else {
-		updated := false
-		for i := range roots {
-			if roots[i].ID == tc.Source.ActiveRootID || (tc.Source.ActiveRootID == "" && roots[i].IsPrimary) {
-				roots[i].Path = cleanRepo
-				updated = true
-			}
-		}
-		if !updated && len(roots) > 0 {
-			roots[0].Path = cleanRepo
-		}
+		// A repository in scratch or an approved folder is not the project's.
+		roots = append(roots, projectroot.RootRef{ID: projectroot.OutsideRepositoryRootID, Path: cleanRepo, External: true})
+		tc.Source.ActiveRootID = projectroot.OutsideRepositoryRootID
 	}
 	tc.Source.Roots = roots
-	if tc.Source.WorkerBranchRoot != "" {
-		tc.Source.WorkerBranchRoot = cleanRepo
-	}
-	return tc
+	return tc, nil
 }

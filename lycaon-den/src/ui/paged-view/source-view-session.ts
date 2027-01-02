@@ -41,6 +41,11 @@ function reopens(error: unknown): boolean {
   return isApiErrorCodeSourceViewReopen(code);
 }
 
+/** The view moved on since the state the request named. */
+function revisionMoved(error: unknown): boolean {
+  return errorCode(error) === API_ERROR_CODE.SOURCE_VIEW_REVISION_CHANGED;
+}
+
 /** A deleted chat ends every view addressed by it. */
 export function endSourceViewsForChat(sessionId: string): void {
   for (const session of [...chatViews.get(sessionId) ?? []]) void session.close().catch(() => undefined);
@@ -253,7 +258,7 @@ export class SourceViewSession<K extends Kind> {
     if (this.closed) throw released();
     if (this.value) return this.value;
     if (this.opening) return this.opening;
-    this.opening = this.client.createSourceView(this.projectId, this.request).then(async state => {
+    this.opening = this.create().then(async state => {
       if (this.closed) {
         await this.client.releaseSourceView(this.projectId, state.id);
         throw released();
@@ -261,6 +266,14 @@ export class SourceViewSession<K extends Kind> {
       return this.install(state);
     }, error => { throw this.endedByChat(error) ?? error; }).finally(() => { this.opening = undefined; });
     return this.opening;
+  }
+
+  /** The project's folders can change while the host creates the view; the same request then starts over. */
+  private async create(): Promise<SourceView> {
+    for (;;) {
+      try { return await this.client.createSourceView(this.projectId, this.request); }
+      catch (error) { if (this.closed || !revisionMoved(error)) throw error; }
+    }
   }
 
   /** Preparation can outlive its presenter; each waiter has an independent interest. */
@@ -373,9 +386,10 @@ export class SourceViewSession<K extends Kind> {
           this.commandPhase = "initializing";
           await this.interested(waitForRetry(this.lifetime.signal), signal);
           state = this.checkedState(await this.interested(this.client.getSourceView(this.projectId, state.id), signal));
-        } else if (++recoveries <= 2 && code === "source_view_revision_changed") {
+        } else if (revisionMoved(error)) {
+          // Each refusal means another change was accepted first, so this ends with the view or its caller.
           state = this.checkedState(await this.interested(this.client.getSourceView(this.projectId, state.id), signal));
-        } else if (recoveries <= 2 && reopens(error)) {
+        } else if (++recoveries <= 2 && reopens(error)) {
           state = await this.replaceExpired(state);
         } else throw error;
       }
@@ -684,6 +698,12 @@ export class SourceViewSession<K extends Kind> {
     }, delay);
   }
   private report(error: unknown): void {
+    // An outdated or unprepared state is this session's to read again.
+    if (isApiErrorCodeSourceViewRetryable(errorCode(error))) {
+      this.dirty = true;
+      this.scheduleRefresh();
+      return;
+    }
     // Admission refusal is not a view failure; the next refresh asks again.
     if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.RATE_LIMITED) {
       this.dirty = true;

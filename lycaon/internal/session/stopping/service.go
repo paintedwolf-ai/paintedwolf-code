@@ -19,7 +19,7 @@ import (
 type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
 	SessionTreeMembers(ctx context.Context, rootID string) ([]store.SessionTreeMember, error)
-	SetSessionStatus(ctx context.Context, id string, status api.SessionStatus) error
+	SetSessionIdle(ctx context.Context, id string, disposition api.SessionIdleDisposition) error
 }
 
 type Submissions interface {
@@ -28,7 +28,7 @@ type Submissions interface {
 	InterruptRunningPromptSubmissionsBySession(ctx context.Context, sessionID string) error
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
-	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
+	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error)
 }
 
 // Service drains stopped runtimes before recording workflow and idle boundaries.
@@ -48,6 +48,8 @@ type Service struct {
 	workflowStop         WorkflowStop
 	checkpointStop       CheckpointStop
 	watchStop            WatchStop
+	stopEnded            func(context.Context)
+	recordStop           RecordStop
 	progress             progress.Store
 	promptNotRestored    string
 	turnReleaseTimeout   time.Duration

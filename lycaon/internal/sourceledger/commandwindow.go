@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -68,6 +70,7 @@ type CommandWindow struct {
 
 type CommandWindowOpener interface {
 	OpenCommandWindow(context.Context, CommandWindowInput) (*OpenCommandWindow, error)
+	PlaceScratch(ctx context.Context, projectID, sessionID, dir string) error
 }
 
 type OpenCommandWindow struct {
@@ -90,6 +93,11 @@ type openCommandWindow struct {
 	turn           int
 	toolCallID     string
 	toolName       string
+	ordinal        int64
+	started        time.Time
+	// interrupted means the app stopped during the window, so what differs now
+	// may be anybody's change.
+	interrupted bool
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -104,14 +112,20 @@ type openCommandWindow struct {
 	receiptRequested bool
 	receiptPruned    bool
 
-	mu            sync.Mutex
-	startChecked  bool
-	startMissing  bool
+	mu           sync.Mutex
+	startChecked bool
+	startMissing bool
+	start        sourcesnapshot.Snapshot
+	// recordedGone are the deletions since start that are in history already. A
+	// created or changed file has a head that says so; a deleted one has none.
+	recordedGone  map[string]struct{}
 	admissionMode string
-	// attachedBoundaries are the folders the last claiming pass did not enter.
+	// attachedBoundaries are what the window's start or its last claiming pass
+	// did not observe.
 	attachedBoundaries []sourcesnapshot.Boundary
-	// missedLaunch means a process of the window's program ran unwatched.
-	missedLaunch bool
+	// noBaseline means nothing tells the window's changes from what was there
+	// before: a process ran unwatched, or the start can no longer be read.
+	noBaseline bool
 	// coverage is the attached roots' coverage once settlement decides it.
 	coverage []FolderCoverage
 
@@ -139,21 +153,25 @@ func entryKey(rootID, path string) string {
 	return rootID + "\x00" + path
 }
 
-// startSnapshot names the generation the window opened on. A start the
-// store no longer holds excludes untracked files from admission.
-func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (string, bool) {
+// startSnapshot returns the generation the window opened on. A start the
+// store no longer holds excludes untracked files from admission, so the window
+// has not observed its folders.
+func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (sourcesnapshot.Snapshot, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.startChecked {
-		w.startChecked = true
-		w.startMissing = false
-		if _, err := snapshots.Get(ctx, w.startSnapshotID); err != nil {
-			w.startMissing = true
+		start, err := snapshots.Get(ctx, w.startSnapshotID)
+		if ctx.Err() != nil {
+			return sourcesnapshot.Snapshot{}, false, ctx.Err()
+		}
+		w.start, w.startChecked, w.startMissing = start, true, err != nil
+		if err != nil {
+			w.noBaseline = true
 			slog.WarnContext(ctx, "command window start snapshot unavailable; untracked files stay out of history",
 				"window_id", w.id, "snapshot_id", w.startSnapshotID, "err", err)
 		}
 	}
-	return w.startSnapshotID, !w.startMissing
+	return w.start, !w.startMissing, nil
 }
 
 // moveStart re-bases the window, so later admissions begin at snapshotID.
@@ -161,8 +179,31 @@ func (w *openCommandWindow) moveStart(snapshotID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.startSnapshotID != snapshotID {
-		w.startSnapshotID, w.startChecked = snapshotID, false
+		w.startSnapshotID, w.startChecked, w.recordedGone = snapshotID, false, nil
 	}
+}
+
+// noteRecorded keeps the deletions in admitted from being recorded again while
+// the window's start stays.
+func (w *openCommandWindow) noteRecorded(admitted []RecordInput) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, in := range admitted {
+		if in.Op != api.SourceChangeOpDelete {
+			continue
+		}
+		if w.recordedGone == nil {
+			w.recordedGone = make(map[string]struct{})
+		}
+		w.recordedGone[entryKey(in.RootID, in.Path)] = struct{}{}
+	}
+}
+
+func (w *openCommandWindow) hasRecordedGone(key string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, recorded := w.recordedGone[key]
+	return recorded
 }
 
 func (w *openCommandWindow) currentStart() string {
@@ -212,6 +253,7 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 		jobID:          strings.TrimSpace(in.JobID),
 		sessionScratch: strings.TrimSpace(in.SessionScratch),
 		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
+		started:         time.Now().UTC(),
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
 		active:          true,
@@ -220,13 +262,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if err := s.insertWindow(ctx, window, in.CommandLine); err != nil {
 		return nil, err
 	}
-	var starts []string
+	var starts []windowStart
 	if snapshotID != "" {
-		starts = append(starts, snapshotID)
+		starts = append(starts, windowStart{snapshotID: snapshotID})
 	}
 	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
 	if len(starts) > 0 {
-		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
+		if err := s.retention.Retain(ctx, window, starts...); err != nil {
 			// No window opens, so nothing else would end the row.
 			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
 		}
@@ -241,27 +283,10 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 // attributed, and names the inventory that results; incomplete coverage cannot
 // prove the tree unchanged, so it pays a pass.
 func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []RootSpec) (string, error) {
-	req, err := s.windowInventoryRequest(ctx, projectID, roots)
+	req, err := s.boundaryRequest(ctx, projectID, roots)
 	if err != nil {
 		return "", err
 	}
-	// A save that just landed moves the change token once the watcher barrier
-	// flushes and the expedited burst delivers; any root whose delivery cannot
-	// be proven (unproven platform barrier, unsettled observer, or unwatched)
-	// skips timed waits and forces an authoritative content-verified baseline.
-	deliveryProven := true
-	for _, root := range roots {
-		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
-			deliveryProven = false
-		}
-	}
-	if !deliveryProven {
-		req.Force = true
-		req.Verify = sourcesnapshot.VerifyContent
-	} else {
-		req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
-	}
-	req.Wait = true
 	if err := s.inventory.EnsureInventory(ctx, req); err != nil {
 		return "", err
 	}
@@ -289,10 +314,11 @@ func (s *Commands) insertWindow(ctx context.Context, w *openCommandWindow, comma
 		ID: w.id, ProjectID: w.projectID,
 		SessionID: w.sessionID, Turn: int64(w.turn), ToolCallID: w.toolCallID,
 		ToolName: w.toolName, CommandLine: commandLine, Ordinal: ordinal,
-		StartedTs: time.Now().UTC().Format(time.RFC3339Nano),
+		StartedTs: w.started.Format(time.RFC3339Nano),
 	}); err != nil {
 		return err
 	}
+	w.ordinal = ordinal
 	return tx.Commit()
 }
 
@@ -312,6 +338,25 @@ func (s *Commands) windowInventoryRequest(ctx context.Context, projectID string,
 	}, nil
 }
 
+// boundaryRequest asks for the tree as it is now, for a window's start and end.
+// A change that just landed moves the change token once the watcher flushes and
+// its burst is delivered. Unless every root settles that way, the pass checks
+// every file: remembered changes could miss the newest.
+func (s *Commands) boundaryRequest(ctx context.Context, projectID string, roots []RootSpec) (InventoryRequest, error) {
+	req, err := s.windowInventoryRequest(ctx, projectID, roots)
+	if err != nil {
+		return req, err
+	}
+	for _, root := range roots {
+		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
+			req.Force, req.Verify = true, sourcesnapshot.VerifyContent
+			return req, nil
+		}
+	}
+	req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+	return req, nil
+}
+
 // Close starts settlement after process exit. Without complete watcher coverage,
 // it runs the final pass synchronously; Settled signals completion.
 func (o *OpenCommandWindow) Close(ctx context.Context) error {
@@ -322,6 +367,10 @@ func (o *OpenCommandWindow) Close(ctx context.Context) error {
 	o.closed.Do(func() { err = o.store.closeCommandWindow(ctx, o.window) })
 	return err
 }
+
+// Ordinal is the window's place in the project's history: what was recorded
+// while it is open comes after it.
+func (o *OpenCommandWindow) Ordinal() int64 { return o.window.ordinal }
 
 // Settled closes once settlement has finished, whether or not it succeeded.
 func (o *OpenCommandWindow) Settled() <-chan struct{} {
@@ -347,6 +396,36 @@ func (o *OpenCommandWindow) IsSettled() bool {
 	o.store.windowsMu.Lock()
 	defer o.store.windowsMu.Unlock()
 	return !o.window.incomplete
+}
+
+// ChangedFiles reports whether the window has recorded a changed file beyond the
+// chat's scratch folder. Before settlement the record can still grow.
+func (o *OpenCommandWindow) ChangedFiles(ctx context.Context) (changed bool, err error) {
+	scratch, _ := projectroot.OutsideRel(fspath.CanonicalPath(o.window.sessionScratch))
+	err = o.store.sqlDB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM source_operations o JOIN source_effects e ON e.operation_id = o.id
+		WHERE o.command_window_id = ?1 AND NOT (e.root_id = ?2 AND ?3 != '' AND (e.path = ?3 OR substr(e.path, 1, length(?3) + 1) = ?3 || '/'))
+	)`, o.ID, o.window.outside.rootID, scratch).Scan(&changed)
+	return changed, err
+}
+
+// ScratchChanged reports whether the source history holds a change below dir, the
+// scratch folder of sessionID. Program temporary files never enter the history.
+func (s *Commands) ScratchChanged(ctx context.Context, sessionID, dir string) (changed bool, err error) {
+	rel, ok := projectroot.OutsideRel(fspath.CanonicalPath(dir))
+	if !ok {
+		return false, fmt.Errorf("scratch folder of session %s has no recorded place", sessionID)
+	}
+	// A worker's outside files are listed with its chat.
+	chat, err := s.queries.GetRootSessionID(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	err = s.sqlDB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM source_chat_files c JOIN source_effects e ON e.file_id = c.file_id
+		WHERE c.session_id = ?1 AND c.changed = 1 AND substr(e.path, 1, length(?2) + 1) = ?2 || '/'
+	)`, chat, rel).Scan(&changed)
+	return changed, err
 }
 
 // PrepareReceipt reports whether the terminal coverage can be embedded directly.
@@ -462,19 +541,11 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 	owed, incomplete := w.active || w.incomplete, w.incomplete
 	s.windowsMu.Unlock()
 	if owed {
-		req, err := s.windowInventoryRequest(ctx, w.projectID, w.roots)
+		req, err := s.boundaryRequest(ctx, w.projectID, w.roots)
 		if err != nil {
 			passErr = err
 		} else {
-			deliveryProven := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots))
-			if deliveryProven && s.startQuietWait > 0 {
-				for _, root := range w.roots {
-					if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
-						deliveryProven = false
-					}
-				}
-			}
-			req.Force, req.Wait = incomplete || !deliveryProven, true
+			req.Force = req.Force || incomplete
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
 	}
@@ -555,6 +626,7 @@ func (s *Commands) notePassCompleted(projectID string, roots []RootSpec) {
 
 // RecoverInterruptedWindows settles rows an earlier process left running:
 // memory is the only record of an open window, so all of them are interrupted.
+// Their starts beyond the project stay for RecordInterruptedFolders.
 // A failure leaves it to be retried; no window opens until it has succeeded.
 func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	s.windowRecoveryMu.Lock()
@@ -568,7 +640,7 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	if err := s.queries.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
+	if err := s.queries.DeleteInterruptedAttachedStarts(ctx); err != nil {
 		return err
 	}
 	if _, err := s.queries.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
@@ -584,7 +656,8 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 // file missing from a bulk commit is visible, and another's work staged is not.
 // Within one session the newest running window wins, then the newest settling.
 // An incomplete window claims nothing but still counts as a session in doubt.
-func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCommandWindow {
+// inDoubt reports that commands may have made the drift and no window claims it.
+func (s *Commands) attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool) {
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
 	branch := inventoryBranch(roots)
@@ -595,7 +668,7 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 			continue
 		}
 		if seen && window.sessionID != session {
-			return nil
+			return nil, true
 		}
 		session, seen = window.sessionID, true
 		if window.active {
@@ -604,13 +677,13 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 	}
 	for i := len(held) - 1; i >= 0; i-- {
 		if !held[i].closing {
-			return held[i]
+			return held[i], false
 		}
 	}
 	if len(held) == 0 {
-		return nil
+		return nil, seen
 	}
-	return held[len(held)-1]
+	return held[len(held)-1], false
 }
 
 // unclaimedWindows lists every registered window on these roots, for a pass that
@@ -688,11 +761,12 @@ type Commands struct {
 	queries     *db.Queries
 	recordMu    *sync.Mutex
 	retention   *startRetention
-	// startQuietWait bounds a window start's watcher barrier settle.
+	// startQuietWait bounds the wait for the watcher at a window's start and end.
 	startQuietWait   time.Duration
 	sqlDB            db.Handle
 	windowRecoveryMu sync.Mutex
 	windowsRecovered bool
+	interrupted      interruptedFolders
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex
@@ -705,7 +779,7 @@ type Commands struct {
 type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
-	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
+	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, start, end sourcesnapshot.Snapshot) ([]string, error)
 	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy sourcescope.OutsideRecordingPolicy) error
 	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }

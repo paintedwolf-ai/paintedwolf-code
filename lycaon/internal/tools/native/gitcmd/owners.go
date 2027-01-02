@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -53,7 +54,7 @@ var readForms = map[string]operandRule{
 	"git blame": blameOperands, "git branch": anyOperands, "git tag": tagOperands, "git rev-parse": anyOperands,
 	"git rev-list": revListOperands, "git merge-base": mergeBaseOperands, "git remote": remoteOperands,
 	"git config": configOperands, "git stash list": noOperands, "git worktree list": noOperands, "git ls-files": anyOperands,
-	"git grep": grepOperands, "git describe": anyOperands, "git reflog": reflogOperands, "git shortlog": anyOperands,
+	"git check-ignore": checkIgnoreOperands, "git grep": grepOperands, "git describe": anyOperands, "git reflog": reflogOperands, "git shortlog": anyOperands,
 	"git ls-tree": lsTreeOperands, "git cat-file": catFileOperands, "git show-ref": anyOperands, "git for-each-ref": anyOperands,
 }
 
@@ -256,6 +257,7 @@ type Prepared struct {
 	command *command
 	owners  *Owners
 	paths   *projectpaths.ProgramPaths
+	view    tools.GitView
 	// filesystem supplies the program's shared file effects and pinned inputs.
 	filesystem *mutation.Owners
 	// execution records the pinned file inputs.
@@ -280,7 +282,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	parsed, err := parseCommand(spec, request.Argv, bound)
 	if err != nil {
@@ -319,7 +321,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 // InvokeOwner runs the bound command once and settles Git's status.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
 	if p.command == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("git command is not prepared")
+		return settle(0, errors.New("git command is not prepared"), "")
 	}
 	finish, err := p.enterWorkerView(ctx, tc)
 	if err != nil {
@@ -333,7 +335,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		}()
 	}
 	if p.owners.Launch == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, gitexec.ErrLaunchAuthorityRequired
+		return settle(0, gitexec.ErrLaunchAuthorityRequired, p.command.spec.Name)
 	}
 	// The host stages a writing form's files in a private directory.
 	if p.writes {
@@ -355,7 +357,11 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		ctx = gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan, Workspace: tc.Host.ActionWorkspace})
 	}
 	p.bindWorktreeDrafts(tc)
-	ctx = reportRepositoryRead(ctx, p.commandDir())
+	followed, err := followObjects(ctx, p.command.spec.Name, p.commandDir())
+	if err != nil {
+		return settle(0, err, p.command.spec.Name)
+	}
+	ctx = followed
 	if _, ok := mutateForms[p.command.spec.Name]; ok {
 		return invokeMutation(ctx, p, tc, streams)
 	}
@@ -409,7 +415,7 @@ func (p Prepared) keepFacts(keepErr error) map[string]any {
 	}
 	facts["git_objects_not_copied"] = kept.Objects != nil
 	if dir := p.commandDir(); dir != "" {
-		if repo, found := gitrepo.Discover(dir); found && !sameFolder(repo.Root, kept.Worktree) {
+		if repo, err := gitrepo.Discover(dir); err == nil && !sameFolder(repo.Root, kept.Worktree) {
 			facts["git_repository"] = kept.Worktree
 		} else {
 			facts["git_head"] = kept.Head
@@ -460,49 +466,41 @@ func sameFolder(a, b string) bool {
 // readsOnly reports whether the command's declaration says that the form called only reads.
 func (p Prepared) readsOnly() bool { return p.operationMode.ReadOnly || p.command.spec.ReadsOnly() }
 
-// enterWorkerView prepares a write-leg worker's private view before any form runs, so a read sees the
-// view's own repository, initialized on first use. A branch with no managed view has no repository a
-// worker may touch, and the form is refused rather than run against whatever Git would discover.
-func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (func() error, error) {
+// Reads need the private repository before Git discovers it. Stash pop and
+// other multi-step writes use the same view through the last operation.
+func (p *Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (func() error, error) {
 	noop := func() error { return nil }
 	if tc.Identity.WorkerJobID == "" || strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
 		return noop, nil
 	}
-	_, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, p.owners.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+	if root, _, ok := tc.SourceLocation(p.commandDir()); ok {
+		tc.Source.ActiveRootID = root.ID
+	}
+	view, finish, err := tools.PrepareGitView(ctx, tc, p.owners.PrivateGit)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, privategit.ErrNoSourceRepository) {
-		// The view's sources hold no repository, which Git itself reports to the form.
+		// Git reports a missing repository itself.
 		return noop, nil
 	}
-	if err != nil {
-		return noop, err
-	}
-	if !managed {
-		if _, statErr := os.Lstat(filepath.Join(tools.HostWriteRoot(tc), ".git")); errors.Is(statErr, fs.ErrNotExist) {
-			// The branch holds no repository; Git reports that to the form itself.
-			return noop, nil
-		}
-		return noop, &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
-	}
-	return finish, nil
+	p.view = view
+	return finish, err
 }
 
 // settle projects Git's exit onto the producer contract. Read commands have
-// no effect; diff --exit-code and merge-base --is-ancestor report status 1
-// as an answer, which still publishes.
+// no effect; diff --exit-code, merge-base --is-ancestor and check-ignore
+// report status 1 as an answer, which still publishes.
 func settle(status int, err error, name string) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
-		if reject := toolrejection.AsToolReject(err); reject != nil {
-			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
-		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
+			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 		}
-		return result, err
+		if toolrejection.AsToolReject(err) == nil && toolrejection.HostRefusal(err) == nil {
+			err = errors.Join(preconditionReject(git.Refusal(git.RefusedGitCommandFailed)), err)
+		}
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	result.PublicationEligible = status == 0
-	if status == 1 && (name == "git diff" || name == "git merge-base") {
+	if status == 1 && (name == "git diff" || name == "git merge-base" || name == "git check-ignore") {
 		result.PublicationEligible, result.PublicationBasis = true, toolcontract.NativeComparisonPublication
 	}
 	return result, nil

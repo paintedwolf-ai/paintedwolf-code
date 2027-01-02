@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -937,4 +938,45 @@ func TestXcrunCacheFollowsThePlatformRealization(t *testing.T) {
 			t.Fatalf("xcrun cache %v moved %v: %q", platform.xcrunCache, moved, env)
 		}
 	}
+}
+
+// A dial that waits on a person reports the wait to what runs the process,
+// though it reaches the host outside that work, and only to that.
+func TestADialsWaitOnAPersonReachesItsLauncher(t *testing.T) {
+	_, err := StartEgressBroker(t.TempDir(), net.Listen)
+	testutil.FailErr(t, "start egress broker", err)
+	t.Cleanup(func() { testutil.FailErr(t, "stop egress broker", StopEgressBroker()) })
+	SetEgressPosture(PostureAsk)
+	t.Cleanup(func() { SetEgressPosture(PostureObserve) })
+	drain := SetEgressResolver(func(ctx context.Context, _ EgressCommand, _ egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
+		personwait.Begin(ctx)()
+		return true
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "release egress resolver", drain(context.WithoutCancel(t.Context()))) })
+
+	waits := map[string]*launcherWaits{}
+	actions := map[string]string{}
+	for _, name := range []string{"first", "second"} {
+		boundary := &Confinement{Network: NetworkProxyOnly}
+		lease, err := BindAction(boundary, EgressCommand{SessionID: "s", ProjectID: "p", ToolCallID: name})
+		testutil.FailErr(t, "bind action", err)
+		t.Cleanup(func() { lease.Close(context.WithoutCancel(t.Context())) })
+		waits[name] = &launcherWaits{}
+		lease.ReportPersonWaits(personwait.WithObserver(t.Context(), waits[name]))
+		actions[name] = boundary.LineageID
+	}
+	if !decideHTTPConnect(egressBroker, t.Context(), actions["first"], "example.com") {
+		t.Fatal("the approved dial was refused")
+	}
+	if waits["first"].begun != 1 || waits["first"].open != 0 || waits["second"].begun != 0 {
+		t.Fatalf("reported waits: first %+v, second %+v", *waits["first"], *waits["second"])
+	}
+}
+
+type launcherWaits struct{ begun, open int }
+
+func (w *launcherWaits) BeginHumanWait() func() {
+	w.begun++
+	w.open++
+	return func() { w.open-- }
 }

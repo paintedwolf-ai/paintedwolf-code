@@ -14,8 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -59,42 +57,41 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 		t.Fatalf("handle collision across jobs/sessions: A1=%q A2=%q B1=%q", hA1, hA2, hB1)
 	}
 
-	outTool := &command.CommandOutputTool{Registry: sharedReg}
-	stopTool := &command.CommandStopTool{Registry: sharedReg}
-	tcA := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fA.Session}}
-	tcB := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fB.Session}}
-
-	// Own session reads hA1 cleanly; running state is distinct from exit (ExitCode == nil).
-	ownRaw, err := outTool.Run(ctx, map[string]any{"handle": hA1, "cursor": float64(0)}, tcA)
-	testutil.FailErr(t, "read own handle A1", err)
-	var ownOut struct {
-		Handle   string `json:"handle"`
-		Running  bool   `json:"running"`
-		ExitCode *int   `json:"exit_code"`
+	running := func(f *programtest.Fixture, handle string) {
+		t.Helper()
+		read, err := sharedReg.Output.ReadCommandOutput(ctx, f.Session, handle, 0)
+		testutil.FailErr(t, "read "+handle, err)
+		if read.Output.Handle != handle || !read.Output.Running || read.Output.ExitCode != nil {
+			t.Fatalf("job %s = %+v, want running with nil exit code", handle, read.Output)
+		}
 	}
-	testutil.FailErr(t, "decode own handle output", json.Unmarshal([]byte(ownRaw), &ownOut))
-	if ownOut.Handle != hA1 || !ownOut.Running || ownOut.ExitCode != nil {
-		t.Fatalf("own live handle state = %+v, want running with nil exit_code", ownOut)
-	}
+	running(fA, hA1)
 
-	// Second session cannot read or stop hA1 (typed cross-session refusal).
-	if _, err := outTool.Run(ctx, map[string]any{"handle": hA1, "cursor": float64(0)}, tcB); err == nil {
+	// A refused handle names no job of another session.
+	refused := func(f *programtest.Fixture, handle string, code policycode.Code, foreign ...string) {
+		t.Helper()
+		raw, err := f.Call(t, ctx, "kill "+handle)
+		testutil.FailErr(t, "stop "+handle, err)
+		if out := decodeOutcome(t, raw); out.Refusal == nil || out.Refusal.Code != code.String() {
+			t.Fatalf("stop of %s = %+v, want %s", handle, out, code)
+		}
+		for _, other := range foreign {
+			if strings.Contains(raw, other) {
+				t.Fatalf("the refusal names job %s of another session: %s", other, raw)
+			}
+		}
+	}
+	refused(fA, "nonexistent", policycode.BackgroundHandleNotFound, hB1)
+	refused(fB, "nonexistent", policycode.BackgroundHandleNotFound, hA1, hA2)
+
+	// The second session can neither read nor stop hA1.
+	if _, err := sharedReg.Output.ReadCommandOutput(ctx, fB.Session, hA1, 0); err == nil {
 		t.Fatal("session B read session A handle")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.BackgroundHandleNotFound {
-		t.Fatalf("cross-session output refusal = %v, want BACKGROUND_HANDLE_NOT_FOUND", err)
 	}
-	if _, err := stopTool.Run(ctx, map[string]any{"handle": hA1}, tcB); err == nil {
-		t.Fatal("session B stopped session A handle")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.BackgroundHandleNotFound {
-		t.Fatalf("cross-session stop refusal = %v, want BACKGROUND_HANDLE_NOT_FOUND", err)
-	}
+	refused(fB, hA1, policycode.BackgroundHandleNotFound, hA2)
 
 	// Stop hA1 in its own session; verify unrelated hA2 and session B's hB1 remain usable.
-	stopRaw, err := stopTool.Run(ctx, map[string]any{"handle": hA1}, tcA)
-	testutil.FailErr(t, "stop own handle A1", err)
-	if !strings.Contains(stopRaw, hA1) {
-		t.Fatalf("stop output missing handle %q: %s", hA1, stopRaw)
-	}
+	killJob(t, fA, hA1)
 	_, stopped, err := sharedReg.Lifecycle.Wait(ctx, fA.Session, hA1)
 	testutil.FailErr(t, "wait stopped A1", err)
 	if !stopped {
@@ -102,39 +99,18 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	}
 
 	// Unrelated job A2 and peer session job B1 stay running and usable.
-	for _, tc := range []struct {
-		name   string
-		handle string
-		tctx   tools.ToolContext
-	}{{"unrelated A2", hA2, tcA}, {"peer B1", hB1, tcB}} {
-		raw, rErr := outTool.Run(ctx, map[string]any{"handle": tc.handle, "cursor": float64(0)}, tc.tctx)
-		testutil.FailErr(t, "read "+tc.name, rErr)
-		var st struct {
-			Handle   string `json:"handle"`
-			Running  bool   `json:"running"`
-			ExitCode *int   `json:"exit_code"`
-		}
-		testutil.FailErr(t, "decode "+tc.name, json.Unmarshal([]byte(raw), &st))
-		if st.Handle != tc.handle || !st.Running || st.ExitCode != nil {
-			t.Fatalf("%s disturbed by stopping A1: %+v", tc.name, st)
-		}
-	}
+	running(fA, hA2)
+	running(fB, hB1)
 
 	// Cleanly stop remaining jobs and verify empty-session missing-handle code.
-	_, err = stopTool.Run(ctx, map[string]any{"handle": hA2}, tcA)
-	testutil.FailErr(t, "stop A2", err)
+	killJob(t, fA, hA2)
 	_, _, err = sharedReg.Lifecycle.Wait(ctx, fA.Session, hA2)
 	testutil.FailErr(t, "wait A2", err)
-	_, err = stopTool.Run(ctx, map[string]any{"handle": hB1}, tcB)
-	testutil.FailErr(t, "stop B1", err)
+	killJob(t, fB, hB1)
 	_, _, err = sharedReg.Lifecycle.Wait(ctx, fB.Session, hB1)
 	testutil.FailErr(t, "wait B1", err)
 
-	if _, err := outTool.Run(ctx, map[string]any{"handle": "nonexistent"}, tcA); err == nil {
-		t.Fatal("nonexistent handle succeeded")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.CommandOutputNoLiveJob {
-		t.Fatalf("empty-session missing handle refusal = %v, want COMMAND_OUTPUT_NO_LIVE_JOB", err)
-	}
+	refused(fA, "nonexistent", policycode.CommandOutputNoLiveJob)
 }
 
 // I15: Cancel during parked wait keeps pending/interrupted state distinct from
@@ -182,7 +158,7 @@ func TestI15_CancelDuringWaitKeepsPendingInterruptedDistinctFromExit(t *testing.
 
 	// Interrupt the parked wait; wait settles interrupted while job %1 remains running.
 	recPark := <-parking.parked
-	interrupted := decodeOutcome(t, recPark.park.Interrupt(ctx))
+	interrupted := decodeOutcome(t, recPark.park.Interrupt(ctx).Result)
 	if interrupted.ProgramID != parked.ProgramID || interrupted.State != "interrupted" ||
 		interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted wait outcome = %+v", interrupted)

@@ -54,3 +54,7 @@ func linkFreePath(path string) bool {
 	}
 	return true
 }
+
+// NamesIgnoreCase reports that two names which differ only in upper and lower
+// case can be one file.
+const NamesIgnoreCase = false

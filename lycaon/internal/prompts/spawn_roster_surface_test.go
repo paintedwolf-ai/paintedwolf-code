@@ -110,6 +110,9 @@ func TestLoadSpawnRosterSurfaceImplementDefault(t *testing.T) {
 	if !explorer.CanCommand {
 		t.Fatal("path-explorer must expose read-only command on explore_readonly")
 	}
+	if explorer.RunsPrograms || !implementer.RunsPrograms {
+		t.Fatalf("runs installed programs: path-explorer=%v implementer=%v", explorer.RunsPrograms, implementer.RunsPrograms)
+	}
 	if !slices.Contains(explorer.EnabledTools, "command") {
 		t.Fatalf("path-explorer enabled tools must include command: %v", explorer.EnabledTools)
 	}
@@ -188,7 +191,7 @@ func TestSpawnRosterTemplateVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	for _, want := range []string{"path-explorer", "Bounded survey", "(no command)", "(no command; cannot read project files)", "in-flight"} {
+	for _, want := range []string{"path-explorer", "Bounded survey", "in-flight"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("out missing %q: %s", want, out)
 		}

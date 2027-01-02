@@ -47,20 +47,21 @@ func TestDetachWaitsForARunningRewind(t *testing.T) {
 	rewind := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+f.sessionID+"/rewind", nil)
 	rewind.Body, rewind.ContentLength = body, int64(len(request))
 	rewind.Header.Set("Content-Type", "application/json")
-	rewound, detached := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
+	rewound := make(chan *httptest.ResponseRecorder, 1)
 	go func() { rewound <- f.serve(rewind) }()
 	testutil.AwaitClosed(t, "the rewind", body.reached)
 
-	detach := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+f.projectID+"/roots/"+rootID, nil)
-	go func() { detached <- f.serve(detach) }()
+	removal := "/v1/projects/" + f.projectID + "/removals"
+	operationID := uuid.NewString()
+	order, err := json.Marshal(wire.ProjectRemovalRequest{OperationID: operationID, RootID: rootID})
+	testutil.FailErr(t, "encode the detach", err)
+	detach := AuthedRequest(t, http.MethodPost, removal, strings.NewReader(string(order)))
+	detach.Header.Set("Content-Type", "application/json")
+	if got := f.serve(detach); got.Code != http.StatusAccepted {
+		t.Fatalf("detach = %d: %s", got.Code, got.Body)
+	}
 	gate := f.h.Server.Sources.Workspace.MutationGate
 	testutil.WaitFor(t, "the detach to hold the project", func() bool {
-		select {
-		case early := <-detached:
-			close(body.send)
-			t.Fatalf("the detach answered %d during a rewind: %s", early.Code, early.Body)
-		default:
-		}
 		release, err := gate.BeginRuntime(f.projectID)
 		if err == nil {
 			release()
@@ -76,9 +77,15 @@ func TestDetachWaitsForARunningRewind(t *testing.T) {
 	if string(restored) != "before" {
 		t.Errorf("file = %q, want the content before the turn", restored)
 	}
-	if got := <-detached; got.Code != http.StatusNoContent {
-		t.Fatalf("detach = %d: %s", got.Code, got.Body)
-	}
+	testutil.WaitFor(t, "the folder to be detached", func() bool {
+		var result wire.ProjectRemovalResult
+		w := f.serve(AuthedRequest(t, http.MethodGet, removal+"/"+operationID, nil))
+		testutil.FailErr(t, "decode the removal", json.Unmarshal(w.Body.Bytes(), &result))
+		if result.FailureCode != "" {
+			t.Fatalf("detach = %s", w.Body)
+		}
+		return result.Progress == nil && result.RootState == "removed"
+	})
 }
 
 func TestRewindGoesOnBesideTheTurnOfAnotherChat(t *testing.T) {

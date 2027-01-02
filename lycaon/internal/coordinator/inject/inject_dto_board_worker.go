@@ -2,7 +2,6 @@ package inject
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -30,7 +29,7 @@ type BoardLineView struct {
 	Text string
 }
 
-// SiblingNoteView is one peer record_finding for worker-leg inject.
+// SiblingNoteView is one finding of another worker for worker-leg inject.
 type SiblingNoteView struct {
 	ID      int64
 	HasBody bool
@@ -57,12 +56,12 @@ type WorkerLegInjectData struct {
 	RequiresIsolation   bool
 	FailedLeaves        []string
 	CompletionCriteria  []string
-	AllowedTools        []string
 	Checklist           []ChecklistItemView
 	ScanDigest          []string
 	HasPeerFindings     bool
 	SiblingNotesMore    bool
 	SiblingNotesAfter   int64
+	OtherWorkers        OtherWorkers
 	SiblingNotes        []SiblingNoteView
 	ReservedPaths       []ReservedPathView
 	ReservedPathsUnread bool
@@ -168,7 +167,7 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 // which is the root a board reports scans of. It is empty when the reader may
 // not read that root's scan records.
 func scannedRootOperand(reader prompts.Reader) string {
-	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
+	if !reader.CanQueryTable(string(recordrelations.ScanCoverage)) {
 		return ""
 	}
 	facts, err := prompts.Vars(reader, nil)
@@ -230,6 +229,15 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 	for i, line := range data.Lines {
 		lines[i] = map[string]any{"text": line.Text}
 	}
+	shown := []string{data.NowLine}
+	for _, line := range data.Lines {
+		shown = append(shown, line.Text)
+	}
+	for _, root := range data.OrientationRoots {
+		for _, line := range root.Lines {
+			shown = append(shown, line.Text)
+		}
+	}
 	orientationRoots := make([]map[string]any, len(data.OrientationRoots))
 	for i, root := range data.OrientationRoots {
 		rootLines := make([]map[string]any, len(root.Lines))
@@ -248,6 +256,7 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"now_line":              data.NowLine,
 		"omit_delegation":       data.OmitDelegation,
 		"include_scan_legend":   data.IncludeScanLegend,
+		"board_rows":            packboard.RowNames(shown),
 		"orientation_roots":     orientationRoots,
 		"root_omitted_count":    data.RootOmittedCount,
 		"workers_omitted":       data.WorkersOmitted,
@@ -304,7 +313,6 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		RequiresIsolation:   ctx.RequiresIsolation,
 		FailedLeaves:        append([]string(nil), ctx.FailedLeaves...),
 		CompletionCriteria:  append([]string(nil), ctx.CompletionCriteria...),
-		AllowedTools:        append([]string(nil), ctx.LegTools...),
 		Checklist:           checklist,
 		ScanDigest:          append([]string(nil), ctx.ScanDigest...),
 		HasPeerFindings:     ctx.HasPeerFindings || len(ctx.SiblingNotes) > 0,
@@ -313,6 +321,7 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		SiblingNotesAfter:   ctx.SiblingNotesAfter,
 		ReservedPaths:       reservedPaths,
 		ReservedPathsUnread: ctx.ReservedPathsUnread,
+		OtherWorkers:        ctx.OtherWorkers,
 		LayoutTopLevel:      append([]string(nil), ctx.LayoutTopLevel...),
 		ReviewHandle:        strings.TrimSpace(ctx.ReviewHandle),
 		ReviewWorker:        strings.TrimSpace(ctx.ReviewWorker),
@@ -322,10 +331,10 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 
 // WorkerLegInjectToMap converts the DTO for pongo2 render.
 func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
-	partial := []string{}
+	var partial []CutList
 	checklistRows, omitted := boundWorkerRows(data.Checklist)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("checklist", omitted))
+		partial = append(partial, CutList{List: CutListChecklist, Shown: len(checklistRows), Omitted: omitted})
 	}
 	checklist := make([]map[string]any, len(checklistRows))
 	for i, item := range checklistRows {
@@ -336,7 +345,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	siblingRows, omitted := boundWorkerRows(data.SiblingNotes)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("peer findings", omitted))
+		partial = append(partial, CutList{List: CutListSiblingNotes, Shown: len(siblingRows), Omitted: omitted})
 	}
 	siblingNotes := make([]map[string]any, len(siblingRows))
 	for i, note := range siblingRows {
@@ -349,7 +358,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	reservedRows, omitted := boundWorkerRows(data.ReservedPaths)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("reserved paths", omitted))
+		partial = append(partial, CutList{List: CutListReservedPaths, Shown: len(reservedRows), Omitted: omitted})
 	}
 	reservedPaths := make([]map[string]any, len(reservedRows))
 	for i, hold := range reservedRows {
@@ -361,23 +370,19 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	failedLeaves, omitted := boundWorkerRows(data.FailedLeaves)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("failed leaves", omitted))
+		partial = append(partial, CutList{List: CutListFailedLeaves, Shown: len(failedLeaves), Omitted: omitted})
 	}
 	completionCriteria, omitted := boundWorkerRows(data.CompletionCriteria)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("completion criteria", omitted))
-	}
-	allowedTools, omitted := boundWorkerRows(data.AllowedTools)
-	if omitted > 0 {
-		partial = append(partial, workerOmission("allowed tools", omitted))
+		partial = append(partial, CutList{List: CutListCompletionCriteria, Shown: len(completionCriteria), Omitted: omitted})
 	}
 	scanDigest, omitted := boundWorkerRows(data.ScanDigest)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("scan digest", omitted))
+		partial = append(partial, CutList{List: CutListScanDigest, Shown: len(scanDigest), Omitted: omitted})
 	}
 	layoutTopLevel, omitted := boundWorkerRows(data.LayoutTopLevel)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("layout entries", omitted))
+		partial = append(partial, CutList{List: CutListLayoutTopLevel, Shown: len(layoutTopLevel), Omitted: omitted})
 	}
 	return map[string]any{
 		"review_handle":         data.ReviewHandle,
@@ -392,7 +397,6 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"requires_isolation":    data.RequiresIsolation,
 		"failed_leaves":         failedLeaves,
 		"completion_criteria":   completionCriteria,
-		"allowed_tools":         allowedTools,
 		"checklist":             checklist,
 		"scan_digest":           scanDigest,
 		"has_peer_findings":     data.HasPeerFindings,
@@ -400,9 +404,10 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"sibling_notes_after":   data.SiblingNotesAfter,
 		"sibling_notes":         siblingNotes,
 		"reserved_paths":        reservedPaths,
+		"other_workers":         string(data.OtherWorkers),
 		"reserved_paths_unread": data.ReservedPathsUnread,
 		"layout_top_level":      layoutTopLevel,
-		"partial_collections":   partial,
+		"partial_collections":   cutListRows(partial),
 	}
 }
 
@@ -411,8 +416,4 @@ func boundWorkerRows[T any](rows []T) ([]T, int) {
 		return rows, 0
 	}
 	return rows[:pongoplain.MaxCollectionItems], len(rows) - pongoplain.MaxCollectionItems
-}
-
-func workerOmission(name string, count int) string {
-	return name + " (" + strconv.Itoa(count) + " omitted)"
 }

@@ -3,16 +3,16 @@ id: TOOL_OWNER_INTERRUPTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.jobs_stopped, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.call_did_not_run, paintedwolf.call_result_lost, paintedwolf.call_run_unknown, paintedwolf.changes_saved, paintedwolf.jobs_stopped, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "TOOL_OWNER_INTERRUPTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_owner
 message: Subsystem owner interrupted the action before settlement
-what: 'The operation was interrupted.{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}'
+what: '{% if paintedwolf.changes_saved %}The operation was interrupted after a program in it had saved its changes. Files and databases saved: {{ paintedwolf.changes_saved }}.{% if paintedwolf.call_result_lost %} The result of the call was lost.{% else %}{% if paintedwolf.call_run_unknown %} It is not known how much more of the call ran.{% endif %}{% endif %}{% else %}{% if paintedwolf.call_did_not_run %}This call was interrupted before any of it ran.{% else %}{% if paintedwolf.call_result_lost %}The tool ran, but an interruption lost its result.{% else %}{% if paintedwolf.call_run_unknown %}This call was interrupted after it was given to the tool. It is not known how much of it ran, if any.{% else %}The operation was interrupted.{% endif %}{% endif %}{% endif %}{% endif %}{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}'
 cause: '{{ paintedwolf.rejection_reason }}'
 why: An interruption does not establish completion.
-fix: ''
+fix: '{% if paintedwolf.changes_saved %}Read what is saved before you run the program again.{% else %}{% if paintedwolf.call_did_not_run %}Repeat the call if it is still needed.{% else %}{% if paintedwolf.call_result_lost %}Check what the call has already done before you repeat it.{% else %}{% if paintedwolf.call_run_unknown %}Check what the call has already done before you repeat it.{% endif %}{% endif %}{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
@@ -25,3 +25,25 @@ x-paintedwolf-scenarios:
       tool: command
       reason: program stopped
       jobs_stopped: 2
+  - id: stopped_after_changes_were_saved
+    vars:
+      tool: python
+      changes_saved: 2
+      call_run_unknown: true
+  - id: result_lost_after_changes_were_saved
+    vars:
+      tool: python
+      changes_saved: 2
+      call_result_lost: true
+  - id: interrupted_before_the_tool_started
+    vars:
+      tool: write
+      call_did_not_run: true
+  - id: interrupted_with_outcome_unknown
+    vars:
+      tool: write
+      call_run_unknown: true
+  - id: result_lost_after_the_tool_ran
+    vars:
+      tool: write
+      call_result_lost: true

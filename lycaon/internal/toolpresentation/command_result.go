@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -35,6 +36,13 @@ func DecodeCommandResult(content string, receipt *api.CommandProgramReceipt) (Co
 	if !slices.Contains(api.AllCommandProgramStateValues(), state.State) {
 		return CommandResult{}, "", false
 	}
+	var windows struct {
+		Outputs []api.CommandProgramOutputWindow `json:"outputs"`
+	}
+	if json.Unmarshal([]byte(body), &windows) != nil {
+		return CommandResult{}, "", false
+	}
+	state.Windows = windows.Outputs
 	return state, suffix, true
 }
 
@@ -43,13 +51,29 @@ func (p CommandResult) Streams() (stdout, stderr string) {
 	return ansi.Strip(p.Stdout), ansi.Strip(p.Stderr)
 }
 
+// StreamLines returns the lines of each displayed stream. Terminal sequences
+// are removed line by line, so the lines stay those the windows count.
+func (p CommandResult) StreamLines() (stdout, stderr []string) {
+	return strippedLines(p.Stdout), strippedLines(p.Stderr)
+}
+
+func strippedLines(stream string) []string {
+	lines := textfile.SplitLines(stream)
+	for i, line := range lines {
+		lines[i] = ansi.Strip(line)
+	}
+	return lines
+}
+
 // CommandResult holds the decoded command result and its presentation fields.
 type CommandResult struct {
 	commandResultMetadata
 	ProgramID string `json:"program_id"`
 	Stdout    string `json:"stdout"`
 	Stderr    string `json:"stderr"`
-	Refusal   *struct {
+	// Windows says which part of each stream Stdout and Stderr hold.
+	Windows []api.CommandProgramOutputWindow `json:"-"`
+	Refusal *struct {
 		Code            string                         `json:"code"`
 		Feedback        string                         `json:"feedback"`
 		Details         json.RawMessage                `json:"details"`
@@ -58,21 +82,28 @@ type CommandResult struct {
 }
 
 type commandResultMetadata struct {
-	State                    api.CommandProgramState        `json:"state"`
-	Status                   *int                           `json:"status"`
-	Outputs                  []commandStreamMetadata        `json:"outputs,omitempty"`
-	OutputLimit              *api.CommandProgramOutputLimit `json:"output_limit,omitempty"`
-	NonzeroExecutions        []commandExitMetadata          `json:"nonzero_executions,omitempty"`
-	OmittedNonzeroExecutions int                            `json:"omitted_nonzero_executions,omitempty"`
-	CompletedEffects         int                            `json:"completed_effects,omitempty"`
-	UncertainEffects         int                            `json:"uncertain_effects,omitempty"`
-	ChangedFiles             []string                       `json:"changed_files,omitempty"`
-	OmittedChangedFiles      int                            `json:"omitted_changed_files,omitempty"`
-	ChangedFilesPath         string                         `json:"changed_files_path,omitempty"`
-	ChangedFilesTruncated    bool                           `json:"changed_files_truncated,omitempty"`
-	UnlistedEffects          []string                       `json:"unlisted_effects,omitempty"`
-	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
-	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
+	State                    api.CommandProgramState `json:"state"`
+	Status                   *int                    `json:"status"`
+	Outputs                  []commandStreamMetadata `json:"outputs,omitempty"`
+	NonzeroExecutions        []commandExitMetadata   `json:"nonzero_executions,omitempty"`
+	OmittedNonzeroExecutions int                     `json:"omitted_nonzero_executions,omitempty"`
+	CompletedEffects         int                     `json:"completed_effects,omitempty"`
+	UncertainEffects         int                     `json:"uncertain_effects,omitempty"`
+	ChangedFiles             []string                `json:"changed_files,omitempty"`
+	OmittedChangedFiles      int                     `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath         string                  `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated    bool                    `json:"changed_files_truncated,omitempty"`
+	UnlistedEffects          []string                `json:"unlisted_effects,omitempty"`
+	CPUTimeUnmeasured        bool                    `json:"cpu_time_unmeasured,omitempty"`
+	Resume                   *commandResume          `json:"resume,omitempty"`
+	Refusal                  *commandRefusalMetadata `json:"refusal,omitempty"`
+}
+
+// commandResume is how to continue an interrupted command, or why it cannot be.
+type commandResume struct {
+	Command     string `json:"command,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 type commandStreamMetadata struct {

@@ -35,3 +35,20 @@ func HoldsUnsavedText(ctx context.Context, tctx tools.ToolContext, resolved proj
 		return paths, err
 	})
 }
+
+// UnsavedDocument returns the open document at abs while its text is not saved.
+func UnsavedDocument(ctx context.Context, tctx tools.ToolContext, abs string) (*tools.EditorDocumentText, error) {
+	root, rel, ok := tctx.RecordedLocation(abs)
+	if !ok {
+		return nil, nil
+	}
+	resolved := projectpaths.Resolved{Abs: abs, DisplayPath: tctx.WrittenPath(abs), ScopeRel: rel, Root: root, External: root.Outside}
+	if unsaved, err := HoldsUnsavedText(ctx, tctx, resolved); err != nil || !unsaved {
+		return nil, err
+	}
+	document, open, err := OpenDocument(ctx, tctx, resolved)
+	if err != nil || !open || document.IsItsFile {
+		return nil, err
+	}
+	return &document, nil
+}

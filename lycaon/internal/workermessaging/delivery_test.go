@@ -2,16 +2,22 @@ package workermessaging_test
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
@@ -84,6 +90,29 @@ func TestEachSideGetsOnlyItsDirection(t *testing.T) {
 	}
 }
 
+// An answer to several messages names each of them where it is read, and counts for the page as long as it reads.
+func TestAnAnswerNamesEveryMessageItAnswers(t *testing.T) {
+	anchortestsetup.Install()
+	f := newDeliveryFixture(t)
+	f.send(t, f.child, "ask-1", "which encoding?", true)
+	f.send(t, f.child, "ask-2", "which headers?", true)
+	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "answer"}, f.workerID, workerrecords.MessageSpec{Body: "utf-8, all of them", ReplyTo: []int64{1, 2}})
+	testutil.FailErr(t, "answer", err)
+	page, err := f.delivery.PrepareMessages(t.Context(), childSession)
+	testutil.FailErr(t, "worker page", err)
+	if len(page.Lines) != 1 || !slices.Equal(page.Lines[0].ReplyTo, []int64{1, 2}) {
+		t.Fatalf("worker page = %+v", page)
+	}
+	reader, err := prompts.DeclaredReader(nil, "implementer")
+	testutil.FailErr(t, "reader", err)
+	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), reader, "child", page.Recipient, page.Lines, page.More, page.Notes)
+	testutil.FailErr(t, "render", err)
+	line := page.Lines[0]
+	if want := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: line.Seq, Body: line.Body, ReplyTo: line.ReplyTo}, ""); len(block.Messages) != want {
+		t.Fatalf("%q is %d bytes, counted as %d", block.Messages, len(block.Messages), want)
+	}
+}
+
 // A failed request replays the page; a committed one is not shown again, even
 // in a new context generation: the coordinator's cursor carries across them.
 func TestPagesReplayUntilCommittedAndAfterCompaction(t *testing.T) {
@@ -93,10 +122,10 @@ func TestPagesReplayUntilCommittedAndAfterCompaction(t *testing.T) {
 	testutil.FailErr(t, "prepare", err)
 	replay, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "replay", err)
-	if len(replay.Pages) != 1 || replay.Pages[0].PageID != first.Pages[0].PageID || len(replay.Lines) != 1 {
+	if len(replay.Pending) != 1 || replay.Pending[0] != first.Pending[0] || len(replay.Lines) != 1 {
 		t.Fatalf("replay = %+v, first = %+v", replay, first)
 	}
-	testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", first))
+	testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", "resp-1", first.Pending))
 	after, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "after commit", err)
 	if len(after.Lines) != 0 {
@@ -127,7 +156,7 @@ func TestJobOnlyChildGetsNoPage(t *testing.T) {
 	f := newDeliveryFixture(t)
 	page, err := f.delivery.PrepareMessages(t.Context(), &api.Session{ID: "bare-child", ParentSessionID: "coord"})
 	testutil.FailErr(t, "prepare", err)
-	if len(page.Lines) != 0 || len(page.Pages) != 0 {
+	if len(page.Lines) != 0 || len(page.Pending) != 0 {
 		t.Fatalf("job-only child page = %+v", page)
 	}
 }
@@ -166,7 +195,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 	}
 
 	// Findings store cursor is committed concurrently and must stay independent of worker messages.
-	fStore := findings.NewSQLStore(f.db)
+	fStore := findingstest.Over(f.db, findings.NewSQLStore(f.db))
 	for i := range 15 {
 		_, err := fStore.Append(t.Context(), "coord", "parser", fmt.Sprintf("finding %d", i), "a.go", "")
 		testutil.FailErr(t, "append finding", err)
@@ -182,7 +211,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 	if byWorker["parser"] == 0 || byWorker["lexer"] == 0 || byWorker["codegen"] == 0 || !page1.More {
 		t.Fatalf("unfair multi-worker page: counts=%v more=%v", byWorker, page1.More)
 	}
-	testutil.FailErr(t, "commit page 1", f.delivery.CommitMessages(t.Context(), "coord", page1))
+	testutil.FailErr(t, "commit page 1", f.delivery.CommitMessages(t.Context(), "coord", "resp-page-1", page1.Pending))
 
 	// Findings cursor is untouched by message commits.
 	fDel, err := fStore.Delivery(t.Context(), "job-1")
@@ -213,7 +242,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 		if heavyCount > 2 {
 			t.Fatalf("byte cap did not bound heavy worker lines: got %d in one page", heavyCount)
 		}
-		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", p))
+		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", "resp-drain", p.Pending))
 	}
 }
 
@@ -250,14 +279,20 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				})
 			}
 
-			// Each worker sends two 9,000-byte messages (exceeding the per-worker share and summing > 16,384 across two workers).
+			// Seed historical messages larger than the current write limit and the per-worker share.
 			const msgSize = 9000
 			wantPerWorker := map[string][]string{}
 			for wi, w := range workers {
 				for mi := range 2 {
 					prefix := fmt.Sprintf("%s-m%d:", w.name, mi+1)
 					body := prefix + strings.Repeat(strconv.Itoa(wi), msgSize-len(prefix))
-					_, err := f.records.AppendMessage(t.Context(), w.actor, workerrecords.Op{ID: fmt.Sprintf("op-%d-%d", wi, mi)}, w.id, workerrecords.MessageSpec{Body: body})
+					id := fmt.Sprintf("op-%d-%d", wi, mi)
+					err := db.New(f.db).InsertWorkerMessage(t.Context(), db.InsertWorkerMessageParams{
+						ID: id, WorkerID: w.id, Seq: int64(mi + 1),
+						SenderRole: string(w.actor.Role), SenderID: w.actor.PrincipalID,
+						RecipientRole: string(workerrecords.RoleCoordinator), Kind: string(workerrecords.MessageNote),
+						Body: body, OperationID: id, CreatedAt: now,
+					})
 					testutil.FailErr(t, "append "+prefix, err)
 					wantPerWorker[w.name] = append(wantPerWorker[w.name], body)
 				}
@@ -283,8 +318,8 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				if totalBytes > workerrecords.MaxHistoryPageBytes {
 					t.Fatalf("request %d exceeded byte cap: %d > %d (%d lines)", req, totalBytes, workerrecords.MaxHistoryPageBytes, len(page.Lines))
 				}
-				if len(page.Lines) != 1 || len(page.Pages) != 1 {
-					t.Fatalf("request %d delivered %d lines / %d pages, want 1 oversized message alone", req, len(page.Lines), len(page.Pages))
+				if len(page.Lines) != 1 || len(page.Pending) != 1 {
+					t.Fatalf("request %d delivered %d lines / %d pages, want 1 oversized message alone", req, len(page.Lines), len(page.Pending))
 				}
 				delivered += len(page.Lines)
 				if delivered < totalExpected && !page.More {
@@ -293,7 +328,7 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				if delivered == totalExpected && page.More {
 					t.Fatalf("final request %d still set More", req)
 				}
-				testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", page))
+				testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", fmt.Sprintf("response-%d", req), page.Pending))
 			}
 
 			for name, want := range wantPerWorker {
@@ -308,5 +343,83 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A worker that started a worker of its own receives messages on both sides.
+// When only one side of an answer could be recorded, the other stays unread and
+// the next answer records it; what was recorded stays as it is.
+func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
+	f := newDeliveryFixture(t)
+	now := timelayout.Format(time.Now().UTC())
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('grandchild', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'child', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert grandchild", err)
+	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
+	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-own"}, workerrecords.WorkerSpec{Name: "reader", AgentType: "implementer", ScopeMode: "read", ChildSessionID: "grandchild"})
+	testutil.FailErr(t, "create the worker's worker", err)
+	// A worker gets its session from its first round's job.
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-own', ?, 'child', 'grandchild', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert its job", err)
+	_, err = f.records.AdmitRound(t.Context(), coordinating, workerrecords.Op{ID: "admit-own"}, own.WorkerID, workerrecords.RoundSpec{JobID: "job-own", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit its round", err)
+	instruction, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "instruct"}, f.workerID, workerrecords.MessageSpec{Body: "go on"})
+	testutil.FailErr(t, "instruct", err)
+	report, err := f.records.AppendMessage(t.Context(), workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}, workerrecords.Op{ID: "report"}, own.WorkerID, workerrecords.MessageSpec{Body: "found it"})
+	testutil.FailErr(t, "report", err)
+	received := map[workerrecords.ReadSource]struct {
+		actor  workerrecords.Actor
+		worker string
+		seq    int64
+	}{
+		workerrecords.ReadSourcePresented: {f.child, f.workerID, instruction.Seq},
+		workerrecords.ReadSourceQuery:     {coordinating, own.WorkerID, report.Seq},
+	}
+	pending := []assembly.PendingMessageRead{
+		{WorkerID: own.WorkerID, Seq: report.Seq, Recipient: inject.RecipientCoordinator, Outcome: assembly.MessageQueried},
+		{WorkerID: f.workerID, Seq: instruction.Seq, Recipient: inject.RecipientWorker, Outcome: assembly.MessagePresented},
+	}
+	kept := 0
+	for refused := range received {
+		_, err := f.db.ExecContext(t.Context(), `DELETE FROM worker_message_reads`)
+		testutil.FailErr(t, "forget the reads", err)
+		_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_read BEFORE INSERT ON worker_message_reads WHEN NEW.source = '`+string(refused)+`' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		testutil.FailErr(t, "refuse "+string(refused), err)
+		if err := f.delivery.CommitMessages(t.Context(), "child", "first", pending); err == nil {
+			t.Fatalf("a refused %s read was reported as recorded", refused)
+		}
+		_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER refuse_read`)
+		testutil.FailErr(t, "accept reads", err)
+		missing := received[refused]
+		reads, err := f.records.Messages.Reads(t.Context(), missing.actor, missing.worker, "child")
+		testutil.FailErr(t, "reads after the refusal", err)
+		if _, read := reads[missing.seq]; read {
+			t.Errorf("the refused %s read stands: %+v", refused, reads)
+		}
+		first := map[workerrecords.ReadSource]workerrecords.MessageRead{}
+		for source, message := range received {
+			reads, err := f.records.Messages.Reads(t.Context(), message.actor, message.worker, "child")
+			testutil.FailErr(t, "reads of the first answer", err)
+			if read, ok := reads[message.seq]; ok {
+				first[source] = read
+				kept++
+			}
+		}
+		testutil.FailErr(t, "record the next answer", f.delivery.CommitMessages(t.Context(), "child", "second", pending))
+		for source, message := range received {
+			reads, err := f.records.Messages.Reads(t.Context(), message.actor, message.worker, "child")
+			testutil.FailErr(t, "reads", err)
+			got := reads[message.seq]
+			if got.Source != source {
+				t.Errorf("after a refused %s read, message %d was read by %q, want %q", refused, message.seq, got.Source, source)
+			}
+			if was, ok := first[source]; ok && got != was {
+				t.Errorf("the next answer changed the read %+v to %+v", was, got)
+			}
+		}
+	}
+	if kept == 0 {
+		t.Error("no answer was recorded in part")
 	}
 }

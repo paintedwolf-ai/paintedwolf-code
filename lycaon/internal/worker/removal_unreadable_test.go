@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,11 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
-	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,117 +23,137 @@ func (p removalProject) Get(context.Context, string) (*project.Project, error) {
 	return &p.project, nil
 }
 
-func removalControl(t *testing.T, f *layeredWorkerFixture) *projectcontrol.Service {
+// removalFixture has one ended worker round with undecided changes.
+type removalFixture struct {
+	*retainedLaneFixture
+	control *projectcontrol.Service
+	jobID   string
+}
+
+func newRemovalFixture(t *testing.T) removalFixture {
 	t.Helper()
-	control := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte("package main\n")})
+	round := f.startRound(t, "job-r1", true)
+	testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(round.WorkspaceRoot, "main.go"), []byte("package main\n\nfunc a() {}\n"), 0o644))
+	job := f.completeRound(t, round)
+	if job.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("merge status = %q, want pending", job.MergeStatus)
+	}
+	// Rejecting a change needs a chat transcript, which this service does not have.
+	control := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
 	control.SetProjects(removalProject{project.Project{
 		ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: "root-id", Path: f.source, IsPrimary: true}},
 	}})
-	control.SetWorkers(f.queue.reads)
-	control.SetOverlayPromoter(newMergeServiceForFixture(t, f))
-	return control
+	control.SetWorkers(f.merge.Queue.(*TaskReads))
+	control.SetOpenChanges(f.merge)
+	control.SetWorkerNames(f.records.NameByJob)
+	return removalFixture{retainedLaneFixture: f, control: control, jobID: job.ID}
 }
 
-func (f *layeredWorkerFixture) damage(t *testing.T, jobID, column, value string) {
+func (f removalFixture) damage(t *testing.T, column, value string) {
 	t.Helper()
-	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = ?`, value, jobID)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = ?`, value, f.jobID)
 	testutil.FailErr(t, "damage "+column, err)
 }
 
-func TestConfirmedRemovalGivesUpUnreadableChanges(t *testing.T) {
-	for _, rootID := range []string{"", "root-id"} {
-		for column, value := range map[string]string{
-			"merge_status": "bogus", "created_at": "not-a-time", "completed_at": "not-a-time", "workspace_relpath": "../damaged",
-		} {
-			t.Run(rootID+"/"+column, func(t *testing.T) {
-				f := newLayeredWorkerFixture(t, nil)
-				control := removalControl(t, f)
-				task := f.claim(t)
-				job := f.completeWithChange(t, task, func() {
-					testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
-				})
-				// A copy that still stands is kept after any decision, so the job holds a cleared one.
-				testbaseline.StageCopyEviction(t, f.manager, job.WorkspaceRoot)
-				testutil.FailErr(t, "clear the saved folder", f.queue.Branches.EvictBranch(t.Context(), job.WorkspaceRoot))
-				f.damage(t, job.ID, column, value)
+func (f removalFixture) mergeStatus(t *testing.T) string {
+	t.Helper()
+	var status string
+	testutil.FailErr(t, "read merge status", f.db.QueryRowContext(t.Context(), `SELECT merge_status FROM worker_jobs WHERE id = ?`, f.jobID).Scan(&status))
+	return status
+}
 
-				list := func() projectcontrol.RootDependents {
-					t.Helper()
-					var deps projectcontrol.RootDependents
-					var err error
-					if rootID == "" {
-						deps, err = control.ProjectDependents(t.Context(), testdbseed.DefaultProjectID)
-					} else {
-						deps, err = control.RootDependents(t.Context(), testdbseed.DefaultProjectID, rootID)
-					}
-					testutil.FailErr(t, "read dependents", err)
-					return deps
-				}
-				merge := newMergeServiceForFixture(t, f)
-				if _, err := merge.PromoteOverlay(t.Context(), "", job.ID, api.PromoteOverlayInput{}); err == nil {
-					t.Error("landed changes of a job that cannot be read")
-				}
-				if _, err := merge.RejectOverlay(t.Context(), "", job.ID, "discard"); err == nil {
-					t.Error("rejected changes of a job that cannot be read")
-				}
-				listed := list()
-				if len(listed.Overlays) != 1 || !listed.Overlays[0].Unreadable || listed.Overlays[0].Worker == "" {
-					t.Fatalf("listed changes = %+v, want the unreadable job with its worker", listed.Overlays)
+func (f removalFixture) dependents(t *testing.T, rootID string) projectcontrol.RootDependents {
+	t.Helper()
+	read := func() (projectcontrol.RootDependents, error) {
+		if rootID == "" {
+			return f.control.ProjectDependents(t.Context(), testdbseed.DefaultProjectID)
+		}
+		return f.control.RootDependents(t.Context(), testdbseed.DefaultProjectID, rootID)
+	}
+	deps, err := read()
+	testutil.FailErr(t, "read dependents", err)
+	return deps
+}
+
+func (f removalFixture) stopWork(t *testing.T, rootID string, confirmed projectcontrol.RootDependents) error {
+	t.Helper()
+	var err error
+	if rootID == "" {
+		_, err = f.control.ForceCancelForProjectDelete(t.Context(), testdbseed.DefaultProjectID, confirmed, projectcontrol.ForceCancelHooks{})
+	} else {
+		_, err = f.control.ForceCancelForRootDetach(t.Context(), testdbseed.DefaultProjectID, rootID, confirmed, projectcontrol.ForceCancelHooks{})
+	}
+	return err
+}
+
+func TestConfirmedRemovalGivesUpTheUnreadableChangesItListed(t *testing.T) {
+	for _, removal := range []struct{ name, rootID string }{{"project", ""}, {"folder", "root-id"}} {
+		for _, damage := range []struct{ column, value string }{
+			{"merge_status", "bogus"},
+			{"completed_at", "not-a-time"},
+			{"scope_json", `{"mode":123}`},
+			{"workspace_roots_json", "{}"},
+		} {
+			t.Run(removal.name+"/"+damage.column, func(t *testing.T) {
+				f := newRemovalFixture(t)
+				f.damage(t, damage.column, damage.value)
+
+				listed := f.dependents(t, removal.rootID)
+				if len(listed.Overlays) != 1 || !listed.Overlays[0].Unreadable || listed.Overlays[0].Worker != "fixer" {
+					t.Fatalf("listed overlays = %+v, want the unreadable job of fixer", listed.Overlays)
 				}
 				if listed.HoldsFolderList() {
-					t.Fatal("changes that nobody can decide keep folders from being added")
+					t.Fatal("a change that nobody can decide keeps the project's folders from being changed")
 				}
-				var err error
-				if rootID == "" {
-					err = control.ForceCancelForProjectDelete(t.Context(), testdbseed.DefaultProjectID, listed)
-				} else {
-					err = control.ForceCancelForRootDetach(t.Context(), testdbseed.DefaultProjectID, rootID, listed, f.source)
-				}
-				testutil.FailErr(t, "confirmed removal", err)
-				if left := list(); left.HasAny() {
+				testutil.FailErr(t, "confirmed removal", f.stopWork(t, removal.rootID, listed))
+				if left := f.dependents(t, removal.rootID); left.HasAny() {
 					t.Fatalf("left after the confirmed removal = %+v", left)
 				}
-				names, err := workerrecords.New(f.db).ReferencedBranchNames(t.Context())
-				testutil.FailErr(t, "read folder holders", err)
-				if _, held := names[job.ID]; held && column != "workspace_relpath" {
-					t.Fatal("the job still holds its folder after its changes were given up")
+				if got := f.mergeStatus(t); got != string(api.WorkerMergeStatusOrphaned) {
+					t.Fatalf("merge status = %q, want orphaned", got)
 				}
 			})
 		}
 	}
 }
 
-func TestGiveUpChangesRefusesReadableChanges(t *testing.T) {
-	f := newLayeredWorkerFixture(t, nil)
-	task := f.claim(t)
-	job := f.completeWithChange(t, task, func() {
-		testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
-	})
-	if err := newMergeServiceForFixture(t, f).GiveUpChanges(t.Context(), "", job.ID); err == nil {
-		t.Fatal("discarded changes that can still be read and decided")
-	}
-	if got, ok := f.queue.reads.Get(job.ID); !ok || got.MergeStatus != api.WorkerMergeStatusPending {
-		t.Fatalf("job after the refusal = %+v, want its changes pending", got)
+func TestRemovalStopsAtUnreadableChangesItDidNotList(t *testing.T) {
+	for _, removal := range []struct{ name, rootID string }{{"project", ""}, {"folder", "root-id"}} {
+		t.Run(removal.name, func(t *testing.T) {
+			f := newRemovalFixture(t)
+			confirmed := f.dependents(t, removal.rootID)
+			f.damage(t, "merge_status", "bogus")
+
+			err := f.stopWork(t, removal.rootID, confirmed)
+			var changed *projectcontrol.StillInUseError
+			if !errors.As(err, &changed) || !changed.Unconfirmed {
+				t.Fatalf("removal = %v, want a changed list", err)
+			}
+			if got := changed.Dependents.UnreadableWorkers(); len(got) != 1 || got[0] != "fixer" {
+				t.Fatalf("new list names %v, want fixer", got)
+			}
+			before, err := confirmed.Digest()
+			testutil.FailErr(t, "digest of the confirmed list", err)
+			after, err := changed.Dependents.Digest()
+			testutil.FailErr(t, "digest of the new list", err)
+			if before == after {
+				t.Fatal("the old confirmation covers the new list")
+			}
+			if got := f.mergeStatus(t); got != "bogus" {
+				t.Fatalf("merge status = %q, want it untouched", got)
+			}
+		})
 	}
 }
 
-func TestDamagedJobDoesNotKeepWorkersOfItsFolderRunning(t *testing.T) {
-	for column, value := range map[string]string{"merge_status": "bogus", "created_at": "not-a-time"} {
-		t.Run(column, func(t *testing.T) {
-			f := newLayeredWorkerFixture(t, nil)
-			healthy, damaged := f.claim(t), f.claim(t)
-			f.damage(t, damaged.ID, column, value)
-			cancel := &CancelService{Queue: f.queue, Tasks: f.queue.reads}
-			testutil.FailErr(t, "stop the folder's workers", cancel.AbortWorkerJobs(t.Context(), testdbseed.DefaultProjectID,
-				[]string{healthy.ID, damaged.ID}, "folder removed"))
-			for _, id := range []string{healthy.ID, damaged.ID} {
-				var status string
-				testutil.FailErr(t, "read status", f.db.QueryRowContext(t.Context(), `SELECT status FROM worker_jobs WHERE id = ?`, id).Scan(&status))
-				if status != string(api.WorkerStatusCanceled) {
-					t.Errorf("job %s is %s, want canceled", id, status)
-				}
-			}
-		})
+func TestDiscardUnreadableRefusesReadableChanges(t *testing.T) {
+	f := newRemovalFixture(t)
+	if err := f.merge.DiscardUnreadable(t.Context(), "", f.jobID); err == nil {
+		t.Fatal("gave up changes that can still be read and decided")
+	}
+	if got := f.mergeStatus(t); got != string(api.WorkerMergeStatusPending) {
+		t.Fatalf("merge status = %q, want the changes pending", got)
 	}
 }
 
@@ -143,6 +162,17 @@ func TestDamagedJobDoesNotKeepOtherWorkersFromAStop(t *testing.T) {
 	for name, stop := range map[string]func(context.Context, *SQLQueue) error{
 		"chat": func(ctx context.Context, q *SQLQueue) error {
 			return (&CancelService{Queue: q, Tasks: q.reads}).AbortAllWorkers(ctx, "parent", testdbseed.DefaultProjectID, "chat stopped")
+		},
+		"folder": func(ctx context.Context, q *SQLQueue) error {
+			tasks, err := q.reads.List(ctx, testdbseed.DefaultProjectID)
+			if err != nil {
+				return err
+			}
+			var ids []string
+			for _, task := range tasks {
+				ids = append(ids, task.ID)
+			}
+			return (&CancelService{Queue: q, Tasks: q.reads}).AbortWorkerJobs(ctx, testdbseed.DefaultProjectID, ids, "folder removed")
 		},
 		"workflow run": func(ctx context.Context, q *SQLQueue) error {
 			return stopRun(q).CancelWorkersByRunID(ctx, "run", "run stopped")

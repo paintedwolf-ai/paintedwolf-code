@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -44,11 +46,12 @@ func preparedPolicyTargets(tc tools.ToolContext, cwd projectpaths.Resolved, effe
 
 func (d *ProgramDispatcher) bindReachedDirectory(request commandprogram.OperationRequest) (commandprogram.OperationRequest, error) {
 	cwd := d.paths.Cwd()
+	tc := d.run.tc
 	request.Invocation.Scope.Directory = cwd.Abs
 	request.Nested = d
 	if request.Invocation.Scope.Kind == toolcontract.ProjectOperationScope && !cwd.External && cwd.Root.ID != "" {
-		rootID := reachedRootID(d.run.tc, cwd)
-		branch, err := d.run.tc.SourceBranch(rootID)
+		rootID := reachedRootID(tc, cwd)
+		branch, err := tc.SourceBranch(rootID)
 		if err != nil {
 			return request, err
 		}
@@ -160,3 +163,36 @@ func plainDatabaseWord(parts []commandsurface.WordNode) bool {
 	}
 	return true
 }
+
+// reviewableInputs returns the files behind the command's own "<" redirects that
+// its review can answer for, as written and as absolute paths. A command that
+// changes files is reviewed for its change, so its redirect asks for itself. Host
+// state, and for a worker a file outside its branch, stays with the redirect too,
+// which refuses it.
+func reviewableInputs(ctx context.Context, paths *projectpaths.ProgramPaths, contract toolcontract.Contract, request commandprogram.OperationRequest) (written, absolute []string) {
+	if contract.Supports(toolcontract.CapabilityFileChange) {
+		return nil, nil
+	}
+	tc := paths.ToolContext()
+	for _, input := range request.InputFiles() {
+		path := absolutePathTargets(paths.Cwd().Abs, tc.Host.SessionScratchDir, []commandprogram.PathTarget{{Path: input}})[0].Path
+		if _, err := pathgrant.InputRedirectSubject(path); err != nil {
+			continue
+		}
+		if confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+			continue
+		}
+		if tc.Source.WorkerBranchRoot != "" {
+			if _, err := paths.Bind(ctx, input, false); err != nil {
+				continue
+			}
+		}
+		written, absolute = append(written, input), append(absolute, path)
+	}
+	return written, absolute
+}
+
+var _ commandprogram.DirectoryFrame = (*ProgramDispatcher)(nil)
+
+// Directory is this frame's absolute working directory, which PWD holds.
+func (d *ProgramDispatcher) Directory() string { return d.paths.Directory() }

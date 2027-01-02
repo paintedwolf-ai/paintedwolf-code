@@ -93,10 +93,10 @@ function bootSessionSwitchDeps(
 ): SessionSwitchDeps {
   return {
     returnToHome: () => shell.clearToHome({ preservePersistedSelection: true }),
-    clearChatForSessionSwitch: (lock) =>
-      appStore.actions.clearChatForSessionSwitch(lock),
-    beginSessionResumeSwitch: (lock) =>
-      appStore.actions.beginSessionResumeSwitch(lock),
+    clearChatForSessionSwitch: (lock, projectId) =>
+      appStore.actions.clearChatForSessionSwitch(lock, projectId),
+    beginSessionResumeSwitch: (lock, projectId) =>
+      appStore.actions.beginSessionResumeSwitch(lock, projectId),
     completeChatSessionHydration: () =>
       completeChatHydrationAndReplay(appStore),
     resetChat: () => appStore.actions.resetChatForSessionSwitch(),
@@ -196,7 +196,7 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
   }
 
   subscribeProjectEvents(stores.appStore, fg.projectId);
-  stores.appStore.actions.beginSessionResumeSwitch(fg.sessionId);
+  stores.appStore.actions.beginSessionResumeSwitch(fg.sessionId, fg.projectId);
   try {
     const session = stores.appStore.state.currentSession;
     const sessionId = session?.id?.trim();

@@ -13,12 +13,15 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -113,14 +116,14 @@ func workflowFrameCompatibleWithAuthority(fr inject.CoordinatorTurnFrame, auth h
 	if pe == nil {
 		return true
 	}
-	if pe.Kind == "review_loop" && !auth.Plan.Addressable("submit_verdict") {
+	if pe.Kind == "review_loop" && !auth.Reader.CanChangeRecord(runrows.GiveVerdict) {
 		return false
 	}
-	if pe.CoordinatorAdvances && !auth.Plan.Addressable("workflow_advance") {
+	if pe.CoordinatorAdvances && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	for _, arm := range pe.ChoiceTransitions {
-		if arm.CoordinatorMayFire && !auth.Plan.Addressable("workflow_transition") {
+		if arm.CoordinatorMayFire && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 			return false
 		}
 	}
@@ -185,7 +188,10 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 		{
 			Roster: &inject.AgentRoster{
 				Effective: []string{"skeptic", "code-reviewer"},
-				Excluded:  []inject.ExcludedAgent{{Name: "implementer", Code: "SURFACE_READ_ONLY"}},
+				Excluded: []inject.ExcludedAgent{{
+					Name: "implementer",
+					Code: policycode.SessionAskModeActive,
+				}},
 			},
 			RunContext: api.CoordinatorRunContext{
 				WorkflowID: "security-survey", WorkflowVersion: "3.0.0", RunID: "run-1", RunStatus: "running",
@@ -261,6 +267,37 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			},
 		},
 		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "work", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: true, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "done", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: false, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "bugbash", CurrentPhase: "hunt"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Topology: "bugbash",
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "hunt", Next: "done", CompleteWhen: "parallel_stages_complete", HostStartsWorkers: true},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "open", CompleteWhen: "parallel_stages_complete", AdvancesOnGates: true},
+			},
+		},
+		{
 			RunContext: api.CoordinatorRunContext{WorkflowID: "simple", CurrentPhase: "work"},
 			Runtime: inject.WorkflowRuntimeSnapshot{
 				Phases:    []inject.WorkflowPhaseRow{{ID: "work", CompleteWhen: "draft ready"}},
@@ -290,17 +327,12 @@ func renderStructuralInjectVariants(
 		data map[string]any
 	}{
 		{"agents-md", map[string]any{"mode": "index", "index": []map[string]any{{"path": "AGENTS.md", "bytes": 120}}}},
-		{"agents-md", map[string]any{"mode": "scope_limit", "limit": 4}},
 		{"agents-md", map[string]any{"mode": "context_limit", "limit": 8192}},
 		{"agents-md", map[string]any{"mode": "unavailable"}},
 		{"agents-md", map[string]any{"mode": "chain", "chain": []map[string]any{{"path": "AGENTS.md", "content": "Follow rules."}, {"path": "sub/AGENTS.md", "content": ""}}}},
 		{"agents-md", map[string]any{"mode": "none"}},
 		{"blueprint", map[string]any{"blueprint_path": "plan.md", "frontmatter": []map[string]any{{"key": "goal", "value": "ship"}}, "body": "## Goal\nShip."}},
 		{"blueprint", map[string]any{"body": "Plain blueprint."}},
-		{"execution-state", executionStateRich("instructions")},
-		{"execution-state", executionStateRich("observations")},
-		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
-		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
 		{"scan-guidance-ephemeral", map[string]any{"summaries": []map[string]any{{"rule": "R1", "fix": "Validate input.", "count": 2}, {"rule": "R2", "count": 1}}}},
 		{"synthesis-evidence", map[string]any{"execution_observations": "1 test run passed."}},
 		{"synthesis-evidence", map[string]any{}},
@@ -310,7 +342,8 @@ func renderStructuralInjectVariants(
 		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 2, "instructions_omitted": 2, "workspace": "retained", "prior_change": "open"}},
 		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 0, "instructions_omitted": 0, "workspace": "reset", "prior_change": "open"}},
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "retained", "prior_change": "none"}},
-		{"worker-round", map[string]any{"has_brief": false, "workspace": "fresh", "prior_change": "none"}},
+		{"worker-round", map[string]any{"has_brief": false, "workspace": "restarted", "prior_change": "none"}},
+		{"worker-round", map[string]any{"round": 1, "started_by": "dispatch", "has_brief": true, "instruction_count": 0, "workspace": "", "prior_change": "", "start_rejected": true, "results_ahead": workerrecords.DefaultResultsAhead, "unhandled_results": 0}},
 	}
 	for i, tc := range cases {
 		out, err := injRenderer.Render(ctx, tc.ref, tc.data)
@@ -321,6 +354,16 @@ func renderStructuralInjectVariants(
 		if strings.TrimSpace(out) != "" {
 			viols := checkClaimsOnce(s, fmt.Sprintf("structural-inject/%s[%d]", tc.ref, i), out, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 			sum.Violations = append(sum.Violations, viols...)
+		}
+	}
+	for i, tc := range executionStateVariants() {
+		msg := inject.RenderExecutionStateMessage(ctx, injRenderer, "sess-exec", tc.window, inject.ExecutionStateScope{Check: tc.declared})
+		sum.InjectAndGuidanceCount += len(msg.ContentParts)
+		for pIdx, part := range msg.ContentParts {
+			if strings.TrimSpace(part.Content) != "" {
+				viols := checkClaimsOnce(s, fmt.Sprintf("structural-inject/execution-state[%d][%d]", i, pIdx), part.Content, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+				sum.Violations = append(sum.Violations, viols...)
+			}
 		}
 	}
 	for i, view := range viewContextVariants() {
@@ -368,22 +411,83 @@ func viewContextVariants() []api.ViewContext {
 	}
 }
 
-// executionStateRich is execution-state data in the row shape
-// inject.RenderExecutionStateMessage projects, for one of the two views it
-// renders: a fully populated row and a sparse row in each list.
-func executionStateRich(view string) map[string]any {
-	return map[string]any{
-		"view": view, "declared_command": "./task test:digest",
-		"operations": []map[string]any{
-			{"tool": "edit", "call_id": "c-1", "path": "a.go", "command": "edit", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
-			{"tool": "write", "call_id": "c-2", "code": "PATH_DENIED"},
-		},
-		"operations_omitted": 1,
-		"executions": []map[string]any{
-			{"tool": "command", "call_id": "c-4", "status": "completed", "invoked": true, "code": "PASS", "command": "./task test:short", "cwd": "@primary", "resolvable": "task", "source_verdict": "clean", "source_revision": "abc", "source_root_digest": "def"},
-			{"tool": "verify", "call_id": "c-5", "status": "failed"},
-		},
-		"executions_omitted": 1,
+type executionStateCase struct {
+	window   []api.Message
+	declared string
+}
+
+// executionStateVariants are histories whose rows the product projects itself:
+// rejected operations that ran and that did not, with and without the call that
+// clears them, and executions that ran, did not run, and whose run is unknown.
+func executionStateVariants() []executionStateCase {
+	msg := func(tool, callID, batch string, args map[string]any, receipt *api.InvocationReceipt, fb ...api.ToolFeedback) api.Message {
+		receipt.ID, receipt.Tool, receipt.ToolCallID = "inv-"+callID, tool, callID
+		receipt.ArgsDigest = "digest-" + callID
+		return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+			Tool: tool, ToolCallID: callID, AssistantMessageID: batch,
+			ToolArgs: args, Invocation: receipt, Feedback: fb,
+		}}
+	}
+	rejected := func(ran bool, code string) *api.InvocationReceipt {
+		return &api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(ran), Failure: &api.InvocationFailure{Code: code}}
+	}
+	interrupted := func(ran *bool) *api.InvocationReceipt {
+		return &api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: ran,
+			Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED", Retryable: ran != nil && !*ran}}
+	}
+	completed := func() *api.InvocationReceipt {
+		return &api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: new(true)}
+	}
+	user := api.Message{ID: "u-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Fix the build."}
+	// Four rows of each kind, so the oldest is omitted.
+	full := []api.Message{
+		user,
+		msg("write", "c-0", "b-1", map[string]any{"path": "old.go"}, rejected(false, "PATH_DENIED")),
+		msg("write", "c-1", "b-1", map[string]any{"path": "a.go"}, rejected(true, "MUTATION_BROKE_PARSE")),
+		msg("write", "c-2", "b-1", map[string]any{"path": "b.go"}, rejected(false, "PROGRESS_MISSING")),
+		msg("write", "c-3", "b-1", nil, rejected(false, "PATH_DENIED")),
+		msg("skills_read", "c-skill", "b-2", nil, completed()),
+		msg("request_tools", "c-request", "b-2", nil, completed()),
+		msg("command", "c-4", "b-2", map[string]any{"command": "echo 0"}, completed()),
+		msg("command", "c-5", "b-2", map[string]any{"command": "./task test:short", "cwd": "@primary"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusError, Invoked: new(true), Failure: &api.InvocationFailure{Code: "COMMAND_NOT_FOUND"},
+			SourceVerdict: api.SourceVerdictFailed, SourceRevision: "abc", SourceRootDigest: "def",
+		}, api.ToolFeedback{Code: "COMMAND_NOT_FOUND", Details: map[string]any{"resolvable": "task"}}),
+		msg("command", "c-6", "b-2", map[string]any{"command": "make deploy"}, interrupted(nil)),
+		msg("command", "c-7", "b-2", map[string]any{"command": "make test"}, interrupted(new(false))),
+	}
+	stopped := msg("command", "c-10", "b-1", map[string]any{"command": "mkdir -p build"}, completed())
+	stopped.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+		ID: "prog-1", ParentReceiptID: stopped.ToolResult.Invocation.ID,
+		State: api.CommandProgramStateRejected, StopCode: "PROGRESS_MISSING",
+	}
+	failedJob := completed()
+	failedJob.SourceVerdict = api.SourceVerdictFailed
+	ended := func(callID, command, verdict string, status int) api.Message {
+		receipt := completed()
+		receipt.SourceVerdict = verdict
+		message := msg("command", callID, "b-1", map[string]any{"command": command}, receipt)
+		message.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+			ID: "prog-" + callID, ParentReceiptID: receipt.ID, State: api.CommandProgramStateCompleted, StatusCode: &status,
+		}
+		return message
+	}
+	// A command stopped before it ran, a change whose tool was not offered yet,
+	// and the failed end of a job that a later command waited for.
+	stoppedCommand := []api.Message{
+		user,
+		msg("write", "c-9", "b-1", map[string]any{"path": "c.go"}, rejected(false, "TOOL_NOT_OFFERED")),
+		stopped,
+		msg("request_tools", "c-request-2", "b-2", nil, completed()),
+		msg("command", "c-11", "b-2", map[string]any{"command": "wait cmd-1"}, failedJob),
+	}
+	return []executionStateCase{
+		{window: full, declared: "./task test:digest"},
+		{window: stoppedCommand},
+		// Commands that ended, with and without a check among them.
+		{window: []api.Message{user, ended("c-12", "ls missing", api.SourceVerdictFailed, 2), ended("c-13", "make", api.SourceVerdictPassed, 0)}},
+		{window: []api.Message{user, ended("c-14", "ls missing", api.SourceVerdictFailed, 2), ended("c-15", "make test | verify", api.SourceVerdictFailed, 1)}},
+		{window: []api.Message{user, msg("command", "c-8", "b-1", map[string]any{"command": "make"}, interrupted(new(true)))}},
 	}
 }
 
@@ -405,8 +509,7 @@ func runWorkerInjectRenders(
 		firstOfReader[i] = true
 	}
 	for idx, wr := range wReps {
-		waitSchema := wr.auth.Schemas["wait"]
-		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, waitSchema, "wsess", jobs, nil, now, "worker")
+		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, "wsess", jobs, now, "worker")
 		if wCmd != "" {
 			sum.WorkerArtifactCount++
 			viols := checkClaimsOnce(s, "worker/command-jobs ("+wr.ws.ID+")", wCmd, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
@@ -430,7 +533,7 @@ func runWorkerInjectRenders(
 		}
 
 		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
-		legVariants := workerLegContexts(wr.auth.Offered)
+		legVariants := workerLegContexts()
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
 				continue
@@ -448,6 +551,9 @@ func runWorkerInjectRenders(
 			}
 		}
 
+		if firstOfReader[idx] {
+			runReservationNoticeRenders(s, wr, sum)
+		}
 		if err := renderWorkerAssignmentAndPreamble(ctx, s, injRenderer, wr, firstOfReader[idx], sum); err != nil {
 			return err
 		}
@@ -455,7 +561,7 @@ func runWorkerInjectRenders(
 	return nil
 }
 
-func workerLegContexts(offered []string) []inject.WorkerLegContext {
+func workerLegContexts() []inject.WorkerLegContext {
 	manyLeaves := make([]string, 260)
 	for i := range manyLeaves {
 		manyLeaves[i] = fmt.Sprintf("leaf-%d", i)
@@ -466,7 +572,6 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			TopologyPattern: "fanout", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true,
 			FailedLeaves:       manyLeaves,
 			CompletionCriteria: append([]string{"Tests pass"}, manyLeaves...),
-			LegTools:           offered,
 			Checklist:          []string{"Inspect target", "Verify"},
 			ScanDigest:         []string{"0 critical findings"},
 			HasPeerFindings:    true,
@@ -479,16 +584,36 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ReservedPaths: []inject.ReservedPath{
 				{Path: "pkg/a.go", Worker: "peer-a", LegLabel: "slice-a"},
 				{Path: "pkg/b.go"},
+				{Path: "internal/auth/login.go", Worker: "peer-b"},
 			},
 			LayoutTopLevel: []string{"cmd/", "internal/"},
 			ReviewHandle:   "rev-1",
 			ReviewWorker:   "impl-a",
 			ViewKind:       "materialized",
+			OtherWorkers:   inject.OtherWorkersOpen,
 		},
 		{
 			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
 			RequiresIsolation: true,
 			ViewKind:          "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+			OtherWorkers:      inject.OtherWorkersOpen,
+		},
+		{
+			WorkspaceKind: api.WorkerWorkspaceKindProject,
+			ViewKind:      "mounted",
+			OtherWorkers:  inject.OtherWorkersOpen,
+			ReservedPaths: []inject.ReservedPath{{Path: "pkg/a.go", Worker: "peer-a"}},
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+			OtherWorkers:      inject.OtherWorkersUnread,
 		},
 		{
 			WorkspaceKind:       api.WorkerWorkspaceKindReviewedState,
@@ -526,8 +651,8 @@ func renderWorkerAssignmentAndPreamble(
 		{
 			"scan_inventory": "2 scanners active", "coverage_assignment": `{"obligations":1}`, "coverage_required": true,
 			"worker_name": "w-alpha", "round_instructions": "Focus on edge cases", "view_kind": "materialized",
-			"scope_has_git": wr.ws.HasGit, "agent_type": wr.ws.AgentID, "worker_job_id": "job-1",
-			"charter": spawn.FormatCharter(api.WorkerTaskCharter{
+			"agent_type": wr.ws.AgentID, "worker_job_id": "job-1",
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{
 				Goal: "Complete assigned slice", SharedContext: "Repo uses Go 1.24",
 				KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
 				DoneWhen: []string{"Verified"}, ContextRefs: []string{"AGENTS.md"},
@@ -541,14 +666,17 @@ func renderWorkerAssignmentAndPreamble(
 				{"filename": "spec.txt", "mime": "text/plain", "path": "@attachment/spec.txt", "kind": "text", "hint": "text", "size_bytes": 128},
 				{"filename": "note.txt", "mime": "text/plain", "path": "@attachment/note.txt", "kind": "text", "hint": "text"},
 			},
+			"handed_over":       []string{"notes.md", "reference"},
 			"recorded_verdicts": []map[string]any{{"phase": "claims", "evidence_key": "survey_claims", "fields": []map[string]any{{"name": "status", "value": "pass"}}}},
-			"elisions":          []string{"1 symbol omitted"},
+			"elisions": []map[string]any{
+				{"list": inject.CutListOutlineSymbols, "subject": "internal/a/a.go", "shown": 2, "omitted": 1, "total": 3},
+			},
 		},
 		{
-			"charter": spawn.FormatCharter(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read", "scope_has_git": true,
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read",
 		},
 		{
-			"charter": spawn.FormatCharter(api.WorkerTaskCharter{Goal: "Minimal", DoneWhen: []string{"Done"}}),
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Minimal", DoneWhen: []string{"Done"}}),
 		},
 	}
 	for aIdx, av := range assignVariants {
@@ -579,6 +707,7 @@ func renderWorkerAssignmentAndPreamble(
 	if firstOfReader {
 		for _, pv := range []map[string]any{
 			{"touch_paths": []string{"internal/new/**"}, "scope_mode": "write", "scope_paths": []string{"internal/new/**"}, "scope_absent": true, "linked_checkout": true},
+			{"scope_mode": "write", "scope_paths": []string{"$scratch/list.md"}, "only_scratch": true},
 			{"scope_mode": "read"},
 		} {
 			rawP, pErr := injRenderer.RenderWithReader(ctx, wr.auth.Reader, "worker-task-preamble", pv)

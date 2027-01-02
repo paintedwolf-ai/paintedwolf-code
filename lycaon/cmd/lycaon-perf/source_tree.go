@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -99,8 +100,8 @@ func (s runScenarioRunner) verifySourceTree(ctx context.Context, presPath string
 			return fmt.Errorf("source tree frame did not advance coherently")
 		}
 		for _, row := range frame.Rows {
-			if row.Kind == "loading" || row.Kind == "error" {
-				return fmt.Errorf("source tree directory %q is %s: %s", row.Address.Path, row.Kind, row.Error)
+			if row.Kind == "loading" || row.Kind == "unavailable" {
+				return fmt.Errorf("source tree directory %q is %s", row.Address.Path, row.Kind)
 			}
 			if row.Kind != "directory" {
 				continue

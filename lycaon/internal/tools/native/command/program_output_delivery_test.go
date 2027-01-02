@@ -12,20 +12,22 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/navigationref"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -35,19 +37,35 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-func sedDeliveryReach(t testing.TB) toolreach.Request {
+// resolvedTempDir returns a temp directory with symlinks resolved, so root
+// matching compares the same spelling the host canonicalizes to.
+func resolvedTempDir(t *testing.T) string {
 	t.Helper()
-	return promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve temp dir", err)
+	return dir
+}
+
+func dirDisplayContext(t *testing.T) (tools.ToolContext, string, string, string, string) {
+	t.Helper()
+	app, lib, scratch, output := resolvedTempDir(t), resolvedTempDir(t), resolvedTempDir(t), resolvedTempDir(t)
+	tctx := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{
+				{ID: "app", Label: "app", Path: app, IsPrimary: true},
+				{ID: "lib", Label: "lib", Path: lib},
+			},
+			ActiveRootID: "app",
+		},
+		Host: tools.InvocationHost{SessionScratchDir: scratch, SessionOutputDir: output},
+	}
+	return tctx, app, lib, scratch, output
 }
 
 func TestCommandOutputBudgetAndStreamSplitting(t *testing.T) {
@@ -78,28 +96,6 @@ func TestCommandOutputBudgetAndStreamSplitting(t *testing.T) {
 	}
 	if out, errB := splitStreamBudgets(12<<10, 4096, 4096); out != 6<<10 || errB != 6<<10 {
 		t.Fatalf("dual-stream split = (%d, %d)", out, errB)
-	}
-}
-
-func TestWindowStreamOutputSnapsToLineBoundariesAndRendersNotice(t *testing.T) {
-	var b strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&b, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
-	}
-	data := []byte(b.String())
-	outputPath := "$output/prog-1.stdout"
-	delivered, win, ranges, err := windowStreamOutput(t, t.Context(), data, 12<<10, "stdout", "output:program:prog-1:stdout", outputPath)
-	testutil.FailErr(t, "windowStreamOutput", err)
-
-	if !win.Truncated || len(ranges) != 2 {
-		t.Fatalf("expected truncated window with 2 ranges, got win=%+v ranges=%v", win, ranges)
-	}
-	if data[win.HeadEndByte-1] != '\n' || data[win.TailStartByte-1] != '\n' {
-		t.Fatalf("head/tail did not snap to newline boundary: headEnd=%d tailStart=%d", win.HeadEndByte, win.TailStartByte)
-	}
-	wantNoticeSub := fmt.Sprintf("(sed -n '%d,%dp' %q) ...", win.HeadEndLine+1, win.HeadEndLine+150, outputPath)
-	if !strings.Contains(delivered, wantNoticeSub) {
-		t.Fatalf("delivered output missing expected notice %q:\n%s", wantNoticeSub, delivered)
 	}
 }
 
@@ -135,44 +131,6 @@ func TestRetainOutcomePublicationEligibility(t *testing.T) {
 	}
 }
 
-func TestWindowStreamOutputMarksIncompleteCapture(t *testing.T) {
-	data := []byte("alpha one\nalpha two\nalpha three\n")
-	outputPath := "$output/prog-1.stdout"
-	sample, err := sampleOutput(bytes.NewReader(data), 12<<10)
-	testutil.FailErr(t, "sample output", err)
-	delivered, win, parts, err := sample.window(t.Context(), sedDeliveryReach(t), "stdout", "output:program:prog-1:stdout", outputPath, false)
-	testutil.FailErr(t, "window incomplete capture", err)
-
-	if win.Complete || !win.Truncated {
-		t.Fatalf("window = %+v, want complete=false truncated=true", win)
-	}
-	if !strings.HasPrefix(delivered, string(data)) {
-		t.Fatalf("delivered output lost captured prefix:\n%s", delivered)
-	}
-	if !strings.Contains(delivered, "saved output is incomplete") {
-		t.Fatalf("delivered output missing incomplete notice:\n%s", delivered)
-	}
-	if len(parts) != 1 || parts[0].start != 0 || !bytes.Equal(parts[0].data, data) {
-		t.Fatalf("parts = %+v, want the full captured prefix", parts)
-	}
-
-	var large strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&large, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
-	}
-	largeData := []byte(large.String())
-	sample, err = sampleOutput(bytes.NewReader(largeData), 12<<10)
-	testutil.FailErr(t, "sample large output", err)
-	delivered, win, _, err = sample.window(t.Context(), sedDeliveryReach(t), "stdout", "output:program:prog-1:stdout", outputPath, false)
-	testutil.FailErr(t, "window large incomplete capture", err)
-	if win.Complete || !win.Truncated {
-		t.Fatalf("large window = %+v, want complete=false truncated=true", win)
-	}
-	if !strings.Contains(delivered, "saved output is incomplete") {
-		t.Fatalf("large delivered output missing incomplete notice:\n%s", delivered)
-	}
-}
-
 func TestPublishOutputAndParseSource(t *testing.T) {
 	outputDir := t.TempDir()
 	testutil.FailErr(t, "publishOutputCopy", scratch.PublishCommandOutput(outputDir, scratch.CommandOutput{ProgramID: "prog-42", Stream: "stdout"}, strings.NewReader("alpha\nbeta\n")))
@@ -194,99 +152,13 @@ func TestPublishOutputAndParseSource(t *testing.T) {
 
 }
 
-func windowStreamOutput(t testing.TB, ctx context.Context, data []byte, budget int, streamName, ref, outputPath string) (string, api.CommandProgramOutputWindow, [][2]int64, error) {
-	t.Helper()
-	sample, err := sampleOutput(bytes.NewReader(data), budget)
-	if err != nil {
-		return "", api.CommandProgramOutputWindow{}, nil, err
-	}
-	delivered, window, parts, err := sample.window(ctx, sedDeliveryReach(t), streamName, ref, outputPath, true)
-	var ranges [][2]int64
-	for _, part := range parts {
-		if len(part.data) > 0 {
-			ranges = append(ranges, [2]int64{part.start, part.start + int64(len(part.data))})
-		}
-	}
-	return delivered, window, ranges, err
-}
-
-func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
-	var b strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&b, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
-	}
-	data := []byte(b.String())
-
-	sedAdmitted := promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
-	sedDenied := promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name != "sed"
-	})
-	cmdMissingSchema := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
-	cmdNarrowedNoCommandArg := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(name string) bool {
-		return name == "sed"
-	}).WithSchemas(map[string]map[string]any{
-		toolreach.ProgramTool: {
-			"type":       "object",
-			"properties": map[string]any{"description": map[string]any{"type": "string"}},
-		},
-	})
-	cmdUnoffered := promptstest.StockToolReach(t, "recall")
-
-	for _, outputPath := range []string{"$output/my file's.stdout", "sub dir/it's here.stdout"} {
-		sample, err := sampleOutput(bytes.NewReader(data), 12<<10)
-		testutil.FailErr(t, "sample output", err)
-
-		pos, win, _, err := sample.window(t.Context(), sedAdmitted, "stdout", "output:program:p1:stdout", outputPath, true)
-		testutil.FailErr(t, "window sed admitted", err)
-		if !strings.Contains(pos, "full output: "+outputPath) {
-			t.Fatalf("sed-admitted output lost raw saved path %q:\n%s", outputPath, pos)
-		}
-		prefix := fmt.Sprintf("(sed -n '%d,%dp' ", win.HeadEndLine+1, win.HeadEndLine+150)
-		idx := strings.Index(pos, prefix)
-		if idx < 0 {
-			t.Fatalf("sed-admitted output missing %q:\n%s", prefix, pos)
-		}
-		endIdx := strings.Index(pos[idx:], ") ...")
-		if endIdx < 0 {
-			t.Fatalf("sed-admitted output missing closing paren:\n%s", pos[idx:])
-		}
-		emittedCmd := pos[idx+1 : idx+endIdx]
-		plan, err := commandsurface.ParsePlan(map[string]any{"command": emittedCmd})
-		testutil.FailErr(t, "ParsePlan "+emittedCmd, err)
-		stages := plan.Stages
-		if len(stages) != 1 || stages[0].Name != "sed" || len(stages[0].Args) != 3 || stages[0].Args[0] != "-n" {
-			t.Fatalf("emitted command %q parsed into unexpected argv %+v", emittedCmd, stages)
-		}
-		if stages[0].Args[2] != outputPath {
-			t.Fatalf("emitted command %q path operand = %q, want %q", emittedCmd, stages[0].Args[2], outputPath)
-		}
-
-		for label, reach := range map[string]toolreach.Request{
-			"sed denied":                  sedDenied,
-			"command missing schema":      cmdMissingSchema,
-			"command narrowed no command": cmdNarrowedNoCommandArg,
-			"command unoffered":           cmdUnoffered,
-		} {
-			neg, _, _, err := sample.window(t.Context(), reach, "stdout", "output:program:p1:stdout", outputPath, true)
-			testutil.FailErr(t, "window "+label, err)
-			if strings.Contains(neg, "sed -n") {
-				t.Fatalf("%s leaked sed command:\n%s", label, neg)
-			}
-			if !strings.Contains(neg, "full output: "+outputPath) {
-				t.Fatalf("%s lost raw saved path %q:\n%s", label, outputPath, neg)
-			}
-		}
-	}
-}
-
 func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	runtime := &ProgramRuntime{Recorder: invocation.NewSQLRecorder(testdbfixture.Open(t, "output.db")), Blobs: blobstore.Store{Root: t.TempDir()}, Projector: captureprojection.New(&secretmatch.Matcher{}, nil)}
+	// Beside the captured stream and the room for the next command, less than the
+	// stream's full published size is free so retention keeps a screened prefix.
+	const total = 6 << 20
+	LimitSessionSpill(runtime, "session", total)
 	account := runtime.sessionResources("session")
-	account.limit = 4 << 20
 	stream := newProgramStream(t.Context(), 256<<20, account, nil)
 	defer stream.Close()
 	body := bytes.Repeat([]byte("screened line\n"), 100000)
@@ -296,11 +168,11 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	testutil.FailErr(t, "program memory", err)
 	run := &programRun{memory: memory}
 	run.root.Identity.ProgramID = "program"
-	spill, _, err := runtime.retainProgramStream(t.Context(), run, stream, "stdout", captureprojection.Scope{SessionID: "session"})
+	spill, _, err := runtime.retainProgramStream(t.Context(), run, stream, "stdout", captureprojection.Scope{SessionID: "session"}, nil)
 	testutil.FailErr(t, "retain screened prefix", err)
 	defer spill.Close()
 	limit := outputDeliveryLimit(spill.Failure)
-	if spill.Complete || limit == nil || limit.LimitID != "session_spill_bytes" || limit.Maximum != 4<<20 || limit.Observed <= limit.Maximum {
+	if spill.Complete || limit == nil || limit.LimitID != "session_spill_bytes" || limit.Maximum != total-commandStartBytes || limit.Observed <= limit.Maximum {
 		t.Fatalf("spill=%+v limit=%+v", spill, limit)
 	}
 	reader, err := spill.Open(t.Context())
@@ -313,56 +185,155 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	}
 	testutil.FailErr(t, "release retained prefix", spill.Close())
 	testutil.FailErr(t, "release raw stage", stream.Close())
-	if account.spill != 0 {
-		t.Fatalf("spill quota leaked %d", account.spill)
+	hold := account.NewKeptHold()
+	testutil.FailErr(t, "reserve the whole space again", hold.ReserveKept(t.Context(), tooloutput.KeptEntry, total))
+	hold.Close()
+}
+
+// Output whose screening reached a limit is shown as far as it was screened. The
+// command's own result stays what it was.
+func TestOutputPastTheScreeningLimitShowsItsScreenedBeginning(t *testing.T) {
+	const programID, secret = "00000000-0000-0000-0000-000000000015", "abcd"
+	f := newChangedFilesFixture(t, "sess-screen-limit", programID, 16384)
+	f.rt.Provenance = noopProgramProvenance{}
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+	})
+	f.rt.Projector = captureprojection.New(matcher, nil)
+	f.out.AddShownEnd(api.ShownEnd{Kind: "process", SourceID: "cut"})
+	f.out.AddLastingEnd(api.ShownEnd{Kind: "process", SourceID: "lasting"})
+	stdout := newProgramStream(t.Context(), 16<<20, &outputSpillAccount{}, nil)
+	defer func() { _ = stdout.Close() }()
+	stderr := newProgramStream(t.Context(), 16<<20, &outputSpillAccount{}, nil)
+	defer func() { _ = stderr.Close() }()
+	for _, part := range []string{strings.Repeat("ordinary line\n", 200_000), strings.Repeat(secret, 500_000)} {
+		_, err := stdout.Write([]byte(part))
+		testutil.FailErr(t, "write stdout", err)
+	}
+	_, err := stderr.Write([]byte("the other stream\n"))
+	testutil.FailErr(t, "write stderr", err)
+
+	out, _, err := f.rt.outcome(t.Context(), f.run, f.outputs, toolcontract.ProducerResult{Status: 7}, stdout, stderr, f.scope, receiptFacts{checks: &programChecks{}})
+	testutil.FailErr(t, "outcome", err)
+	if out.Status != 7 || out.Stderr != "the other stream\n" || len(out.Outputs) != 2 {
+		t.Fatalf("the limit changed what the command did: status %d, stderr %q, windows %+v", out.Status, out.Stderr, out.Outputs)
+	}
+	window := out.Outputs[0]
+	if window.Complete || window.Limit == nil || window.Limit.LimitID != "screen_memory_bytes" || window.TotalBytes == 0 || window.OutputPath == "" {
+		t.Fatalf("window = %+v (limit %+v), want an incomplete beginning with its limit", window, window.Limit)
+	}
+	if !strings.HasPrefix(out.Stdout, "ordinary line\n") {
+		t.Fatalf("the screened beginning is missing: %.200q", out.Stdout)
+	}
+	exposure.Absent(t, out.Stdout, secret)
+	saved, err := os.ReadFile(filepath.Join(f.run.tc.Host.SessionOutputDir, programID+".stdout"))
+	testutil.FailErr(t, "read saved output", err)
+	exposure.Absent(t, string(saved), secret)
+	if int64(len(saved)) != window.TotalBytes {
+		t.Fatalf("saved %d bytes, the window says %d", len(saved), window.TotalBytes)
+	}
+	ending := &programEnding{settlement: programSettlement{outcome: out}, jobs: func() []ProgramBackgroundJob { return nil }}
+	if shown := ending.shownEnds(f.run); len(shown) != 0 {
+		t.Fatalf("shown ends = %+v, want none: what a program printed can be lost in the cut", shown)
 	}
 }
 
-func TestRejectOutputScreenLimitPreservesExitAndAvailableOutput(t *testing.T) {
-	exit := 0
-	paths := []api.CommandProgramOutputWindow{{OutputPath: "$output/program.stdout"}, {}}
-	for _, cause := range []error{
-		&captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9},
-		&secretmatch.StreamLimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9},
-	} {
-		t.Run(fmt.Sprintf("%T", cause), func(t *testing.T) {
-			reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(fmt.Errorf("deliver output: %w", cause)), &exit, paths)
-			if reject == nil || reject.Code != policycode.CommandOutputScreenLimit {
-				t.Fatalf("limit classified as %+v", reject)
-			}
-			details := reject.Data
-			if details["resource"] != "screen_work_units" || details["maximum"] != int64(8) || details["observed"] != int64(9) ||
-				details["command_exit_recorded"] != true || details["command_exit_status"] != 0 ||
-				!slices.Equal(details["saved_output_paths"].([]string), []string{"$output/program.stdout"}) {
-				t.Fatalf("limit facts = %+v", details)
-			}
-			reject = rejectOutputScreenLimit(captureprojection.ScreeningLimit(cause), nil, nil)
-			if reject.Data["command_exit_recorded"] != nil || reject.Data["saved_output_paths"] != nil {
-				t.Fatalf("unobserved exit or path reported: %+v", reject.Data)
-			}
-		})
-	}
-	if reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(errors.New("other fault")), nil, nil); reject != nil {
-		t.Fatalf("non-limit classified as %+v", reject)
+// A write that is refused ends the stream inside whatever the program was
+// writing. What was captured of a secret by then is withheld, shown and saved.
+func TestOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	const managed, before = "orchard value 7731", "first line\nlast line before it: "
+	shaped := "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e"
+	for _, cut := range []string{"size", "room", "stop"} {
+		for name, secret := range map[string]string{"managed": managed, "shaped": shaped} {
+			t.Run(cut+"/"+name, func(t *testing.T) {
+				const programID = "00000000-0000-0000-0000-000000000016"
+				f := newChangedFilesFixture(t, "sess-cut", programID, 16384)
+				f.rt.Provenance = noopProgramProvenance{}
+				matcher, err := secretmatch.BuildMatcher()
+				testutil.FailErr(t, "build matcher", err)
+				matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+					return []secretmatch.HarvestedValue{{Secret: managed, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+				})
+				f.rt.Projector = captureprojection.New(matcher, nil)
+				half := len(secret) - 4
+				limit := int64(16 << 20)
+				if cut == "size" {
+					limit = int64(len(before) + half)
+				}
+				account := &outputSpillAccount{}
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				stdout := newProgramStream(ctx, limit, account, nil)
+				defer func() { _ = stdout.Close() }()
+				stderr := newProgramStream(ctx, limit, account, nil)
+				defer func() { _ = stderr.Close() }()
+				_, err = stdout.Write([]byte(before + secret[:half]))
+				testutil.FailErr(t, "write the first half", err)
+				switch cut {
+				case "room":
+					account.full = true
+				case "stop":
+					stop()
+				}
+				if _, err := stdout.Write([]byte(secret[half:] + strings.Repeat("\nmore", 1<<20))); err == nil {
+					t.Fatal("the second write was not refused")
+				}
+
+				out, _, err := f.rt.outcome(t.Context(), f.run, f.outputs, toolcontract.ProducerResult{Status: 1}, stdout, stderr, f.scope, receiptFacts{checks: &programChecks{}})
+				testutil.FailErr(t, "outcome", err)
+				shown := out.Stdout
+				if len(out.Outputs) == 0 || out.Outputs[0].Complete {
+					t.Fatalf("windows = %+v, want an incomplete stdout", out.Outputs)
+				}
+				if path := out.Outputs[0].OutputPath; path != "" {
+					saved, err := os.ReadFile(filepath.Join(f.run.tc.Host.SessionOutputDir, programID+".stdout"))
+					testutil.FailErr(t, "read saved output", err)
+					shown += string(saved)
+				}
+				if !strings.HasPrefix(out.Stdout, "first line\n") {
+					t.Fatalf("the output before the secret is missing: %q", out.Stdout)
+				}
+				exposure.Absent(t, shown, secret[:6])
+			})
+		}
 	}
 }
 
-func TestProgramDeliveryLimitRetainsExecutionOutcome(t *testing.T) {
-	child := &tools.ToolInvocationOut{CommandStarted: true}
-	tc := tools.ToolContext{Effects: tools.InvocationEffects{Out: child}}
-	out := ProgramOutcome{State: "completed", Status: 7}
-	limit := &captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9}
-	if !recordOutputScreenLimit(tc, &out, &out.Status, limit) {
-		t.Fatal("output screen limit was not recorded")
+// The copy kept of a failed child holds its first bytes, which can end inside a
+// secret too.
+func TestChildOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	const secret, execution, programID = "orchard value 7731", "00000000-0000-0000-0000-0000000000fe", "00000000-0000-0000-0000-000000000017"
+	f := newChangedFilesFixture(t, "sess-child-cut", programID, 16384)
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+	})
+	f.rt.Projector = captureprojection.New(matcher, nil)
+	// Keeping a failed child's output takes more than the fixture's allowance.
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "read the program's memory limits", err)
+	f.run.memory, err = toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "create the program's memory", err)
+	testutil.FailErr(t, "bind capture", f.rt.bindProgramCapture(t.Context(), f.run))
+	request := commandprogram.OperationRequest{Invocation: f.startChild(t, execution)}
+	streams, finish, err := f.run.childOutputs(t.Context(), request, commandprogram.Streams{})
+	testutil.FailErr(t, "admit child capture", err)
+	const line = "sixteen letters\n"
+	_, err = io.WriteString(streams.Output, strings.Repeat(line, childOutputBytes/len(line)-1)+"ends: "+secret+"\n")
+	testutil.FailErr(t, "write child output", err)
+	testutil.FailErr(t, "finish capture", finish(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true}, nil))
+
+	outputs, err := f.rt.sessionOutputs(t.Context(), f.session, f.folders.Output)
+	testutil.FailErr(t, "session outputs", err)
+	read, err := outputs.Open(t.Context(), f.session, programID, invocation.ExecutionOutputReference(execution, "stdout"))
+	testutil.FailErr(t, "open the kept output", err)
+	kept, err := io.ReadAll(read.Reader)
+	testutil.FailErr(t, "read the kept output", errors.Join(err, read.Reader.Close()))
+	if !strings.HasPrefix(string(kept), line) {
+		t.Fatalf("kept %d bytes, want the lines before the secret", len(kept))
 	}
-	if out.State != "completed" || out.Status != 7 || out.OutputLimit == nil || out.OutputLimit.Code != "COMMAND_OUTPUT_SCREEN_LIMIT" {
-		t.Fatalf("output delivery rewrote the execution outcome: %+v", out)
-	}
-	parent := &tools.ToolInvocationOut{}
-	parent.MergeChild(t.Context(), child, tools.MergeProgram)
-	if !parent.CommandStarted || parent.CommandDeliveryReject == nil || parent.CommandDeliveryReject.Data["command_exit_status"] != 7 {
-		t.Fatalf("call lost the program's invocation or delivery facts: %+v", parent.CommandDeliveryReject)
-	}
+	exposure.Absent(t, string(kept), secret[:6])
 }
 
 func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {
@@ -485,12 +456,6 @@ func recordedChangedFiles(tc tools.ToolContext) changedFiles {
 	return changedFiles{paths: paths, total: len(paths) + omitted, incomplete: incomplete}
 }
 
-// watchBound is the widest handoff the watch store can register for handle.
-func watchBound(handle string) DerivedCommandHandoff {
-	h := watch.DerivedCommandHandoffBound(handle, 0)
-	return DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
-}
-
 // deliverChangedFiles fits files onto base with no inline streams and states
 // them as the delivered receipt does.
 func deliverChangedFiles(run *programRun, base ProgramOutcome, files changedFiles) (ProgramOutcome, error) {
@@ -525,7 +490,7 @@ func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(
 				ToolCallID: callID,
 				Content:    string(raw),
 				Outcome:    api.ToolResultOutcomeCompleted,
-				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: true},
+				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: new(true)},
 				CommandProgram: &api.CommandProgramReceipt{
 					ID:              progID,
 					ParentReceiptID: "inv-" + callID,
@@ -690,6 +655,17 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 	}
 }
 
+// A receipt names a bounded number of signaled programs and counts the rest.
+func TestAReceiptCountsTheSignaledProgramsItDoesNotName(t *testing.T) {
+	for _, signaled := range []int{0, 1, receiptSignaledPrograms, receiptSignaledPrograms + 2} {
+		var out ProgramOutcome
+		receiptFacts{signaled: make([]tools.SignaledProgram, signaled)}.apply(&out)
+		if want := min(signaled, receiptSignaledPrograms); len(out.Signaled) != want || out.OmittedSignaled != signaled-want {
+			t.Errorf("of %d signaled programs %d are named and %d counted", signaled, len(out.Signaled), out.OmittedSignaled)
+		}
+	}
+}
+
 func TestExternalMergeSortDedupHonorsCanceledContext(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -721,6 +697,7 @@ type changedFilesFixture struct {
 	outputs *invocation.ProgramOutputRetention
 	run     *programRun
 	out     *tools.ToolInvocationOut
+	parent  string
 	appDir  string
 	folders scratch.Directories
 	session string
@@ -776,18 +753,39 @@ func newChangedFilesFixture(t *testing.T, session, programID string, contextWind
 		}},
 		Nodes: []toolcontract.ProgramNode{{ID: "node-1", SourceUnitID: "submitted", Span: toolcontract.SourceSpan{StartByte: 0, EndByte: 5, Line: 1, Column: 1}}},
 	}))
-	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, session, rt.sessionResources(session))
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, session, folders.Output, rt.sessionResources(session))
 	testutil.FailErr(t, "NewProgramOutputRetention", err)
-	testutil.FailErr(t, "outputs.Restore", outputs.Restore(ctx))
-	t.Cleanup(func() { _ = outputs.Close(context.WithoutCancel(ctx)) })
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load command catalog", err)
 
 	return &changedFilesFixture{
-		rt: rt, outputs: outputs, out: out, appDir: appDir, folders: folders, session: session,
+		rt: rt, outputs: outputs, out: out, parent: parent.ID, appDir: appDir, folders: folders, session: session,
 		run:   &programRun{tc: tc, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: programID}}, memory: memory, catalog: catalog},
 		scope: captureprojection.Scope{SessionID: session},
 	}
+}
+
+// startChild records an execution of the fixture's program, as its output needs one.
+func (f *changedFilesFixture) startChild(t *testing.T, execution string) toolcontract.OperationInvocation {
+	t.Helper()
+	contract, _ := toolcontract.Lookup("grep")
+	definition, err := toolcontract.ToolOperation("grep", json.RawMessage(`{"type":"object"}`), contract)
+	testutil.FailErr(t, "freeze the child's definition", err)
+	invoked := toolcontract.OperationInvocation{
+		Kind: toolcontract.ProgramChildInvocation,
+		Identity: toolcontract.ExecutionIdentity{
+			ProgramID: f.run.root.Identity.ProgramID, NodeID: "node-1", ExecutionID: execution, ParentExecutionID: "00000000-0000-0000-0000-0000000000ff",
+		},
+		ActorID: "fixture-person", SessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{StartByte: 0, EndByte: 5, Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+	inputs, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), f.run.memory, map[string]any{"path": "input"})
+	testutil.FailErr(t, "freeze the child's inputs", err)
+	defer release()
+	testutil.FailErr(t, "prepare the child", f.rt.Recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{
+		ParentReceiptID: f.parent, Invocation: invoked, Definition: definition, ArgumentsReference: "output:arguments", ExpandedInputs: inputs, Canonical: "grep input",
+	}))
+	return invoked
 }
 
 func (f *changedFilesFixture) record(t *testing.T, rel string) {
@@ -801,7 +799,11 @@ func (f *changedFilesFixture) retain(t *testing.T) changedFiles {
 	t.Helper()
 	files, err := f.rt.retainChangedFiles(t.Context(), f.run, f.outputs, f.scope)
 	testutil.FailErr(t, "retainChangedFiles", err)
-	testutil.FailErr(t, "materializeProgramOutputs", f.rt.materializeProgramOutputs(t.Context(), f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output))
+	damaged, err := f.rt.materializeProgramOutputs(t.Context(), f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output)
+	testutil.FailErr(t, "materializeProgramOutputs", err)
+	if damaged != "" {
+		t.Fatalf("unexpected damaged outputs: %s", damaged)
+	}
 	return files
 }
 
@@ -1007,7 +1009,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			for n := range tc.changed {
 				f.record(t, fmt.Sprintf("pkg-%03d/escaped \"name\"\\%03d.go", n, n))
 			}
-			facts := receiptFacts{verified: tc.verified}
+			facts := receiptFacts{verified: tc.verified, checks: &programChecks{}}
 			if tc.refusal {
 				facts.refusal = &ProgramRefusal{Code: "COMMAND_REFUSED", Feedback: strings.Repeat(escaped, 40)}
 			}
@@ -1022,7 +1024,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 				facts.unlisted = []string{UnlistedExternalProcessWrites}
 				for n := range 6 {
 					handle := fmt.Sprintf("job-%02d", n)
-					facts.backgroundJobs = append(facts.backgroundJobs, backgroundJob(handle, watchBound(handle)))
+					facts.backgroundJobs = append(facts.backgroundJobs, ProgramBackgroundJob{Handle: handle})
 				}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)
@@ -1034,7 +1036,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			_, err = stderr.Write([]byte(tc.stderr))
 			testutil.FailErr(t, "write stderr", err)
 
-			out, err := f.rt.outcome(ctx, f.run, f.outputs, toolcontract.ProducerResult{}, stdout, stderr, f.scope, facts)
+			out, _, err := f.rt.outcome(ctx, f.run, f.outputs, toolcontract.ProducerResult{}, stdout, stderr, f.scope, facts)
 			testutil.FailErr(t, "outcome", err)
 
 			budget := CommandOutputBudget(f.run.tc.Host.ModelContextWindow)
@@ -1067,5 +1069,206 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 				t.Fatalf("cut changed files list has no reachable path: %+v", out)
 			}
 		})
+	}
+}
+
+// LimitSessionSpill gives one session a smaller output space than the catalog
+// declares, divided in the same proportions. Call it before the first command.
+func LimitSessionSpill(r *ProgramRuntime, sessionID string, maximum int64) {
+	r.sessionResources(sessionID).space = r.Recorder.OutputSpace(sessionID, outputspace.Limits{Total: maximum, Result: max(int64(0), (maximum-commandStartBytes)/4), Start: commandStartBytes})
+}
+
+type trackingSpillAdmission struct {
+	mu       sync.Mutex
+	reserved int64
+}
+
+func (a *trackingSpillAdmission) ReserveSpill(_ context.Context, n int64) (func(), error) {
+	a.mu.Lock()
+	a.reserved += n
+	a.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			a.mu.Lock()
+			a.reserved -= n
+			a.mu.Unlock()
+		})
+	}, nil
+}
+
+func (a *trackingSpillAdmission) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
+}
+
+func (a *trackingSpillAdmission) ReserveKept(_ context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return a.ReserveSpill(context.Background(), n)
+}
+
+func (a *trackingSpillAdmission) ReserveFreeKept(_ context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return a.ReserveSpill(context.Background(), n)
+}
+
+func (a *trackingSpillAdmission) NewKeptHold() tooloutput.KeptHold {
+	return testutil.NewKeptHold(a.ReserveKept, a.ReserveFreeKept)
+}
+
+func (a *trackingSpillAdmission) NewSpillHold() tooloutput.SpillHold {
+	return testutil.NewSpillHold(a.ReserveSpill, a.ReserveFreeSpill)
+}
+
+func (a *trackingSpillAdmission) ReserveProgramState(_ context.Context, n int64) (func(), error) {
+	return a.ReserveSpill(context.Background(), n)
+}
+
+func (a *trackingSpillAdmission) current() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reserved
+}
+
+func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name      string
+		failure   error
+		screenErr error
+		wantText  string
+	}{
+		{name: "non_limit_spill_failure", failure: errors.New("db read error"), wantText: "db read error"},
+		{name: "screen_error", screenErr: errors.New("screen failed"), wantText: "screen failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blobs := blobstore.Store{Root: t.TempDir(), Dir: "blobs"}
+			admission := &trackingSpillAdmission{}
+			limits, err := toolcontract.CatalogProgramMemoryLimits()
+			testutil.FailErr(t, "catalog limits", err)
+			memory, err := toolcontract.NewProgramMemory(limits)
+			testutil.FailErr(t, "program memory", err)
+			spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(io.NopCloser(bytes.NewReader([]byte("retained output bytes\n")))), tooloutput.StreamSpillOptions{
+				Store:         blobs,
+				ClaimID:       "claim-" + tc.name,
+				MaximumBytes:  1 << 20,
+				PreviewBytes:  1024,
+				Admission:     admission,
+				WorkingMemory: memory,
+				RetainedState: admission,
+			})
+			testutil.FailErr(t, "retain screened stream", err)
+			if admission.current() <= 0 {
+				t.Fatalf("expected active reservation before retainOutcome, got %d", admission.current())
+			}
+			spill.Failure = tc.failure
+			got, err := retainOutcome(spill, tc.screenErr)
+			if got != nil {
+				t.Fatalf("retainOutcome returned spill %+v on error; want nil", got)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("retainOutcome error = %v; want %q", err, tc.wantText)
+			}
+			if admission.current() != 0 {
+				t.Fatalf("spill reservation leaked: %d bytes still held", admission.current())
+			}
+			if err := blobs.Release("claim-"+tc.name, []string{spill.Blob.ID}); err != nil {
+				t.Fatalf("blob release after spill.Close: %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
+	ctx := t.Context()
+	dbStore := testdbfixture.Open(t, "session-outputs")
+	testdbseed.InsertProject(t, dbStore, "proj-1")
+	testdbseed.InsertSession(t, dbStore, "chat-a", "proj-1")
+	testdbseed.InsertSession(t, dbStore, "chat-b", "proj-1")
+	testdbseed.InsertSession(t, dbStore, "chat-c", "proj-1")
+
+	connectEntered := make(chan struct{})
+	allowFinish := make(chan struct{})
+	var enterOnce sync.Once
+	blobs := blobstore.Store{
+		Root: t.TempDir(),
+		Dir:  "blobs",
+		Released: func(string) error {
+			enterOnce.Do(func() { close(connectEntered) })
+			<-allowFinish
+			return nil
+		},
+	}
+	rec := invocation.NewSQLRecorder(dbStore)
+	rt := &ProgramRuntime{Recorder: rec, Blobs: blobs}
+
+	// Seed one unfinished releasing row in chat-a with a real blob so chat-a's
+	// Connect invokes outputs.Remove -> blobs.Release -> blobs.Released.
+	blob, err := blobs.Put("stdout.txt", strings.NewReader("output bytes"), bytebound.Materialization(1024))
+	testutil.FailErr(t, "put blob", err)
+	_, err = blobs.Retain("claim-a", []string{blob.ID})
+	testutil.FailErr(t, "retain blob", err)
+	blobJSON, err := json.Marshal(blob)
+	testutil.FailErr(t, "marshal blob", err)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+		VALUES ('rec-a', 'proj-1', 'chat-a', 'call-a', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'completed', '2026-01-01T00:00:00Z')`)
+	testutil.FailErr(t, "seed receipt", err)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
+		VALUES ('prog-a', 'rec-a', 'exec-a', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+	testutil.FailErr(t, "seed program", err)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
+		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', ?, ?, 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`, blob.ID, string(blobJSON))
+	testutil.FailErr(t, "seed releasing output", err)
+
+	dirA := filepath.Join(t.TempDir(), "out-a")
+	dirB := filepath.Join(t.TempDir(), "out-b")
+	dirC := filepath.Join(t.TempDir(), "out-c")
+
+	// Goroutine A actually invokes rt.sessionOutputs("chat-a") and blocks inside Connect.
+	doneA := make(chan error, 1)
+	go func() {
+		_, err := rt.sessionOutputs(ctx, "chat-a", dirA)
+		doneA <- err
+	}()
+	select {
+	case <-connectEntered:
+	case err := <-doneA:
+		t.Fatalf("chat-a sessionOutputs returned before entering Connect: %v", err)
+	case <-time.After(3 * time.Second):
+		close(allowFinish)
+		t.Fatal("chat-a sessionOutputs did not enter Connect")
+	}
+
+	// While chat-a is inside Connect, chat-b must complete without waiting on ProgramRuntime.mu.
+	doneB := make(chan error, 1)
+	go func() {
+		_, err := rt.sessionOutputs(ctx, "chat-b", dirB)
+		doneB <- err
+	}()
+	select {
+	case err := <-doneB:
+		testutil.FailErr(t, "chat-b sessionOutputs while chat-a connecting", err)
+	case <-time.After(3 * time.Second):
+		close(allowFinish)
+		<-doneA
+		t.Fatal("chat-b sessionOutputs stalled while chat-a was connecting")
+	}
+
+	close(allowFinish)
+	testutil.FailErr(t, "chat-a sessionOutputs", <-doneA)
+
+	var state string
+	testutil.FailErr(t, "read output state", dbStore.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-a'`).Scan(&state))
+	if state != "released" {
+		t.Fatalf("out-a state = %q after Connect; want released", state)
+	}
+
+	// Verify retry after a real Connect failure (canceled context during Connect's DB query).
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := rt.sessionOutputs(canceledCtx, "chat-c", dirC); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled chat-c Connect err = %v; want context.Canceled", err)
+	}
+	outC, err := rt.sessionOutputs(ctx, "chat-c", dirC)
+	testutil.FailErr(t, "retry chat-c sessionOutputs after Connect failure", err)
+	if outC == nil {
+		t.Fatal("expected non-nil ProgramOutputRetention on retry")
 	}
 }

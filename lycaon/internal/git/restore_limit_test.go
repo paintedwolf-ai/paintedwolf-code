@@ -62,7 +62,7 @@ func testRestoreLimit20ExplicitAllowed(t *testing.T) {
 	t.Parallel()
 	dir, paths, _ := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths, "", false)
 	var reviewed int
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		Paths: paths,
 		Review: func(_ context.Context, files []RestoreFile) error {
 			reviewed += len(files)
@@ -91,7 +91,7 @@ func testRestoreLimit21ExplicitRejected(t *testing.T) {
 	t.Parallel()
 	dir, paths, headSHA := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths+1, "", false)
 	var reviewCalls int
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		Paths: paths,
 		Review: func(_ context.Context, _ []RestoreFile) error {
 			reviewCalls++
@@ -123,7 +123,7 @@ func testRestoreLimit21ExplicitRejected(t *testing.T) {
 func testRestoreLimitDirectoryExpansionRejected(t *testing.T) {
 	t.Parallel()
 	dir, paths, headSHA := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths+1, "bulk", false)
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		Paths: []string{"bulk"},
 	})
 	var limitErr *RestorePathLimitError
@@ -151,7 +151,7 @@ func testRestoreLimitCountsChangedFiles(t *testing.T) {
 	unchanged := paths[3:]
 	gittest.Run(t, dir, append([]string{"checkout", "--"}, unchanged...)...)
 	var reviewed []string
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		// Named files that do not differ do not count either.
 		Paths:  append([]string{"bulk"}, unchanged...),
 		Source: "HEAD",
@@ -176,7 +176,7 @@ func testRestoreLimitOverlappingTargets(t *testing.T) {
 	dir20, paths20, _ := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths, "bulk", false)
 	overlapping20 := append([]string{"bulk", paths20[0], paths20[0], "./" + paths20[1]}, paths20...)
 	var reviewed int
-	err := NewManager().Restore(t.Context(), dir20, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir20, GitRestoreOpts{
 		Paths: overlapping20,
 		Review: func(_ context.Context, files []RestoreFile) error {
 			reviewed += len(files)
@@ -191,7 +191,7 @@ func testRestoreLimitOverlappingTargets(t *testing.T) {
 	dir21, paths21, _ := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths+1, "bulk", false)
 	overlapping21 := []string{"bulk", paths21[0], paths21[0]}
 	var reviewCalls int
-	err = NewManager().Restore(t.Context(), dir21, GitRestoreOpts{
+	_, err = NewManager().Restore(t.Context(), dir21, GitRestoreOpts{
 		Paths: overlapping21,
 		Review: func(_ context.Context, _ []RestoreFile) error {
 			reviewCalls++
@@ -208,7 +208,7 @@ func testRestoreLimitStagedAndWorktree(t *testing.T) {
 	t.Parallel()
 	dir20, paths20, _ := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths, "", true)
 	var reviewed int
-	err := NewManager().Restore(t.Context(), dir20, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir20, GitRestoreOpts{
 		Paths:    paths20,
 		Staged:   true,
 		Worktree: true,
@@ -227,7 +227,7 @@ func testRestoreLimitStagedAndWorktree(t *testing.T) {
 
 	dir21, paths21, headSHA := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths+1, "", true)
 	var reviewCalls int
-	err = NewManager().Restore(t.Context(), dir21, GitRestoreOpts{
+	_, err = NewManager().Restore(t.Context(), dir21, GitRestoreOpts{
 		Paths:    paths21,
 		Staged:   true,
 		Worktree: true,
@@ -265,7 +265,7 @@ func testRestoreLimitLiteralPathspecs(t *testing.T) {
 	testutil.FailErr(t, "modify literal glob filename", os.WriteFile(filepath.Join(dir, literal), []byte("literal-dirty\n"), 0o644))
 
 	var reviewed []string
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		Paths: []string{literal},
 		Review: func(_ context.Context, files []RestoreFile) error {
 			for _, f := range files {
@@ -289,7 +289,7 @@ func testRestoreLimitMixedDirectoryStagedAddition(t *testing.T) {
 	gittest.Run(t, dirRefuse, "add", "--", addedRel)
 	declined := errors.New("declined by reviewer")
 	var sawAdditionWorktree, sawAdditionIndex bool
-	err := NewManager().Restore(t.Context(), dirRefuse, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dirRefuse, GitRestoreOpts{
 		Paths:    []string{"mix"},
 		Staged:   true,
 		Worktree: true,
@@ -326,7 +326,7 @@ func testRestoreLimitMixedDirectoryStagedAddition(t *testing.T) {
 	testutil.FailErr(t, "write staged addition", os.WriteFile(filepath.Join(dirAccept, filepath.FromSlash(addedRel)), []byte("new-file\n"), 0o644))
 	gittest.Run(t, dirAccept, "add", "--", addedRel)
 	var reviewedAccept int
-	err = NewManager().Restore(t.Context(), dirAccept, GitRestoreOpts{
+	_, err = NewManager().Restore(t.Context(), dirAccept, GitRestoreOpts{
 		Paths:    []string{"mix"},
 		Staged:   true,
 		Worktree: true,
@@ -355,7 +355,7 @@ func testRestoreLimitMixedDirectoryStagedAddition(t *testing.T) {
 	testutil.FailErr(t, "write 21st staged addition", os.WriteFile(filepath.Join(dirTip, filepath.FromSlash(addedRel)), []byte("tip-over\n"), 0o644))
 	gittest.Run(t, dirTip, "add", "--", addedRel)
 	var tipReviews int
-	err = NewManager().Restore(t.Context(), dirTip, GitRestoreOpts{
+	_, err = NewManager().Restore(t.Context(), dirTip, GitRestoreOpts{
 		Paths:    []string{"mix"},
 		Staged:   true,
 		Worktree: true,
@@ -378,21 +378,23 @@ func testRestoreLimitUncheckedFrozenSourceAndIndex(t *testing.T) {
 	dir, _, _ := seedRestoreLimitRepo(t, 1, "", true)
 	// Default (no Source, no Staged) restores worktree from index (which holds dirty-01).
 	testutil.FailErr(t, "overwrite worktree after staging", os.WriteFile(filepath.Join(dir, "f01.txt"), []byte("worktree-only\n"), 0o644))
-	testutil.FailErr(t, "restore from index without review", NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		Paths: []string{"f01.txt"},
-	}))
+	})
+	testutil.FailErr(t, "restore from index without review", err)
 	raw, readErr := os.ReadFile(filepath.Join(dir, "f01.txt"))
 	testutil.FailErr(t, "read index-restored file", readErr)
 	if string(raw) != "dirty-01\n" {
 		t.Fatalf("default unchecked restore did not use index content: %q", string(raw))
 	}
 	// Explicit Source: HEAD restores from frozen HEAD tree without review.
-	testutil.FailErr(t, "restore from explicit HEAD without review", NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+	_, err = NewManager().Restore(t.Context(), dir, GitRestoreOpts{
 		Paths:    []string{"f01.txt"},
 		Source:   "HEAD",
 		Staged:   true,
 		Worktree: true,
-	}))
+	})
+	testutil.FailErr(t, "restore from explicit HEAD without review", err)
 	raw, readErr = os.ReadFile(filepath.Join(dir, "f01.txt"))
 	testutil.FailErr(t, "read HEAD-restored file", readErr)
 	if string(raw) != "base-01\n" {

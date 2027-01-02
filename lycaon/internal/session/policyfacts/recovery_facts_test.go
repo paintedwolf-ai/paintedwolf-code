@@ -10,13 +10,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSessionOccurrencesPreserveOfferedRecoverySnapshot(t *testing.T) {
 	manager := New(nil)
-	for _, name := range []string{"ask_user", "secret_generate", "terminal_read", "command_stop", "view_image"} {
+	for _, name := range []string{"secret_generate", "terminal_read", "view_image"} {
 		for _, offered := range []bool{false, true} {
 			names := []string{}
 			if offered {
@@ -47,9 +48,12 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 			{Operation: "file-read-data", Target: "/credentials/token", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath, Grant: "/credentials/token"},
 			{Operation: "file-read-data", Target: "/Users/person/Library/Keychains/login.keychain-db", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore, Grant: "/Users/person/Library/Keychains/login.keychain-db"},
 			{Operation: "file-write-data", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
+			{Operation: "file-write-data", Target: "/workspace/.paintedwolf/recovery/a", Layer: confine.FloorRecoveryStore, Recovery: confine.RecoverNone},
 			{Operation: "file-write-data", Target: "/workspace/output.txt", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/workspace"},
 			{Operation: "file-read-metadata", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
 			{Operation: "file-write-create", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
+			{Operation: "file-read-data", Target: "/workspace/notes/a", Layer: confine.FloorPathRule, PathRule: "notes", Recovery: confine.RecoverNone},
+			{Operation: "file-write-data", Target: "/workspace/notes/b", Layer: confine.FloorPathRule, PathRule: "notes", Recovery: confine.RecoverNone},
 			{Operation: "file-write-create", Target: "/workspace/.agents", Recovery: confine.RecoverNone, ProjectFolder: &confine.ProjectFolderRefusal{}},
 			{Operation: "file-write-create", Target: "/workspace/.paintedwolf", Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/workspace/.paintedwolf", "/workspace/.other"}, UnfinishedClone: "/workspace"}},
 		},
@@ -62,6 +66,9 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 		{"write paths", gc.Refusals.RefusedWritePaths, []string{"/workspace/output.txt"}},
 		{"terminal reads", gc.Refusals.RefusedTerminalReadPaths, []string{"/state/store.db"}},
 		{"terminal writes", gc.Refusals.RefusedTerminalWritePaths, []string{"/state/approvals.yaml"}},
+		{"recovery store writes", gc.Refusals.RefusedRecoveryPaths, []string{"/workspace/.paintedwolf/recovery/a"}},
+		{"paths a rule denies", gc.Refusals.RefusedRulePaths, []string{"/workspace/notes/b", "/workspace/notes/a"}},
+		{"rules that deny", gc.Refusals.RefusedPathRules, []string{"notes"}},
 		{"refused project folders", gc.Refusals.RefusedProjectFolders, []string{"/workspace/.agents"}},
 		{"made project folders", gc.Refusals.MadeProjectFolders, []string{"/workspace/.paintedwolf", "/workspace/.other"}},
 		{"unfinished clones", gc.Refusals.UnfinishedClones, []string{"/workspace"}},
@@ -96,6 +103,17 @@ func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 
 // Every post-invoke refusal code carries the observed destination, so a guard
 // keyed on any of them can name it.
+func TestFailedStagesAreThoseOfAFinishedInvocation(t *testing.T) {
+	failed := []string{"devtool --probe"}
+	for _, running := range []bool{false, true} {
+		gc := &oar.GuardContext{}
+		ObserveConfine(gc, confine.Observation{Applied: true, Running: running, FailedStages: failed})
+		if got := gc.Execution.FailedStages; (len(got) == 0) != running {
+			t.Errorf("running=%t published failed stages %v", running, got)
+		}
+	}
+}
+
 func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
@@ -159,8 +177,8 @@ func TestTemporaryPathRefusalsPreserveOtherCapabilities(t *testing.T) {
 func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
-	ObserveConfine(gc, confine.Observation{
-		Applied:         true,
+	stamped := confine.AttributeRefusal(confine.Boundary{Applied: true}, confine.RefusalContext{
+		Program:         "/usr/local/bin/gh",
 		FailedStages:    []string{"GH_HOST=github.com external -- /usr/local/bin/gh api user"},
 		SucceededStages: []string{"git status"},
 		Refusals: confine.SandboxRefusals{
@@ -194,6 +212,7 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 			},
 		},
 	})
+	ObserveConfine(gc, stamped.Observation)
 	if !gc.Execution.GHCredentialStoreRefused {
 		t.Fatal("expected GHCredentialStoreRefused for failed gh stage with credential store refusal")
 	}
@@ -207,23 +226,117 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 	if data["gh_credential_store_refused"] != true || data["ssh_failure_cause"] != string(confine.SSHFailureHostKeyChanged) || data["git_transport_port"] != "2222" {
 		t.Fatalf("reject data = %+v", data)
 	}
-	if hasFailedExecutableStage([]string{"FOO=1 external -- /usr/bin/curl https://example.com"}, "gh") {
-		t.Fatal("non-gh stage matched gh")
+}
+
+func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
+	failed := func(name, process string) confine.Observation {
+		facts := confine.RefusalContext{Program: name, FailedStages: []string{"gh api user"}}
+		if process != "" {
+			facts.Refusals.Refusals = []confine.SandboxRefusal{{
+				Operation: "file-read-data", Target: "/credentials", Process: process,
+				Recovery: confine.RecoverCredentialStore, Layer: confine.FloorReadCredentialStore,
+			}}
+		}
+		return confine.AttributeRefusal(confine.Boundary{Applied: true}, facts).Observation
+	}
+	other := failed("other", "other")
+	for _, obs := range []confine.Observation{
+		other.Merge(failed("gh", "")),
+		failed("gh", "").Merge(other),
+	} {
+		gc := oar.NewGuardContext()
+		ObserveConfine(gc, obs)
+		if gc.Execution.GHCredentialStoreRefused || len(gc.Refusals.RefusedCredentialStorePaths) == 0 {
+			t.Fatalf("cross-stage attribution or missing refusal: %+v", obs)
+		}
+	}
+	// gh reads the store itself or through a helper it starts; either way gh could not read it.
+	for _, process := range []string{"gh", "security"} {
+		for _, obs := range []confine.Observation{failed("gh", process), other.Merge(failed("/path with spaces/gh", process))} {
+			gc := oar.NewGuardContext()
+			ObserveConfine(gc, obs)
+			if !gc.Execution.GHCredentialStoreRefused {
+				t.Fatalf("process %q: lost the credential refusal of a failed gh: %+v", process, obs)
+			}
+		}
 	}
 }
 
-func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
+func TestObserveConfinePublishesWhatTheHostEndedWithAndWithoutASandbox(t *testing.T) {
+	for _, settled := range []confine.Settled{
+		{},
+		{Ended: osprocess.Ended{Count: 2, Names: []string{"node"}}, Sandboxed: true, AtEnd: true},
+		{Ended: osprocess.Ended{Count: 1, Names: []string{"colima"}}, Unsandboxed: true, AtStop: true},
+		{Ended: osprocess.Ended{Count: 1}, Unsandboxed: true, AtTimeLimit: true},
+	} {
+		gc := oar.NewGuardContext()
+		ObserveConfine(gc, confine.Observation{Applied: settled.Sandboxed, Settled: settled})
+		e := gc.Execution
+		got := confine.Settled{
+			Ended:     osprocess.Ended{Count: int(e.SettledProcesses), Names: e.SettledPrograms},
+			Sandboxed: e.SettledSandboxed, Unsandboxed: e.SettledUnsandboxed,
+			AtEnd: e.SettledAtEnd, AtStop: e.SettledAtStop, AtTimeLimit: e.SettledAtTimeLimit,
+		}
+		if !reflect.DeepEqual(got, settled) {
+			t.Errorf("published %+v, want %+v", got, settled)
+		}
+	}
+}
+
+func TestObserveConfineSplitsNamedListenPortsFromAnyPort(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		targets   []string
+		wantAny   bool
+		wantPorts []string
+	}{
+		{name: "any port only", targets: []string{"local:127.0.0.1:0"}, wantAny: true},
+		{name: "named port only", targets: []string{"local:127.0.0.1:8080"}, wantPorts: []string{"8080"}},
+		{name: "named and any port", targets: []string{"local:127.0.0.1:0", "local:127.0.0.1:8080"}, wantAny: true, wantPorts: []string{"8080"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refusals []confine.SandboxRefusal
+			for _, target := range tc.targets {
+				refusals = append(refusals, confine.SandboxRefusal{
+					Operation: "network-bind",
+					Target:    target,
+					Recovery:  confine.RecoverLocalListen,
+				})
+			}
+			gc := oar.NewGuardContext()
+			ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: refusals}})
+			if gc.Refusals.RefusedListenAnyPort != tc.wantAny {
+				t.Fatalf("RefusedListenAnyPort = %v, want %v", gc.Refusals.RefusedListenAnyPort, tc.wantAny)
+			}
+			if !slices.Equal(gc.Refusals.RefusedListenPorts, tc.wantPorts) {
+				t.Fatalf("RefusedListenPorts = %v, want %v", gc.Refusals.RefusedListenPorts, tc.wantPorts)
+			}
+			act, err := oar.ProjectActivation(gc)
+			testutil.FailErr(t, "ProjectActivation", err)
+			if got := act["paintedwolf.refused_capability_families"]; got != int64(1) {
+				t.Fatalf("refused_capability_families = %v, want 1", got)
+			}
+		})
+	}
+}
+
+func TestObserveConfineRecordsNestedSandboxProcesses(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, confine.Observation{Applied: true, SettledProcesses: 2})
-	if gc.Execution.SettledProcesses != 2 {
-		t.Fatalf("SettledProcesses = %d, want 2", gc.Execution.SettledProcesses)
+	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+		Witness: confine.WitnessKernel,
+		Refusals: []confine.SandboxRefusal{
+			{Operation: "forbidden-sandbox-reinit", Process: "Helper", Recovery: confine.RecoverNestedSandbox},
+			{Operation: "forbidden-sandbox-reinit", Process: "Helper", Recovery: confine.RecoverNestedSandbox},
+			{Operation: "file-write-data", Target: "/work/out.txt", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/work"},
+		},
+	}})
+	want := []string{"Helper"}
+	if !slices.Equal(gc.Refusals.RefusedNestedSandboxProcesses, want) {
+		t.Fatalf("RefusedNestedSandboxProcesses = %v, want %v", gc.Refusals.RefusedNestedSandboxProcesses, want)
 	}
-	if got := gc.RejectData["COMMAND_SETTLED_PROCESSES"]["settled_processes"]; got != int64(2) {
-		t.Fatalf("reject data settled_processes = %v, want 2", got)
-	}
-	unapplied := oar.NewGuardContext()
-	ObserveConfine(unapplied, confine.Observation{Applied: false, SettledProcesses: 2})
-	if unapplied.Execution.SettledProcesses != 0 {
-		t.Fatalf("unapplied SettledProcesses = %d, want 0", unapplied.Execution.SettledProcesses)
+	act, err := oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation", err)
+	if got := act["paintedwolf.refused_capability_families"]; got != int64(2) {
+		t.Fatalf("refused_capability_families = %v, want 2", got)
 	}
 }

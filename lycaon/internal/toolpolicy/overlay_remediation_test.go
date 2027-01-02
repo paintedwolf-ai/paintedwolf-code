@@ -30,11 +30,7 @@ func (s stubPathArgsLister) PathArguments(_ context.Context, _ string, tool stri
 func overlayTestToolLister() tools.ToolProfileLister {
 	return stubPathArgsLister{
 		pathArgs: map[string][]string{
-			toolcontract.ToolWrite:        {"path"},
-			toolcontract.ToolEdit:         {"path"},
-			toolcontract.ToolReplaceLines: {"path"},
-			toolcontract.ToolJqEdit:       {"path", "dest"},
-			toolcontract.ToolCodeRewrite:  {"path", "paths"},
+			toolcontract.ToolWrite: {"path"},
 		},
 	}
 }
@@ -44,7 +40,7 @@ func overlayTestToolLister() tools.ToolProfileLister {
 // nested, outside, symlinked, mixed multi-target, unbound, or unresolvable paths
 // are denied.
 func TestOverlayRepairWritesAreTheFormatGatedFiles(t *testing.T) {
-	const writer = toolcontract.ToolEdit
+	const writer = toolcontract.ToolWrite
 	if !toolcontract.MutatesContent(writer) {
 		t.Fatalf("%s does not mutate content", writer)
 	}
@@ -56,8 +52,8 @@ func TestOverlayRepairWritesAreTheFormatGatedFiles(t *testing.T) {
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{root}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{root}, nil
 		},
 	})
 	sess := &api.Session{ID: "s-repair", WorkspacePath: root, WorkspaceRootID: "r1"}
@@ -87,24 +83,7 @@ func TestOverlayRepairWritesAreTheFormatGatedFiles(t *testing.T) {
 		t.Fatalf("ungated overlay file must be denied, got %v", err)
 	}
 
-	// Schema-declared path_arguments cover every declared path for jq_edit and code_rewrite.
 	relFormat := settingsoverlay.Rel(settingsoverlay.FormatFileName)
-	relIgnores := settingsoverlay.Rel(settingsoverlay.BasenameIgnores)
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolJqEdit, map[string]any{"path": relFormat}); err != nil {
-		t.Fatalf("in-place jq_edit on format file should be admitted: %v", err)
-	}
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolJqEdit, map[string]any{"path": relFormat, "dest": "src/evil.yaml"}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
-		t.Fatalf("jq_edit with non-overlay dest must be denied, got %v", err)
-	}
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{relFormat, relIgnores}}); err != nil {
-		t.Fatalf("code_rewrite covering only gated overlay files should be admitted: %v", err)
-	}
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{relFormat, "src/main.go"}}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
-		t.Fatalf("code_rewrite with any non-overlay target must be denied, got %v", err)
-	}
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{}}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
-		t.Fatalf("code_rewrite with empty paths must be denied, got %v", err)
-	}
 	if err := eng.EvaluateInvoke(t.Context(), sess, "content_apply", map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 		t.Fatalf("tool without declared path_arguments must be denied, got %v", err)
 	}
@@ -127,8 +106,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return roots, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary, secondary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary, secondary}, nil
 		},
 	})
 	sess := &api.Session{ID: "s-multi", WorkspacePath: primary, WorkspaceRootID: "r-primary"}
@@ -144,8 +123,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 	nilRootsEng := NewEngine(EngineDeps{
 		ToolLister: overlayTestToolLister(),
 		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary}, nil
 		},
 	})
 	if err := nilRootsEng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
@@ -158,8 +137,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return roots, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary}, nil
 		},
 	})
 	if err := nilListerEng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
@@ -173,8 +152,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return nil, errors.New("stale worktree")
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary}, nil
 		},
 	})
 	if err := errEng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
@@ -189,8 +168,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return []projectroot.RootRef{{ID: "r-missing", Path: missingRoot, IsPrimary: true}}, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{missingRoot}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{missingRoot}, nil
 		},
 	})
 	if err := missingEng.EvaluateInvoke(t.Context(), &api.Session{ID: "s-missing", WorkspaceRootID: "r-missing"}, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {

@@ -28,7 +28,9 @@ func TestRuntimeRunPromptDelegatesToLoop(t *testing.T) {
 		LoopDeps: func() promptloop.PromptLoopDeps {
 			return promptloop.PromptLoopDeps{
 				Context: promptloop.ContextDeps{
-					Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+					Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+						return settings.DefaultSessionLimits(), nil
+					},
 					ResolveEffectiveMode: store.ResolveEffectiveMode,
 					BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 						return history, nil
@@ -43,7 +45,7 @@ func TestRuntimeRunPromptDelegatesToLoop(t *testing.T) {
 				Projection: promptloop.ProjectionDeps{
 					AppendMessages: store.Transcript.AppendMessages,
 					UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-						_, err := store.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+						_, err := storetest.ReplaceMessage(ctx, store.Transcript, sessionID, messageID, msg)
 						return err
 					},
 				},
@@ -112,7 +114,9 @@ func TestRuntimeBetweenTurnAskToAgentUpgradeEmitsAgentEnabledOnce(t *testing.T) 
 		LoopDeps: func() promptloop.PromptLoopDeps {
 			return promptloop.PromptLoopDeps{
 				Context: promptloop.ContextDeps{
-					Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+					Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+						return settings.DefaultSessionLimits(), nil
+					},
 					ResolveEffectiveMode: st.ResolveEffectiveMode,
 					BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 						return history, nil
@@ -130,7 +134,7 @@ func TestRuntimeBetweenTurnAskToAgentUpgradeEmitsAgentEnabledOnce(t *testing.T) 
 				Projection: promptloop.ProjectionDeps{
 					AppendMessages: st.Transcript.AppendMessages,
 					UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-						_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+						_, err := storetest.ReplaceMessage(ctx, st.Transcript, sessionID, messageID, msg)
 						return err
 					},
 				},
@@ -142,7 +146,7 @@ func TestRuntimeBetweenTurnAskToAgentUpgradeEmitsAgentEnabledOnce(t *testing.T) 
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create Ask session", err)
 
-	_, err = st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	_, err = st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "latch Ask turn start", err)
 
 	_, err = rt.RunPrompt(ctx, promptloop.PromptRunInput{

@@ -22,7 +22,7 @@ func TestReadToolBodyIsLineIndexed(t *testing.T) {
 		t.Fatalf("marshal read output: %v", err)
 	}
 
-	rec := BuildEvidenceRecord(CitationRoots{}, "read", map[string]any{"path": "main.go", "offset": 10}, string(readOut))
+	rec := BuildEvidenceRecord(CitationRoots{}, "read", map[string]any{"path": "main.go", "offset": 10}, ToolOutput{Body: string(readOut)})
 	idx := lineContentIndex(rec, "main.go")
 
 	if len(idx) != len(lines) {

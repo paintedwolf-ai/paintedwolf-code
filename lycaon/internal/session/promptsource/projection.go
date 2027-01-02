@@ -14,10 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type WorkflowReviews interface {
-	RecordReviewToolResult(ctx context.Context, sessionID string, msg api.Message) error
-}
-
 type Projection struct {
 	Events          *events.Publisher
 	Rejections      *workeroutcomes.PeerRejectionFeed
@@ -26,28 +22,13 @@ type Projection struct {
 	Stash           *toolpresentation.Stash
 	Transcript      *transcript.Service
 	Workflow        WorkflowAsks
-	Reviews         WorkflowReviews
 }
 
 func (m *Projection) Build() promptloop.ProjectionDeps {
-	appendMsgs := m.Transcript.Append
-	if m.Reviews != nil {
-		appendMsgs = func(ctx context.Context, sessionID string, msgs ...api.Message) error {
-			if err := m.Transcript.Append(ctx, sessionID, msgs...); err != nil {
-				return err
-			}
-			for _, msg := range msgs {
-				if err := m.Reviews.RecordReviewToolResult(ctx, sessionID, msg); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-	}
 	deps := promptloop.ProjectionDeps{
 		Events:                  m.Events,
 		RedactMessageForStorage: m.Transcript.Redact,
-		AppendMessages:          appendMsgs,
+		AppendMessages:          m.Transcript.Append,
 		Streams:                 m.Transcript.Streams,
 	}
 	deps.OnToolReject = func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts) {
@@ -69,11 +50,11 @@ func (m *Projection) Build() promptloop.ProjectionDeps {
 		}
 		return m.Transcript.Update(ctx, sessionID, messageID, msg)
 	}
-	deps.PromoteMessageIfCurrent = func(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error {
+	deps.StoreAnswer = func(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error {
 		if m == nil {
 			return fmt.Errorf("session store not configured")
 		}
-		return m.Transcript.PromoteIfCurrent(ctx, sessionID, messageID, msg, guard)
+		return m.Transcript.StoreAnswer(ctx, sessionID, messageID, msg, guard)
 	}
 
 	deps.AdmitModelResponse = m.TurnStore.AdmitModelResponse

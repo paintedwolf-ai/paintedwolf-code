@@ -23,11 +23,6 @@ x-paintedwolf-scenarios:
       cwd: /etc
       profile: implement
       tool: command
-  - id: verify
-    vars:
-      cwd: /etc
-      profile: implement
-      tool: verify
   - id: terminal_open
     vars:
       cwd: /etc

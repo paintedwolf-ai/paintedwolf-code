@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -33,7 +35,7 @@ func TestRewindClearsTheNextTurnQueue(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	mgr.Resources.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
+	mgr.RewindRuntime.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 1 {
 		t.Fatalf("queue setup failed: %d items", len(got.QueueItems))
 	}
@@ -162,7 +164,7 @@ func TestRewindRefusesWhileBusy(t *testing.T) {
 func TestRewindClearsTheProgressChecklist(t *testing.T) {
 	mgr, sessionID, _, repositories := newCheckpointTestSession(t)
 	testdbseed.InsertWorkflowRun(t, repositories.DB(), "run-"+sessionID, sessionID, testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(repositories.DB(), repositories)
+	store := progresstest.Over(repositories.DB(), progress.NewSQLStore(repositories.DB(), repositories))
 	mgr.SetProgressStore(store)
 	ctx := context.Background()
 
@@ -170,9 +172,9 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	firstOutcome, err := store.Apply(ctx, sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "ship the thing", State: "done"}, {Label: "verify"}},
-	}, progress.ApplyOptions{})
+	firstOutcome, err := store.Apply(ctx, sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "ship the thing", State: "done"}, {Label: "verify"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "apply first plan", err)
 	if len(firstOutcome.Snapshot.Rows) != 2 || firstOutcome.Snapshot.Rows[0].ID != "p1" || firstOutcome.Snapshot.Rows[1].ID != "p2" {
 		t.Fatalf("first plan rows = %+v, want [p1 p2]", firstOutcome.Snapshot.Rows)
@@ -187,20 +189,16 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 		t.Fatalf("progress after rewind = %+v, want empty rows and bumped version > %d", cleared, firstOutcome.Snapshot.DocumentVersion())
 	}
 
-	secondOutcome, err := store.Apply(ctx, sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "new plan"}},
-	}, progress.ApplyOptions{})
+	secondOutcome, err := store.Apply(ctx, sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "new plan"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "apply second plan", err)
 	if len(secondOutcome.Snapshot.Rows) != 1 || secondOutcome.Snapshot.Rows[0].ID != "p3" {
 		t.Fatalf("post-rewind rows = %+v, want [p3]", secondOutcome.Snapshot.Rows)
 	}
 
-	done := progress.ProgressStateDone
-	var rejected *progress.MutationRejection
-	if _, err := store.Apply(ctx, sessionID, progress.Mutation{
-		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
-	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != policycode.ProgressItemNotFound {
-		t.Fatalf("pre-rewind p1 update err = %v, want PROGRESS_ITEM_NOT_FOUND", err)
+	if number, err := store.MintItem(ctx, sessionID); err != nil || number <= 3 {
+		t.Fatalf("number after the rewind = %d, %v, want one above 3", number, err)
 	}
 }
 
@@ -219,9 +217,9 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	}
 	testutil.FailErr(t, "append anchor", repos.Transcript.AppendMessages(ctx, sessionID, anchor))
 
-	// Enable worker tracking with an unreadable worker ledger so
-	// workerState.ForSession returns WorkersInFlight==0 with WorkerReadUnknown==true.
-	mgr.Workers.State.SetWorkerEnabled(true)
+	// Wire an unreadable worker ledger through the production worker port so
+	// workerState.ForSession returns WorkersInFlight==0 with WorkersUnread set.
+	mgr.Workers.State.SetWorkers(unreadableWorkerLedger{})
 
 	if _, err := mgr.Chats.Rewinds.PreviewRewind(ctx, sessionID, anchor.ID); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
 		t.Fatalf("PreviewRewind with unreadable worker list = %v, want ErrSessionNotIdle", err)
@@ -229,4 +227,36 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	if _, err := mgr.Chats.Rewinds.RewindToPrompt(ctx, uuid.NewString(), sessionID, anchor.ID, "dummy-digest"); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
 		t.Fatalf("RewindToPrompt with unreadable worker list = %v, want ErrSessionNotIdle", err)
 	}
+}
+
+type unreadableWorkerLedger struct{}
+
+var _ workeroutcomes.CycleLedger = unreadableWorkerLedger{}
+
+func (unreadableWorkerLedger) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ParentGeneration(context.Context, string) (int64, error) {
+	return 0, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) Get(string) (*api.WorkerTask, bool) {
+	return nil, false
 }

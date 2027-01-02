@@ -2,19 +2,19 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 
+	"github.com/lycaon/lycaon/pkg/api"
+
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-// ApprovalPlanInvalid reports a malformed host approval plan.
 
 func (e *Approvals) rejectApprovalErr(
 	ctx context.Context,
@@ -25,8 +25,7 @@ func (e *Approvals) rejectApprovalErr(
 	if err == nil {
 		return nil
 	}
-	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
 	return err
@@ -41,13 +40,22 @@ func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.Checkpoin
 	if final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved {
 		reject := &toolrejection.ToolReject{Code: deniedCode}
 		if final.Result != nil {
-			toolrejection.AttachUserGuidance(reject, strings.TrimSpace(final.Result.Comments))
+			reject = toolrejection.WithUserGuidance(reject, strings.TrimSpace(final.Result.Comments))
 		}
 		return reject
 	}
 	return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 		"reason": "capability approval ended with status " + string(final.Status),
 	}}
+}
+
+// reviewedAccessReject refuses access whose review ended without permission. It
+// keeps a person's decline apart from a request that ended on its own.
+func reviewedAccessReject(deniedCode policycode.Code, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
+	if final != nil && final.Status == api.CheckpointStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
+		return approvalRefusalReject(deniedCode, isolation.PathDenialNonHumanRejected, final.ResolvedBy, "")
+	}
+	return isolationCheckpointReject(deniedCode, final)
 }
 
 // checkPolicyDecision requires an installed policy engine to return a non-nil

@@ -14,8 +14,8 @@ x-paintedwolf-families: [host_block, spec_posture]
 message: The current plan is awaiting approval.
 what: The current plan is awaiting approval.
 cause: The current plan is awaiting approval.
-why: Wait for the user to resolve the active plan approval card; dispatch and handoff remain closed while that gate is open.
-fix: Wait for the user to resolve the active plan approval card; dispatch and handoff remain closed while that gate is open.
+why: Wait for the user to resolve the active plan approval card; dispatch remains closed while that gate is open.
+fix: Wait for the user to resolve the active plan approval card; dispatch remains closed while that gate is open.
 instead: Preserve the completed plan and wait for the approval decision
 x-paintedwolf-scenarios:
   - id: default
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: handoff_reserve
+      tool: command

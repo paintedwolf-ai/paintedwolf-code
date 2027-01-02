@@ -3,7 +3,6 @@
  * En-dash in the visible label; wire/fence use ASCII `start-end`.
  */
 
-import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export type PathFileLineRange = {
   startLine: number;
@@ -24,6 +23,11 @@ export function normalizeLineRange(
   return s <= e ? { startLine: s, endLine: e } : { startLine: e, endLine: s };
 }
 
+export function referenceBasename(path: string, external = false): string {
+  const parts = path.split(external ? /[/\\]/ : "/").filter(Boolean);
+  return parts[parts.length - 1] || path || "file";
+}
+
 /** Chip label: `basename:12–34` or `@root/basename:12–34` when multi-root. */
 export function pathFileChipLabel(args: {
   path: string;
@@ -33,11 +37,7 @@ export function pathFileChipLabel(args: {
   startLine?: number | null;
   endLine?: number | null;
 }): string {
-  const base =
-    (args.name ?? "").trim() ||
-    slashPath(args.path).split("/").filter(Boolean).pop() ||
-    args.path ||
-    "file";
+  const base = args.name || referenceBasename(args.path);
   const range = normalizeLineRange(args.startLine, args.endLine);
   let label = base;
   if (range) {
@@ -53,13 +53,16 @@ export function pathFileChipLabel(args: {
   return label;
 }
 
+/** A path the host reads as an attached folder: @label/… or $variable/…. */
+const FOLDER_ADDRESS = /^(@|\$([A-Za-z_]\w*|\{[A-Za-z_]\w*\})(\/|$))/;
+
 /** Effective wire path for a root-relative path-file/path-folder reference. */
 export function effectiveRootRelativeWirePath(
   path: string,
   preserveWirePath?: boolean,
 ): string {
   if (preserveWirePath) return path;
-  return path.startsWith("@") ? `./${path}` : path;
+  return FOLDER_ADDRESS.test(path) ? `./${path}` : path;
 }
 
 export function samePathFileRange(

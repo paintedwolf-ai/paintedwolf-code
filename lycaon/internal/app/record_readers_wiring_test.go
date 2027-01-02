@@ -62,7 +62,7 @@ func newCoordinationHost(t *testing.T) *serveBuilder {
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{
-			Tasks:   &worker.TaskReads{},
+			Tasks:   worker.NewSQLServices(sqlDB, 2).Tasks,
 			Records: workerrecords.New(sqlDB),
 		},
 		workflows: &workflows.Runtime{

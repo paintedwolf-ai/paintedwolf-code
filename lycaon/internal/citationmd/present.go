@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Rendition is how one occurrence presents. Keep leaves its bytes as written;
@@ -45,11 +47,12 @@ func planParts(doc Document, decide func(Occurrence) Rendition) []partPlan {
 				if text == "" && member.InlineCode {
 					text = doc.Source[member.Span.Start:member.Span.End]
 				}
+				text = joinWords(member.Before, joinWords(text, member.Words))
 				if text != "" {
 					kept = append(kept, text)
 				}
 			}
-			plans[i].text = strings.Join(kept, ", ")
+			plans[i].text = apartFromWords(doc.Source, p.span, strings.Join(kept, ", "))
 			plans[i].removed = len(kept) == 0
 		case partLink:
 			switch {
@@ -76,6 +79,21 @@ func planParts(doc Document, decide func(Occurrence) Rendition) []partPlan {
 		}
 	}
 	return plans
+}
+
+// apartFromWords keeps a node's text from joining a word its bracket touched.
+func apartFromWords(source string, span Span, text string) string {
+	first, _ := utf8.DecodeRuneInString(text)
+	last, _ := utf8.DecodeLastRuneInString(text)
+	before, _ := utf8.DecodeLastRuneInString(source[:span.Start])
+	after, _ := utf8.DecodeRuneInString(source[span.End:])
+	if isWordRune(first) && isWordRune(before) {
+		text = " " + text
+	}
+	if isWordRune(last) && isWordRune(after) {
+		text += " "
+	}
+	return text
 }
 
 // runEnds gives, for each removed part, the offset after it and any removed parts
@@ -352,10 +370,42 @@ func FileLink(path string, line, endLine int) string {
 }
 
 var labelEscaper = strings.NewReplacer(
-	`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `*`, `\*`, `_`, `\_`, "`", "\\`", `<`, `\<`, `&`, `\&`, `~`, `\~`,
+	`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `*`, `\*`, "`", "\\`", `<`, `\<`, `&`, `\&`, `~`, `\~`,
 )
 
-func escapeLabel(label string) string { return labelEscaper.Replace(label) }
+// labelEscape is a Markdown escape in a label.
+var labelEscape = regexp.MustCompile(`\\([[:punct:]])`)
+
+// escapeLabel keeps a label literal text. Underscores inside a word open no emphasis
+// and stay as written: escaped, the text would spell a name no file has.
+func escapeLabel(label string) string {
+	var out strings.Builder
+	for i := 0; i < len(label); {
+		end := i + 1
+		if label[i] != '_' {
+			for end < len(label) && label[end] != '_' {
+				end++
+			}
+			out.WriteString(labelEscaper.Replace(label[i:end]))
+			i = end
+			continue
+		}
+		for end < len(label) && label[end] == '_' {
+			end++
+		}
+		before, _ := utf8.DecodeLastRuneInString(label[:i])
+		after, _ := utf8.DecodeRuneInString(label[end:])
+		run := label[i:end]
+		if !isWordRune(before) || !isWordRune(after) {
+			run = strings.ReplaceAll(run, "_", `\_`)
+		}
+		out.WriteString(run)
+		i = end
+	}
+	return out.String()
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // destinationEscaper keeps a path one URL path. Spaces stay raw inside the
 // angle form, so the destination still equals the path citations match by.

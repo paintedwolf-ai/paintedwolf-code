@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -20,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -52,10 +50,11 @@ type RuntimeConfig struct {
 	// SkillLookup ranks loaded skills against skills_read text; nil matches
 	// by word overlap alone.
 	SkillLookup tools.SkillLookup
-	// Rerank blends the decision engine into task-ranked tool results.
-	Rerank decide.Reranker
 	// PrivateGit is the manager worker Git tools run their prepared views through.
 	PrivateGit *privategit.Manager
+	// GitCommitRecords is the folder that names the commits being made; without
+	// it the Git tools refuse to commit files.
+	GitCommitRecords string
 	// PortablePython optionally wires a compiled Portable Python service into the direct `python` tool.
 	PortablePython *portablepython.Service
 }
@@ -86,11 +85,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	commandRunner := hostcmd.NewRunner()
 
-	gitMgr := git.NewManager()
-	surveyCat, err := survey.LoadCatalog(survey.CatalogDir())
-	if err != nil {
-		return nil, fmt.Errorf("survey catalog: %w", err)
-	}
+	gitMgr := git.NewManagerAt(cfg.GitCommitRecords)
 	schemaCfg, err := extpacks.LoadEffectiveRegistrySchemas(cfg.Catalog)
 	if err != nil {
 		return nil, fmt.Errorf("tool schemas: %w", err)
@@ -107,8 +102,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		command:        commandRunner,
 		nativeConfig:   nativeCfg,
 		toolSchemas:    schemaCfg,
-		surveyCatalog:  surveyCat,
-		rerank:         cfg.Rerank,
 		portablePython: cfg.PortablePython,
 	})
 	if err != nil {

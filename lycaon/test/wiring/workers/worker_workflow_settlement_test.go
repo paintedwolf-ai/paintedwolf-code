@@ -9,9 +9,12 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,26 +36,18 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 			testutil.FailErr(t, "resolve project root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1", sess.ProjectID).Scan(&call.Source.ActiveRootID))
 			call.Source.Roots[0].ID = call.Source.ActiveRootID
 			call.Identity.ToolCallID = uuid.NewString()
-			legs := []any{}
+			legs := []map[string]any{}
 			for i := 1; i <= 5; i++ {
-				legs = append(legs, map[string]any{"agent_type": "security-reviewer", "subject": fmt.Sprintf("Boundary %d", i), "prompt": "Trace the assigned boundary and account for unexamined scope.", "done_when": []any{"Account for the assigned boundary"}})
+				legs = append(legs, map[string]any{"agent_type": "security-reviewer", "subject": fmt.Sprintf("Boundary %d", i), "prompt": "Trace the assigned boundary and account for unexamined scope.", "done_when": []any{"Account for the assigned boundary"}, "threat_model": "Local desktop application with untrusted project content and confined subprocesses."})
 			}
-			output, err := h.ToolRegistry.Run(ctx, "fanout_plan", map[string]any{"legs": legs, "threat_model": "Local desktop application with untrusted project content and confined subprocesses."}, call)
+			_, err = workflowrowstest.New(t, h.DB, h.Workflows.Manager).Insert(ctx, sess.ID, runrows.PlanLeg, legs...)
 			testutil.FailErr(t, "plan survey", err)
-			if output == "" {
-				t.Fatal("plan returned no result")
-			}
 			_, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID)
 			testutil.FailErr(t, "enter execution", err)
 			for i := 1; i <= 5; i++ {
 				call.Identity.ToolCallID = uuid.NewString()
 				args := map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i)}
-				_, blocked, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", args)
-				testutil.FailErr(t, "admit planned identity", err)
-				if blocked {
-					t.Fatal("planned task admission blocked")
-				}
-				_, err = h.ToolRegistry.Run(ctx, "task", args, call)
+				_, err = h.StartWorker(t, call, args)
 				testutil.FailErr(t, "dispatch survey worker", err)
 			}
 			tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
@@ -90,7 +85,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 				// Recreate acknowledged delivery with the production summary projector.
 				for _, original := range tasks {
 					task, _ := h.Workers.Tasks.Get(original.ID)
-					input, ok, err := h.Sessions.Manager.Workers.Results.ReadTask(ctx, task.ID)
+					input, ok, err := h.Sessions.Manager.Workers.Results.TaskByID(ctx, task.ID)
 					testutil.FailErr(t, "read worker identity", err)
 					if !ok {
 						t.Fatal("worker identity missing")

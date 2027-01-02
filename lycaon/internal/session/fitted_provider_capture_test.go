@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,11 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -35,9 +37,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -150,8 +152,25 @@ func (l *fittedCycleLedger) ListBySession(_ context.Context, projectID, sessionI
 	return out, nil
 }
 
-func (l *fittedCycleLedger) ListPendingOutcomes(_ context.Context) ([]wire.WorkerTask, error) {
-	return append([]wire.WorkerTask(nil), l.pending...), nil
+func (l *fittedCycleLedger) ListPendingOutcomesForParent(_ context.Context, projectID, parentSessionID string) ([]wire.WorkerTask, error) {
+	var out []wire.WorkerTask
+	for _, task := range l.pending {
+		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
+}
+
+func (l *fittedCycleLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]wire.WorkerTask, error) {
+	return l.ListBySession(ctx, projectID, parentSessionID, wire.WorkerStatusComplete)
+}
+
+func (l *fittedCycleLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+func (l *fittedCycleLedger) ReadTask(_ context.Context, id string) (*wire.WorkerTask, bool, error) {
+	task, found := l.Get(id)
+	return task, found, nil
 }
 
 func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {
@@ -174,7 +193,7 @@ func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root s
 		ToolCallID:       call,
 		ArgsDigest:       digest,
 		Status:           wire.InvocationStatusCompleted,
-		Invoked:          true,
+		Invoked:          new(true),
 		StartedAt:        startedAt,
 		SettledAt:        &settled,
 		SourceVerdict:    verdict,
@@ -216,7 +235,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "session-fitted.db")
 	st := store.NewSQL(sqlDB)
-	prog := progress.NewSQLStore(sqlDB, st)
+	prog := progresstest.Over(sqlDB, progress.NewSQLStore(sqlDB, st))
 	client := &fittedScriptedClient{steps: steps}
 
 	var reg tools.ToolRegistry
@@ -227,15 +246,15 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 		schemas, err := toolschema.LoadBundled()
 		testutil.FailErr(t, "LoadBundled", err)
 		rt.Executor.Metadata.SetToolSchemas(schemas)
-		for _, name := range []string{"command", "instruct_worker", "wait", "task", "worker_history", "pack_board", "promote_overlay"} {
+		for _, name := range []string{"instruct_worker", "task", "worker_history"} {
 			n := name
 			err := dreg.Register(n, func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 				return "ok:" + n, nil
 			})
 			testutil.FailErr(t, "register "+n, err)
 		}
-		err = dreg.Register("update_progress", reporting.ProgressHandler(prog, func(_ context.Context, id string) string { return id }, nil))
-		testutil.FailErr(t, "register update_progress", err)
+		err = dreg.Register("command", progresstest.Command(prog))
+		testutil.FailErr(t, "register command", err)
 		reg = dreg
 		rtMeta = func(m *session.Host) {
 			m.Coordinator.Guards.SetToolMetadata(rt.Executor.Metadata)
@@ -247,6 +266,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	mgr := session.NewHost(st, session.Models{Client: client, Limits: limits}, reg)
 	mgr.SetProjectRegistry(project.NewSQLRegistry(sqlDB))
 	mgr.SetProgressStore(prog)
+	mgr.SetWorkerQueue(worker.NewSQLServices(sqlDB, 1).Tasks, nil, nil)
 	mgr.Workers.State.SetWorkerFacts(workeroutcomes.WorkerFactsPort{Records: workerrecords.New(sqlDB)})
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
@@ -402,61 +422,83 @@ func seedArgs(labels ...string) map[string]any {
 	return map[string]any{"replace": rows}
 }
 
-func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest string, vars map[string]any) {
+// deliverRealWorkerKick finishes a worker, gives its result to the coordinator
+// and returns the result's handle. Until the outcome is marked delivered, no
+// turn may end on it.
+func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, summary string, result *anchor.FinishedWorker) string {
 	t.Helper()
-	_, err := h.store.DB().ExecContext(t.Context(), `
-		INSERT OR IGNORE INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, 'implementer', 'complete', 'prompt', 'brief', '2026-12-12T20:48:00Z')`,
-		jobID, h.sess.ProjectID, h.sess.ID)
-	testutil.FailErr(t, "seed worker_jobs "+jobID, err)
-	h.jobs.deliver(t, h.mgr, h.sess.ID, jobID, digest, vars)
+	q := worker.NewSQLServices(h.store.DB(), 1).Queue
+	_, err := q.Enqueue(t.Context(), wire.WorkerTask{
+		ID: jobID, ProjectID: h.sess.ProjectID, ParentSessionID: h.sess.ID, AgentType: "implementer",
+		Prompt: "prompt", Brief: "brief", ExecutionTarget: wire.ExecutionTargetLocal, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue "+jobID, err)
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim "+jobID, err)
+	if won, err := q.Complete(t.Context(), claimed, wire.WorkerResult{Status: "complete", Summary: summary}); err != nil || !won {
+		t.Fatalf("complete %s: won=%v err=%v", jobID, won, err)
+	}
+	var resultID string
+	testutil.FailErr(t, "read result of "+jobID, h.store.DB().QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = ?`, jobID).Scan(&resultID))
+	if result != nil {
+		result.ResultHandle = resultID
+	}
+	h.jobs.deliver(t, h, jobID, result)
+	testutil.FailErr(t, "mark outcome delivered "+jobID, q.MarkOutcomeDelivered(t.Context(), jobID))
+	return resultID
 }
 
 // settledAttempt is the job claim each delivered worker result settles.
 const settledAttempt = 1
 
-// settledRounds reports each delivered worker's settled round to its
-// coordinator, as the worker roster does, so worker guidance can tie a result
-// to the live claim.
+// settledRounds reports each finished worker round to its coordinator, as the
+// worker roster does, so worker guidance can tie a result to the live claim.
 type settledRounds struct {
 	mu      sync.Mutex
-	notices map[string]map[string]any
+	notices map[string]anchor.FinishedWorker
 }
 
 func newSettledRounds(mgr *session.Host) *settledRounds {
-	r := &settledRounds{notices: map[string]map[string]any{}}
+	r := &settledRounds{notices: map[string]anchor.FinishedWorker{}}
 	mgr.SetWorkerResultNotices(r.notice)
+	mgr.Coordinator.Guidance.PresentOwed(owedresults.KindWorkerResult, r.present)
 	return r
 }
 
-func (r *settledRounds) notice(_ context.Context, jobID string) (map[string]any, int, error) {
+func (r *settledRounds) notice(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	notice, ok := r.notices[jobID]
 	if !ok {
 		return nil, 0, nil
 	}
-	return maps.Clone(notice), settledAttempt, nil
+	return &notice, settledAttempt, nil
 }
 
-// deliver settles the job's round and delivers its result under that claim.
-// Without a worker_result fact the round settles unacknowledged.
-func (r *settledRounds) deliver(t *testing.T, mgr *session.Host, sessionID, jobID, digest string, vars map[string]any) {
+func (r *settledRounds) present(_ context.Context, _ string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	notice := r.notices[entry.SourceID]
+	return guidancedelivery.OwedNotice{
+		Anchor:    anchor.WorkerTaskFinished,
+		Envelope:  anchor.Envelope{Subject: entry.SourceID, WorkerAttempt: settledAttempt},
+		WorkerJob: entry.SourceID,
+		Result:    notice.Vars(),
+	}, nil
+}
+
+// deliver describes the job's settled round and shows its session what it is
+// owed. Without a result the round settles unacknowledged.
+func (r *settledRounds) deliver(t *testing.T, h fittedSessionHarness, jobID string, result *anchor.FinishedWorker) {
 	t.Helper()
-	notice := map[string]any{"worker": "implementer", "leg_status": "complete", "disposition": "none", "acknowledged": false}
-	if result, ok := vars["worker_result"].(map[string]any); ok {
-		notice = result
+	notice := anchor.FinishedWorker{Worker: "implementer", LegStatus: "complete", Disposition: "none", Acknowledged: false}
+	if result != nil {
+		notice = *result
 	}
 	r.mu.Lock()
-	r.notices[jobID] = maps.Clone(notice)
+	r.notices[jobID] = notice
 	r.mu.Unlock()
-	mgr.Coordinator.Guidance.Emit(t.Context(), sessionID, anchor.WorkerTaskFinished, anchor.Envelope{
-		Subject:       jobID,
-		WorkerDigest:  digest,
-		WorkerAttempt: settledAttempt,
-		Vars:          vars,
-	})
-	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(t.Context(), sessionID))
+	testutil.FailErr(t, "DeliverPending", h.mgr.Coordinator.Guidance.DeliverPending(t.Context(), h.sess.ID, nil))
 }
 
 func appendResolvedWake(t *testing.T, h fittedSessionHarness) {
@@ -472,20 +514,20 @@ func appendResolvedWake(t *testing.T, h fittedSessionHarness) {
 
 func assertProgressLive(t *testing.T, h fittedSessionHarness, req modelcall.CompletionRequest, m fittedMetrics, wantPending int) {
 	t.Helper()
-	if !slices.Contains(m.toolNames, "update_progress") || !slices.Contains(m.toolNames, "summarize") {
-		t.Fatalf("expected update_progress and summarize in offered tools, got %v", m.toolNames)
+	if !slices.Contains(m.toolNames, "command") {
+		t.Fatalf("expected command in offered tools, got %v", m.toolNames)
 	}
 	sawProgressReceipt := false
 	for _, msg := range req.Messages {
-		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "update_progress" {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "command" {
 			sawProgressReceipt = true
 			if msg.ToolResult.Outcome == wire.ToolResultOutcomeRejected {
-				t.Fatalf("update_progress tool receipt rejected: %q", msg.ToolResult.Content)
+				t.Fatalf("plan command receipt rejected: %q", msg.ToolResult.Content)
 			}
 		}
 	}
 	if !sawProgressReceipt {
-		t.Fatal("expected at least one update_progress tool receipt in fitted request")
+		t.Fatal("expected at least one plan command receipt in fitted request")
 	}
 	snap, err := h.prog.Snapshot(t.Context(), h.sess.ID)
 	testutil.FailErr(t, "progress.Snapshot", err)
@@ -534,31 +576,31 @@ func runFittedProgressBranches(t *testing.T, defLimits settings.SessionLimits) m
 	}
 
 	run("zero_pending", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "Settled."},
 	}, "Complete single card.", 0, 2)
 
 	run("one_pending", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "Continuing."},
 	}, "Complete two cards.", 1, 2)
 
 	run("many_pending", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2", "P3", "P4")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2", "P3", "P4")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "Continuing."},
 	}, "Complete four cards.", 3, 2)
 
 	run("plain_acknowledgement", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "summarize", Args: map[string]any{"text": "ack 1"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c3", Name: "summarize", Args: map[string]any{"text": "ack 2"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c4", Name: "summarize", Args: map[string]any{"text": "ack 3"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c5", Name: "summarize", Args: map[string]any{"text": "ack 4"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c6", Name: "summarize", Args: map[string]any{"text": "ack 5"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c7", Name: "summarize", Args: map[string]any{"text": "ack 6"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"command": "cat 1.txt"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c3", Name: "command", Args: map[string]any{"command": "cat 2.txt"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c4", Name: "command", Args: map[string]any{"command": "cat 3.txt"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c5", Name: "command", Args: map[string]any{"command": "cat 4.txt"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c6", Name: "command", Args: map[string]any{"command": "cat 5.txt"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c7", Name: "command", Args: map[string]any{"command": "cat 6.txt"}}}},
 		{Content: "Acknowledged."},
 	}, "Acknowledge without closing p1.", 2, 7)
 	return out
@@ -572,22 +614,20 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 	// Fresh kick during open (unsettled) work with a pending overlay handle.
 	{
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
 			{Content: "Waiting for worker."},
 			{Content: "Acting on fresh worker result."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Open work and wait for worker.")
 		testutil.FailErr(t, "fresh init", err)
 		appendResolvedWake(t, h)
-		deliverRealWorkerKick(t, h, "job-fresh", "Host worker digest: partial findings in src/a.go.", map[string]any{
-			"worker_result": map[string]any{
-				"worker": "fixer", "leg_status": "partial", "result_handle": "result-fresh-1",
-				"disposition": "pending", "changed": []string{"src/a.go"},
-			},
+		freshResult := deliverRealWorkerKick(t, h, "job-fresh", "Worker summary: partial findings in src/a.go.", &anchor.FinishedWorker{
+			Worker: "fixer", LegStatus: "partial",
+			Disposition: "pending", Changed: []string{"src/a.go"},
 		})
 		req := runHostContinuation(t, h)
-		if findMessageContaining(req, "result-fresh-1") == "" || findMessageContaining(req, "src/a.go") == "" {
-			t.Fatal("fresh_kick missing result-fresh-1 handle or src/a.go path")
+		if findMessageContaining(req, freshResult) == "" || findMessageContaining(req, "src/a.go") == "" {
+			t.Fatal("fresh_kick missing the result handle or src/a.go path")
 		}
 		snap, err := h.prog.Snapshot(ctx, h.sess.ID)
 		testutil.FailErr(t, "fresh progress snapshot", err)
@@ -600,8 +640,8 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 	// Late result arriving AFTER the coordinator settled progress (0 pending) and answered.
 	{
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
-			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 			{Content: "All planned work is settled."},
 			{Content: "Accounting for late worker result."},
 		}, true)
@@ -612,11 +652,9 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		if len(snap.Rows) != 1 || snap.Rows[0].State != "done" {
 			t.Fatalf("late_result expected settled progress before late arrival, got %+v", snap.Rows)
 		}
-		deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", map[string]any{
-			"worker_result": map[string]any{
-				"worker": "verifier", "leg_status": "complete", "result_handle": "result-late-1",
-				"disposition": "none", "acknowledged": false,
-			},
+		lateResult := deliverRealWorkerKick(t, h, "job-late", "Worker summary: late audit after settlement.", &anchor.FinishedWorker{
+			Worker: "verifier", LegStatus: "complete",
+			Disposition: "none", Acknowledged: false,
 		})
 		req := runHostContinuation(t, h)
 		hasSettledAssistant := false
@@ -629,8 +667,8 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		if !hasSettledAssistant {
 			t.Fatal("late_result missing prior settled assistant message")
 		}
-		if findMessageContaining(req, "result-late-1") == "" {
-			t.Fatal("late_result missing result-late-1 handle")
+		if findMessageContaining(req, lateResult) == "" {
+			t.Fatal("late_result missing the result handle")
 		}
 		out["late_result"] = inspectFittedRequest(t, "late_result", req)
 	}
@@ -645,7 +683,7 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Delegate work.")
 		testutil.FailErr(t, "hist init", err)
 		appendResolvedWake(t, h)
-		deliverRealWorkerKick(t, h, "job-1", "Host worker digest: first wave.", nil)
+		deliverRealWorkerKick(t, h, "job-1", "Worker summary: first wave.", nil)
 		runHostContinuation(t, h)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after historical kick.")
 		testutil.FailErr(t, "hist next", err)
@@ -662,9 +700,9 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Delegate two waves.")
 		testutil.FailErr(t, "mixed init", err)
 		appendResolvedWake(t, h)
-		deliverRealWorkerKick(t, h, "job-1", "Host worker digest: first wave.", nil)
+		deliverRealWorkerKick(t, h, "job-1", "Worker summary: first wave.", nil)
 		runHostContinuation(t, h)
-		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second wave.", nil)
+		deliverRealWorkerKick(t, h, "job-2", "Worker summary: second wave.", nil)
 		runHostContinuation(t, h)
 		out["mixed_hist_live_kick"] = inspectFittedRequest(t, "mixed_hist_live_kick", h.llm.lastReq())
 	}
@@ -717,32 +755,25 @@ func runFittedOverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) 
 	h.mgr.Coordinator.Guidance.SetWorkers(ledger)
 	_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Coordinate overlay worker.")
 	testutil.FailErr(t, "overlay init", err)
-	deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", map[string]any{
-		"worker_result": map[string]any{
-			"worker": "fixer", "leg_status": "complete", "result_handle": "result-ov-1",
-			"disposition": "pending", "changed": []string{"src/ov.go"},
-		},
+	overlayResult := deliverRealWorkerKick(t, h, "job-ov", "Worker summary: patch ready in overlay.", &anchor.FinishedWorker{
+		Worker: "fixer", LegStatus: "complete",
+		Disposition: "pending", Changed: []string{"src/ov.go"},
 	})
 	runHostContinuation(t, h)
-	deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", map[string]any{
-		"worker_result": map[string]any{
-			"worker": "reviewer", "leg_status": "complete", "result_handle": "result-2",
-			"disposition": "none", "acknowledged": false,
-		},
+	secondResult := deliverRealWorkerKick(t, h, "job-2", "Worker summary: second worker finished.", &anchor.FinishedWorker{
+		Worker: "reviewer", LegStatus: "complete",
+		Disposition: "none", Acknowledged: false,
 	})
 	req := runHostContinuation(t, h)
 	ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
 	if !slices.Contains(ws.PendingOverlayIDs, "job-ov") {
 		t.Fatalf("older_unresolved_overlay expected job-ov still outstanding in worker state, got %v", ws.PendingOverlayIDs)
 	}
-	if findMessageContaining(req, "result-2") == "" {
-		t.Fatal("older_unresolved_overlay missing live handle result-2")
+	if findMessageContaining(req, secondResult) == "" {
+		t.Fatal("older_unresolved_overlay missing the live result handle")
 	}
 	m := inspectFittedRequest(t, "older_unresolved_overlay", req)
-	if !slices.Contains(m.toolNames, "promote_overlay") {
-		t.Fatalf("older_unresolved_overlay expected promote_overlay permitted in offered tools, got %v", m.toolNames)
-	}
-	m.retainedOvHandle = findMessageContaining(req, "result-ov-1") != "" && findMessageContaining(req, "src/ov.go") != ""
+	m.retainedOvHandle = findMessageContaining(req, overlayResult) != "" && findMessageContaining(req, "src/ov.go") != ""
 	return m
 }
 
@@ -758,6 +789,9 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Checked verification state."},
 		}, true)
+		edit := fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
+			map[string]any{"path": "a.go"}, at(3), at(6))
+		edit.ToolResult.FilesChanged = new(true)
 		err := h.store.Transcript.AppendMessages(ctx, h.sess.ID,
 			wire.Message{ID: "u-chk", Role: wire.MessageRoleUser, Content: "Verify after edit."},
 			wire.Message{
@@ -770,8 +804,7 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 			},
 			fittedExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
 				map[string]any{"command": "project-check", "cwd": "."}, at(1), at(2)),
-			fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
-				map[string]any{"path": "a.go"}, at(3), at(6)),
+			edit,
 			fittedExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, "boot:2", "root",
 				map[string]any{"command": "project-check", "cwd": "."}, passStarted, passSettled),
 		)
@@ -850,8 +883,8 @@ func runFittedLifecycleBranches(t *testing.T, defLimits settings.SessionLimits) 
 		forcedLimits := defLimits
 		forcedLimits.MaxIterations = 2
 		h := newFittedSessionHarness(t, forcedLimits, []modelcall.StreamChunk{
-			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2", "P3")}}},
-			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2", "P3")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 			{Content: "Forced closeout."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run until forced closeout.")
@@ -868,7 +901,7 @@ func runFittedLifecycleBranches(t *testing.T, defLimits settings.SessionLimits) 
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Initial exploration.")
 		testutil.FailErr(t, "pre-compact prompt", err)
 		appendResolvedWake(t, h)
-		deliverRealWorkerKick(t, h, "job-1", "Host worker digest: long exploration findings.", nil)
+		deliverRealWorkerKick(t, h, "job-1", "Worker summary: long exploration findings.", nil)
 		_, err = h.mgr.Runner.History.ForceCompact(ctx, h.sess.ID)
 		testutil.FailErr(t, "ForceCompact", err)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after compaction.")
@@ -890,7 +923,7 @@ func runFittedLifecycleBranches(t *testing.T, defLimits settings.SessionLimits) 
 	// Tool+text note.
 	{
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{Content: "Progress note beside tool call.", ToolCalls: []wire.ToolCall{{ID: "c1", Name: "summarize", Args: map[string]any{"text": "note"}}}},
+			{Content: "Progress note beside tool call.", ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: map[string]any{"command": "cat note.txt"}}}},
 			{Content: "Done."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run tool with status note.")
@@ -946,7 +979,7 @@ func TestSessionHeadInvariants(t *testing.T) {
 			kicks["mixed_hist_live_kick"].liveSysParts, kicks["mixed_hist_live_kick"].histNoneParts)
 	}
 	if !kicks["older_unresolved_overlay"].retainedOvHandle {
-		t.Fatal("older_unresolved_overlay expected retained prior overlay handle result-ov-1 and src/ov.go on head")
+		t.Fatal("older_unresolved_overlay expected retained prior overlay handle and src/ov.go on head")
 	}
 }
 
@@ -956,19 +989,17 @@ func TestSessionHeadInvariants(t *testing.T) {
 func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 	ctx := t.Context()
 	h := newFittedSessionHarness(t, settings.DefaultSessionLimits(), []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "All planned work is settled."},
 		{Content: "Accounting for late worker result."},
 	}, true)
 	_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Complete work and settle.")
 	testutil.FailErr(t, "late init", err)
 
-	deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", map[string]any{
-		"worker_result": map[string]any{"worker": "verifier", "leg_status": "complete", "result_handle": "result-late-1", "disposition": "none", "acknowledged": false},
-	})
+	lateResult := deliverRealWorkerKick(t, h, "job-late", "Worker summary: late audit after settlement.", &anchor.FinishedWorker{Worker: "verifier", LegStatus: "complete", Disposition: "none", Acknowledged: false})
 	testutil.FailErr(t, "ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
-	h.mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	req := runHostContinuation(t, h)
 	var kickRowID string
@@ -981,23 +1012,18 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 			if p.Source == wire.ContentSourceKickInstruction && p.Authority == wire.ContentAuthoritySystem {
 				hasLiveInst = true
 			}
-			if p.Source == wire.ContentSourceWorkerResultData && p.Authority == wire.ContentAuthorityNone && strings.Contains(p.Content, "result-late-1") {
+			if p.Source == wire.ContentSourceWorkerResultData && p.Authority == wire.ContentAuthorityNone && strings.Contains(p.Content, lateResult) {
 				kickRowID = msg.ID
 			}
 		}
 	}
 	if !hasLiveInst || kickRowID == "" {
-		t.Fatalf("background chunk compaction stripped live kick instruction (hasLiveInst=%v) or result-late-1 data (kickRowID=%q) before first decision", hasLiveInst, kickRowID)
-	}
-	var savedWorkerJobID string
-	testutil.FailErr(t, "query kick worker_job_id", h.store.DB().QueryRowContext(ctx, `SELECT COALESCE(worker_job_id, '') FROM messages WHERE id = ?`, kickRowID).Scan(&savedWorkerJobID))
-	if savedWorkerJobID != "job-late" {
-		t.Fatalf("saved kick message %s worker_job_id = %q, want %q", kickRowID, savedWorkerJobID, "job-late")
+		t.Fatalf("background chunk compaction stripped live kick instruction (hasLiveInst=%v) or the late result data (kickRowID=%q) before first decision", hasLiveInst, kickRowID)
 	}
 
 	// Join post-reply background compaction before the follow-up turn.
 	testutil.FailErr(t, "post-reply ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
-	h.mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	beforeFollowup := h.llm.reqCount()
 	_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Follow up after late result.")
@@ -1024,10 +1050,10 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 		if p.Source == wire.ContentSourceKickInstruction || p.Authority != wire.ContentAuthorityNone {
 			t.Fatalf("post-decision kick row retained instruction or authority: %+v", p)
 		}
-		foundDataPart = foundDataPart || (p.Source == wire.ContentSourceWorkerResultData && strings.Contains(p.Content, "result-late-1"))
+		foundDataPart = foundDataPart || (p.Source == wire.ContentSourceWorkerResultData && strings.Contains(p.Content, lateResult))
 	}
 	// Intentional post-decision chunk compaction may shrink the aged row; if uncompacted, data stays intact.
 	if postKick.CompactedChunk == nil && !foundDataPart {
-		t.Fatalf("uncompacted post-decision kick row lost result-late-1 data part: %+v", postKick.ContentParts)
+		t.Fatalf("uncompacted post-decision kick row lost the late result data part: %+v", postKick.ContentParts)
 	}
 }

@@ -2,6 +2,7 @@ package oarproducers
 
 import (
 	"context"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -37,7 +38,8 @@ type refusalDelivery struct {
 }
 
 // ObserveRejectedToolOnce is ObserveRejectedTool, delivered once for each
-// recipient and rejection. rejectionID must identify tool, args and rejection.
+// recipient and rejection, also when cells run in parallel. rejectionID must
+// identify tool, args and rejection.
 func (h *Harness) ObserveRejectedToolOnce(
 	ctx context.Context,
 	cell AuthCell,
@@ -47,13 +49,17 @@ func (h *Harness) ObserveRejectedToolOnce(
 	rejection *toolrejection.ToolReject,
 ) DeliveredRefusalObservation {
 	key := refusalDelivery{recipient: recipient, rejection: rejectionID}
-	if obs, ok := h.delivered[key]; ok {
-		return obs
+	h.deliveredMu.Lock()
+	observe := h.delivered[key]
+	if observe == nil {
+		if h.delivered == nil {
+			h.delivered = map[refusalDelivery]func() DeliveredRefusalObservation{}
+		}
+		observe = sync.OnceValue(func() DeliveredRefusalObservation {
+			return h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
+		})
+		h.delivered[key] = observe
 	}
-	obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
-	if h.delivered == nil {
-		h.delivered = map[refusalDelivery]DeliveredRefusalObservation{}
-	}
-	h.delivered[key] = obs
-	return obs
+	h.deliveredMu.Unlock()
+	return observe()
 }

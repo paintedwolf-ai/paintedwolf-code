@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/git"
@@ -173,7 +175,7 @@ func resolveGitCheckoutTarget(s *Handler, w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !foundBase {
-		s.responses.Fail(w, wire.ApiErrorCodeGitRepoNotFound, GitRepoNotFoundMsg)
+		s.responses.Refuse(w, refusal.GitRepoNotFound{})
 		return CheckoutTarget{}, false
 	}
 
@@ -273,7 +275,7 @@ func resolveImplicitCheckoutTarget(
 			}, true
 		}
 	}
-	s.responses.Fail(w, wire.ApiErrorCodeGitRepoNotFound, GitRepoNotFoundMsg)
+	s.responses.Refuse(w, refusal.GitRepoNotFound{})
 	return CheckoutTarget{}, false
 }
 
@@ -351,6 +353,16 @@ func buildLockedMutationContext(
 		}
 		return nil
 	})
+}
+
+// ignoredInTheWay are the files that only the folder holds and the refused
+// change would have replaced.
+func ignoredInTheWay(err error) []string {
+	var refused *git.OperationError
+	if errors.As(err, &refused) && refused.Reason == git.RefusedIgnoredFilesInTheWay {
+		return refused.Paths
+	}
+	return nil
 }
 
 func writeCheckoutMutationError(

@@ -3,17 +3,29 @@ id: CAPTURE_RECORD_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.max, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.max, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "CAPTURE_RECORD_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
 message: Timeline recording options are invalid
-what: '{{ tool }} received recording options it cannot use{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
+what: '{{ tool }} received recording options it cannot use{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'
 cause: record takes up to {% if paintedwolf.max %}{{ paintedwolf.max }}{% else %}8{% endif %} non-empty watch selectors and a tail_ms from 0 to 5000, and on capture_page it applies only with capture timeline.
 why: A recording is bounded so its frames and events stay one reviewable timeline.
 fix: Trim watch to the elements the claim is about, keep tail_ms within bounds, and pass capture:"timeline" when recording with capture_page.
-instead: Branch on Code CAPTURE_RECORD_INVALID; correct record and retry the same drive
+instead: Correct record and retry the same drive
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [bad_tail, empty_watch_selector, record_without_timeline, too_many_watch_selectors]
+  words:
+    bad_tail:
+      cause: tail_ms is outside the allowed range.
+    empty_watch_selector:
+      cause: a watch selector is empty.
+    record_without_timeline:
+      cause: record requires capture:"timeline" on capture_page.
+    too_many_watch_selectors:
+      cause: watch lists more selectors than allowed.
 x-paintedwolf-scenarios:
   - id: default
     vars:

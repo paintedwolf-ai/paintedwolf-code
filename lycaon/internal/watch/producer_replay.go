@@ -15,57 +15,19 @@ import (
 // receipt. Retry through the deadline heap with fresh cursors and backoff.
 func replayAfterSubscription(ctx context.Context, s *Store, reg Registration) {
 	if err := replayProducerFacts(ctx, s, reg); err != nil {
-		s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, err)
+		s.rescheduleDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
 	}
-}
-
-// ScheduleSessionReplay schedules producer-fact replay for every live watch in
-// sessionID when reading live facts or watch registrations failed.
-func (s *Store) ScheduleSessionReplay(ctx context.Context, sessionID string, err error) {
-	if !s.Configured() || strings.TrimSpace(sessionID) == "" || err == nil || isNonRetryableError(err) {
-		return
-	}
-	s.deadlines.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindSessionReplay, ID: strings.TrimSpace(sessionID)}}, err)
-}
-
-func retrySessionProducerFacts(ctx context.Context, s *Store, sessionID string) error {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id=? AND (state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%')) ORDER BY seq ASC`,
-		sessionID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		regs = append(regs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-	for _, reg := range regs {
-		replayAfterSubscription(ctx, s, reg)
-	}
-	return nil
 }
 
 func retryProducerFacts(ctx context.Context, s *Store, watchID string) error {
 	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=? AND slot_released=0`, watchID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.deadlines.flushPendingWorkerWakes(ctx, watchID)
+		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := replayProducerFacts(ctx, s, reg); err != nil {
-		return err
-	}
-	return s.deadlines.flushPendingWorkerWakes(ctx, watchID)
+	return replayProducerFacts(ctx, s, reg)
 }
 
 // Subscribe first, then replay producer facts through the same deduplication
@@ -75,32 +37,23 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 		if len(extractDecisionStatusMap(reg.Cursors)) == 0 {
 			return nil
 		}
-		snap, ok, err := lookupCoordinatorState(s, ctx, reg.Owner.SessionID)
-		if err != nil || !ok {
-			return err
-		}
-		return reconcileDecisionStatus(ctx, s, reg, snap)
+		return closeAnsweredDecisions(ctx, s, reg.Owner.SessionID, reg.WatchID)
 	}
 	if expiredAgent(reg, s.clock.Now()) {
 		return expireWatch(ctx, s, reg.WatchID, s.clock.Now())
 	}
 	req := RegisterRequest{Owner: reg.Owner, Conditions: reg.Conditions, Cursors: reg.Cursors, Repeat: reg.Lifecycle.Repeat}
+	// A producer that cannot answer keeps nothing from the others.
+	var failed []error
 	facts, err := collectInitialProcessMatches(ctx, s, req)
-	if err != nil {
-		return err
-	}
+	failed = append(failed, err)
 	for _, fact := range facts {
 		handle, _ := fact.Evidence["handle"].(string)
-		var decision PresentationDecision
-		_, matched, err := recordObservation(ctx, s, reg.WatchID, fact, map[string]string{"process_done:" + handle: fact.OccurrenceID}, &decision)
+		_, matched, err := s.RecordMatch(ctx, reg.WatchID, fact, map[string]string{"process_done:" + handle: fact.OccurrenceID})
 		if err != nil {
 			return err
 		}
 		if matched {
-			if decision.TransferredKick {
-				notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
-			}
-			notifyProcessObserve(s, reg.Owner.SessionID, handle)
 			if !req.Repeat {
 				return nil
 			}
@@ -108,26 +61,21 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 	}
 	for _, condition := range reg.Conditions {
 		if condition.Kind == "process_output" {
-			if err := reconcileOutput(ctx, s, reg, strings.TrimSpace(condition.Handle)); err != nil {
-				return err
-			}
+			failed = append(failed, reconcileOutput(ctx, s, reg, strings.TrimSpace(condition.Handle)))
 		}
 	}
 	if reg.Owner.Kind == OwnerSession && needsCoordinatorFacts(reg.Conditions) {
 		snap, ok, err := lookupCoordinatorState(s, ctx, reg.Owner.SessionID)
-		if err != nil {
-			return err
+		if err == nil && ok {
+			err = replayCoordinatorFacts(ctx, s, reg, snap)
 		}
-		if ok {
-			if err := replayCoordinatorFacts(ctx, s, reg, snap); err != nil {
-				return err
-			}
-		}
+		failed = append(failed, err)
 	}
 	if hasStandingSourceCondition(reg.Conditions) {
-		_, err = reconcileSourceWatchByID(s, ctx, reg.WatchID)
+		_, err := reconcileSourceWatchByID(s, ctx, reg.WatchID)
+		failed = append(failed, err)
 	}
-	return err
+	return errors.Join(failed...)
 }
 
 func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
@@ -139,7 +87,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			handle, _ := fact.Evidence["worker"].(string)
 			cursors = map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}
 		}
-		if _, matched, err := recordObservation(ctx, s, reg.WatchID, fact, cursors, &PresentationDecision{}); err != nil || (matched && !reg.Lifecycle.Repeat) {
+		if _, matched, err := s.RecordMatch(ctx, reg.WatchID, fact, cursors); err != nil || (matched && !reg.Lifecycle.Repeat) {
 			return err
 		}
 	}
@@ -166,22 +114,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			}
 		}
 	}
-	return reconcileDecisionStatus(ctx, s, reg, snap)
-}
-
-func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
-	open := make(map[string]bool)
-	for _, decision := range snap.OpenDecisions {
-		open[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
-	}
-	for handle, status := range extractDecisionStatusMap(reg.Cursors) {
-		if status == decisionStatusOpen && !open[handle] {
-			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, decisionStatusClosed); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return closeAnsweredDecisions(ctx, s, reg.Owner.SessionID, reg.WatchID)
 }
 
 func readRegistrationReceipt(ctx context.Context, s *Store, watchID string) (RegisterReceipt, error) {

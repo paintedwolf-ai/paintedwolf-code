@@ -2,7 +2,6 @@ package watch_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,13 +14,13 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +30,6 @@ type standingHarness struct {
 	engine    *watch.StandingEngine
 	db        db.ReadHandle
 	clock     *testutil.FakeClock
-	toolsReg  *tools.DefaultRegistry
 	rootDir   string
 	rootID    string
 	ownerID   string
@@ -155,45 +153,12 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 		},
 	})
 
-	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	testutil.FailErr(t, "load schemas", err)
-	reg, err := tools.NewCatalogRegistry(schemas)
-	testutil.FailErr(t, "new registry", err)
-	testutil.FailErr(t, "register watch tools", watch.RegisterWatchTools(reg, watch.ToolDeps{
-		Store: store,
-		ProfileConditions: map[string]map[string]bool{
-			"coordinator": {
-				"process_done": true, "process_output": true, "http_ready": true, "port_ready": true,
-				"file_change": true, "git_ref": true, "timer": true,
-			},
-		},
-		ProcessKnown:        func(_, s string) bool { return strings.HasPrefix(s, "cmd-") },
-		ProjectChat:         func(_ context.Context, p string) bool { return p == projectID },
-		StandingWatchExists: func(p, id string) bool { return h.engine.Exists(context.Background(), p, id) },
-		OverlappingStanding: h.engine.Overlapping,
-	}))
-	h.toolsReg = reg
 	return h
 }
 
-func (h *standingHarness) execTool(ctx context.Context, name string, args map[string]any, callID string) (string, error) {
-	def, ok := h.toolsReg.Definition(name)
-	if !ok {
-		return "", fmt.Errorf("missing tool %s", name)
-	}
-	return def.Handler(ctx, args, h.toolCtx(callID))
-}
-
-func (h *standingHarness) toolCtx(callID string) tools.ToolContext {
-	return tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			ProjectID: h.projectID, SessionID: "chat-1", ToolCallID: callID, Agent: "coordinator",
-		},
-		Source: tools.InvocationSource{
-			ActiveRootID: "repo",
-			Roots:        []projectroot.RootRef{{ID: h.rootID, Label: "repo", Path: h.rootDir, IsPrimary: true}},
-		},
-	}
+// propose inserts a standing_watches row from chat-1 as the host applies it.
+func (h *standingHarness) propose(ctx context.Context, name, prompt, replaces string, conditions ...map[string]any) (watch.Proposed, error) {
+	return watch.Propose(ctx, h.store, h.projectID, projectroot.RootRef{ID: h.rootID, Label: "repo", Path: h.rootDir, IsPrimary: true}, name, prompt, replaces, conditions...)
 }
 
 func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
@@ -291,11 +256,6 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 		t.Fatalf("expected 100 standing watches, got %d", len(listed))
 	}
 
-	// Agent tools cannot inspect/cancel/edit standing watches and cannot create enabled standing watches.
-	if _, cErr := h.execTool(ctx, "watch_control", map[string]any{"handle": calWatch.WatchID, "operation": "cancel"}, "c-1"); cErr == nil {
-		t.Fatal("agent watch_control must not address person-owned standing watch")
-	}
-
 	// One-shot `at` watch completes after its run settles and prunes after 30 days.
 	h.clock.Advance(10 * time.Minute)
 	testutil.FailErr(t, "advance for at watch", h.store.AdvanceDue(ctx))
@@ -336,27 +296,13 @@ func TestSW08DraftKeepTimerConversionReplacesDismissAndOneOff(t *testing.T) {
 	})
 	testutil.FailErr(t, "create existing watch", err)
 
-	// One-off follow-up ("check CI in 20 minutes"): plain watch with delivery=wake and standing_draft omitted.
-	oneOffRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 20 * 60 * 1000}},
-		"delivery":   "wake",
-	}, "one-off")
-	testutil.FailErr(t, "register one-off watch", err)
-	var oneOff map[string]any
-	_ = json.Unmarshal([]byte(oneOffRaw), &oneOff)
-	if oneOff["standing_draft"] != nil || oneOff["delivery"] != "wake" {
-		t.Fatalf("one-off watch should have no standing_draft and delivery=wake: %+v", oneOff)
-	}
-
-	// Keep an agent watch WITHOUT a draft: repeating delay_ms=10m clamps to every_minutes=15.
-	plainRepeatRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 10 * 60 * 1000}},
-		"repeat":     true,
-	}, "plain-repeat")
+	// A repeating delay below the shortest interval becomes that interval when the person keeps it.
+	plainRepeat, err := h.store.Register(ctx, watch.RegisterRequest{
+		Owner: watch.ScopeOwner(h.projectID, "chat-1", ""), Repeat: true,
+		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 10 * 60 * 1000}},
+	})
 	testutil.FailErr(t, "register plain repeating timer", err)
-	var plainRepeat map[string]any
-	_ = json.Unmarshal([]byte(plainRepeatRaw), &plainRepeat)
-	keptPlain, recPlain, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", plainRepeat["handle"].(string), watch.StandingWatchInput{
+	keptPlain, recPlain, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", plainRepeat.Handle, watch.StandingWatchInput{
 		Name:   "Kept without draft",
 		Prompt: "Run periodic check.",
 	}, 0)
@@ -365,34 +311,11 @@ func TestSW08DraftKeepTimerConversionReplacesDismissAndOneOff(t *testing.T) {
 		t.Fatalf("unexpected Keep conversion: watch=%+v receipt=%+v", keptPlain, recPlain)
 	}
 
-	// Refuse process condition on draft (WATCH_DRAFT_INVALID) and unknown replaces UUID.
-	if _, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
-		"standing":   map[string]any{"name": "Bad", "prompt": "Bad"},
-	}, "bad-draft"); err == nil || !strings.Contains(err.Error(), "WATCH_DRAFT_INVALID") {
-		t.Fatalf("expected WATCH_DRAFT_INVALID for process condition, got %v", err)
-	}
-	if _, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"}},
-		"standing":   map[string]any{"name": "Bad rep", "prompt": "Bad", "replaces": "00000000-0000-4000-8000-000000000099"},
-	}, "bad-rep"); err == nil || !strings.Contains(err.Error(), "WATCH_DRAFT_INVALID") {
-		t.Fatalf("expected WATCH_DRAFT_INVALID for unknown replaces, got %v", err)
-	}
-
-	// Overlapping draft reports overlapping_standing, and Keep with replaces edits the target watch.
-	repRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"}},
-		"standing": map[string]any{
-			"name":     "Main branch monitor v2",
-			"prompt":   "Summarize commits on main.",
-			"replaces": existing.WatchID,
-		},
-	}, "draft-replaces")
-	testutil.FailErr(t, "register replaces draft", err)
-	var repReceipt watch.RegisterReceipt
-	_ = json.Unmarshal([]byte(repRaw), &repReceipt)
-	if !repReceipt.StandingDraft || len(repReceipt.OverlappingStanding) != 1 || repReceipt.OverlappingStanding[0].WatchID != existing.WatchID {
-		t.Fatalf("expected overlapping_standing=[%s], got %+v", existing.WatchID, repReceipt)
+	// A proposal names what it overlaps, and keeping it with replaces edits that watch.
+	replacing, err := h.propose(ctx, "Main branch monitor v2", "Summarize commits on main.", existing.WatchID, watch.OnMain())
+	testutil.FailErr(t, "propose the replacement", err)
+	if replacing.Overlaps != existing.WatchID {
+		t.Fatalf("overlaps %q, want %s", replacing.Overlaps, existing.WatchID)
 	}
 
 	// Stale base_revision on Keep with replaces fails with RevisionConflictError without consuming the draft.
@@ -401,47 +324,28 @@ func TestSW08DraftKeepTimerConversionReplacesDismissAndOneOff(t *testing.T) {
 	})
 	testutil.FailErr(t, "intermediate edit", err)
 	var revConflict *watch.RevisionConflictError
-	if _, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", repReceipt.Handle, watch.StandingWatchInput{}, 1); !errors.As(err, &revConflict) {
+	if _, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", replacing.Handle, watch.StandingWatchInput{}, 1); !errors.As(err, &revConflict) {
 		t.Fatalf("expected RevisionConflictError on stale replaces Keep, got %v", err)
 	}
-	editedWatch, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", repReceipt.Handle, watch.StandingWatchInput{}, 2)
+	editedWatch, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", replacing.Handle, watch.StandingWatchInput{}, 2)
 	testutil.FailErr(t, "keep replaces with current revision", err)
 	if editedWatch.WatchID != existing.WatchID || editedWatch.Name != "Main branch monitor v2" || editedWatch.Revision != 3 {
 		t.Fatalf("expected replaces Keep to update %s to rev 3, got %+v", existing.WatchID, editedWatch)
 	}
 
 	// Dismissed draft blocks identical conditions in the same chat while allowing a different timer.
-	disRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{
-			"kind": "timer", "calendar": map[string]any{"days": []any{"weekdays"}, "times": []any{"09:00"}}, "time_zone": "UTC",
-		}},
-		"repeat":   true,
-		"standing": map[string]any{"name": "Daily standup", "prompt": "Summarize yesterday."},
-	}, "draft-dismiss")
-	testutil.FailErr(t, "register draft to dismiss", err)
-	var disRec watch.RegisterReceipt
-	_ = json.Unmarshal([]byte(disRaw), &disRec)
-	cancelRec, err := h.engine.CancelByPerson(ctx, "chat-1", disRec.Handle)
+	declined, err := h.propose(ctx, "Daily standup", "Summarize yesterday.", "", watch.OnWeekdays("09:00", "UTC"))
+	testutil.FailErr(t, "propose a watch to dismiss", err)
+	cancelRec, err := h.engine.CancelByPerson(ctx, "chat-1", declined.Handle)
 	testutil.FailErr(t, "dismiss draft", err)
 	if cancelRec.Outcome != watch.OutcomeDismissed {
 		t.Fatalf("dismissed draft outcome = %s, want dismissed", cancelRec.Outcome)
 	}
-	if _, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{
-			"kind": "timer", "calendar": map[string]any{"days": []any{"weekdays"}, "times": []any{"09:00"}}, "time_zone": "UTC",
-		}},
-		"repeat":   true,
-		"standing": map[string]any{"name": "Renamed duplicate", "prompt": "Different wording"},
-	}, "draft-dup"); err == nil || !strings.Contains(err.Error(), "WATCH_DRAFT_DISMISSED") {
+	var refused *recordrelations.RequestRefusedError
+	if _, err := h.propose(ctx, "Renamed duplicate", "Different wording", "", watch.OnWeekdays("09:00", "UTC")); !errors.As(err, &refused) || refused.Code != policycode.WatchDraftDismissed {
 		t.Fatalf("expected WATCH_DRAFT_DISMISSED on identical conditions, got %v", err)
 	}
-	if _, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{
-			"kind": "timer", "calendar": map[string]any{"days": []any{"weekdays"}, "times": []any{"10:00"}}, "time_zone": "UTC",
-		}},
-		"repeat":   true,
-		"standing": map[string]any{"name": "10am standup", "prompt": "Different timer"},
-	}, "draft-diff-timer"); err != nil {
+	if _, err := h.propose(ctx, "10am standup", "Different timer", "", watch.OnWeekdays("10:00", "UTC")); err != nil {
 		t.Fatalf("draft with different timer must be accepted, got %v", err)
 	}
 }
@@ -485,7 +389,7 @@ func TestSW08ConcurrencyApprovalHoldAndOverlap(t *testing.T) {
 	testutil.FailErr(t, "edit during active run", err)
 	r1Before, _, _ := h.engine.ListRuns(ctx, h.projectID, sw1.WatchID, "", 5)
 
-	testutil.FailErr(t, "mark run 1 waiting_for_owner", h.engine.MarkWaitingForOwner(ctx, r1Before[0].SessionID))
+	testutil.FailErr(t, "mark run 1 waiting_for_owner", h.engine.MarkWaitingForOwnerByID(ctx, r1Before[0].RunID, r1Before[0].SessionID, ""))
 	runs5After, _, _ := h.engine.ListRuns(ctx, h.projectID, fiveIDs[4], "", 5)
 	if runs5After[0].Status != watch.RunRunning {
 		t.Fatalf("expected 5th watch to dispatch when run 1 entered waiting_for_owner, got %+v", runs5After)
@@ -597,16 +501,8 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 	h := newStandingHarness(t, walkStart)
 	ctx := t.Context()
 
-	walkDraftRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{
-			"kind": "timer", "calendar": map[string]any{"days": []any{"weekdays"}, "times": []any{"09:00"}}, "time_zone": "UTC",
-		}},
-		"repeat":   true,
-		"standing": map[string]any{"name": "Weekday main review", "prompt": "Review new commits on main."},
-	}, "walk-draft")
+	walkDraft, err := h.propose(ctx, "Weekday main review", "Review new commits on main.", "", watch.OnWeekdays("09:00", "UTC"))
 	testutil.FailErr(t, "create walkthrough draft", err)
-	var walkDraft watch.RegisterReceipt
-	_ = json.Unmarshal([]byte(walkDraftRaw), &walkDraft)
 
 	gate := awaitstore.Condition{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}
 	walkSW, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", walkDraft.Handle, watch.StandingWatchInput{

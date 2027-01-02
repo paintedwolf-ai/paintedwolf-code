@@ -222,11 +222,11 @@ func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T
 			h = newQuiescenceHarness(
 				t,
 				doneSnap,
-				func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
+				func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
 					if allowSuccessorWake.Load() {
-						return ""
+						return "", nil
 					}
-					return api.WakeReasonNonActionable
+					return api.WakeReasonNonActionable, nil
 				},
 				func(runCtx context.Context, _ loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 					defer close(successorExited)
@@ -329,8 +329,8 @@ func TestQuiescenceSettlement_CancelledPredecessorWithdrawnWakeSettlesOnce(t *te
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			promptCalls.Add(1)
@@ -387,8 +387,8 @@ func TestQuiescenceSettlement_CancelledCallerFinishAndDrainSettleOnce(t *testing
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			promptCalls.Add(1)
@@ -432,8 +432,8 @@ func TestQuiescenceSettlement_CancelledPredecessorLiveObligationStaysBusy(t *tes
 	h = newQuiescenceHarness(
 		t,
 		openSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			if in.Wake != anchor.LoopWake {
@@ -485,8 +485,8 @@ func TestQuiescenceSettlement_HostShutdownReportsInterrupted(t *testing.T) {
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			return &promptresult.Result{}, nil

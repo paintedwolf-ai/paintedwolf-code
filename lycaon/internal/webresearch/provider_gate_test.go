@@ -3,11 +3,13 @@ package webresearch
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/credentialstore"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/credentialstore"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/webindex"
@@ -39,23 +41,6 @@ func (m *memQuotaStore) ReserveProviderQuota(_ context.Context, providerID, utcD
 	}
 	m.count[key]++
 	return true, nil
-}
-
-func TestProviderGateMinInterval(t *testing.T) {
-	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
-	clock := now
-	g := newProviderGate("mwmbl", &PacingSpec{MinIntervalMS: 1000}, &memQuotaStore{}, func() time.Time { return clock })
-	if err := g.acquire(context.Background(), false); err != nil {
-		testutil.FailErr(t, "first acquire", err)
-	}
-	clock = clock.Add(500 * time.Millisecond)
-	if err := g.acquire(context.Background(), false); err == nil {
-		t.Fatal("expected paced on second immediate acquire")
-	}
-	clock = clock.Add(600 * time.Millisecond)
-	if err := g.acquire(context.Background(), false); err != nil {
-		testutil.FailErr(t, "acquire after interval", err)
-	}
 }
 
 func TestProviderGateDailyCapPersisted(t *testing.T) {
@@ -115,35 +100,6 @@ func TestProviderGateResetCooldownPreservesDurableQuota(t *testing.T) {
 	}
 }
 
-func TestProviderGateWaitAllowanceQueues(t *testing.T) {
-	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
-	g := newProviderGate("mwmbl", &PacingSpec{MinIntervalMS: 100}, &memQuotaStore{}, func() time.Time { return now })
-	ctx := context.Background()
-	testutil.FailErr(t, "first acquire", g.acquire(ctx, false))
-
-	// With a wait allowance covering the pacing gap, the second call queues
-	// for its reserved slot instead of skipping.
-	testutil.FailErr(t, "queued acquire", g.acquire(withProviderGateWait(ctx, time.Second), false))
-	if !g.nextFree.Equal(now.Add(200 * time.Millisecond)) {
-		t.Fatalf("nextFree = %v, want %v after second queued slot", g.nextFree, now.Add(200*time.Millisecond))
-	}
-
-	// Without an allowance the next call (slot now two intervals out) skips.
-	if err := g.acquire(ctx, false); err == nil {
-		t.Fatal("expected paced skip without wait allowance")
-	}
-}
-
-func TestProviderGateWaitAllowanceTooSmallSkips(t *testing.T) {
-	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
-	g := newProviderGate("github", &PacingSpec{MinIntervalMS: 6000}, &memQuotaStore{}, func() time.Time { return now })
-	ctx := context.Background()
-	testutil.FailErr(t, "first acquire", g.acquire(ctx, false))
-	if err := g.acquire(withProviderGateWait(ctx, time.Second), false); err == nil {
-		t.Fatal("expected paced skip when the slot is beyond the allowance")
-	}
-}
-
 type stubGateProvider struct {
 	id    string
 	kind  ProviderKind
@@ -172,7 +128,7 @@ func TestProviderGateCancelWhileWaitingReportsReasonCutAndPreservesHealth(t *tes
 	}
 
 	for attempt := 0; attempt < providerHealthFailureThreshold+1; attempt++ {
-		ctx, cancel := context.WithCancel(withProviderGateWait(context.Background(), 5*time.Second))
+		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		out := wrapped.Search(ctx, Settings{}, "test query", 5)
 		if out.reason != ReasonCut {
@@ -187,46 +143,21 @@ func TestProviderGateCancelWhileWaitingReportsReasonCutAndPreservesHealth(t *tes
 	}
 }
 
-func TestProviderGateRechecksCooldownAfterWait(t *testing.T) {
-	var (
-		mu  sync.Mutex
-		now = time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
-	)
-	clock := func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return now
-	}
-	gate := newProviderGate("mwmbl", &PacingSpec{MinIntervalMS: 40, Cooldown429S: 60}, &memQuotaStore{}, clock)
-	testutil.FailErr(t, "first acquire", gate.acquire(context.Background(), false))
-
-	inner := &stubGateProvider{id: "mwmbl", kind: KindKeyless}
-	gated := &gatedSearchProvider{inner: inner, gate: gate, entry: CatalogEntry{ID: "mwmbl"}}
-
-	// Trigger cooldown while the queued caller is waiting for its pacing slot.
-	done := make(chan providerOutcome, 1)
-	go func() {
-		done <- gated.Search(withProviderGateWait(context.Background(), time.Second), Settings{}, "test", 5)
-	}()
-	// Wait until nextFree advances (meaning the goroutine reserved the second slot), then cool down.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		gate.mu.Lock()
-		reserved := gate.nextFree.After(now.Add(40 * time.Millisecond))
-		gate.mu.Unlock()
-		if reserved {
-			break
+// A cooldown that starts while a search waits for its turn ends the wait.
+func TestProviderGateCooldownEndsTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := newProviderGate("p", &PacingSpec{MinIntervalMS: 6000, Cooldown429S: 60}, &memQuotaStore{}, nil)
+		testutil.FailErr(t, "first turn", gate.acquire(t.Context(), false))
+		inner := &stubGateProvider{id: "p", kind: KindKeyless}
+		gated := &gatedSearchProvider{inner: inner, gate: gate, entry: CatalogEntry{ID: "p"}}
+		done := make(chan providerOutcome, 1)
+		go func() { done <- gated.Search(t.Context(), Settings{}, "test", 5) }()
+		synctest.Wait()
+		gate.coolDown()
+		if out := <-done; out.reason != ReasonPaced || inner.calls != 0 {
+			t.Errorf("outcome = %+v after %d calls, want paced without a call", out, inner.calls)
 		}
-	}
-	gate.coolDown()
-
-	out := <-done
-	if out.reason != ReasonPaced {
-		t.Fatalf("reason = %q, want %q after cooldown during wait", out.reason, ReasonPaced)
-	}
-	if inner.calls != 0 {
-		t.Fatalf("inner calls = %d, want 0 when cooldown started during wait", inner.calls)
-	}
+	})
 }
 
 func TestProviderGateAuthenticatedBypass(t *testing.T) {
@@ -368,7 +299,7 @@ providers:
 	cfg, openErr := OpenConfigStore(filepath.Join(t.TempDir(), "web-research-config.yaml"))
 	testutil.FailErr(t, "open web research store", openErr)
 	testutil.FailErr(t, "ApplyPrefs", cfg.ApplyPrefs(nil, nil, nil, []string{}))
-	cfg, openErr = OpenConfigStore(cfg.path)
+	cfg, openErr = OpenConfigStore(cfg.file.Path())
 	testutil.FailErr(t, "open web research store", openErr)
 	s := DefaultSettings(nil, cfg, cat)
 	if len(s.EnabledProviders) != 0 {

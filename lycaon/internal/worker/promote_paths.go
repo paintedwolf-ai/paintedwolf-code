@@ -3,7 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,15 +12,29 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/syntaxhealth"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/pathglob"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
+
+func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
+	if s == nil || task == nil {
+		return nil, nil
+	}
+	roots := s.taskRootRefs(ctx, task)
+	entries, _, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	return workercompletion.EntryPaths(entries), nil
+}
 
 type promoteScope uint8
 
@@ -180,7 +193,7 @@ func validatePromoteResolutionPaths(task *api.WorkerTask, roots []projectroot.Ro
 
 const maxOverlayIntentSummaryRunes = 400
 
-// EnrichOverlayIntent attaches a compact worker-intent block for preview_overlay.
+// EnrichOverlayIntent attaches a compact worker-intent block for a look at its changes.
 func EnrichOverlayIntent(out *api.WorkerMergeResult, task *api.WorkerTask) {
 	if out == nil || task == nil {
 		return
@@ -205,82 +218,16 @@ func truncateOverlayIntent(s string) string {
 	return runeclamp.Clamp(strings.TrimSpace(s), maxOverlayIntentSummaryRunes)
 }
 
-type promoteSyntaxIssue struct {
-	path                  string
-	change                syntaxhealth.Change
-	unhealthyCount        int
-	unhealthyInScopeCount int
-}
-
-func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePaths []string) *promoteSyntaxIssue {
-	return validatePromoteSyntaxWith(ctx, plans, scopePaths, syntaxhealth.EvaluateFinal)
-}
-
-func validatePromoteSyntaxWith(
-	ctx context.Context,
-	plans []promoteMutation,
-	scopePaths []string,
-	eval func(context.Context, string, []byte) syntaxhealth.Change,
-) *promoteSyntaxIssue {
-	var issue *promoteSyntaxIssue
-	type fileKey struct{ root, path string }
-	seenUnhealthy := make(map[fileKey]struct{})
-	for _, plan := range plans {
-		if plan.noop || !plan.targetExists {
-			continue
-		}
-		change := eval(ctx, plan.path, plan.target)
-		if change.Transition == syntaxhealth.TransitionAllowed {
-			continue
-		}
-		// Any host parser failure, timeout, or cancellation prevents an
-		// exhaustive syntax assessment; fail closed to that failure instead of
-		// presenting partial syntax counts.
-		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
-			return &promoteSyntaxIssue{path: plan.path, change: change}
-		}
-		if issue == nil {
-			issue = &promoteSyntaxIssue{path: plan.path, change: change}
-		}
-		key := fileKey{plan.rootID, strings.TrimPrefix(filepath.ToSlash(plan.path), "./")}
-		if _, dup := seenUnhealthy[key]; dup {
-			continue
-		}
-		seenUnhealthy[key] = struct{}{}
-		issue.unhealthyCount++
-		if pathInSuggestedScope(plan.path, scopePaths) {
-			issue.unhealthyInScopeCount++
-		}
-	}
-	return issue
-}
-
-func pathInSuggestedScope(relPath string, scopePaths []string) bool {
-	for _, pattern := range scopePaths {
-		if pathglob.Covers(pattern, relPath) {
-			return true
-		}
-	}
-	return false
-}
-
-func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
-	data := issue.change.FeedbackFacts("merged")
-	data["job_id"] = jobID
-	data["path"] = issue.path
-	if issue.unhealthyCount > 0 {
-		data["unhealthy_count"] = issue.unhealthyCount
-		data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
-	}
-	return data
-}
-
 type promoteFileLock struct {
+	dir  string
 	file *os.File
 }
 
 func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLock, error) {
 	path := filepath.Join(dataDir, "promote.lock")
+	if _, err := promotionEntry(path, 0); err != nil {
+		return nil, err
+	}
 	file, err := filelock.Open(path)
 	if err != nil {
 		return nil, err
@@ -296,7 +243,7 @@ func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLo
 			return nil, lockErr
 		}
 		if held {
-			return &promoteFileLock{file: file}, nil
+			return &promoteFileLock{dir: dataDir, file: file}, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -318,16 +265,16 @@ func (l *promoteFileLock) release() {
 
 func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 	return api.WorkerMergeConflict{
-		Path:         c.Path,
-		Reason:       c.Reason,
-		Base:         c.Base,
-		Primary:      c.Primary,
-		Branch:       c.Branch,
-		Summary:      append([]string(nil), c.Summary...),
-		Hunks:        append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		BranchDelta:  BranchDelta(c.Primary, c.Branch),
-		BaseDelta:    c.baseDelta(),
-		ConflictTier: ClassifyConflictTier(c),
+		Path:              c.Path,
+		Reason:            c.Reason,
+		Base:              c.Base,
+		Primary:           c.Primary,
+		Branch:            c.Branch,
+		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		BranchDelta:       BranchDelta(c.Primary, c.Branch),
+		BaseDelta:         c.baseDelta(),
+		ConflictTier:      ClassifyConflictTier(c),
+		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
 	}
 }
 
@@ -337,7 +284,7 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 	for i, c := range assessment.Conflicts {
 		conflict := projectConflictForSpill(c)
 		if i < len(out.Conflicts) {
-			conflict.OverlapWorkerIDs = out.Conflicts[i].OverlapWorkerIDs
+			conflict.OverlapOverlayIDs, conflict.Summary = out.Conflicts[i].OverlapOverlayIDs, out.Conflicts[i].Summary
 		}
 		spill.Conflicts = append(spill.Conflicts, conflict)
 	}
@@ -352,7 +299,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 		return "", nil
 	}
 	rel := tooloutput.PromoteSpillRelPath(overlayID)
-	raw, err := json.Marshal(result)
+	raw, err := literaljson.Marshal(result)
 	if err != nil {
 		return "", err
 	}
@@ -374,7 +321,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 	return rel, nil
 }
 
-func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
+func attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
 	if out == nil || len(assessment.Conflicts) == 0 {
 		return
 	}
@@ -388,4 +335,51 @@ func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *ap
 	}
 	out.SpillID = spillID
 	out.SpillPath = rel
+}
+
+// authorizedPromoteGitDirs maps each registered promotion root ID to its exact verified
+// linked-worktree Git metadata directories (worktree gitdir and shared commondir).
+// Only roots whose .git gitlink is structurally proven by privategit.LinkedWorktreeGitDirs
+// are authorized, and each authorization is scoped strictly to its own root ID so one root
+// cannot authorize another root's metadata or widen prefix matches.
+func authorizedPromoteGitDirs(task *api.WorkerTask, roots []projectroot.RootRef) map[string]checkpoint.AuthorizedGitDir {
+	type rootTarget struct {
+		id   string
+		path string
+	}
+	var targets []rootTarget
+	hasPrimary := false
+	for _, r := range roots {
+		if r.Outside {
+			continue
+		}
+		if r.IsPrimary {
+			hasPrimary = true
+		}
+		id := r.ID
+		p := r.Path
+		if id != "" && p != "" {
+			targets = append(targets, rootTarget{id: id, path: p})
+		}
+	}
+	if !hasPrimary && task != nil {
+		id := task.WorkspaceRootID
+		p := task.WorkspacePath
+		if id != "" && p != "" {
+			targets = append(targets, rootTarget{id: id, path: p})
+		}
+	}
+	var allowed map[string]checkpoint.AuthorizedGitDir
+	for _, t := range targets {
+		if gitDir, commonDir, ok := privategit.LinkedWorktreeGitDirs(t.path); ok {
+			if allowed == nil {
+				allowed = make(map[string]checkpoint.AuthorizedGitDir, len(targets))
+			}
+			allowed[t.id] = checkpoint.AuthorizedGitDir{
+				GitDir:    gitDir,
+				CommonDir: commonDir,
+			}
+		}
+	}
+	return allowed
 }

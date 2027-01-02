@@ -8,19 +8,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestFreeChatImplementerTask(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
-			Pattern: "^Add a // TODO: review here comment",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "c1",
-				Name: "task",
-				Args: TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"),
-			}},
+			Pattern:      "^Add a // TODO: review here comment",
+			ToolCalls:    []llm.MockToolCall{MockWorkerStart("c1", TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"))},
 			FollowUpText: "Delegated to implementer.",
 		},
 		{
@@ -33,8 +28,7 @@ func TestFreeChatImplementerTask(t *testing.T) {
 			FollowUpText: "Added the TODO comment at the top of main.go.",
 		},
 	}})
-	rec := llmtest.NewRecordingClient(mock)
-	h := BuildForTest(t, WithLLMClient(rec))
+	h := BuildForTest(t, WithLLMClient(mock))
 	h.Start(t)
 
 	ctx := context.Background()
@@ -53,7 +47,7 @@ func TestFreeChatImplementerTask(t *testing.T) {
 	if err := DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "DrainPendingWorkerJobs", err)
 	}
-	if err := PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID); err != nil {
+	if err := PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "PromotePendingWriteOverlays", err)
 	}
 	data, err := os.ReadFile(mainPath)
@@ -62,17 +56,6 @@ func TestFreeChatImplementerTask(t *testing.T) {
 		t.Fatalf("main.go = %q want TODO comment after worker promote", string(data))
 	}
 
-	foundTask := false
-	for _, req := range rec.AllRequests() {
-		for _, tc := range req.Tools {
-			if tc.Name == "task" {
-				foundTask = true
-			}
-		}
-	}
-	if !foundTask {
-		t.Fatal("coordinator completion request must expose task tool")
-	}
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "h.Workflows.Manager.GetActive failed", err)
 	if run == nil || run.WorkflowID != "implement" {
@@ -95,7 +78,9 @@ func TestFreeChatImplementerChildIncludesCommandInSchema(t *testing.T) {
 	testutil.FailErr(t, "agents.Get", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	hasCommand := false
-	for _, meta := range policy.ListForPrompt(ctx, child, prof.ToolProfile) {
+	listed, err := policy.ListForPrompt(ctx, child, prof.ToolProfile)
+	testutil.FailErr(t, "list tools", err)
+	for _, meta := range listed {
 		if meta.Name == "command" {
 			hasCommand = true
 		}

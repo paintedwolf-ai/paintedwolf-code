@@ -58,8 +58,9 @@ func (l *turnCloseout) closeoutRetryBudget(ctx context.Context, sessionID string
 	}
 	budget := closeoutRetryBudget{kick: anchor.CoordinatorCitationGrounding, attempt: st.closeoutRetry.attempt, limit: limit}
 	if l.Deps.RecordGroundingFriction != nil {
-		friction := l.Deps.RecordGroundingFriction(ctx, sessionID)
-		budget.friction = &friction
+		if friction, err := l.Deps.RecordGroundingFriction(ctx, sessionID); err == nil {
+			budget.friction = &friction
+		}
 	}
 	return budget
 }

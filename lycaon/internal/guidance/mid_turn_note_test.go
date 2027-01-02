@@ -226,8 +226,12 @@ func TestAuditMidTurnNote(t *testing.T) {
 		{name: "AC-MID-03 cited update publishes without its marker", text: "The timeout is set in [read#3:42]. Checking callers.", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Checking callers", absent: "read#3", traced: true},
 		{name: "AC-MID-04 uncited after observations withholds", text: "Still looking.", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteUngrounded.String()},
 		{name: "AC-MID-05 invalid citation withholds and charges", text: "See [read#99:1].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
-		{name: "AC-MID-05 uncovered range withholds", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
+		{name: "a range keeps only the lines its read showed", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "L42-L50", traced: true},
 		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Dispatched the worker.", traced: true},
+		{name: "words beside a handle stay text", text: "The worker reported back [task#1 round 4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "reported back round 4.", absent: "task#1", traced: true},
+		{name: "words beside a handle do not make it resolve", text: "The worker reported back [task#9 round 4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
+		{name: "words beside a path stay text", text: "The worker found it [reader finding, a.go:42].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "reader finding", traced: true},
+		{name: "words beside a path do not make it resolve", text: "The worker found it [a.go:99 via the reader].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
 		{name: "AC-MID-06 survey handle keeps existence semantics", text: "The package exists [list#2].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-06 command receipt", text: "Tests ran [command#4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-12 unknown artifact withholds without friction", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteArtifactUnknown.String()},
@@ -292,7 +296,7 @@ func TestAuditMidTurnNote(t *testing.T) {
 func TestMidTurnWithheldDataLeadsWithThisRequestsHandles(t *testing.T) {
 	t.Parallel()
 	got := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
-		Text: "Waiting on the worker.", Evidence: midTurnLedger(), CitationsRequired: true, RecentHandles: []string{"task#1", "read#3"},
+		Text: "Waiting on the worker [read#99].", Evidence: midTurnLedger(), CitationsRequired: true, RecentHandles: []string{"task#1", "read#3"},
 	})
 	if sample, _ := got.Data["observed_handles_sample"].(string); !strings.HasPrefix(sample, "task#1") {
 		t.Fatalf("handle sample = %q", sample)
@@ -325,21 +329,6 @@ func TestIntentWindowObservations(t *testing.T) {
 	handles := guidance.IntentWindowHandles([]api.Message{read, user, {Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}}, {Role: api.MessageRoleTool, EvidenceHandles: []string{"task#1"}}}, 1)
 	if len(handles) != 1 || handles[0] != "task#1" {
 		t.Fatalf("handles = %v", handles)
-	}
-}
-
-func TestIntentWindowWorkerFactsReadOnlyStructuredRows(t *testing.T) {
-	t.Parallel()
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"},
-		{Role: api.MessageRoleAssistant, Content: "All workers succeeded."},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "w1", AgentType: "explore"}}},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "w2", AgentType: "implement"}}},
-		{Role: api.MessageRoleUser, Visibility: api.MessageVisibilityInternal, WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "w1", AgentType: "explore", Status: "completed"}},
-	}
-	got := guidance.IntentWindowWorkerFacts(history)
-	if len(got) != 2 || got[0] != (guidance.MidTurnWorkerFact{AgentType: "explore", Status: "completed"}) || got[1].Status != "started" {
-		t.Fatalf("facts = %+v", got)
 	}
 }
 

@@ -556,8 +556,7 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 	// 4. TB01 catalog live typed refusal codes:
 	//    - FETCH_URL_BLOCKED for destination validation (loopback/private SSRF block)
 	//    - WEB_SEARCH_HOST_DENIED for egress gate host denial
-	//    - FETCH_URL_DEST_DENIED explicitly retained as legacy exclusion (not emitted here)
-	t.Run("tb01_live_fetch_url_codes_and_legacy_exclusion", func(t *testing.T) {
+	t.Run("tb01_live_fetch_url_codes", func(t *testing.T) {
 		reg := tools.NewDefaultRegistry()
 		err := webresearch.RegisterToolsWithFactory(reg, webresearch.ToolDeps{
 			Crawler:     webresearch.NewCrawler(nil),
@@ -577,9 +576,6 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 		var reject *toolrejection.ToolReject
 		if !errors.As(runErr, &reject) || reject.Code != policycode.FetchUrlBlocked {
 			t.Fatalf("fetch_url loopback error = %T (%v), want FETCH_URL_BLOCKED", runErr, runErr)
-		}
-		if reject.Code == policycode.FetchUrlDestDenied {
-			t.Fatalf("legacy deprecated code FETCH_URL_DEST_DENIED must not be emitted")
 		}
 		if refusedArrivals.Load()-before != 0 {
 			t.Fatalf("blocked fetch_url still reached loopback fixture")
@@ -614,7 +610,6 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 		"tcp_arrivals":           tcpArrivals.Load(),
 		"egress_gate_code":       "WEB_SEARCH_HOST_DENIED",
 		"destination_block_code": "FETCH_URL_BLOCKED",
-		"legacy_excluded_code":   "FETCH_URL_DEST_DENIED",
 	})
 }
 
@@ -925,14 +920,14 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				gc := oar.NewGuardContext()
 				gc.Session.SessionID = t.Name()
 				gc.Invocation = oar.InvocationFacts{Tool: "command"}
-				policyfacts.ObserveConfine(gc, confine.Observation{
+				policyfacts.ObserveConfine(gc, confinetest.Judged(confine.Observation{
 					Applied:      true,
 					FailedStages: []string{"fixture"},
 					Refusals: confine.SandboxRefusals{
 						Witness:  confine.WitnessKernel,
 						Refusals: []confine.SandboxRefusal{tc.refusal},
 					},
-				})
+				}))
 				if !tc.checkFact(gc) {
 					t.Fatalf("ObserveConfine did not populate expected refusal fact for %s: %+v", tc.name, gc.Refusals)
 				}
@@ -981,14 +976,14 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				TrustTier: api.ContentTrustTierUntrusted,
 				Source:    "command",
 			}})
-			policyfacts.ObserveConfine(gc, confine.Observation{
+			policyfacts.ObserveConfine(gc, confinetest.Judged(confine.Observation{
 				Applied:      true,
 				FailedStages: []string{"fixture"},
 				Refusals: confine.SandboxRefusals{
 					Witness:  confine.WitnessKernel,
 					Refusals: []confine.SandboxRefusal{ref},
 				},
-			})
+			}))
 			res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPost, gc)
 			if err != nil {
 				t.Fatalf("pipeline.EvaluateBlock(stderr=%q): %v", stderrText, err)

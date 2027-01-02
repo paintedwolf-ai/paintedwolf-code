@@ -51,10 +51,8 @@ func namedAddPreparationVisits(t *testing.T, tracked bool, unrelated int) int {
 		gittest.Run(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "baseline")
 		testutil.FailErr(t, "modify selected file", os.WriteFile(filepath.Join(root, "README.txt"), []byte("changed\n"), 0o644))
 	}
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		t.Fatal("repository unavailable")
-	}
+	repo, err := gitrepo.Discover(root)
+	testutil.FailErr(t, "discover repository", err)
 	_, initialStatus, err := readRepositoryStateAndStatus(t.Context(), repo.Root)
 	testutil.FailErr(t, "read initial full listing", err)
 	initialListingEntries := strings.Count(initialStatus, "\x00")
@@ -99,10 +97,8 @@ func TestAddReviewsChangedSubmoduleDespiteDisplaySettings(t *testing.T) {
 	gittest.Run(t, module, "commit", "--allow-empty", "-m", "second")
 	after := gittest.Run(t, module, "rev-parse", "HEAD")
 	gittest.Run(t, root, "config", "diff.ignoreSubmodules", "all")
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		t.Fatal("repository unavailable")
-	}
+	repo, err := gitrepo.Discover(root)
+	testutil.FailErr(t, "discover repository", err)
 	for _, req := range []OperationRequest{{Kind: "add", Mode: "all"}, {Kind: "add", Paths: []string{"module"}}} {
 		prepared, err := prepareLeasedOperation(t.Context(), repo, req)
 		testutil.FailErr(t, "prepare submodule update", err)

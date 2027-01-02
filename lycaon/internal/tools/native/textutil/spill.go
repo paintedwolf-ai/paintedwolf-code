@@ -85,6 +85,18 @@ type fileRun struct {
 	frame  [binary.MaxVarintLen64]byte
 }
 
+// SpillRecordEncodedBytes returns the exact number of bytes WriteRecord writes
+// to a spill run for a payload of payloadLen bytes (uvarint length + payload).
+func SpillRecordEncodedBytes(payloadLen int) int64 {
+	var frame [binary.MaxVarintLen64]byte
+	return int64(binary.PutUvarint(frame[:], uint64(payloadLen)) + payloadLen)
+}
+
+// SpilledRecordBytes is what one record occupies in a run, frame included.
+func SpilledRecordBytes(record []byte) int64 {
+	return SpillRecordEncodedBytes(len(record))
+}
+
 func (r *fileRun) WriteRecord(record []byte) error {
 	if r.writer == nil {
 		return io.ErrClosedPipe
@@ -182,41 +194,4 @@ func (r *fileRunReader) Close() error {
 		r.releaseBuf = nil
 	}
 	return nil
-}
-
-type mergeCursor struct {
-	reader RunReader
-	record []byte
-	index  int
-}
-
-func (c *mergeCursor) advance() (bool, error) {
-	record, err := c.reader.Next()
-	if errors.Is(err, io.EOF) {
-		return false, nil
-	}
-	c.record = record
-	return err == nil, err
-}
-
-// mergeHeap orders cursors by record and then by run index, which keeps the
-// merge stable across runs spilled in input order.
-type mergeHeap struct {
-	order   sortOrder
-	cursors []*mergeCursor
-}
-
-func (h *mergeHeap) Len() int { return len(h.cursors) }
-func (h *mergeHeap) Less(i, j int) bool {
-	if c := h.order.compare(h.cursors[i].record, h.cursors[j].record); c != 0 {
-		return c < 0
-	}
-	return h.cursors[i].index < h.cursors[j].index
-}
-func (h *mergeHeap) Swap(i, j int) { h.cursors[i], h.cursors[j] = h.cursors[j], h.cursors[i] }
-func (h *mergeHeap) Push(x any)    { h.cursors = append(h.cursors, x.(*mergeCursor)) }
-func (h *mergeHeap) Pop() any {
-	last := h.cursors[len(h.cursors)-1]
-	h.cursors = h.cursors[:len(h.cursors)-1]
-	return last
 }

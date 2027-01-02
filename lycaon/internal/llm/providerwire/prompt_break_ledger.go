@@ -210,18 +210,8 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 		} else {
 			msgDig = sha256.Sum256(raw)
 		}
-		id := strings.TrimSpace(m.ID)
-		if id != "" {
-			id = fmt.Sprintf("%s:%s", tier, id)
-		} else if tier == modelcall.PromptSourceTierStanding && i == 0 {
-			id = "standing:system_prompt"
-		} else if m.Ord > 0 {
-			id = fmt.Sprintf("%s:ord:%d", tier, m.Ord)
-		} else {
-			id = fmt.Sprintf("%s:%s:%d", tier, m.Role, i)
-		}
 		entries = append(entries, modelcall.PromptSourceEntry{
-			SourceID:        id,
+			SourceID:        modelcall.MessageSourceID(tier, i, m),
 			Tier:            tier,
 			RowKind:         string(m.Role),
 			OrdFrom:         m.Ord,
@@ -262,6 +252,7 @@ func evaluateBreakLedger(
 	curOrder := make([]string, 0, len(curEntries))
 	changedIDs := make(map[string]bool)
 	curWireShape := wireShapeDigests(wireBlocks)
+	addedAtEnd := historyAddedAtEnd(prev, curEntries)
 
 	// 1. Compare every current source against baseline (including all survivors),
 	// detecting duplicate SourceIDs without silent map overwrite.
@@ -296,7 +287,7 @@ func evaluateBreakLedger(
 			changes = append(changes, ch)
 			continue
 		}
-		ch := classifyAddedEntry(entry, prev, receipts)
+		ch := classifyAddedEntry(entry, prev, slices.Contains(addedAtEnd, entry.SourceID), receipts)
 		if ch.Unattributed {
 			unattributed++
 		}
@@ -450,7 +441,19 @@ func classifyChangedEntry(entry modelcall.PromptSourceEntry, receipts []modelcal
 	}
 }
 
-func classifyAddedEntry(entry modelcall.PromptSourceEntry, prev breakBaseline, receipts []modelcall.PromptChangeReceipt) observability.PromptCacheSemanticChange {
+// historyAddedAtEnd returns the history sources that stand behind every one the
+// baseline had.
+func historyAddedAtEnd(prev breakBaseline, cur []modelcall.PromptSourceEntry) []string {
+	var sent []string
+	for _, entry := range cur {
+		if entry.Tier == modelcall.PromptSourceTierHistory {
+			sent = append(sent, entry.SourceID)
+		}
+	}
+	return modelcall.AddedAtEnd(sent, prev.sources)
+}
+
+func classifyAddedEntry(entry modelcall.PromptSourceEntry, prev breakBaseline, atEnd bool, receipts []modelcall.PromptChangeReceipt) observability.PromptCacheSemanticChange {
 	if entry.Tier == modelcall.PromptSourceTierTail {
 		return observability.PromptCacheSemanticChange{
 			Tier:     string(entry.Tier),
@@ -460,7 +463,7 @@ func classifyAddedEntry(entry modelcall.PromptSourceEntry, prev breakBaseline, r
 		}
 	}
 	if entry.Tier == modelcall.PromptSourceTierHistory {
-		isTailAppend := (entry.OrdFrom > 0 && entry.OrdFrom > prev.maxHistoryOrd) ||
+		isTailAppend := atEnd || (entry.OrdFrom > 0 && entry.OrdFrom > prev.maxHistoryOrd) ||
 			(entry.OrdFrom == 0 && entry.MessageIndex > prev.maxHistoryIdx)
 		if isTailAppend {
 			return observability.PromptCacheSemanticChange{

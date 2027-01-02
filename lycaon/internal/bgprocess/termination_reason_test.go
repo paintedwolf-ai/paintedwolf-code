@@ -351,10 +351,22 @@ func TestCommandsAreStoppedWithTheirFolder(t *testing.T) {
 	if len(underA) != 4 {
 		t.Fatalf("commands in rootA = %+v, want 4", underA)
 	}
+	handles := make([]bgprocess.RootProcess, 0, len(underA))
 	for _, p := range underA {
 		if p.Handle == hRootB {
 			t.Fatalf("commands in rootA included rootB handle %s", hRootB)
 		}
+		handles = append(handles, bgprocess.RootProcess{Handle: p.Handle, SessionID: p.SessionID})
+	}
+
+	if err := reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, bgprocess.Folder{}, handles, bgprocess.TerminationRootDetached); err == nil {
+		t.Error("accepted a missing folder")
+	}
+	if err := reg.Lifecycle.StopForProjectDeletion(t.Context(), "", nil); err == nil {
+		t.Error("accepted missing project")
+	}
+	if live := reg.AllRunningBackgroundProcesses(t.Context()); len(live) != 5 {
+		t.Fatalf("invalid stop affected commands, still running = %+v", live)
 	}
 
 	testutil.FailErr(t, "StopUnderRoot(rootA)", reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, moved, nil, bgprocess.TerminationRootDetached))

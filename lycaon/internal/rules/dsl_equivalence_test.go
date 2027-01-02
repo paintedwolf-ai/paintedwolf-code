@@ -15,11 +15,10 @@ var hintRulePairs = []struct {
 	ruleID   string
 	hintWhen string
 }{
-	{"spec_posture_unresolved", "posture_unresolved and high_risk_tool"},
 	{"spec_posture_no_delegation_dispatch", "not plan_awaiting_approval and posture_is_spec and tool_is_delegation"},
 	{"spec_posture_delegation_awaiting_approval", "plan_awaiting_approval and posture_is_spec and tool_is_delegation"},
-	{"spec_posture_disallowed_agent", "posture_is_spec and tool_names_agent and disallowed_agent"},
-	{"spec_posture_stub_required_plan_writer", "posture_is_spec and tool_names_agent and stub_invalid and agent_is_plan_writer"},
+	{"spec_posture_disallowed_agent", "posture_is_spec and starts_worker and disallowed_agent"},
+	{"spec_posture_stub_required", "session_is_agent_mode and posture_is_spec and starts_worker and critic_task and stub_invalid"},
 }
 
 func loadSpecRules(t *testing.T) *RulesConfig {
@@ -58,16 +57,16 @@ func TestMapWhenMatchesHintDSLAcrossContexts(t *testing.T) {
 		}}},
 		{"spec delegate", EvalContext{EvalContext: conditions.EvalContext{
 			SessionPosture: api.SessionPostureSpec,
-			ToolName:       "plan_from_blueprint",
+			ToolName:       "blueprint_plans.insert",
 			PlanContent:    validStubPlan,
 		}}},
 		{"unresolved high risk", EvalContext{EvalContext: conditions.EvalContext{
 			SessionPosture: "",
-			ToolName:       "plan_from_blueprint",
+			ToolName:       "blueprint_plans.insert",
 		}}},
 		{"build delegate ok", EvalContext{EvalContext: conditions.EvalContext{
 			SessionPosture: api.SessionPostureBuild,
-			ToolName:       "plan_from_blueprint",
+			ToolName:       "blueprint_plans.insert",
 			PlanContent:    validStubPlan,
 		}}},
 		{"spec task disallowed agent", EvalContext{EvalContext: conditions.EvalContext{
@@ -76,6 +75,12 @@ func TestMapWhenMatchesHintDSLAcrossContexts(t *testing.T) {
 			ToolArgs:       map[string]any{"agent_type": "implementer"},
 			AllowedAgents:  []string{"plan-writer"},
 			PlanContent:    validStubPlan,
+		}}},
+		{"spec critic without a stub", EvalContext{EvalContext: conditions.EvalContext{
+			SessionPosture: api.SessionPostureSpec,
+			ToolName:       "task",
+			ToolArgs:       map[string]any{"agent_type": "plan-reviewer"},
+			AllowedAgents:  []string{"plan-reviewer"},
 		}}},
 	}
 	for _, pair := range hintRulePairs {
@@ -111,9 +116,9 @@ func TestMatchWhenRequiresRegistry(t *testing.T) {
 }
 
 func TestEngineOrderingFirstMatchWins(t *testing.T) {
-	out, err := evaluateOrderedRules(ruleTestRegistry(t), loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
+	out, err := evaluateOrderedRules(t.Context(), ruleTestRegistry(t), loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
 		SessionPosture: api.SessionPostureSpec,
-		ToolName:       "plan_from_blueprint",
+		ToolName:       "blueprint_plans.insert",
 	}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {

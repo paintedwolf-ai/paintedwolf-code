@@ -288,28 +288,32 @@ func (r *Reader) EachIdentity(ctx context.Context, roots []projectroot.RootRef, 
 // Content distinguishes an absent file from an unreadable or opaque baseline.
 func (r *Reader) Content(ctx context.Context, path string) (string, bool, error) {
 	f, exists, err := r.Lookup(ctx, path)
-	if err != nil || !exists {
-		return "", exists, err
+	if err != nil || !exists || f.Deleted {
+		return "", exists && !f.Deleted, err
 	}
-	return r.content(ctx, path, f)
+	text, err := r.text(ctx, path, f)
+	return text, true, err
 }
 
-func (r *Reader) content(ctx context.Context, path string, f File) (string, bool, error) {
-	if f.Deleted {
-		return "", false, nil
+func (r *Reader) text(ctx context.Context, path string, f File) (string, error) {
+	body, err := r.Body(ctx, path, f)
+	if err != nil {
+		return "", err
 	}
+	text, _, err := textfile.Decode(body, textfile.LimitsForRaw(MaxContentBytes))
+	return text, err
+}
+
+// Body reads the recorded bytes of a file, text or not. An opaque one has none.
+func (r *Reader) Body(ctx context.Context, path string, f File) ([]byte, error) {
 	if f.Opaque || f.SHA256 == "" {
-		return "", true, fmt.Errorf("workspace baseline is not mergeable text: %s", path)
+		return nil, fmt.Errorf("workspace baseline holds no content of %s", path)
 	}
 	var body boundedBody
 	if err := r.blobs.CopySHA(ctx, f.SHA256, &body); err != nil {
-		return "", true, fmt.Errorf("read workspace baseline %s: %w", path, err)
+		return nil, fmt.Errorf("read workspace baseline %s: %w", path, err)
 	}
-	doc, _, err := textfile.Open(body.Bytes(), textfile.LimitsForRaw(MaxContentBytes))
-	if err != nil {
-		return "", true, err
-	}
-	return doc.Text(), true, nil
+	return body.Bytes(), nil
 }
 
 // parseDisplayPath reads Format-1 labels; bare paths belong to the primary root.

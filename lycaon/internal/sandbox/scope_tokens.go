@@ -74,15 +74,21 @@ func substituteScopeGlob(pattern string, tokens ScopeTokens) (string, bool) {
 type resolvedScope struct {
 	configured bool
 	patterns   []string
+	folders    BranchFolders
 }
+
+// ScopeSet reports whether a profile's declared globs limit paths. A profile
+// that declares none reaches every project path.
+func ScopeSet(declared []string) bool { return len(declared) != 0 }
 
 func resolveScope(ctx context.Context, declared []string) resolvedScope {
 	return resolvedScope{
-		configured: len(declared) != 0,
+		configured: ScopeSet(declared),
 		patterns:   SubstituteScopeGlobs(declared, ScopeTokensFromContext(ctx)),
+		folders:    branchFoldersFromContext(ctx),
 	}
 }
 
 func (s resolvedScope) allows(rel string) bool {
-	return !s.configured || matchesScopeGlob(s.patterns, rel)
+	return !s.configured || matchesScopeGlob(s.patterns, s.folders.within(rel))
 }

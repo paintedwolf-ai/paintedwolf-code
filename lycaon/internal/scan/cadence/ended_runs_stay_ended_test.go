@@ -84,8 +84,8 @@ func TestEndedPassNeverRevivesOnReattachOrReselect(t *testing.T) {
 					f.svc.NoteTree(ctx, f.dirA, 1)
 					cleared, err := f.store.Series.GetSeries(ctx, f.pathA, "lycaon-sast")
 					testutil.FailErr(t, "GetSeries after active deselect", err)
-					if cleared == nil || cleared.DesiredPassID != "" {
-						t.Fatalf("expected active deselected series with cleared demand, got %+v", cleared)
+					if cleared != nil && cleared.DesiredPassID != "" {
+						t.Fatalf("expected deselected series to be removed or have cleared demand, got %+v", cleared)
 					}
 					if withRestart {
 						f.restart(t)

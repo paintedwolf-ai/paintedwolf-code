@@ -209,7 +209,7 @@ func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
 	}
 
 	// Pointing gitlink at another worker's private .git directory must also be refused.
-	worker1GitDir, err := readyPrivateGitDir(mgr, "view-sec", ".")
+	worker1GitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-sec", ".")
 	testutil.FailErr(t, "readyPrivateGitDir view-sec", err)
 	testutil.FailErr(t, "write cross-worker .git file", os.WriteFile(filepath.Join(badRoot, ".git"), []byte("gitdir: "+worker1GitDir+"\n"), 0o644))
 	if _, err := badCore.Stat(qp(".git")); !errors.Is(err, ErrUnauthorizedGitTarget) {
@@ -360,7 +360,7 @@ func TestPrivateGitFallbackDistinguishesNoSourceRepoFromEstablishedAndFailed(t *
 		if rErr != nil || !ok || rec.Status != repoStatusNoSourceRepo {
 			t.Fatalf("expected durable status %q for nested, got rec=%+v ok=%v err=%v", repoStatusNoSourceRepo, rec, ok, rErr)
 		}
-		if _, gErr := readyPrivateGitDir(mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
+		if _, gErr := readyPrivateGitDir(t.Context(), mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
 			t.Fatalf("expected ErrNoSourceRepository from readyPrivateGitDir, got %v", gErr)
 		}
 	})
@@ -436,4 +436,355 @@ func TestPrivateGitFallbackDistinguishesNoSourceRepoFromEstablishedAndFailed(t *
 			t.Fatalf("expected ErrGitPending on Mkdir(.git) after failed init, got %v", err)
 		}
 	})
+}
+
+func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	srcDir := t.TempDir()
+	gittest.Init(t, srcDir)
+	testutil.FailErr(t, "write p.txt", os.WriteFile(filepath.Join(srcDir, "p.txt"), []byte("committed\n"), 0o644))
+	gittest.CommitAll(t, srcDir, "initial")
+
+	mgr := newTestManager(t, t.TempDir())
+	core := newMountedViewWithManager(t, mgr, "view-div", srcDir)
+	qp := func(rel string) layeredfs.QualifiedPath {
+		return layeredfs.QualifiedPath{RootID: "primary", Rel: rel}
+	}
+
+	// Uninitialized view has no divergence.
+	diverged, err := mgr.RefsChanged(ctx, "view-div", nil)
+	testutil.FailErr(t, "uninitialized HasDivergence", err)
+	if diverged {
+		t.Fatal("uninitialized view reported divergence")
+	}
+
+	// Initialize private repo without changing HEAD or refs.
+	_, err = core.ReadFile(qp(".git/HEAD"))
+	testutil.FailErr(t, "initialize private git", err)
+	diverged, err = mgr.RefsChanged(ctx, "view-div", nil)
+	testutil.FailErr(t, "clean HasDivergence", err)
+	if diverged {
+		t.Fatal("clean initialized repo reported divergence")
+	}
+
+	// Adding a new branch ref without moving HEAD counts as divergence.
+	privGitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-div", ".")
+	testutil.FailErr(t, "readyPrivateGitDir", err)
+	headOID := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD"))
+	refPath := filepath.Join(privGitDir, "refs", "heads", "extra-branch")
+	testutil.FailErr(t, "write branch ref", os.WriteFile(refPath, []byte(headOID+"\n"), 0o644))
+
+	diverged, err = mgr.RefsChanged(ctx, "view-div", nil)
+	testutil.FailErr(t, "branch ref HasDivergence", err)
+	if !diverged {
+		t.Fatal("new branch ref did not report divergence")
+	}
+}
+
+func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
+	t.Parallel()
+	type actionSpec struct {
+		name         string
+		wantDiverged bool
+		apply        func(t *testing.T, worktree, gitDir string)
+	}
+	actions := []actionSpec{
+		{
+			name:         "nothing",
+			wantDiverged: false,
+			apply:        func(*testing.T, string, string) {},
+		},
+		{
+			name:         "commit",
+			wantDiverged: true,
+			apply: func(t *testing.T, worktree, gitDir string) {
+				gittest.Run(t, worktree, "--git-dir="+gitDir, "--work-tree="+worktree, "commit", "--allow-empty", "-m", "empty commit")
+			},
+		},
+		{
+			name:         "branch",
+			wantDiverged: true,
+			apply: func(t *testing.T, worktree, gitDir string) {
+				gittest.Run(t, worktree, "--git-dir="+gitDir, "--work-tree="+worktree, "branch", "side-branch")
+			},
+		},
+		{
+			name:         "tag",
+			wantDiverged: true,
+			apply: func(t *testing.T, worktree, gitDir string) {
+				gittest.Run(t, worktree, "--git-dir="+gitDir, "--work-tree="+worktree, "tag", "v0.1-note")
+			},
+		},
+		{
+			name:         "stash",
+			wantDiverged: true,
+			apply: func(t *testing.T, worktree, gitDir string) {
+				testutil.FailErr(t, "edit p.txt for stash", os.WriteFile(filepath.Join(worktree, "p.txt"), []byte("stashed\n"), 0o644))
+				gittest.Run(t, worktree, "--git-dir="+gitDir, "--work-tree="+worktree, "stash", "push", "-m", "wip")
+			},
+		},
+		{
+			name:         "file",
+			wantDiverged: false, // File-only edits are tracked by OverlayWorkspaceDivergencePaths, not private git refs.
+			apply: func(t *testing.T, worktree, _ string) {
+				testutil.FailErr(t, "write untracked file", os.WriteFile(filepath.Join(worktree, "note.txt"), []byte("hi\n"), 0o644))
+			},
+		},
+	}
+
+	for _, kind := range []string{"mounted", "materialized"} {
+		for _, restart := range []bool{false, true} {
+			for _, act := range actions {
+				name := kind + "/" + map[bool]string{false: "no_restart", true: "restart"}[restart] + "/" + act.name
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					ctx := t.Context()
+					srcDir := t.TempDir()
+					gittest.Init(t, srcDir)
+					testutil.FailErr(t, "write p.txt", os.WriteFile(filepath.Join(srcDir, "p.txt"), []byte("committed\n"), 0o644))
+					gittest.CommitAll(t, srcDir, "initial")
+
+					backingDir := t.TempDir()
+					mgr := newTestManager(t, backingDir)
+					viewID := "view-matrix"
+
+					var worktree, gitDir string
+					var installed []MaterializedRepoAt
+					if kind == "mounted" {
+						worktree = t.TempDir()
+						testutil.FailErr(t, "copy p.txt", os.WriteFile(filepath.Join(worktree, "p.txt"), []byte("committed\n"), 0o644))
+						core := newMountedViewWithManager(t, mgr, viewID, srcDir)
+						_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+						testutil.FailErr(t, "init mounted private git", err)
+						gitDir, err = readyPrivateGitDir(t.Context(), mgr, viewID, ".")
+						testutil.FailErr(t, "readyPrivateGitDir", err)
+					} else {
+						worktree = t.TempDir()
+						testutil.FailErr(t, "copy p.txt", os.WriteFile(filepath.Join(worktree, "p.txt"), []byte("committed\n"), 0o644))
+						seedGitDir := filepath.Join(t.TempDir(), "seed-git")
+						testutil.FailErr(t, "copy .git for seed", copyMetadataTree(filepath.Join(srcDir, ".git"), seedGitDir))
+						err := mgr.AdoptMaterializedView(ctx, MaterializedViewBinding{
+							ViewID: viewID, WorkerID: "w-1", RootID: "primary", TrunkDir: srcDir, WorktreeDir: worktree,
+							Repos: []SeededRepo{{RepoRel: ".", PrivateGitDir: seedGitDir}},
+						})
+						testutil.FailErr(t, "AdoptMaterializedView", err)
+						gitDir = filepath.Join(worktree, ".git")
+						installed, err = mgr.MaterializedReposOf(viewID)
+						testutil.FailErr(t, "read installed repositories", err)
+					}
+
+					act.apply(t, worktree, gitDir)
+
+					checkMgr := mgr
+					if restart {
+						checkMgr = newTestManager(t, backingDir)
+						if kind == "mounted" {
+							// Register mounted view on restarted manager WITHOUT opening .git yet.
+							_ = newMountedViewWithManager(t, checkMgr, viewID, srcDir)
+						} else {
+							err := checkMgr.AdoptMaterializedView(ctx, MaterializedViewBinding{
+								ViewID: viewID, WorkerID: "w-1", RootID: "primary", TrunkDir: srcDir, WorktreeDir: worktree,
+								Installed: installed,
+							})
+							testutil.FailErr(t, "re-adopt materialized view after restart", err)
+						}
+					}
+
+					got, err := checkMgr.RefsChanged(ctx, viewID, nil)
+					testutil.FailErr(t, "HasDivergence", err)
+					if got != act.wantDiverged {
+						t.Fatalf("HasDivergence(%s) = %v, want %v", name, got, act.wantDiverged)
+					}
+					if restart && kind == "mounted" {
+						// Also verify after opening .git on the restarted mounted view.
+						_, err = readyPrivateGitDir(t.Context(), checkMgr, viewID, ".")
+						testutil.FailErr(t, "readyPrivateGitDir after restart", err)
+						gotAfterOpen, err := checkMgr.RefsChanged(ctx, viewID, nil)
+						testutil.FailErr(t, "HasDivergence after open", err)
+						if gotAfterOpen != act.wantDiverged {
+							t.Fatalf("HasDivergence(%s after open) = %v, want %v", name, gotAfterOpen, act.wantDiverged)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A host that ends between making a repository and recording it leaves the start unknown. Commits on a
+// branch that HEAD has left again must still count.
+func TestARepositoryWithoutItsRecordCountsAsMoved(t *testing.T) {
+	t.Parallel()
+	srcDir := t.TempDir()
+	gittest.Init(t, srcDir)
+	testutil.FailErr(t, "write p.txt", os.WriteFile(filepath.Join(srcDir, "p.txt"), []byte("committed\n"), 0o644))
+	gittest.CommitAll(t, srcDir, "initial")
+	backingDir := t.TempDir()
+	mgr := newTestManager(t, backingDir)
+	core := newMountedViewWithManager(t, mgr, "view-unrecorded", srcDir)
+	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "make the repository", err)
+	gitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-unrecorded", ".")
+	testutil.FailErr(t, "find the repository", err)
+	testutil.FailErr(t, "lose the record", os.Remove(durableRepoStatePath(mgr, "view-unrecorded", ".")))
+	wt := t.TempDir()
+	git := func(args ...string) string {
+		return strings.TrimSpace(gittest.Run(t, wt, append([]string{"--git-dir=" + gitDir, "--work-tree=" + wt}, args...)...))
+	}
+	first := git("symbolic-ref", "HEAD")
+	git("symbolic-ref", "HEAD", "refs/heads/side")
+	git("commit", "--allow-empty", "-m", "on a side branch")
+	git("symbolic-ref", "HEAD", first)
+
+	restarted := newTestManager(t, backingDir)
+	_ = newMountedViewWithManager(t, restarted, "view-unrecorded", srcDir)
+	changed, err := restarted.RefsChanged(t.Context(), "view-unrecorded", nil)
+	testutil.FailErr(t, "compare with the start", err)
+	if !changed {
+		t.Fatal("the commit on the side branch is not seen")
+	}
+}
+
+// After a commit lands on the trunk and a refreshed workspace is opened for
+// the next round, a round that changes nothing must report false.
+func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	srcDir := t.TempDir()
+	gittest.Init(t, srcDir)
+	testutil.FailErr(t, "write p.txt", os.WriteFile(filepath.Join(srcDir, "p.txt"), []byte("v1\n"), 0o644))
+	gittest.CommitAll(t, srcDir, "initial")
+
+	backingDir := t.TempDir()
+	mgr := newTestManager(t, backingDir)
+	core1 := newMountedViewWithManager(t, mgr, "view-round-1", srcDir)
+	_, err := core1.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "init round 1", err)
+	gitDir1, err := readyPrivateGitDir(t.Context(), mgr, "view-round-1", ".")
+	testutil.FailErr(t, "readyPrivateGitDir round 1", err)
+	wt1 := t.TempDir()
+	gittest.Run(t, wt1, "--git-dir="+gitDir1, "--work-tree="+wt1, "commit", "--allow-empty", "-m", "round 1 commit")
+	got1, err := mgr.RefsChanged(ctx, "view-round-1", nil)
+	testutil.FailErr(t, "round 1 HasDivergence", err)
+	if !got1 {
+		t.Fatal("round 1 commit did not report divergence")
+	}
+
+	// Simulate landing onto trunk and refreshing the workspace into a new view.
+	gittest.Run(t, srcDir, "commit", "--allow-empty", "-m", "landed round 1 commit")
+	testutil.FailErr(t, "release round 1 view", mgr.ReleaseView("view-round-1"))
+	core2 := newMountedViewWithManager(t, mgr, "view-round-2", srcDir)
+	_, err = core2.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "init refreshed round 2", err)
+	got2, err := mgr.RefsChanged(ctx, "view-round-2", nil)
+	testutil.FailErr(t, "refreshed round 2 HasDivergence", err)
+	if got2 {
+		t.Fatal("unchanged round in refreshed workspace after landing falsely reported divergence")
+	}
+}
+
+// When a stacked child's parent has not landed and the destination
+// trunk cannot be read, ExportCheckpointObjects must not fall back to InitialRefs
+// (which includes the unlanded parent commit) and omit the parent's commits.
+func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *testing.T) {
+	ctx := t.Context()
+	srcDir := t.TempDir()
+	gittest.Init(t, srcDir)
+	testutil.FailErr(t, "write base.txt", os.WriteFile(filepath.Join(srcDir, "base.txt"), []byte("base\n"), 0o644))
+	gittest.CommitAll(t, srcDir, "initial")
+
+	backingDir := t.TempDir()
+	mgr := newTestManager(t, backingDir)
+	viewID := "view-stacked-child"
+	core := newMountedViewWithManager(t, mgr, viewID, srcDir)
+	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "init private git", err)
+
+	gitDir, err := readyPrivateGitDir(t.Context(), mgr, viewID, ".")
+	testutil.FailErr(t, "readyPrivateGitDir", err)
+	wt := t.TempDir()
+	// The child inherits a commit that the project has never held.
+	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "unlanded parent commit")
+	parentOID := strings.TrimSpace(gittest.Run(t, wt, "--git-dir="+gitDir, "rev-parse", "HEAD"))
+	parent, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stacked-parent")
+	testutil.FailErr(t, "capture parent", err)
+
+	// Child makes its own commit on top of the unlanded parent commit.
+	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "child commit")
+	childOID := strings.TrimSpace(gittest.Run(t, wt, "--git-dir="+gitDir, "rev-parse", "HEAD"))
+
+	cp, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stacked-child")
+	testutil.FailErr(t, "CaptureCheckpointGitState", err)
+	cp.InitialRefs = parent.Refs
+
+	tree := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD^{tree}"))
+	checkExport := func(t *testing.T) {
+		t.Helper()
+		exportDir := t.TempDir()
+		testutil.FailErr(t, "ExportCheckpointObjects", mgr.ExportCheckpointObjects(ctx, viewID, cp, exportDir))
+
+		idxMatches, err := filepath.Glob(filepath.Join(exportDir, "pack", "*.idx"))
+		testutil.FailErr(t, "glob exported pack idx", err)
+		if len(idxMatches) == 0 {
+			t.Fatalf("expected exported pack index in %s", filepath.Join(exportDir, "pack"))
+		}
+		packListing := gittest.Run(t, exportDir, "verify-pack", "-v", idxMatches[0])
+		if !strings.Contains(packListing, childOID) {
+			t.Fatalf("exported pack missing child commit %s:\n%s", childOID, packListing)
+		}
+		if !strings.Contains(packListing, parentOID) {
+			t.Fatalf("exported pack omitted unlanded parent commit %s:\n%s", parentOID, packListing)
+		}
+		if !strings.Contains(packListing, tree) {
+			t.Fatalf("exported pack omitted missing base tree %s", tree)
+		}
+	}
+	testutil.FailErr(t, "remove reachable tree", os.Remove(filepath.Join(srcDir, ".git", "objects", tree[:2], tree[2:])))
+	t.Run("missing tree", checkExport)
+	testutil.FailErr(t, "remove trunk .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
+	t.Run("unreadable", checkExport)
+	gittest.Init(t, srcDir)
+	t.Run("empty", checkExport)
+	testutil.FailErr(t, "write dangling ref", os.WriteFile(filepath.Join(srcDir, ".git", "refs", "heads", "missing"), []byte(parentOID+"\n"), 0o644))
+	t.Run("missing object", checkExport)
+}
+
+// A record of a repository that had no refs differs from one that did not say: its first commits may
+// be on a branch that HEAD does not name.
+func TestRefsChangedSeesTheFirstBranchOfAnEmptyRepository(t *testing.T) {
+	ctx := t.Context()
+	srcDir, backingDir := t.TempDir(), t.TempDir()
+	gittest.Init(t, srcDir)
+	const viewID = "view-empty"
+	mgr := newTestManager(t, backingDir)
+	core := newMountedViewWithManager(t, mgr, viewID, srcDir)
+	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "init private git", err)
+	gitDir, err := readyPrivateGitDir(ctx, mgr, viewID, ".")
+	testutil.FailErr(t, "find private git", err)
+	tree := gittest.Run(t, srcDir, "--git-dir="+gitDir, "hash-object", "-w", "-t", "tree", "--stdin")
+	commit := strings.TrimSpace(gittest.Run(t, srcDir, "--git-dir="+gitDir, "commit-tree", strings.TrimSpace(tree), "-m", "elsewhere"))
+	gittest.Run(t, srcDir, "--git-dir="+gitDir, "update-ref", "refs/heads/elsewhere", commit)
+
+	restarted := newTestManager(t, backingDir)
+	_ = newMountedViewWithManager(t, restarted, viewID, srcDir)
+	if moved, err := restarted.RefsChanged(ctx, viewID, nil); err != nil || !moved {
+		t.Fatalf("a commit on another branch: moved=%t err=%v", moved, err)
+	}
+}
+
+// Views that cannot be listed may hold repositories that nobody looked at.
+func TestRepositoriesMovedReportsViewsItCannotList(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists a closed folder")
+	}
+	mgr := newTestManager(t, t.TempDir())
+	views := filepath.Join(mgr.cfg.BackingDir, "views")
+	testutil.FailErr(t, "make the views", os.MkdirAll(views, 0o700))
+	testutil.FailErr(t, "close the views", os.Chmod(views, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(views, 0o700) })
+	if _, err := mgr.RepositoriesMoved(t.Context(), "view"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("views that cannot be listed: %v", err)
+	}
 }

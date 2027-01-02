@@ -70,7 +70,7 @@ func testAutoApproveFailurePreservesPriorEntry(t *testing.T) {
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "precommit-auto-approve-flow", WorkflowVersion: "1.0.0", Request: "go",
@@ -132,7 +132,7 @@ func testFinalCommitFailurePreservesPriorEntry(t *testing.T) {
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "final-commit-fail-flow", WorkflowVersion: "1.0.0", Request: "go",
@@ -213,7 +213,7 @@ func testCommitMessagesFailureReentryPreservesAttemptEntry(t *testing.T) {
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "reentry-commitmsg-fail-flow", WorkflowVersion: "1.0.0", Request: "go",

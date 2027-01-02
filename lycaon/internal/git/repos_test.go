@@ -240,10 +240,8 @@ func TestDiscoverReposAgreesWithPathDiscovery(t *testing.T) {
 	if len(found) != 1 || !found[0].Available {
 		t.Fatalf("DiscoverRepos from a package root = %+v", found)
 	}
-	walked, ok := gitrepo.Discover(web)
-	if !ok {
-		t.Fatal("gitrepo found no repository for the package root")
-	}
+	walked, err := gitrepo.Discover(web)
+	testutil.FailErr(t, "discover the repository of the package root", err)
 	if found[0].Toplevel != walked.Root {
 		t.Fatalf("git reported %q, path discovery reported %q", found[0].Toplevel, walked.Root)
 	}

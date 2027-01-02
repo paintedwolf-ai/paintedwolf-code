@@ -650,12 +650,13 @@ components:
     BackgroundProcessTerminationReason:
       type: string
       description: >-
-        Why a background process ended: natural exit, timeout, explicit stop
-        by the agent or user, or host teardown of the owning chat, project,
+        Why a background process ended: natural exit, timeout, a stop with or without
+        a known requester, or host teardown of the owning chat, project,
         detached root, app process, or worker runtime.
       enum:
       - exited
       - timed_out
+      - stopped
       - stopped_by_agent
       - stopped_by_user
       - chat_deleted
@@ -701,8 +702,7 @@ components:
           format: int64
           minimum: 0
           description: >-
-            Byte offset just past the process output this event reflects; 0 for
-            a held call, which has no byte stream.
+            Byte offset just past the process output this event reflects.
         running:
           type: boolean
         liveness:
@@ -1117,6 +1117,14 @@ components:
         from_path:
           type: string
           description: Path before a rename, relative to from_root_id when present and root_id otherwise.
+        staying_documents:
+          type: array
+          items:
+            type: string
+          description: >-
+            Paths of open documents a rename left behind, relative like
+            from_path, because unsaved text holds their new path. Every other
+            document at or below from_path went with it.
         op:
           $ref: events.yaml#/components/schemas/SourceChangeOp
         origin:

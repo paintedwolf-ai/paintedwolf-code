@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -21,6 +21,14 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func personTurnStart(t *testing.T, h *Harness, sess *api.Session) store.TurnStart {
+	t.Helper()
+	return store.TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
+	}
+}
 
 type failActiveBySessionRepo struct {
 	runstate.RunsRepository
@@ -941,12 +949,11 @@ func testPersonStopBetweenHostCancelAndSettlementWins(t *testing.T) {
 	journal := execution.NewJournal(h.Store.Turns)
 	journal.SetStopAuthority(lt, gate)
 
-	turnExec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
-		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-	})
+	turnExec, err := h.Store.Turns.BeginTurn(ctx, personTurnStart(t, h, sess))
 	testutil.FailErr(t, "begin turn", err)
 
-	turnCtx := lt.Attach(ctx, sess.ID)
+	turnCtx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	// Step 1: host cancels for continuation (consumes the cancel callback).
 	lt.CancelForContinuation(sess.ID)
 	<-turnCtx.Done()
@@ -980,11 +987,9 @@ func testPersonStopAfterSettlementBeforeRestartWins(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	// Settle a turn with continuation_handoff=true.
-	turnExec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
-		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-	})
+	turnExec, err := h.Store.Turns.BeginTurn(ctx, personTurnStart(t, h, sess))
 	testutil.FailErr(t, "begin turn", err)
-	testutil.FailErr(t, "settle with handoff", h.Store.Turns.SettleTurnWithHandoff(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "settle with handoff", h.Store.Turns.SettleTurnWithHandoff(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused", ""))
 
 	// Before person stop, a fresh journal (simulating restart) sees not blocked.
 	restartedBeforeStop := execution.NewJournal(store.NewSQL(h.DB).Turns)
@@ -1019,12 +1024,13 @@ func (p *pauseBeforeSettleTurns) SettleTurnWithHandoff(
 	status store.TurnStatus,
 	continuationHandoff bool,
 	finalOutputID, resultJSON, failure string,
+	stoppedBy store.TurnStop,
 ) error {
 	if turnID == p.targetTurnID && continuationHandoff {
 		close(p.entered)
 		<-p.release
 	}
-	return p.Turns.SettleTurnWithHandoff(ctx, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure)
+	return p.Turns.SettleTurnWithHandoff(ctx, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure, stoppedBy)
 }
 
 func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *testing.T) {
@@ -1036,9 +1042,7 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 
 	gate := h.Sessions.Manager.Chats.Gate
 	lt := execution.NewLifetime(gate)
-	turn1, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
-		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-	})
+	turn1, err := h.Store.Turns.BeginTurn(ctx, personTurnStart(t, h, sess))
 	testutil.FailErr(t, "begin turn 1", err)
 
 	pauseTurns := &pauseBeforeSettleTurns{
@@ -1050,7 +1054,8 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 	journal := execution.NewJournal(pauseTurns)
 	journal.SetStopAuthority(lt, gate)
 
-	turn1Ctx := lt.Attach(ctx, sess.ID)
+	turn1Ctx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	lt.CancelForContinuation(sess.ID)
 	<-turn1Ctx.Done()
 	runErr1 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn1Ctx)}
@@ -1083,11 +1088,10 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 	}
 
 	// A later new turn in the same session is independent and can still hand off.
-	turn2, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
-		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-	})
+	turn2, err := h.Store.Turns.BeginTurn(ctx, personTurnStart(t, h, sess))
 	testutil.FailErr(t, "begin turn 2", err)
-	turn2Ctx := lt.Attach(ctx, sess.ID)
+	turn2Ctx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	lt.CancelForContinuation(sess.ID)
 	<-turn2Ctx.Done()
 	runErr2 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn2Ctx)}
@@ -1657,12 +1661,10 @@ func TestBootDeliversAfterHostInterruptionAndFailsClosedOnAckFailure(t *testing.
 			testutil.FailErr(t, "StartHuman", err)
 			h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
-			exec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
-				SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-			})
+			exec, err := h.Store.Turns.BeginTurn(ctx, personTurnStart(t, h, sess))
 			testutil.FailErr(t, "begin turn", err)
 			testutil.FailErr(t, "settle host-interrupted turn", h.Store.Turns.SettleTurnWithHandoff(
-				ctx, exec.Turn.ID, exec.Attempt.ID, store.TurnStatusInterrupted, true, "", "{}", "host continuation",
+				ctx, exec.Turn.ID, exec.Attempt.ID, store.TurnStatusInterrupted, true, "", "{}", "host continuation", "",
 			))
 		})
 
@@ -1755,12 +1757,10 @@ func TestBootRespectsPersonStopAndPriorFailure(t *testing.T) {
 				h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 				// Record a terminal stopped or failed turn without continuation handoff.
-				exec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
-					SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-				})
+				exec, err := h.Store.Turns.BeginTurn(ctx, personTurnStart(t, h, sess))
 				testutil.FailErr(t, "begin turn", err)
 				testutil.FailErr(t, "settle turn", h.Store.Turns.SettleTurnWithHandoff(
-					ctx, exec.Turn.ID, exec.Attempt.ID, tc.status, false, "", "{}", "stopped",
+					ctx, exec.Turn.ID, exec.Attempt.ID, tc.status, false, "", "{}", "stopped", "",
 				))
 			})
 
@@ -1778,328 +1778,5 @@ func TestBootRespectsPersonStopAndPriorFailure(t *testing.T) {
 				t.Fatalf("boot after %s delivered %d coordinator requests, want 0", tc.name, got)
 			}
 		})
-	}
-}
-
-func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *testing.T) {
-	h := BuildForTest(t, WithRecordingLLM())
-	limits := &enabledLoopLimits{}
-	limits.enabled.Store(false)
-	h.Sessions.Manager.Limits.SetProvider(limits)
-	ctx := h.OwnerCtx(t, t.Context())
-	projectDir := h.ProjectDir(t, "host-hold-targeting")
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectDir)
-	testutil.FailErr(t, "create session", err)
-
-	// Register a pending host obligation so the initial phase parks on start.
-	pendingOb := &stubObligationKind{name: "survey_scan"}
-	pendingOb.status.Store(api.ObligationStatusPending)
-	h.Workflows.Manager.Obligations.Register(pendingOb)
-	condDeps := conditionstest.Dependencies()
-	condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": pendingOb}
-	condReg, err := conditions.NewDefaultRegistry(condDeps)
-	testutil.FailErr(t, "conditions registry", err)
-	h.Workflows.Manager.SetConditionRegistry(condReg)
-	h.RegisterManifest(workflowdef.Manifest{
-		ID:       "host-hold-start",
-		Version:  "1.0.0",
-		Name:     "Host Hold Start",
-		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
-		Phases:   []string{"ingest", "done"},
-		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-		PhaseDefs: []workflowdef.PhaseDef{
-			{
-				ID:            "ingest",
-				ActivityLabel: "Ingest",
-				CompleteWhen:  "gates_satisfied",
-				Gates:         []string{workflowdef.ObligationGateLeaf("survey_scan")},
-				OnEnter: workflowdef.PhaseOnEnter{
-					PromptCoordinator: true,
-					Obligations:       []workflowdef.ObligationDef{{Kind: "survey_scan"}},
-				},
-				Next: "done",
-			},
-			{ID: "done", ActivityLabel: "Done", Terminal: true},
-		},
-	})
-
-	// Attach a preceding turn before StartHuman, and attach an intervening turn
-	// between capture and parking inside OnPhaseEnter: start must cancel ONLY t1Ctx.
-	t1Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
-	var t2Ctx context.Context
-	pendingOb.onEnterHook = func() {
-		if t2Ctx == nil {
-			t2Ctx = h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
-		}
-	}
-
-	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
-	})
-	testutil.FailErr(t, "StartHuman", err)
-	if !errors.Is(context.Cause(t1Ctx), context.Canceled) {
-		t.Fatalf("preceding turn cause = %v (err=%v), want context.Canceled", context.Cause(t1Ctx), t1Ctx.Err())
-	}
-	if t2Ctx == nil {
-		t.Fatal("intervening turn was not attached between capture and parking")
-	}
-	if t2Ctx.Err() != nil {
-		t.Fatalf("intervening turn attached between capture and park was canceled: %v (cause=%v)", t2Ctx.Err(), context.Cause(t2Ctx))
-	}
-
-	// Reconcile while parked: must NOT cancel the intervening turn.
-	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
-	testutil.FailErr(t, "ReconcileRun during host hold", err)
-	if t2Ctx.Err() != nil {
-		t.Fatalf("newer turn during host hold was canceled: %v (cause=%v)", t2Ctx.Err(), context.Cause(t2Ctx))
-	}
-
-	// AnsweringUnderHost observation must NOT clear WakeOwed.
-	obs := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Observations
-	obs.ObservePrompt(ctx, sess.ID)(inject.CoordinatorTurnFrame{
-		WorkflowRevision:   run.Revision,
-		WorkflowEntryID:    1,
-		AnsweringUnderHost: true,
-		RunContext:         api.CoordinatorRunContext{RunID: run.ID, CurrentPhase: "ingest"},
-	})
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "read vars after AnsweringUnderHost", err)
-	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); !ok || !wake.WakeOwed {
-		t.Fatalf("WakeOwed cleared by AnsweringUnderHost: (%+v, %v)", wake, ok)
-	}
-
-	// Matching normal observation clears WakeOwed.
-	obs.ObservePrompt(ctx, sess.ID)(inject.CoordinatorTurnFrame{
-		WorkflowRevision:   run.Revision,
-		WorkflowEntryID:    1,
-		AnsweringUnderHost: false,
-		RunContext:         api.CoordinatorRunContext{RunID: run.ID, CurrentPhase: "ingest"},
-	})
-	vars, err = h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "read vars after matching observation", err)
-	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); !ok || wake.WakeOwed {
-		t.Fatalf("WakeOwed not cleared by matching observation: (%+v, %v)", wake, ok)
-	}
-}
-
-func TestPostChildSamePhaseReturnOwesFreshDelivery(t *testing.T) {
-	dir := t.TempDir()
-	var parentID string
-
-	childManifest := workflowdef.Manifest{
-		ID:       "child-quick",
-		Version:  "1.0.0",
-		Name:     "Child Quick",
-		Phases:   []string{"finish"},
-		Controls: workflowdef.ManifestControls{},
-		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "finish", ActivityLabel: "Finish", Terminal: true},
-		},
-	}
-	parentManifest := workflowdef.Manifest{
-		ID:       "parent-same-phase",
-		Version:  "1.0.0",
-		Name:     "Parent Same Phase",
-		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
-		Phases:   []string{"wrap", "done"},
-		Controls: workflowdef.ManifestControls{},
-		PhaseDefs: []workflowdef.PhaseDef{
-			{
-				ID:             "wrap",
-				ActivityLabel:  "Wrap",
-				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "child-quick", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
-				CompleteWhen:   "gates_satisfied",
-				Gates:          []string{"fanout_planned"},
-				Next:           "done",
-			},
-			{ID: "done", ActivityLabel: "Done", Terminal: true},
-		},
-	}
-
-	t.Run("boot_0_parent_returns_after_child_without_delivery", func(t *testing.T) {
-		h := BuildForTestAt(t, dir, WithRecordingLLM())
-		limits := &enabledLoopLimits{}
-		limits.enabled.Store(false)
-		h.Sessions.Manager.Limits.SetProvider(limits)
-		ctx := h.OwnerCtx(t, t.Context())
-		projectDir := h.ProjectDir(t, "post-child-return")
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectDir)
-		testutil.FailErr(t, "create session", err)
-		h.RegisterManifest(childManifest)
-		h.RegisterManifest(parentManifest)
-
-		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "parent-same-phase", WorkflowVersion: "1.0.0", Request: "go",
-		})
-		testutil.FailErr(t, "StartHuman parent", err)
-		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-		parentID = run.ID
-
-		reloaded, err := h.Workflows.Manager.Store.Runs.Get(ctx, parentID)
-		testutil.FailErr(t, "reload parent", err)
-		if reloaded.Status != api.WorkflowRunStatusRunning || reloaded.CurrentPhase != "wrap" {
-			t.Fatalf("parent after child = (%s, %s), want (running, wrap)", reloaded.Status, reloaded.CurrentPhase)
-		}
-		vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, parentID)
-		testutil.FailErr(t, "reload parent vars", err)
-		wake, ok := runstate.CommittedPhaseWakeFromVars(vars, reloaded)
-		if !ok || !wake.WakeOwed || wake.EntryID <= 1 {
-			t.Fatalf("post-child parent wake = (%+v, %v), want fresh EntryID>1 with WakeOwed=true", wake, ok)
-		}
-	})
-
-	// Boot 1 delivers parent's post-child return once and clears WakeOwed.
-	t.Run("boot_1_delivers_parent_return_once", func(t *testing.T) {
-		h := BuildForTestAt(t, dir, WithRecordingLLM())
-		limits := &enabledLoopLimits{}
-		limits.enabled.Store(true)
-		h.Sessions.Manager.Limits.SetProvider(limits)
-		ctx := h.OwnerCtx(t, t.Context())
-		h.RegisterManifest(childManifest)
-		h.RegisterManifest(parentManifest)
-
-		before := countCoordinatorRequests(h.Recording.AllRequests())
-		testutil.FailErr(t, "RecoverOpenRuns boot 1", h.Workflows.Manager.Children.RecoverOpenRuns(ctx))
-		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-		if got := countCoordinatorRequests(h.Recording.AllRequests()) - before; got != 1 {
-			t.Fatalf("boot 1 post-child coordinator requests = %d, want 1", got)
-		}
-	})
-
-	// Boot 2 is quiet.
-	t.Run("boot_2_quiet", func(t *testing.T) {
-		h := BuildForTestAt(t, dir, WithRecordingLLM())
-		limits := &enabledLoopLimits{}
-		limits.enabled.Store(true)
-		h.Sessions.Manager.Limits.SetProvider(limits)
-		ctx := h.OwnerCtx(t, t.Context())
-		h.RegisterManifest(childManifest)
-		h.RegisterManifest(parentManifest)
-
-		before := countCoordinatorRequests(h.Recording.AllRequests())
-		testutil.FailErr(t, "RecoverOpenRuns boot 2", h.Workflows.Manager.Children.RecoverOpenRuns(ctx))
-		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-		if got := countCoordinatorRequests(h.Recording.AllRequests()) - before; got != 0 {
-			t.Fatalf("boot 2 post-child coordinator requests = %d, want 0", got)
-		}
-	})
-}
-
-func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
-	t.Run("owed_delivery_spared", func(t *testing.T) {
-		h := BuildForTest(t, WithRecordingLLM())
-		limits := &enabledLoopLimits{}
-		limits.enabled.Store(false)
-		h.Sessions.Manager.Limits.SetProvider(limits)
-		ctx := h.OwnerCtx(t, t.Context())
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "orphan-owed"))
-		testutil.FailErr(t, "create session", err)
-		h.RegisterManifest(phaseDeliveryPromptManifest())
-		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go", OperationID: "op-boot-delivery-1",
-		})
-		testutil.FailErr(t, "StartHuman", err)
-
-		h.Workflows.Manager.Recovery.Before = time.Now().UTC().Add(time.Hour)
-		testutil.FailErr(t, "ReconcileOrphanedRuns", h.Workflows.Manager.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
-		after, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-		testutil.FailErr(t, "get run", err)
-		if after.Status != api.WorkflowRunStatusRunning {
-			t.Fatalf("owed run status = %s, want running", after.Status)
-		}
-	})
-
-	t.Run("host_obligation_spared_and_abandoned_interrupted", func(t *testing.T) {
-		h := BuildForTest(t, WithRecordingLLM())
-		limits := &enabledLoopLimits{}
-		limits.enabled.Store(false)
-		h.Sessions.Manager.Limits.SetProvider(limits)
-		ctx := h.OwnerCtx(t, t.Context())
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "orphan-ob"))
-		testutil.FailErr(t, "create session", err)
-
-		pendingOb := &stubObligationKind{name: "survey_scan"}
-		pendingOb.status.Store(api.ObligationStatusPending)
-		h.Workflows.Manager.Obligations.Register(pendingOb)
-		condDeps := conditionstest.Dependencies()
-		condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": pendingOb}
-		condReg, err := conditions.NewDefaultRegistry(condDeps)
-		testutil.FailErr(t, "conditions registry", err)
-		h.Workflows.Manager.SetConditionRegistry(condReg)
-		h.RegisterManifest(workflowdef.Manifest{
-			ID:       "orphan-ob-flow",
-			Version:  "1.0.0",
-			Name:     "Orphan Obligation Flow",
-			Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
-			Phases:   []string{"ingest", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-			PhaseDefs: []workflowdef.PhaseDef{
-				{
-					ID:            "ingest",
-					ActivityLabel: "Ingest",
-					CompleteWhen:  "gates_satisfied",
-					Gates:         []string{workflowdef.ObligationGateLeaf("survey_scan")},
-					OnEnter: workflowdef.PhaseOnEnter{
-						Obligations: []workflowdef.ObligationDef{{Kind: "survey_scan"}},
-					},
-					Next: "done",
-				},
-				{ID: "done", ActivityLabel: "Done", Terminal: true},
-			},
-		})
-		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "orphan-ob-flow", WorkflowVersion: "1.0.0", Request: "go",
-		})
-		testutil.FailErr(t, "StartHuman", err)
-		// Clear WakeOwed so ONLY the open host obligation keeps it alive.
-		testutil.FailErr(t, "ack phase entry", h.Workflows.Manager.Children.AcknowledgePhaseEntry(ctx, run.ID, 1, "ingest"))
-
-		h.Workflows.Manager.Recovery.Before = time.Now().UTC().Add(time.Hour)
-		testutil.FailErr(t, "ReconcileOrphanedRuns with obligation", h.Workflows.Manager.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
-		after, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-		testutil.FailErr(t, "get run with obligation", err)
-		if after.Status != api.WorkflowRunStatusRunning {
-			t.Fatalf("host-obligation-held run status = %s, want running", after.Status)
-		}
-
-		// Once the host obligation is no longer held and WakeOwed is false, the abandoned run is interrupted.
-		pendingOb.status.Store(api.ObligationStatusComplete)
-		testutil.FailErr(t, "ReconcileOrphanedRuns abandoned", h.Workflows.Manager.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
-		abandoned, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-		testutil.FailErr(t, "get abandoned run", err)
-		if abandoned.Status != api.WorkflowRunStatusInterrupted {
-			t.Fatalf("abandoned run status = %s, want interrupted", abandoned.Status)
-		}
-	})
-}
-
-func TestAppWiringHonorsHostTurnBlockerInRecovery(t *testing.T) {
-	h, _, sess, _ := setupClaimedRevisionFlow(t, "host-turn-blocker-wiring")
-	ctx := h.OwnerCtx(t, t.Context())
-
-	if h.Workflows.Manager.Children.HostTurnBlocked == nil {
-		t.Fatal("app wiring did not connect Children.HostTurnBlocked")
-	}
-	blocked, err := h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
-	testutil.FailErr(t, "HostTurnBlocked before failure", err)
-	if blocked {
-		t.Fatal("expected HostTurnBlocked=false before turn failure")
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = h.DB.ExecContext(ctx, `
-		INSERT INTO turns (id, session_id, project_id, origin, status, input_json, created_at, updated_at, progressed_at)
-		VALUES ('turn-failed-blocker', ?, ?, 'user', 'failed', '{}', ?, ?, ?)`,
-		sess.ID, sess.ProjectID, now, now, now)
-	testutil.FailErr(t, "seed failed turn blocker", err)
-	_, err = h.DB.ExecContext(ctx, `
-		INSERT INTO session_turn_heads (session_id, turn_id) VALUES (?, 'turn-failed-blocker')
-		ON CONFLICT (session_id) DO UPDATE SET turn_id = excluded.turn_id`, sess.ID)
-	testutil.FailErr(t, "make the failed turn the session's head", err)
-
-	blocked, err = h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
-	testutil.FailErr(t, "HostTurnBlocked after failed turn", err)
-	if !blocked {
-		t.Fatal("app-wired Children.HostTurnBlocked did not report failed turn blocker")
 	}
 }

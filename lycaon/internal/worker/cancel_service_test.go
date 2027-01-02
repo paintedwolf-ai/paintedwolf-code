@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,8 +25,7 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644))
 	gittest.InitCommit(t, dir, "init")
 
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
-	testutil.FailErr(t, "Create parent", err)
+	parent := createParentSession(t, queue, api.SessionPostureBuild)
 
 	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: parent.ID,
@@ -47,7 +47,6 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 		Queue:         queue,
 		Tasks:         queue.reads,
 		Events:        mgr.Coordinator.Workers,
-		Graceful:      mgr.Workers.Cancel,
 		Cancellations: mgr.Workers.Cancellations,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) { return nil, nil },
@@ -161,6 +160,9 @@ func (r *recordingOutcomeRecorder) OnOutcomeDelivered(context.Context, api.Worke
 
 func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
 	q.SetRunningCancel(func(ctx context.Context, jobID string) error {
+		if _, limited := ctx.Deadline(); !limited {
+			return errors.New("the wait for a stopped worker has no limit")
+		}
 		// Start with an expired deadline after the durable cancellation fence.
 		releaseCtx, cancel := context.WithDeadline(ctx, time.Now())
 		defer cancel()
@@ -168,8 +170,41 @@ func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
 	})
 }
 
-func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
+func TestAbortBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
+	for name, abort := range map[string]func(context.Context, *CancelService, string) error{
+		"chat with a limit": func(ctx context.Context, svc *CancelService, _ string) error {
+			ctx, cancel := context.WithTimeout(ctx, time.Hour)
+			defer cancel()
+			return svc.AbortAllWorkers(ctx, "parent", testdbseed.DefaultProjectID, "user stopped")
+		},
+		"project": func(ctx context.Context, svc *CancelService, job string) error {
+			return svc.AbortWorkerJobs(ctx, testdbseed.DefaultProjectID, []string{job}, "project deletion")
+		},
+	} {
+		t.Run(name, func(t *testing.T) { requireAbortBoundsSlowWorker(t, abort) })
+	}
+}
 
+// A chat goes only after its workers, so ending them gets no limit of its own.
+func TestAbortOfAChatWaitsWithoutALimitOfItsOwn(t *testing.T) {
+	q := cancellationQueue(t)
+	enqueueCancellationWorker(t, q)
+	claimCancellationWorker(t, q)
+	limited, stopped := false, false
+	q.SetRunningCancel(func(ctx context.Context, _ string) error {
+		_, limited = ctx.Deadline()
+		stopped = true
+		return nil
+	})
+	svc := &CancelService{Queue: q, Tasks: q.reads}
+	testutil.FailErr(t, "abort the workers of a chat", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "session deleted"))
+	if !stopped || limited {
+		t.Fatalf("stopped = %v, limited = %v; want a stop without a limit", stopped, limited)
+	}
+}
+
+func requireAbortBoundsSlowWorker(t *testing.T, abort func(context.Context, *CancelService, string) error) {
+	t.Helper()
 	q := cancellationQueue(t)
 	exec := &slowUnwindingExecutor{
 		started: make(chan struct{}),
@@ -184,15 +219,15 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	<-exec.started
 
 	svc := &CancelService{Queue: q, Tasks: q.reads}
-	testutil.FailErr(t, "AbortAllWorkers with release timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
+	testutil.FailErr(t, "abort with release timeout", abort(t.Context(), svc, id))
 
 	// A second sweep after timeout returns immediately without blocking or finalizing early.
-	testutil.FailErr(t, "repeat AbortAllWorkers after timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
+	testutil.FailErr(t, "repeat the abort after timeout", abort(t.Context(), svc, id))
 
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.
 	during, ok := q.reads.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
+	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 	expireCancellationClaim(t, q, id)
@@ -250,7 +285,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	testutil.FailErr(t, "SettleWorkerCancellationsByRunID after timeout", svc.SettleWorkerCancellationsByRunID(t.Context(), "run-slow", "workflow stopped"))
 
 	during, ok := q.reads.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
+	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("workflow worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 

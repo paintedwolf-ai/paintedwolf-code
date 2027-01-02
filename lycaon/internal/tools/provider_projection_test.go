@@ -7,9 +7,9 @@ import (
 )
 
 func TestProjectProviderToolMetaKeepsGuidance(t *testing.T) {
-	longDesc := "Abort overlay (like git merge --abort). overlay_id == job_id. Wrong approach or superseded — not for landable conflicts. Example: {\"overlay_id\":\"<job_id>\",\"reason\":\"Superseded\"}."
+	longDesc := "Start a survey of the named files. A survey reads and never writes. Example: {\"agent_type\":\"repo-researcher\",\"brief\":{}}."
 	meta := ToolMeta{
-		Name:        "reject_overlay",
+		Name:        "start_survey",
 		Description: longDesc,
 		ArgsSchema: map[string]any{
 			"type":     "object",
@@ -198,7 +198,7 @@ func TestProjectProviderToolMetaDropsEveryRootForbiddenKey(t *testing.T) {
 func TestProjectProviderToolMetaDropsRootAnyOf(t *testing.T) {
 	t.Parallel()
 	meta := ToolMeta{
-		Name: "code_rewrite",
+		Name: "fixture_edit",
 		ArgsSchema: map[string]any{
 			"type":     "object",
 			"required": []any{"pattern", "rewrite"},

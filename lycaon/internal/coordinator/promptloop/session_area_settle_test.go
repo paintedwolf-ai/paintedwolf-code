@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -70,7 +72,7 @@ func TestSettleAssistantStreamTurnRetainsSessionAreaAddressesAndDropsToolOnlyMen
 			repos := store.NewSQL(db)
 			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
-			exec, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			exec, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), sess.ID, string(store.TurnOriginUser))}})
 			testutil.FailErr(t, "begin turn", err)
 
 			placeholder := api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, CreatedAt: time.Now().UTC()}
@@ -79,7 +81,7 @@ func TestSettleAssistantStreamTurnRetainsSessionAreaAddressesAndDropsToolOnlyMen
 			loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{
 				SettleModelOutput: repos.Turns.SettleModelOutput,
 				UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-					_, err := repos.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+					_, err := storetest.ReplaceMessage(ctx, repos.Transcript, sessionID, messageID, msg)
 					return err
 				},
 			}})
@@ -183,7 +185,8 @@ func TestOverflowRecoveryPreservesSessionAndDeliveredWorkerAreas(t *testing.T) {
 		{ID: "latest", Ord: 5, Role: api.MessageRoleAssistant, Content: "Ready to summarize $scratch/parent.json and $scratch/worker.json"},
 	}
 
-	got := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "parent", ProjectID: "p1"}, "parent", rows, nil, "", "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+	got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "parent", ProjectID: "p1"}, "parent", rows, nil, "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+	testutil.FailErr(t, "recover from context overflow", err)
 	if len(got) == 0 {
 		t.Fatal("recoverFromContextOverflow returned empty history")
 	}

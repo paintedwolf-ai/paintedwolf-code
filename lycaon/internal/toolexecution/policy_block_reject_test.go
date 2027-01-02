@@ -3,10 +3,11 @@ package toolexecution
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
@@ -91,7 +92,7 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 		"reason": "socks_proxy must be a boolean",
 	}}
 
-	out := exec.Rejections.renderUnrenderedReject("command", bare)
+	out := exec.Rejections.renderUnrenderedReject(t.Context(), "command", bare)
 	refusal, rendered := guidance.RefusalFromError(out)
 	if !rendered {
 		t.Fatalf("bare reject left the boundary unrendered: %#v", out)
@@ -110,11 +111,11 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 // The backstop renders refusals; it does not invent them.
 func TestBoundaryLeavesPlainErrorsAlone(t *testing.T) {
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
-	if got := exec.Rejections.renderUnrenderedReject("command", nil); got != nil {
+	if got := exec.Rejections.renderUnrenderedReject(t.Context(), "command", nil); got != nil {
 		t.Fatalf("nil error became %#v", got)
 	}
 	plain := context.Canceled
-	if got := exec.Rejections.renderUnrenderedReject("command", plain); !errors.Is(got, plain) {
+	if got := exec.Rejections.renderUnrenderedReject(t.Context(), "command", plain); !errors.Is(got, plain) {
 		t.Fatalf("plain error rewritten to %#v", got)
 	}
 }
@@ -157,7 +158,7 @@ func TestExecutorPreservesStructuredFailurePartialOutput(t *testing.T) {
 func TestCoordinatorProfileDenialDoesNotInventDispatchState(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "coordinator", Tools: map[string]bool{"read": true}}})
 	policy := toolprofiles.NewProfilePolicyEngine(boundary)
-	for _, name := range []string{"state_start", "write"} {
+	for _, name := range []string{"web_search", "write"} {
 		decision, err := policy.Evaluate(t.Context(), platform.PolicyContext{ToolName: name, ProfileID: "coordinator"})
 		if err != nil {
 			t.Fatalf("evaluate %s: %v", name, err)
@@ -178,7 +179,7 @@ func TestExecutorCapabilityParseRejectIncludesContractFields(t *testing.T) {
 	executor := NewExecutor(nil, reg, "implement")
 	_, err := executor.Invoke(t.Context(), "command", map[string]any{
 		"command":            "python3 -c pass",
-		"capability_request": map[string]any{"write_root": "receipt.json"},
+		"capability_request": map[string]any{"write_root": "$BUILD_DIR/receipt.json"},
 	}, fixtureToolContext(t.TempDir()))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
@@ -198,9 +199,7 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 		allowed    bool
 	}{
 		{name: "command", registered: true, allowed: true},
-		{name: "command_output", registered: true, allowed: true},
-		{name: "command_stop", registered: true, allowed: true},
-		{name: "verify", registered: true},
+		{name: "python", registered: true, allowed: true},
 		{name: "write", registered: true},
 		{name: "mcp_fixture_read", registered: true, mcpRead: true, allowed: true},
 		{name: "mcp_fixture_mutation", registered: true},
@@ -227,8 +226,7 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 			executor := NewExecutor(nil, reg, "implement")
 			executor.SetProgramEntry("command", func(args map[string]any) bool {
 				_, terminal := args["terminal_capture"]
-				_, snapshot := args["snapshot_capture"]
-				return terminal || snapshot
+				return terminal
 			})
 			ctx := fixtureToolContext(t.TempDir())
 			ctx.Source.AskMode, ctx.Source.ReadOnly = true, true
@@ -250,12 +248,20 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 }
 
 type askWorkerCoordSpy struct {
-	ensured int
+	ensured, ended int
 }
 
-func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, string) error {
+func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, ...tools.WorkerWriteTarget) error {
 	return nil
 }
+
+func (s *askWorkerCoordSpy) CheckWorkerScope(context.Context, tools.ToolContext, string) error {
+	return nil
+}
+
+func (s *askWorkerCoordSpy) UnconfirmedWorkerWrite(string, string, string) {}
+
+func (s *askWorkerCoordSpy) EndWorkerCall(context.Context, tools.ToolContext) { s.ended++ }
 
 func (s *askWorkerCoordSpy) AfterWorkerWrite(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {
 }
@@ -287,8 +293,6 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 		{name: "snapshot_capture", field: "snapshot_capture", value: map[string]any{"caption": "snap"}},
 		{name: "socks_proxy", field: "socks_proxy", value: false},
 		{name: "terminal_capture", field: "terminal_capture", value: map[string]any{"winsize": map[string]any{"cols": 80, "rows": 24}}},
-		{name: "verification_false", field: "verification", value: false},
-		{name: "verification_true", field: "verification", value: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reg, err := tools.NewCatalogRegistry(cfg)
@@ -302,8 +306,7 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 			executor.Rejections.SetRejectFormatter(formatter)
 			executor.SetProgramEntry("command", func(args map[string]any) bool {
 				_, terminal := args["terminal_capture"]
-				_, snapshot := args["snapshot_capture"]
-				return terminal || snapshot
+				return terminal
 			})
 
 			credIndex := &unavailableCredentialIndex{failure: errors.New("credential admission must not run")}
@@ -354,6 +357,8 @@ type fixedDenyGate struct {
 	hitl.ApprovalGate
 	result *hitl.ApprovalResult
 }
+
+func (fixedDenyGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 
 func (g fixedDenyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
@@ -706,5 +711,28 @@ func TestExecutorValidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 	testutil.FailErr(t, "list events", listErr)
 	if len(rows) != 1 || rows[0].Action != authzcontext.EventActionToolDenied {
 		t.Fatalf("authz rows = %+v, want 1 tool_denied event", rows)
+	}
+}
+
+func TestEveryToolCallEndsItsWorkersWritesOnce(t *testing.T) {
+	for name, failure := range map[string]error{"succeeds": nil, "fails": errors.New("write failed")} {
+		t.Run(name, func(t *testing.T) {
+			spy := &askWorkerCoordSpy{}
+			reg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				if spy.ended != 0 {
+					t.Error("the call's writes ended before its tool did")
+				}
+				return "", failure
+			}))
+			executor := NewExecutor(nil, reg, "implement")
+			tctx := fixtureToolContext(t.TempDir())
+			tctx.Source.AskMode, tctx.Source.ReadOnly = true, true
+			tctx.Identity.WorkerJobID, tctx.Source.WorkerCoord = "job", spy
+			_, err := executor.Invoke(t.Context(), "command", map[string]any{"command": "pwd"}, tctx)
+			if (err != nil) != (failure != nil) || spy.ended != 1 {
+				t.Fatalf("ended %d times: %v", spy.ended, err)
+			}
+		})
 	}
 }

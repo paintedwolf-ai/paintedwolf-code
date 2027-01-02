@@ -14,8 +14,8 @@ import (
 func TestModePathsDoesNotAppendBundledSurfaceCatalogErrors(t *testing.T) {
 	plans := func(int) (map[string]toolsurface.Plan, error) {
 		return map[string]toolsurface.Plan{
-			"synthetic-surface": toolsurface.Compile([]string{"edit", "read"}, nil),
-			"paired-surface":    toolsurface.Compile([]string{"edit", "update_progress"}, nil),
+			"synthetic-surface": toolsurface.Compile([]string{"write", "read"}, nil),
+			"paired-surface":    toolsurface.Compile([]string{"write", "command"}, nil),
 		}, nil
 	}
 
@@ -70,7 +70,7 @@ phases:
 	testutil.FailErr(t, "ValidateCatalog ModeBundled", err)
 	var faults []string
 	for _, d := range bundledDiags {
-		if d.Code == "surface_missing_update_progress" {
+		if d.Code == "surface_gated_without_plan" {
 			faults = append(faults, d.Message)
 		}
 	}

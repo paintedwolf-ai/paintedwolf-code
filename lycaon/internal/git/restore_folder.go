@@ -9,12 +9,6 @@ import (
 	"strings"
 )
 
-// Reasons for a folder that a restore may not replace.
-const (
-	ReasonFolderHoldsRepository = "folder_holds_repository"
-	ReasonFolderHoldsManyFiles  = "folder_holds_many_files"
-)
-
 // folderAt reports a folder, not a link to one, at a repository path.
 func folderAt(top, path string) bool {
 	info, err := os.Lstat(filepath.Join(top, filepath.FromSlash(path)))
@@ -46,7 +40,7 @@ func folderFiles(top, folder string) (files []string, repository string, err err
 }
 
 func folderRefusal(folder string, files int) error {
-	return &OperationError{Reason: ReasonFolderHoldsManyFiles, Paths: []string{folder}, Files: files}
+	return &OperationError{Reason: RefusedFolderHoldsManyFiles, Paths: []string{folder}, Files: files}
 }
 
 // appendFolder lists every file of the folder that stands where the source has
@@ -57,7 +51,7 @@ func (r *restoreReview) appendFolder(top, prefix, folder string, scope restoreSc
 		return err
 	}
 	if repository != "" {
-		return &OperationError{Reason: ReasonFolderHoldsRepository, Paths: []string{folder, repository}}
+		return &OperationError{Reason: RefusedFolderHoldsRepository, Paths: []string{folder, repository}}
 	}
 	if len(files) > DefaultGitRestoreMaxPaths {
 		return folderRefusal(folder, len(files))
@@ -90,7 +84,7 @@ func (r *restoreReview) validateFolders() error {
 			return err
 		}
 		if repository != "" || !slices.Equal(files, reviewed) {
-			return operationRefusal("repository_changed_during_review", folder)
+			return operationRefusal(RefusedRepositoryChanged, folder)
 		}
 	}
 	return nil

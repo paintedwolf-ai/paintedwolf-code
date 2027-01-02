@@ -20,7 +20,7 @@ func applyCitationRange(finding WorkerFindingInput, ev evidence.Ledger, res evid
 	refused := res
 	refused.Line, refused.LineCorrectedFrom, refused.Verdict = finding.Line, 0, evidence.VerdictUnverifiable
 	excerpt := strings.TrimSpace(finding.Excerpt)
-	// A record that observed the lines outranks one that only changed the path.
+	// A record that showed the lines outranks one that only changed the path.
 	var fallback *evidence.Resolution
 	for _, handle := range rangeCandidates(finding, ev, res) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
@@ -51,8 +51,11 @@ func applyCitationRange(finding WorkerFindingInput, ev evidence.Ledger, res evid
 		if support == evidence.CoordinateObserved {
 			return bound
 		}
+		bound.Verdict = evidence.VerdictTraced
+		if support == evidence.CoordinateDelivered {
+			return bound
+		}
 		if fallback == nil {
-			bound.Verdict = evidence.VerdictTraced
 			fallback = &bound
 		}
 	}
@@ -75,17 +78,17 @@ func rangeAcrossRecords(finding WorkerFindingInput, ev evidence.Ledger, res evid
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); known {
 		return "", false
 	}
-	handles := ev.ByPath[filepath.ToSlash(res.Path)]
+	handles := evidence.HandlesForPath(ev, filepath.ToSlash(res.Path))
 	records := make([]evidence.Record, 0, len(handles))
 	first, anchored := "", excerpt == ""
-	for i := len(handles) - 1; i >= 0; i-- {
-		rec, ok := evidence.ResolveHandle(ev, handles[i])
+	for _, handle := range handles {
+		rec, ok := evidence.ResolveHandle(ev, handle)
 		if !ok || rec.SupersededBy != "" || rec.IsGate() {
 			continue
 		}
 		records = append(records, rec)
 		if first == "" && evidence.CoordinateSupport(rec, res.Path, finding.Line, finding.Line) == evidence.CoordinateObserved {
-			first = handles[i]
+			first = handle
 		}
 		for _, anchor := range evidence.ExcerptAnchors(rec, res.Path, excerpt) {
 			anchored = anchored || (anchor >= finding.Line && anchor <= finding.EndLine)
@@ -102,17 +105,25 @@ func countedCoordinate(finding WorkerFindingInput, ev evidence.Ledger, res evide
 		return res
 	}
 	rec, ok := evidence.ResolveHandle(ev, res.Handle)
-	// A write receipt grounds authorship separately from a source observation.
+	// A write receipt grounds authorship separately from a source observation. A page
+	// served from a file, and a download into it, show no line of that file.
+	shape := evidence.RecordShape(rec)
+	concernsFile := strings.TrimSpace(finding.Path) != "" && (shape == evidence.ShapeSurfaceSnapshot || rec.HasExternalCustody())
 	if !ok || evidence.ActiveBinding().IsMutationKind(rec.Kind) ||
-		(rec.SourceDelivery == nil && evidence.RecordShape(rec) != evidence.ShapeFileRegion) {
+		(rec.SourceDelivery == nil && shape != evidence.ShapeFileRegion && !concernsFile) {
 		return res
 	}
 	support := evidence.CoordinateSupport(rec, res.Path, finding.Line, finding.Line)
-	if support == evidence.CoordinateObserved {
+	switch support {
+	case evidence.CoordinateObserved:
 		return res
+	case evidence.CoordinateDelivered:
+		res.Verdict = evidence.VerdictTraced
+		return res
+	case evidence.CoordinateUnsupported, evidence.CoordinateOnMutatedPath:
 	}
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known {
-		for _, handle := range ev.ByPath[filepath.ToSlash(res.Path)] {
+		for _, handle := range evidence.HandlesForPath(ev, filepath.ToSlash(res.Path)) {
 			if other, ok := evidence.ResolveHandle(ev, handle); ok && other.SupersededBy == "" && !other.IsGate() &&
 				evidence.CoordinateSupport(other, res.Path, finding.Line, finding.Line) == evidence.CoordinateObserved {
 				res.Handle = handle
@@ -121,8 +132,7 @@ func countedCoordinate(finding WorkerFindingInput, ev evidence.Ledger, res evide
 		}
 	}
 	res.Verdict = evidence.VerdictUnverifiable
-	if support == evidence.CoordinateDelivered ||
-		citesFullDeliveryCoverage(finding, res.Handle, rec, res.Path) {
+	if citesFullDeliveryCoverage(finding, res.Handle, rec, res.Path) {
 		res.Verdict = evidence.VerdictTraced
 	}
 	return res
@@ -146,7 +156,7 @@ func citesFullDeliveryCoverage(finding WorkerFindingInput, handle string, rec ev
 
 // rangeCandidates lists the records that could support the range. An explicit
 // handle is the only candidate; a path citation may land on any active record
-// of that path, newest first.
+// of that path, in the order of HandlesForPath.
 func rangeCandidates(finding WorkerFindingInput, ev evidence.Ledger, res evidence.Resolution) []string {
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); known {
 		return []string{strings.TrimSpace(finding.Evidence)}
@@ -158,10 +168,9 @@ func rangeCandidates(finding WorkerFindingInput, ev evidence.Ledger, res evidenc
 	if res.Verdict == evidence.VerdictBound {
 		return out
 	}
-	handles := ev.ByPath[filepath.ToSlash(res.Path)]
-	for i := len(handles) - 1; i >= 0; i-- {
-		if rec, ok := evidence.ResolveHandle(ev, handles[i]); ok && rec.SupersededBy == "" && !rec.IsGate() && handles[i] != res.Handle {
-			out = append(out, handles[i])
+	for _, handle := range evidence.HandlesForPath(ev, filepath.ToSlash(res.Path)) {
+		if rec, ok := evidence.ResolveHandle(ev, handle); ok && rec.SupersededBy == "" && !rec.IsGate() && handle != res.Handle {
+			out = append(out, handle)
 		}
 	}
 	return out

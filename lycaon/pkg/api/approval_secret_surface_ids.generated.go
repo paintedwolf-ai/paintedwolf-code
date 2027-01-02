@@ -16,6 +16,7 @@ const (
 	ApprovalSecretSurfaceCommand          ApprovalSecretSurface = "command"
 	ApprovalSecretSurfaceTerminal         ApprovalSecretSurface = "terminal"
 	ApprovalSecretSurfaceFile             ApprovalSecretSurface = "file"
+	ApprovalSecretSurfaceComparison       ApprovalSecretSurface = "comparison"
 )
 
 var allApprovalSecretSurfaceValues = []ApprovalSecretSurface{
@@ -28,6 +29,7 @@ var allApprovalSecretSurfaceValues = []ApprovalSecretSurface{
 	ApprovalSecretSurfaceCommand,
 	ApprovalSecretSurfaceTerminal,
 	ApprovalSecretSurfaceFile,
+	ApprovalSecretSurfaceComparison,
 }
 
 // AllApprovalSecretSurfaceValues returns every ApprovalSecretSurface in vocab order.

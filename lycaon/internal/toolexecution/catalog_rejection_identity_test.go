@@ -6,9 +6,10 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -24,19 +25,11 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		code policycode.Code
 	}{
 		{"read", policycode.ReadFileTooLarge},
-		{"summarize", policycode.ReadFileTooLarge},
 		{"diff", policycode.ReadFileTooLarge},
-		{"jq_edit", policycode.ReadFileTooLarge},
-		{"edit", policycode.EditFileTooLarge},
-		{"replace_lines", policycode.EditFileTooLarge},
-		{"code_rewrite", policycode.EditFileTooLarge},
-		{"jq_edit", policycode.EditFileTooLarge},
 		{"write", policycode.EditFileTooLarge},
 		{"restore_version", policycode.EditFileTooLarge},
 		{"jq", policycode.ReadBinaryDenied},
-		{"edit", policycode.ReadBinaryDenied},
-		{"replace_lines", policycode.ReadBinaryDenied},
-		{"code_rewrite", policycode.ReadBinaryDenied},
+		{"write", policycode.ReadBinaryDenied},
 		{"read", policycode.SandboxApprovalUnavailable},
 		{"secret_generate", policycode.SandboxApprovalUnavailable},
 		{"measure_page", policycode.PageNotFound},
@@ -45,7 +38,6 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"view_image", policycode.ImageCorrupted},
 		{"view_image", policycode.ImageDimensionsExceeded},
 		{"command", policycode.HostApprovalPlanInvalid},
-		{"verify", policycode.HostApprovalPlanInvalid},
 		{"page_open", policycode.HostApprovalPlanInvalid},
 		{"http_request", policycode.HostApprovalPlanInvalid},
 		{"read", policycode.HostApprovalPlanInvalid},
@@ -56,13 +48,12 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"git_merge", policycode.GitCommitPathDenied},
 		{"git_stash", policycode.GitCommitPathDenied},
 
-		{"answer_decision", policycode.DecisionChanged},
+		{"command", policycode.DecisionChanged},
 		{"worker_cancel", policycode.WorkerCancelTerminal},
 		{"task", policycode.WorkerTypeUnavailable},
-		{"promote_overlay", policycode.OverlayPromoteNotFound},
+		{"command", policycode.OverlayPromoteNotFound},
 		{"read", policycode.ProjectHasNoRoots},
-		{"workflow_transition", policycode.WorkflowTransitionInactive},
-		{"read", policycode.ReadArgsConflict},
+		{"command", policycode.WorkflowTransitionInactive},
 		{"capture_page", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureTargetInvalid},
@@ -79,7 +70,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"page_open", policycode.BrowserEngineUnavailable},
 		{"render_view", policycode.RenderAssetDenied},
 		{"render_view", policycode.RenderMarkupForbidden},
-		{"wait", policycode.WaitProbeSecretUnsupported},
+		{"command", policycode.WaitProbeSecretUnsupported},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			gc := oar.NewGuardContext()
@@ -119,14 +110,14 @@ func TestCatalogCapabilityRecoveryUsesInvocationContract(t *testing.T) {
 	}
 
 	_, parseReject := capabilityrequest.ParseCapabilityRequest(map[string]any{
-		"capability_request": map[string]any{"write_root": "receipt.json"},
+		"capability_request": map[string]any{"host_resources": 42},
 	})
 	if parseReject == nil {
-		t.Fatal("relative write_root accepted")
+		t.Fatal("malformed host_resources accepted")
 	}
 	err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "command", "implement", nil, parseReject)
 	if err == nil {
-		t.Fatal("missing capability refusal for relative write_root")
+		t.Fatal("missing capability refusal for malformed host_resources")
 	}
 	text := err.Error()
 	if strings.Contains(text, "accepts no execution capability request") {

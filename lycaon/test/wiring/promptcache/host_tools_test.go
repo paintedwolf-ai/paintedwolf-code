@@ -361,13 +361,13 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	s0 := send("send-0", "gen:0", "sys-v1", "", "", modelcall.StandingState{SurfaceID: "implement_investigate"})
 
 	// Two distinct participating activations in one transition produce two distinct request_tools receipts and pass.
-	s1 := send("send-1", "gen:0", "sys-v1", "proc-task-verify", "", modelcall.StandingState{
+	s1 := send("send-1", "gen:0", "sys-v1", "proc-fetch-verify", "", modelcall.StandingState{
 		SurfaceID: "implement_investigate",
 		Activations: []modelcall.StandingActivation{
-			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}},
+			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"fetch_url"}},
 			{ID: 2, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"verify"}},
 		},
-		ProcedureTools: takingPart("task", "verify"),
+		ProcedureTools: takingPart("fetch_url", "verify"),
 	})
 	s1.Receipts = transitionReceipts(s0, s1)
 	if err := validateAppendOnly(s0, s1); err != nil {
@@ -418,7 +418,7 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	}
 
 	// A request_tools receipt cannot excuse a standing:system_prompt change.
-	wrongSource := send("send-wrong", "gen:0", "sys-tampered", "proc-task-verify", "", s1.standing)
+	wrongSource := send("send-wrong", "gen:0", "sys-tampered", "proc-fetch-verify", "", s1.standing)
 	wrongSource.Receipts = append(transitionReceipts(s0, wrongSource), sentLayoutReceipt{
 		Kind:      string(modelcall.ReceiptStandingDecision),
 		Tier:      string(modelcall.PromptSourceTierStanding),
@@ -439,11 +439,11 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	s2 := send("send-2", "gen:0", "sys-park", "proc-park-web", "", modelcall.StandingState{
 		SurfaceID: "implement_park",
 		Activations: []modelcall.StandingActivation{
-			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}},
+			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"fetch_url"}},
 			{ID: 2, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"verify"}},
 			{ID: 3, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"web_search"}},
 		},
-		ProcedureTools: takingPart("task", "verify", "web_search"),
+		ProcedureTools: takingPart("fetch_url", "verify", "web_search"),
 	})
 	s2.Receipts = transitionReceipts(s1, s2)
 	if err := validateAppendOnly(s1, s2); err != nil {
@@ -462,7 +462,7 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	unrelated := send("send-3", "gen:0", "sys-synth", "proc-synth", "rogue-standing", modelcall.StandingState{
 		SurfaceID:      "implement_synthesis",
 		Activations:    s2.standing.Activations,
-		ProcedureTools: takingPart("task", "verify", "web_search"),
+		ProcedureTools: takingPart("fetch_url", "verify", "web_search"),
 	})
 	unrelated.Receipts = transitionReceipts(s2, unrelated)
 	if err := validateAppendOnly(s2, unrelated); err == nil {

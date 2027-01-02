@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,6 +24,13 @@ var (
 	ErrWorkspaceCheckerUnavailable = errors.New("git workspace checker unavailable")
 )
 
+// ChangesUnread reports whether report is of a round whose changes could not all be
+// read. Such a report is dirty and has no summary. Any paths it names did change,
+// but others may have too.
+func ChangesUnread(report *api.WorkerChangeReport) bool {
+	return report != nil && report.WorkspaceDirty && report.Changed == nil
+}
+
 // WorkspaceChangeObservation is the host inspection of a worker-owned baseline.
 // Reported file names and primary-workspace dirt are not baseline observations.
 type WorkspaceChangeObservation struct {
@@ -31,16 +38,28 @@ type WorkspaceChangeObservation struct {
 	Err   error
 }
 
-// WorkspaceChangeChecker reports whether the worker's checkout differs from
-// baseRevision through uncommitted changes or commits since baseRevision.
+// WorkspaceChangeChecker reads what a worker changed.
 type WorkspaceChangeChecker interface {
+	// HasChanges reports whether the worker's checkout differs from baseRevision
+	// through uncommitted changes or commits since baseRevision.
 	HasChanges(ctx context.Context, projectDir, baseRevision string) (bool, error)
+	// ScratchChanged reports whether a change in the worker's scratch is recorded.
+	ScratchChanged(ctx context.Context, childSessionID string) (bool, error)
 }
 
 // GitWorkspaceChangeChecker compares a Git checkout against the leg's recorded
 // base revision (uncommitted changes or commits since the base).
 type GitWorkspaceChangeChecker struct {
 	Git git.GitManager
+	// Scratch reads the recorded changes of a session's scratch.
+	Scratch func(ctx context.Context, sessionID string) (bool, error)
+}
+
+func (c *GitWorkspaceChangeChecker) ScratchChanged(ctx context.Context, childSessionID string) (bool, error) {
+	if c == nil || c.Scratch == nil {
+		return false, ErrWorkspaceCheckerUnavailable
+	}
+	return c.Scratch(ctx, childSessionID)
 }
 
 func (c *GitWorkspaceChangeChecker) HasChanges(ctx context.Context, projectDir, baseRevision string) (bool, error) {
@@ -48,7 +67,7 @@ func (c *GitWorkspaceChangeChecker) HasChanges(ctx context.Context, projectDir, 
 	if c == nil || c.Git == nil || projectDir == "" {
 		return false, ErrWorkspaceCheckerUnavailable
 	}
-	// complete_leg evaluates inside the worker's tool-call agent context; mark
+	// A delivery is checked inside the worker's tool-call agent context; mark
 	// this host-side workspace probe with a named host purpose so gitexec allows
 	// the read-only Status and Compare checks.
 	ctx = gitexec.WithHostPurpose(ctx, "worker_artifact_probe")
@@ -79,13 +98,34 @@ const (
 	artifactAbsent artifactProof = iota
 	// artifactPresent means a mutation ledger or workspace change proves one.
 	artifactPresent
+	// artifactInScratch means the worker's only changes lie in its scratch.
+	artifactInScratch
 	// artifactUndetermined means the workspace probe could not answer.
 	artifactUndetermined
 )
 
+// implementerArtifact decides what the worker changed: files of the project, or
+// else files in its own scratch. Landing takes only the former.
+func implementerArtifact(ctx context.Context, childSessionID, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {
+	proof := childHadImplementerArtifact(ctx, projectDir, baseRevision, msgs, wc, changes)
+	if proof == artifactPresent || wc == nil {
+		return proof
+	}
+	changed, err := wc.ScratchChanged(ctx, childSessionID)
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "worker scratch changes unread; artifact undetermined",
+			"component", "worker_completion", "session_id", childSessionID, "error", err)
+		return artifactUndetermined
+	case changed:
+		return artifactInScratch
+	}
+	return proof
+}
+
 // childHadImplementerArtifact checks for mutation ledger records or workspace modifications.
 func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {
-	if childHadSuccessfulMutationTool(msgs) {
+	if childChangedFiles(msgs) {
 		return artifactPresent
 	}
 	if changes != nil {
@@ -94,10 +134,14 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		}
 		return artifactAbsent
 	}
+	unknown := slices.ContainsFunc(msgs, func(msg api.Message) bool { return msg.ToolResult.MayHaveChangedFiles() })
 	if wc == nil || strings.TrimSpace(projectDir) == "" {
+		if unknown {
+			return artifactUndetermined
+		}
 		return artifactAbsent
 	}
-	if !childHadAnySuccessfulTool(msgs) {
+	if !unknown && !childHadAnySuccessfulTool(msgs) {
 		return artifactAbsent
 	}
 	changed, err := wc.HasChanges(ctx, projectDir, baseRevision)
@@ -112,34 +156,12 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 	return artifactAbsent
 }
 
-// childHadSuccessfulMutationTool scans history for a successful file-content mutation.
-func childHadSuccessfulMutationTool(msgs []api.Message) bool {
-	pending := map[string]string{}
-	for _, msg := range msgs {
-		switch msg.Role {
-		case api.MessageRoleAssistant:
-			pending = map[string]string{}
-			for _, tc := range msg.ToolCalls {
-				id := strings.TrimSpace(tc.ID)
-				if id == "" {
-					continue
-				}
-				pending[id] = strings.TrimSpace(tc.Name)
-			}
-		case api.MessageRoleTool:
-			if msg.ToolResult == nil {
-				continue
-			}
-			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
-			name, called := pending[id]
-			delete(pending, id)
-			if called && !toolMessageFailed(msg) && toolcontract.ChangesFiles(name) {
-				return true
-			}
-		case api.MessageRoleUser, api.MessageRoleSystem:
-		}
-	}
-	return false
+// childChangedFiles reports whether any of the worker's calls changed a file,
+// also one that a later stage of the call failed after.
+func childChangedFiles(msgs []api.Message) bool {
+	return slices.ContainsFunc(msgs, func(msg api.Message) bool {
+		return msg.ToolResult.ChangedFiles()
+	})
 }
 
 // childHadAnySuccessfulTool returns true when the worker executed at least one

@@ -6,10 +6,17 @@ import {
   approvalHeadline,
   approvalIdentity,
   approvalToolName,
+  restoresVersion,
 } from "../../chat/checkpoint/approval-display.ts";
 import { checkpointKindKnown, type PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { APPROVAL_SUBJECT_KIND, CHECKPOINT_KIND } from "../../api/vocab.generated.ts";
 import { TOOL_CARD_KIND } from "../../chat/tool/tool-presentation.generated.ts";
+
+/** What the person decides on a content card. */
+export function contentApplyAction(tool: string | undefined): string {
+  const copy = APPROVALS_COPY.card.action;
+  return restoresVersion(tool) ? copy.restoreVersion : copy.applyChanges;
+}
 
 /** Labels both queue rows and minimized cards. */
 export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
@@ -21,7 +28,7 @@ export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
   if (!checkpointKindKnown(checkpoint.kind)) return copy.unknown;
   switch (checkpoint.kind) {
     case CHECKPOINT_KIND.CONTENT_APPLY:
-      return join(copy.applyChanges, checkpoint.content_apply?.path);
+      return join(contentApplyAction(checkpoint.content_apply?.tool), checkpoint.content_apply?.path);
     case CHECKPOINT_KIND.TOOL_APPROVAL: {
       if (checkpoint.tool_approval?.plan.subject.kind === APPROVAL_SUBJECT_KIND.SECRET) {
         return approvalIdentity(checkpoint.tool_approval);

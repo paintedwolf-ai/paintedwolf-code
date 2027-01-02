@@ -14,6 +14,7 @@ import (
 
 func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers {
 	t.Helper()
+	fieldStr := fakeFieldString(t)
 	readers := &recordrelations.Readers{}
 	v := reflect.ValueOf(readers).Elem()
 	for _, rel := range catalogRelations(t) {
@@ -21,6 +22,7 @@ func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers
 		if !field.IsValid() {
 			t.Fatalf("no reader slot for %s", rel.Name)
 		}
+		relName := rel.Name
 		rowType := field.Type().Out(0).Elem()
 		field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
 			row := reflect.New(rowType).Elem()
@@ -42,7 +44,7 @@ func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers
 						target.SetInt(0)
 					}
 				case target.Kind() == reflect.String:
-					target.SetString("x")
+					target.SetString(fieldStr(relName, sf.Name))
 				case target.Kind() == reflect.Bool:
 					target.SetBool(false)
 				default:

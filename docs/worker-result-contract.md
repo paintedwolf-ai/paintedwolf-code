@@ -18,7 +18,7 @@ The worker may explain its work. It may not certify facts the host can observe.
 
 ## Why the handoff is structured
 
-Worker transcripts are long, private and full of dead ends, and prose alone cannot tell a verified result from a confident claim. So the handoff combines a bounded narrative with typed identity and host proof. Anything left out for size stays addressable through [recall](search.md), with the worker's attribution; anything a gate needs is structured host state, because recall cannot repair a missing required field after the host has accepted the result.
+Worker transcripts are long, private and full of dead ends, and prose alone cannot tell a verified result from a confident claim. So the handoff combines a bounded narrative with typed identity and host proof. Anything left out for size stays addressable in the session records, with the worker's attribution; anything a gate needs is structured host state, because a query cannot repair a missing required field after the host has accepted the result.
 
 ## Lifecycle
 
@@ -30,7 +30,7 @@ flowchart LR
     V -->|delivered| T[Commit immutable result handle]
     T --> P[Project onto the round-starting row]
     V -->|asking| H[Hold round with decision request]
-    P --> S[Promote, reject, shelve, review, or instruct next round]
+    P --> S[Land, reject, shelve, review, or instruct next round]
 ```
 
 Worker identity is committed before the first round. The worker's messages and tool calls stay in the child session.
@@ -43,11 +43,11 @@ The **Workers** tab lists the whole session family, nested workers included, fro
 
 After the row is rewritten, a separate event wakes the coordinator. The wake is a scheduling signal; the committed result is the record. Whether a completion still wakes or kicks, and what the kick says, is decided at delivery, not when the worker finished ([Coordination](coordination.md#progress-and-waves)).
 
-`request_decision` is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (`complete_leg`, failure or cancellation) mints a result handle.
+A decision request is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (a delivery, failure or cancellation) mints a result handle.
 
 ## Cancellation and retry
 
-A stop records durable cancellation intent before interrupting execution, and that intent fences claims, retries, completion, decision suspension and wait resumption. The host observes the final changed paths and commits one canceled result. An interrupted cancellation stays recoverable and never becomes another attempt. Completion, failure and self-cancellation bind to the current claim, so a stale attempt cannot act for its replacement.
+A stop is recorded before anything is interrupted: who asked, the job it ends, and its place among the worker's messages. Claims, retries, completion, decision suspension and wait resumption read it, after a restart too. It ends that job however its round comes out, and only what was asked before it: an instruction accepted after the latest stop starts a round of its own once the stopped one settles. The host observes the final changed paths and commits one canceled result. An interrupted cancellation stays recoverable and never becomes another attempt. Completion, failure and self-cancellation bind to the current claim, so a stale attempt cannot act for its replacement.
 
 ## Worker report and host proof
 
@@ -67,9 +67,11 @@ Nothing a summary omits is lost. A preview naming a folder selects every changed
 
 ## Promotion
 
-Promotion commits the whole changeset atomically. Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A syntax refusal offers both moves: send the file back to the worker, or drop it.
+The board groups open changes under each worker's newest open result. A preview compares the selected paths with other workers' open changes, including earlier rounds. It distinguishes a known overlap from a result it could not inspect. After landing one result, preview the others against the updated project.
 
-Open editor documents at promoted paths join the same commit, keeping job attribution. A failed promotion leaves the project as it was. Landed text is recorded like any file edit: an edit over 512 KiB shows as an omitted-edit count rather than an inline diff, and every version stays in source history.
+Promotion commits the whole changeset atomically. That includes the unlanded results it [was built on](coordination.md#what-a-result-carries). Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A landing is never refused for the [syntax](supported-languages.md#syntax-health-boundary) of a file; what the host's grammar reports goes to the coordinator with the outcome.
+
+Open editor documents at promoted paths join the same commit, keeping job attribution. If a landing fails, the host restores the project before releasing the claim. If recovery cannot identify a single journal or safely restore the files, the claim stays open for recovery. Landed text is recorded like any file edit: an edit over 512 KiB shows as an omitted-edit count rather than an inline diff, and every version stays in source history.
 
 ## Evidence obligations
 
@@ -77,7 +79,7 @@ A source change creates a verification obligation, satisfied only by a host rece
 
 ## Completion path
 
-Workers finish through `complete_leg`. Submission validates the report against the current job and stores an acceptance receipt, which is the completion record. An oversized report is refused with `WORKER_SUMMARY_TOO_LONG` for repair, never truncated; identity, leg status, proof, obligations and decision state are always delivered.
+Workers finish by writing a row into `deliveries`. Committing it validates the report against the current job; a refusal leaves the round open. The accepted report is recorded when the command that wrote it ends, which ends the round, and that record is the completion. An oversized report is refused with `WORKER_SUMMARY_TOO_LONG` for repair, never truncated; identity, leg status, proof, obligations and decision state are always delivered.
 
 Before acknowledging, the host resolves every citation, finding path, line and excerpt against evidence delivered to this job. An unobserved path blocks its finding; a mismatched excerpt rejects the submission for repair. A later round may cite the worker's own earlier results as provenance, never as an observation of current source.
 

@@ -76,17 +76,19 @@ func TestFP02MoveRootStaleAbsCommandVsFieldReject(t *testing.T) {
 		t.Fatalf("command attached_folder_variables = %v", cmdVars)
 	}
 
-	// Field-based ResolveRead using stale @web refuses with address_in_command=false.
-	_, err = projectpaths.ResolveRead(ctx, nil, tc, "@web/config.json")
-	var fieldReject *toolrejection.ToolReject
-	if !errors.As(err, &fieldReject) || fieldReject.Code != policycode.RootNotAttached {
-		t.Fatalf("field stale @web err = %v; want %s", err, policycode.RootNotAttached)
-	}
-	if inCmd, _ := fieldReject.Data["address_in_command"].(bool); inCmd {
-		t.Fatalf("field stale @web address_in_command = %v; want false", fieldReject.Data["address_in_command"])
-	}
-	fieldFolders, _ := fieldReject.Data["attached_folders"].([]string)
-	if !slices.Contains(fieldFolders, "@api (session folder)") {
-		t.Fatalf("field attached_folders = %v", fieldFolders)
+	// A stale @web or $web in a path field refuses with address_in_command=false.
+	for _, field := range []string{"@web/config.json", "$web/config.json"} {
+		_, err = projectpaths.ResolveRead(ctx, nil, tc, field)
+		var fieldReject *toolrejection.ToolReject
+		if !errors.As(err, &fieldReject) || fieldReject.Code != policycode.RootNotAttached {
+			t.Fatalf("field stale %s err = %v; want %s", field, err, policycode.RootNotAttached)
+		}
+		if inCmd, _ := fieldReject.Data["address_in_command"].(bool); inCmd {
+			t.Fatalf("field stale %s address_in_command = true; want false", field)
+		}
+		fieldFolders, _ := fieldReject.Data["attached_folders"].([]string)
+		if !slices.Contains(fieldFolders, "@api (session folder)") {
+			t.Fatalf("field attached_folders = %v", fieldFolders)
+		}
 	}
 }

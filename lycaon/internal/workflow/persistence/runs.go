@@ -2,10 +2,12 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,7 +40,16 @@ func (s *Runs) ActiveBySession(ctx context.Context, sessionID string) (*api.Work
 }
 
 func (s *Runs) ActiveStateBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error) {
-	row, err := s.transactions.queries.ActiveWorkflowRunBySession(ctx, sessionID)
+	return activeState(ctx, s.transactions.queries, sessionID)
+}
+
+// ActiveStateInTx reads a session's active run and its vars as tx sees them.
+func ActiveStateInTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	return activeState(ctx, db.New(tx), sessionID)
+}
+
+func activeState(ctx context.Context, queries *db.Queries, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	row, err := queries.ActiveWorkflowRunBySession(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return nil, map[string]any{}, nil
 	}
@@ -71,20 +82,23 @@ func (s *Runs) ListBySession(ctx context.Context, sessionID string, limit int, s
 	return s.listBySession(ctx, s.transactions.queries, sessionID, limit, statusFilter)
 }
 
+// readRuns returns the runs it could read, and an ItemError for each other one.
+func readRuns(rows []db.WorkflowRuns) ([]api.WorkflowRun, error) {
+	return bootrecovery.Read("workflow run", rows, func(row db.WorkflowRuns) string { return row.ID }, func(row db.WorkflowRuns) (api.WorkflowRun, error) {
+		run, err := runFromRow(row)
+		if err != nil {
+			return api.WorkflowRun{}, err
+		}
+		return *run, nil
+	})
+}
+
 func (s *Runs) ListRunning(ctx context.Context) ([]api.WorkflowRun, error) {
 	rows, err := s.transactions.queries.ListRunningWorkflowRuns(ctx)
 	if err != nil {
 		return nil, err
 	}
-	runs := make([]api.WorkflowRun, 0, len(rows))
-	for _, row := range rows {
-		run, mapErr := runFromRow(row)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		runs = append(runs, *run)
-	}
-	return runs, nil
+	return readRuns(rows)
 }
 
 func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error) {
@@ -92,15 +106,7 @@ func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
 	if err != nil {
 		return nil, err
 	}
-	runs := make([]api.WorkflowRun, 0, len(rows))
-	for _, row := range rows {
-		run, mapErr := runFromRow(row)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		runs = append(runs, *run)
-	}
-	return runs, nil
+	return readRuns(rows)
 }
 
 func (s *Runs) ListPausedHoldingWorkers(ctx context.Context) ([]api.WorkflowRun, error) {
@@ -108,15 +114,7 @@ func (s *Runs) ListPausedHoldingWorkers(ctx context.Context) ([]api.WorkflowRun,
 	if err != nil {
 		return nil, err
 	}
-	runs := make([]api.WorkflowRun, 0, len(rows))
-	for _, row := range rows {
-		run, mapErr := runFromRow(row)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		runs = append(runs, *run)
-	}
-	return runs, nil
+	return readRuns(rows)
 }
 
 func (s *Runs) HoldsWorkers(ctx context.Context, workflowRunID string) (bool, error) {

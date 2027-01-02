@@ -230,13 +230,14 @@ func (p *queryBackoffProvider) Configured(s Settings) bool { return p.inner.Conf
 
 func (p *queryBackoffProvider) Search(ctx context.Context, s Settings, query string, maxResults int) providerOutcome {
 	for i, candidate := range backoffQueryVariants(query, p.minWords) {
-		candidateCtx := ctx
-		// A retry takes a pacing slot only when one is free now, so it never
-		// delays another search's first attempt.
-		if i > 0 {
-			candidateCtx = withProviderGateWait(ctx, 0)
+		if i == 1 {
+			ctx = withTurnKind(ctx, turnForShorterQuery)
 		}
-		out := p.inner.Search(candidateCtx, s, candidate, maxResults)
+		out := p.inner.Search(ctx, s, candidate, maxResults)
+		if i > 0 && out.reason == ReasonPaced {
+			// The provider has answered the longer query: it found nothing.
+			break
+		}
 		if !out.ok || len(out.hits) > 0 {
 			return out
 		}

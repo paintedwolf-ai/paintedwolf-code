@@ -25,10 +25,16 @@ type consumerClosureWitness interface {
 // Nonzero size guarantees distinct endpoint identities without retaining a pipe.
 type consumerEndpointIdentity struct{ marker byte }
 
+// QuietFailure is a command's failure that its own options keep off its
+// standard error, as curl's --silent does. The exit status still states it.
+type QuietFailure struct{ Err error }
+
+func (f *QuietFailure) Error() string { return f.Err.Error() }
+func (f *QuietFailure) Unwrap() error { return f.Err }
+
 type consumerClosedError struct{ endpoint *consumerEndpointIdentity }
 
 func (consumerClosedError) Error() string                                       { return "command stream consumer closed" }
-func (consumerClosedError) ConsumerClosed() bool                                { return true }
 func (e consumerClosedError) consumerClosedEndpoint() *consumerEndpointIdentity { return e.endpoint }
 
 // The sentinel supports diagnostic classification; it carries no endpoint
@@ -41,16 +47,19 @@ func (consumerClosedError) Is(target error) bool {
 // BytePipe carries exact producer bytes without a display projection or an
 // intermediate buffer. Writes return only after consumption or stream closure.
 type BytePipe struct {
-	identity      *consumerEndpointIdentity
-	stream        *pipeRendezvous
-	budget        *ByteBudget
-	done          chan struct{}
-	once          sync.Once
-	mu            sync.Mutex
-	digest        hash.Hash
-	completion    StreamCompletion
-	terminalError error
-	mapping       pipeMappings
+	identity        *consumerEndpointIdentity
+	stream          *pipeRendezvous
+	budget          *ByteBudget
+	done            chan struct{}
+	once            sync.Once
+	mu              sync.Mutex
+	digest          hash.Hash
+	completion      StreamCompletion
+	terminalError   error
+	mapping         pipeMappings
+	originsExternal bool
+	origins         []string
+	negotiation     *stageNegotiation
 }
 
 // pipeMappings holds the producer's source mappings in stream coordinates.
@@ -88,6 +97,9 @@ func (p *BytePipe) Read(b []byte) (int, error) {
 }
 
 func (p *BytePipe) read(ctx context.Context, b []byte, activity *ExecutionWait) (int, error) {
+	if p.negotiation != nil {
+		p.negotiation.decline("consumer_read_raw_bytes")
+	}
 	n, err := p.stream.read(ctx, b, activity)
 	return n, p.pipeError(err)
 }
@@ -116,6 +128,9 @@ func (p *BytePipe) Write(b []byte) (int, error) {
 func (p *BytePipe) WriteLocated(b []byte) (int, int64, error) { return p.write(b, nil) }
 
 func (p *BytePipe) write(b []byte, activity *ExecutionWait) (int, int64, error) {
+	if p.negotiation != nil {
+		p.negotiation.decline("producer_wrote_raw_bytes")
+	}
 	if err := p.stream.acquireWriter(activity); err != nil {
 		return 0, 0, err
 	}
@@ -210,6 +225,9 @@ func (p *BytePipe) settledMappings(ctx context.Context) ([]toolcontract.StreamSo
 // complete stream. Utility exit status and publication eligibility remain in
 // ProducerResult; neither is inferred from this close.
 func (p *BytePipe) CloseProducer(err error) error {
+	if p.negotiation != nil {
+		p.negotiation.decline("producer_closed")
+	}
 	defer p.mapping.once.Do(func() { close(p.mapping.settled) })
 	if waitErr := p.stream.acquireWriter(nil); waitErr != nil {
 		return waitErr
@@ -224,8 +242,51 @@ func (p *BytePipe) CloseProducer(err error) error {
 }
 
 func (p *BytePipe) CloseConsumer() error {
+	if p.negotiation != nil {
+		p.negotiation.decline("consumer_closed")
+	}
 	p.finish(StreamConsumerClosed, consumerClosedError{endpoint: p.identity})
 	return nil
+}
+
+// AddOrigins records external origin state carried by bytes written into this pipe.
+func (p *BytePipe) AddOrigins(held bool, urls []string) {
+	if !held && len(urls) == 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.originsExternal = true
+	for _, u := range urls {
+		if u == "" {
+			continue
+		}
+		found := false
+		for _, existing := range p.origins {
+			if existing == u {
+				found = true
+				break
+			}
+		}
+		if !found {
+			p.origins = append(p.origins, u)
+		}
+	}
+}
+
+// Origins returns whether this pipe carries external content and any origin URLs.
+func (p *BytePipe) Origins() (bool, []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.originsExternal && len(p.origins) == 0 {
+		return false, nil
+	}
+	var out []string
+	if len(p.origins) > 0 {
+		out = make([]string, len(p.origins))
+		copy(out, p.origins)
+	}
+	return true, out
 }
 
 // ConsumerClosed reports whether the downstream consumer closed this pipe.
@@ -265,6 +326,9 @@ func (c pipeConsumer) InputReady() bool {
 	return len(p.data) > 0 || p.closed
 }
 func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
+
+// Origins returns whether this pipe carries external content and any origin URLs.
+func (c pipeConsumer) Origins() (bool, []string) { return c.pipe.Origins() }
 
 // SettledSourceMappings implements MappedInput.
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {

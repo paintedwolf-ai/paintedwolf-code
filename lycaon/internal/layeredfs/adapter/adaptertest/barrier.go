@@ -8,15 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
-// NoHook is a quiesce or flush hook for a view whose test holds no writers or writable mappings.
-func NoHook(context.Context, string) error { return nil }
-
 // BarrierCallbacks has a publisher capture viewID behind the adapter's checkpoint barrier.
 func BarrierCallbacks(adp adapter.Adapter, viewID string) checkpoint.BarrierCallbacks {
 	return checkpoint.BarrierCallbacks{
 		AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-			receipt, release, err := adp.CheckpointBarrier(ctx, viewID)
-			return receipt.Token, release, err
+			return adp.CheckpointBarrier(ctx, viewID)
 		},
 	}
 }

@@ -142,6 +142,7 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 
 	projReq := req
 	projReq.Model = "claude-sonnet-4-5"
+	projReq.MaxTokens = 8192
 	projReq.Debug.SessionID = sessionID
 
 	proj := providerwire.ProjectPromptCacheForRoute("", projReq, policy, modelinfo.ModelCapabilities{})
@@ -207,7 +208,7 @@ func forceCompactSettled(t *testing.T, ctx context.Context, h *Harness, sessionI
 	var report compaction.CompactionReport
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		report, err = histSvc.ForceCompact(ownerCtx, sessionID)
 		if err == nil || !strings.Contains(err.Error(), "compaction source changed") {
 			break
@@ -215,7 +216,7 @@ func forceCompactSettled(t *testing.T, ctx context.Context, h *Harness, sessionI
 		time.Sleep(50 * time.Millisecond)
 	}
 	testutil.FailErr(t, "force compact", err)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis", histSvc.Runner.WaitContext(ownerCtx))
 	return report
 }
@@ -267,8 +268,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			return &modelcall.Completion{
 				ToolCalls: []wire.ToolCall{{
 					ID:   "call-progress",
-					Name: "update_progress",
-					Args: map[string]any{"replace": []any{map[string]any{"label": "Run verification", "state": "pending"}}},
+					Name: "command",
+					Args: RowsCommand("DELETE FROM plan; INSERT INTO plan(label) VALUES ('Run verification')"),
 				}},
 			}, nil
 		case 5:
@@ -284,8 +285,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			return &modelcall.Completion{
 				ToolCalls: []wire.ToolCall{{
 					ID:   "call-progress-done",
-					Name: "update_progress",
-					Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+					Name: "command",
+					Args: RowsCommand("UPDATE plan SET state = 'done' WHERE label = 'Run verification'"),
 				}},
 			}, nil
 		default:
@@ -308,7 +309,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "mock",
-		Model:      "mock",
+		Model:      "claude-sonnet-4-5",
 		Posture:    wire.SessionPostureBuild,
 	}, workspace)
 	testutil.FailErr(t, "create harness session", err)
@@ -356,13 +357,12 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if !bytes.Contains(ser4.FullJSON, []byte(nestedPolicyNeedle)) {
 		t.Fatal("expected nested sub/AGENTS.md in request 3 after touching sub/work.txt")
 	}
-	manifest4 := h.Sessions.Manager.Coordinator.PolicyIndex.ManifestFor(reqsTurn1[3].Messages)
-	if len(manifest4.Files) != 2 {
-		t.Fatalf("policy manifest files on sub-scope request = %d, want 2 (root + sub)", len(manifest4.Files))
+	if blocks := deliveredPolicyBlocks(h, reqsTurn1[3].Messages); blocks != 2 {
+		t.Fatalf("policy blocks on sub-scope request = %d, want 2 (root + sub)", blocks)
 	}
 
 	// Verify idle BuildKnownPrefix matches BuildCompletionMessages with root policy enabled.
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sess.ID)
 	testutil.FailErr(t, "reload idle session", err)
 	coord := h.Sessions.Manager.Coordinator
@@ -370,7 +370,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	testutil.FailErr(t, "build coordinator frame", err)
 	profileID, err := coord.Profiles.PromptToolProfile(ownerCtx, reloadedSess)
 	testutil.FailErr(t, "resolve prompt tool profile", err)
-	frame.Machine = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
+	frame.Machine, err = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
+	testutil.FailErr(t, "project prompt machine", err)
 	if coord.Assembly.ToolContext != nil {
 		frame.Machine.Surface.SessionScratchDir = coord.Assembly.ToolContext.ScratchDir(ownerCtx, reloadedSess)
 		frame.Machine.Surface.Fingerprint = frame.Machine.Surface.CacheFingerprint()
@@ -404,6 +405,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			t.Fatalf("idle BuildKnownPrefix diverged from live completion at %d:\nknown=%+v\nfull=%+v", i, knownMsgs[i], fullMsgs[i])
 		}
 	}
+
+	// Phase 2+ exercises compaction under the smaller mock window; Phase 1 used a
+	// wide model window so same-scope cache-key parity does not depend on tool-list size.
+	testutil.FailErr(t, "switch session to mock window for compaction phase", h.Store.Sessions.UpdateSession(ownerCtx, sess.ID, func(s *wire.Session) {
+		s.Model = "mock"
+	}))
+	sess.Model = "mock"
 
 	// Phase 2: Seed long history with tool receipts/handles so continuation exceeds 1,800-token chunk threshold,
 	// run full compaction + local synthesis enrichment, then exercise generic chunk passes.
@@ -518,7 +526,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	// Background pass 1: ordinary oversized assistant row shrinks; oversized typed continuation survives untouched.
 	histSvc.Schedule(ownerCtx, sess)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait chunk pass 1", histSvc.Runner.WaitContext(ownerCtx))
 
 	view2, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -567,7 +575,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled)
 		}
 		histSvc.Schedule(ownerCtx, sess)
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		testutil.FailErr(t, fmt.Sprintf("wait enrichment pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 		next, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("get view after enrichment pass %d", pass), err)
@@ -589,7 +597,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// makes no generic replacement and no model call of either kind.
 	genBeforeQuietPass, chunkBeforeQuietPass := generation, synth.chunkCalls.Load()
 	histSvc.Schedule(ownerCtx, sess)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait quiet chunk pass", histSvc.Runner.WaitContext(ownerCtx))
 
 	view3, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -694,9 +702,8 @@ waitPark:
 	if !bytes.Contains(serResumed.FullJSON, []byte(nestedPolicyNeedle)) {
 		t.Fatal("resumed request missing sub/AGENTS.md after command read sub/work.txt")
 	}
-	resumedManifest := h.Sessions.Manager.Coordinator.PolicyIndex.ManifestFor(resumedReq.Messages)
-	if len(resumedManifest.Files) != 2 {
-		t.Fatalf("resumed request policy manifest files = %d, want 2", len(resumedManifest.Files))
+	if blocks := deliveredPolicyBlocks(h, resumedReq.Messages); blocks != 2 {
+		t.Fatalf("resumed request policy blocks = %d, want 2", blocks)
 	}
 
 	var joinedResumed strings.Builder
@@ -725,13 +732,17 @@ waitPark:
 	}
 
 	// The stored view may have advanced since this request was fitted.
-	window := histSvc.Limits.Compaction(ownerCtx, sess).ModelContextWindow
+	resolvedBudget, lookupErr := histSvc.Limits.Compaction(ownerCtx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	window := resolvedBudget.ModelContextWindow
 	if got, cap := tokenest.EstimateDefault(resumedContinuation.Content), compaction.ContinuationRenderBudget(window); got > cap {
 		t.Fatalf("resumed continuation exceeded receiver budget: got=%d cap=%d", got, cap)
 	}
 
 	// Phase 4: Verify durable continuation recovery and view reopen/repair.
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	validBeforeClose, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 	testutil.FailErr(t, "read valid view before close", err)
 	if !ok || validBeforeClose.Continuation == nil {
@@ -744,7 +755,7 @@ waitPark:
 	if len(validBeforeClose.Continuation.Summary.Facts) != 8 {
 		t.Fatalf("durable continuation facts = %d, want 8", len(validBeforeClose.Continuation.Summary.Facts))
 	}
-	verifyDerivedRecentSeededSourceRecall(t, h, ownerCtx, sess, workspace, validBeforeClose.Continuation)
+	verifyDerivedRecentSeededSourceRecall(t, h, ownerCtx, sess, validBeforeClose.Continuation)
 	testutil.FailErr(t, "close initial host", h.Close())
 
 	reopen1 := BuildForTestAt(t, storeDir, WithLLMClient(client))
@@ -796,4 +807,15 @@ waitPark:
 		len(reqsAfterResume), len(ser2.SystemJSON), len(ser2.FullJSON), len(ser3.FullJSON), sharedPrefixBytes, rootStart, rootEnd, ser2.StandingMarkerByte, ser2.HistoryMarkerByte, ser3.HistoryMarkerByte, ser2.Breakpoints, ser3.Breakpoints, len(serResumed.FullJSON), continuationTokens, enrichmentPublishes, synthCountAfterEnrich, view1.Continuation.SummaryThroughOrd)
 
 	t.Run("StagedRecoveryUnderCompetingPublication", testRequestEfficiencyStagedRecovery)
+}
+
+// deliveredPolicyBlocks counts the distinct policy files the request still carries as delivered.
+func deliveredPolicyBlocks(h *Harness, messages []wire.Message) int {
+	blocks := map[string]bool{}
+	for _, group := range h.Sessions.Manager.Coordinator.PolicyIndex.PolicyMessageGroups(messages) {
+		for _, message := range group {
+			blocks[message.ID] = true
+		}
+	}
+	return len(blocks)
 }

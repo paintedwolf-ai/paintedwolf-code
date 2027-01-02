@@ -2,12 +2,14 @@ package checkpoint
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // ConflictKind classifies a promotion conflict requiring manual or policy resolution.
@@ -57,12 +59,13 @@ type ConflictSection struct {
 type PromotionConflict struct {
 	Path                 layeredfs.QualifiedPath   `json:"path"`
 	Kind                 ConflictKind              `json:"kind"`
-	Message              string                    `json:"message"`
+	Cause                ConflictCause             `json:"cause"`
+	Other                layeredfs.QualifiedPath   `json:"other,omitzero"`               // the other place the cause names
+	AttributesOverlap    bool                      `json:"attributes_overlap,omitempty"` // beside the cause
 	Base                 layeredfs.BaseCapture     `json:"base"`
 	CandidateBases       []layeredfs.BaseCapture   `json:"candidate_bases,omitempty"`
 	TargetObservation    TargetObservation         `json:"target_observation"`
 	WorkerFinal          layeredfs.ChangeFinalAttr `json:"worker_final"`
-	AmbiguousOutputs     [][]byte                  `json:"ambiguous_outputs,omitempty"`
 	SupportedResolutions []ResolutionChoice        `json:"supported_resolutions"`
 	Sections             []ConflictSection         `json:"-"`
 }
@@ -75,33 +78,72 @@ func defaultResolutions() []ResolutionChoice {
 	}
 }
 
-// ThreeWayMergeLines performs a deterministic line-based 3-way merge of base, target, and worker.
-// It returns (mergedBytes, true) when changes do not overlap, or (nil, false) on conflict.
-// Where equal lines leave the place of a change open, and the other side changes
-// something in or next to one of its places, that is a conflict too.
-func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
-	merged, _, clean := MergeLines(base, target, worker)
-	return merged, clean
-}
-
 // MergeLines performs the 3-way line merge of base, target, and worker and, on conflict,
 // also returns the colliding sections in 1-based target line coordinates.
 // Collisions with no target lines emit no section while still returning clean=false.
+// Where equal lines leave the place of a change open, and the other side changes
+// something in or next to one of its places, that is a conflict too.
 func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
+	merged, sections, cause := MergeVersions(base, target, worker)
+	return merged, sections, cause == ""
+}
+
+// MergeVersions is the one place that decides whether two changes of a file join. One change lands
+// whatever it holds. Two are joined by the lines of their text, so each version must be text; the
+// result keeps the encoding that changed. Otherwise it returns why they do not join.
+func MergeVersions(base, target, worker []byte) ([]byte, []ConflictSection, ConflictCause) {
 	if bytes.Equal(base, target) {
-		return append([]byte(nil), worker...), nil, true
+		return append([]byte(nil), worker...), nil, ""
 	}
 	if bytes.Equal(base, worker) || bytes.Equal(target, worker) {
-		return append([]byte(nil), target...), nil, true
+		return append([]byte(nil), target...), nil, ""
 	}
-	bLines := splitLinesKeepTerm(string(base))
-	tLines := splitLinesKeepTerm(string(target))
-	wLines := splitLinesKeepTerm(string(worker))
-
-	tEdits := diffLines(bLines, tLines)
-	wEdits := diffLines(bLines, wLines)
+	b, bText := openVersionText(base)
+	t, tText := openVersionText(target)
+	w, wText := openVersionText(worker)
+	encoding, oneEncoding := joinedEncoding(b.encoding, t.encoding, w.encoding)
+	if !bText || !tText || !wText || !oneEncoding {
+		return nil, nil, CauseBothChanged
+	}
+	bLines := splitLinesKeepTerm(b.text)
+	tEdits := diffLines(bLines, splitLinesKeepTerm(t.text))
+	wEdits := diffLines(bLines, splitLinesKeepTerm(w.text))
 	settleSharedEdits(tEdits, wEdits)
-	return combineLineEdits(bLines, tEdits, wEdits)
+	merged, sections, clean := combineLineEdits(bLines, tEdits, wEdits)
+	if !clean {
+		return nil, sections, CauseEditsOverlap
+	}
+	raw, err := textfile.EncodeBounded(string(merged), encoding, textfile.LimitsForRaw(2*int64(len(merged))+4))
+	if err != nil {
+		return nil, nil, CauseBothChanged
+	}
+	return raw, nil, ""
+}
+
+// versionText has no encoding when the version is empty.
+type versionText struct{ text, encoding string }
+
+func openVersionText(raw []byte) (versionText, bool) {
+	if len(raw) == 0 {
+		return versionText{}, true
+	}
+	text, detection, err := textfile.Decode(raw, textfile.LimitsForRaw(int64(len(raw))))
+	return versionText{text: text, encoding: detection.Encoding}, err == nil
+}
+
+func joinedEncoding(base, target, worker string) (string, bool) {
+	switch {
+	case target == worker, worker == "":
+		return cmp.Or(target, base, textfile.UTF8), true
+	case target == "":
+		return worker, true
+	case base == "":
+		return "", false
+	case target == base:
+		return worker, true
+	default:
+		return target, worker == base
+	}
 }
 
 func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, []ConflictSection, bool) {
@@ -266,11 +308,11 @@ func targetMatchesBase(cur TargetObservation, base layeredfs.BaseCapture) bool {
 	}
 }
 
-func newConflict(entry ManifestEntry, cur TargetObservation, kind ConflictKind, msg string) *PromotionConflict {
+func newConflict(entry ManifestEntry, cur TargetObservation, kind ConflictKind, cause ConflictCause) *PromotionConflict {
 	return &PromotionConflict{
 		Path:                 entry.Path,
 		Kind:                 kind,
-		Message:              msg,
+		Cause:                cause,
 		Base:                 entry.Base,
 		TargetObservation:    cur,
 		WorkerFinal:          entry.Final,
@@ -288,27 +330,18 @@ func sharedTargetConflicts(shared []SharedTarget, evaluated map[layeredfs.Qualif
 	var conflicts []PromotionConflict
 	seen := map[layeredfs.QualifiedPath]bool{}
 	for _, target := range shared {
-		atFirst, atSecond := target.Messages(target.First.Rel, target.Second.Rel)
-		for path, message := range map[layeredfs.QualifiedPath]string{target.First: atFirst, target.Second: atSecond} {
-			if seen[path] {
+		for _, side := range target.Sides() {
+			if seen[side.Path] {
 				continue
 			}
-			seen[path] = true
-			at := evaluated[path]
-			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, message)
+			seen[side.Path] = true
+			at := evaluated[side.Path]
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, side.Cause)
+			conflict.Other = side.Other
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			conflicts = append(conflicts, *conflict)
 		}
 	}
 	slices.SortFunc(conflicts, func(a, b PromotionConflict) int { return strings.Compare(pathKey(a.Path), pathKey(b.Path)) })
 	return conflicts
-}
-
-func containsBytesSlice(list [][]byte, candidate []byte) bool {
-	for _, item := range list {
-		if bytes.Equal(item, candidate) {
-			return true
-		}
-	}
-	return false
 }

@@ -37,8 +37,8 @@ func realDir(t *testing.T) string {
 func newTwoRoots(t *testing.T) *twoRoots {
 	t.Helper()
 	f := &twoRoots{history: &projectroot.History{}, scratch: realDir(t), outside: realDir(t)}
-	f.api = projectroot.RootRef{ID: "api-id", Label: "api", Path: realDir(t), IsPrimary: true}
-	f.web = projectroot.RootRef{ID: "web-id", Label: "web", Path: realDir(t)}
+	f.api = projectroot.RootRef{ID: "api-id", Label: "api", Variable: "api", Path: realDir(t), IsPrimary: true}
+	f.web = projectroot.RootRef{ID: "web-id", Label: "web", Variable: "web", Path: realDir(t)}
 	for path, content := range map[string]string{
 		filepath.Join(f.api.Path, "go.mod"):              "module api\n",
 		filepath.Join(f.api.Path, "cmd", "main.go"):      "package main\n",
@@ -161,16 +161,23 @@ func TestProgramOperandsTreatAtWordsAsPlainPathsWhileFieldsResolveLabels(t *test
 	if err != nil || result.Status != 1 || result.Terminal != toolcontract.ProducerCompleted || stdout != "" || stderr == "" || p.Directory() != f.api.Path {
 		t.Fatalf("cd @web = result:%+v stdout:%q stderr:%q err:%v dir:%q", result, stdout, stderr, err, p.Directory())
 	}
-	// Structured cwd field and ResolveRead still resolve @label and @scratch.
+	// Structured cwd field and ResolveRead still resolve @label and $variable.
 	q, err := projectpaths.NewProgramPaths(t.Context(), nil, f.tc, "@web")
 	testutil.FailErr(t, "cwd @web", err)
 	if q.Directory() != f.web.Path {
 		t.Fatalf("cwd @web resolved to %q, want %q", q.Directory(), f.web.Path)
 	}
-	resolved, err := projectpaths.ResolveRead(t.Context(), nil, f.tc, "@web/index.html")
-	testutil.FailErr(t, "ResolveRead @web/index.html", err)
-	if resolved.Abs != filepath.Join(f.web.Path, "index.html") {
-		t.Fatalf("ResolveRead @web/index.html = %q", resolved.Abs)
+	want := filepath.Join(f.web.Path, "index.html")
+	for _, field := range []string{"@web/index.html", "$web/index.html"} {
+		resolved, err := projectpaths.ResolveRead(t.Context(), nil, f.tc, field)
+		testutil.FailErr(t, "ResolveRead "+field, err)
+		written, err := projectpaths.ResolveWrite(t.Context(), nil, f.tc, field)
+		testutil.FailErr(t, "ResolveWrite "+field, err)
+		reviewed, err := tools.ApprovalFilePath(f.tc, field)
+		testutil.FailErr(t, "ApprovalFilePath "+field, err)
+		if resolved.Abs != want || written.Abs != want || reviewed != want {
+			t.Fatalf("%s: read %q, written %q, reviewed %q, want %q", field, resolved.Abs, written.Abs, reviewed, want)
+		}
 	}
 }
 

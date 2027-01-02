@@ -114,12 +114,12 @@ func TestLedgerRequiredActivePreservesFamiliesAndDurableState(t *testing.T) {
 	if ledger.RequiredActive("s") != nil {
 		t.Fatal("empty ledger reported required active loads")
 	}
-	loadable := []string{"web_search", "fetch_url", "verify", "scan_pack"}
+	loadable := []string{"web_search", "fetch_url", "read_findings", "scan_pack"}
 	ledger.BeginTurn("s", TurnOpening{
 		OpeningMessageID: "u1",
 		Loadable:         loadable,
 		Boundary:         Boundary{Cache: CacheCold, Reason: ColdFirstTurn},
-	}, Decision{Tools: map[string]float64{"verify": 0.9}, Failure: RankingUnavailable})
+	}, Decision{Tools: map[string]float64{"read_findings": 0.9}, Failure: RankingUnavailable})
 	ledger.Activate("s", []string{"web_search"}, "look up docs")
 
 	beforeStanding := ledger.Standing("s")
@@ -129,7 +129,7 @@ func TestLedgerRequiredActivePreservesFamiliesAndDurableState(t *testing.T) {
 	if !required["web_search"] || !required["fetch_url"] {
 		t.Fatalf("required active missing explicit tool or family companion: %+v", required)
 	}
-	if required["verify"] || required["scan_pack"] {
+	if required["read_findings"] || required["scan_pack"] {
 		t.Fatalf("required active retained optional tools: %+v", required)
 	}
 	if !ledger.FullCatalog("s") || !reflect.DeepEqual(ledger.Active("s"), beforeActive) || !reflect.DeepEqual(ledger.Standing("s"), beforeStanding) {

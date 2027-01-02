@@ -7,11 +7,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -107,6 +110,26 @@ func AllPythonHostClasses() []PythonHostClass {
 	}
 }
 
+// boundRecordServices names the service of every relation that takes writes. The
+// host binds them all: each one that it left out would be a declared write that
+// nothing applies.
+func boundRecordServices() []string {
+	var services []string
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil {
+			continue
+		}
+		service, err := recordrelations.WriteService(rel.Name)
+		if err != nil {
+			panic(err)
+		}
+		if !slices.Contains(services, service) {
+			services = append(services, service)
+		}
+	}
+	return services
+}
+
 // PythonHost describes the session inputs and running services used to derive Python request authority.
 type PythonHost struct {
 	ProjectID string
@@ -167,7 +190,6 @@ type CoordinatorState struct {
 	Roots             []RootSpec
 	ActiveRootID      string
 	RootCount         int
-	ProjectChat       bool
 	HasGit            bool
 	HasAnyGitRoot     bool
 	SessionScratchDir string
@@ -552,15 +574,6 @@ func resolveCoordinatorSeed(
 	if seed.binding != nil && len(seed.binding.AllowedAgents) > 0 {
 		allowlist = slices.Clone(seed.binding.AllowedAgents)
 	}
-	if !seed.web {
-		webAgents := map[string]bool{}
-		for _, w := range overlay.WorkerAgents {
-			if w.ToolProfile == "web_research" {
-				webAgents[w.ID] = true
-			}
-		}
-		allowlist = slices.DeleteFunc(allowlist, func(id string) bool { return webAgents[id] })
-	}
 	if seed.mode == api.SessionModeAsk {
 		allowlist = prompts.ReadOnlyAgents(allowlist)
 	}
@@ -572,6 +585,8 @@ func resolveCoordinatorSeed(
 	runCtx, implState := coordinatorRunInputs(seed, allowlist)
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect current state"}}
 	tp := surface.ResolveTurnProfile(runCtx, sess, history, implState)
+	// An empty roster stays non-nil: a nil one means the ambient agents.
+	allowlist = append([]string{}, inject.ResolveAgentRoster(tp.SurfaceID, allowlist, len(roots), false, seed.web).Effective...)
 
 	excludedReason := coordinatorExclusionReason(seed, overlay, tp, surfMap, folderless)
 	planKey := fmt.Sprintf("%s|%s|%t|%s|%s|%d", tp.SurfaceID, tp.SessionMode, tp.WorkflowActive, tp.PhaseCoordinatorSurface, tp.AdvanceWhenGateMet, len(roots))
@@ -621,7 +636,7 @@ func resolveCoordinatorSeed(
 	if err != nil {
 		return CoordinatorState{}, err
 	}
-	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID)
+	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(sandbox.ProfilesFor(narrowed, len(roots) > 0), prompts.CoordinatorProfileID, tp.SurfaceID)
 	if err != nil {
 		return CoordinatorState{}, err
 	}
@@ -638,7 +653,7 @@ func resolveCoordinatorSeed(
 		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
-		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
+		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots),
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
@@ -701,6 +716,32 @@ func RunStateVariants(st CoordinatorState) ([]CoordinatorState, error) {
 				surface.ResolveRunStateOverlay(runCtx), v.TurnProfile.SurfaceID, st.TurnProfile.SurfaceID)
 		}
 		v.ID = st.ID + "/run=" + string(surface.ResolveRunStateOverlay(runCtx))
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// WorkerProgressVariants returns st under each progress of its workers for which
+// the production selector keeps st's surface.
+func WorkerProgressVariants(st CoordinatorState) ([]CoordinatorState, error) {
+	table, err := surface.ShippedCoordinatorFlowTable()
+	if err != nil {
+		return nil, err
+	}
+	sess := &api.Session{Mode: st.SessionMode, Posture: st.Posture, WorkspaceRootID: st.ActiveRootID}
+	if activePath := activeRootPath(st.Roots, st.ActiveRootID); activePath != "" {
+		sess.WorkspacePath = activePath
+	}
+	var out []CoordinatorState
+	for _, progress := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays, WorkflowInFlightAndDelivered} {
+		v := st
+		_, v.ImplementState = coordinatorRunInputs(coordinatorSeed{wf: progress}, nil)
+		v.TurnProfile = surface.ResolveTurnProfile(v.RunContext, sess, v.History, v.ImplementState)
+		if v.TurnProfile.SurfaceID != st.TurnProfile.SurfaceID {
+			continue
+		}
+		v.DirectWorkReturns = surface.DirectWorkReturns(table, v.RunContext, v.History, v.ImplementState, sess)
+		v.ID = st.ID + "/workers=" + string(progress)
 		out = append(out, v)
 	}
 	return out, nil

@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -31,8 +30,6 @@ import (
 // WriteRootCheckpointBroker resolves write-root approval plans.
 type WriteRootCheckpointBroker struct {
 	pathReviewClaims scopedstore.LRU[struct{}]
-	activeAsksMu     sync.Mutex
-	activeAsks       map[string]int
 	Checkpoints      hitl.CheckpointManager
 	Store            sessiontree.Reader
 	Runtime          *approvalstate.SandboxPathGrantRuntime
@@ -40,13 +37,13 @@ type WriteRootCheckpointBroker struct {
 	// write roots: a grant in one never covers the other.
 	ReadRuntime *approvalstate.SandboxPathGrantRuntime
 	Consequence toolapproval.ConsequenceDeriver
-	Authority   hitl.ApprovalGate
+	// Authority holds the person's rules and saved approvals. Without it no path
+	// opens.
+	Authority hitl.ApprovalGate
 	// ApprovalsDisabled authorizes the request without a prompt.
 	ApprovalsDisabled func(projectDir string) bool
 	// Posture reads the ask-line for a project.
 	Posture func(projectDir string) gate.Posture
-	// Rule returns the effective exact write-root rule.
-	Rule func(ctx context.Context, projectID, projectDir, proposedRoot string) (settings.ApprovalRule, bool)
 	// Locations supplies sensitive-path matches.
 	Locations *sensitivepath.Catalog
 	Authz     authzledger.Recorder
@@ -60,37 +57,37 @@ func (b *WriteRootCheckpointBroker) posture(projectDir string) gate.Posture {
 	return b.Posture(projectDir)
 }
 
-func (b *WriteRootCheckpointBroker) trackActiveAsk(sessionID, key string) func() {
-	if b == nil || key == "" {
-		return func() {}
+var errNoApprovalGate = errors.New("the path request has no approval gate")
+
+func (b *WriteRootCheckpointBroker) rulesForPath(ctx context.Context, call hitl.ActionScope, path string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	if b.Authority == nil {
+		return nil, nil, errNoApprovalGate
 	}
-	k := sessionID + "\x00" + key
-	b.activeAsksMu.Lock()
-	if b.activeAsks == nil {
-		b.activeAsks = make(map[string]int)
-	}
-	b.activeAsks[k]++
-	b.activeAsksMu.Unlock()
-	return func() {
-		b.activeAsksMu.Lock()
-		if b.activeAsks[k] <= 1 {
-			delete(b.activeAsks, k)
-		} else {
-			b.activeAsks[k]--
-		}
-		b.activeAsksMu.Unlock()
-	}
+	return b.Authority.RulesForPath(ctx, call, path)
 }
 
-func (b *WriteRootCheckpointBroker) hasActiveAsk(sessionID, key string) bool {
-	if b == nil || key == "" {
+// askedRules is what a card says about the ask rules for path.
+func askedRules(rules []hitl.ApprovalRuleMatch, path string) []gate.UserRule {
+	var asked []gate.UserRule
+	for _, rule := range rules {
+		asked = append(asked, gate.UserRule{Category: rule.Category, Pattern: rule.Pattern, Subject: path})
+	}
+	return asked
+}
+
+// answersGuard reports whether the approval of granted was given for what the
+// person protects. Its card named each of the rules, also when the person then
+// chose a folder around the path. It is in the protected location or a folder
+// around it, whose card names the location.
+func (b *WriteRootCheckpointBroker) answersGuard(granted pathgrant.Path, rules []hitl.ApprovalRuleMatch, location *sensitivepath.Match) bool {
+	if !granted.Answers(hitl.PathRuleKeys(rules)) {
 		return false
 	}
-	k := sessionID + "\x00" + key
-	b.activeAsksMu.Lock()
-	active := b.activeAsks[k] > 0
-	b.activeAsksMu.Unlock()
-	return active
+	if location == nil || !location.Protected {
+		return true
+	}
+	m, ok := b.Locations.ClassifyResolved(granted.Path, sensitivepath.ModeWrite)
+	return ok && m.ID == location.ID
 }
 
 // Authorize implements command.SandboxWriteRootGate.
@@ -115,27 +112,26 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 	}()
 	proposed := pathSubject.Path
-	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
+	denied := confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot)
+	if denied || in.ControlPlaneScope.InRecoveryStore(proposed) {
 		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessWrite, in.ControlPlaneScope)
 			if err == nil && binding.ReviewComplete() {
 				return b.authorizeControlPlaneWrite(ctx, in, binding, review)
 			}
 		}
+	}
+	if denied {
 		return command.SandboxWriteRootResult{
 			Denied:            true,
 			DenialCause:       isolation.PathDenialControlPlanePolicy,
 			ProposedWriteRoot: proposed,
 		}, nil
 	}
-	// The invocation's own scratch is already inside its boundary.
-	if confine.WithinSessionDirectory(proposed, in.SessionScratchRoot) {
-		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
-	}
 	subject := confine.ClassifyBlockedWrite(proposed)
 	if subject.Kind == confine.WriteSubjectOrdinary {
 		// A root granted here must also pass the boundary's granted lane.
-		if refused, _ := confine.GrantedWriteRootRefused(proposed); refused {
+		if refused, _ := confine.GrantedWriteRootRefused(proposed, in.SessionScratchRoot); refused {
 			return command.SandboxWriteRootResult{
 				Denied:            true,
 				DenialCause:       isolation.PathDenialControlPlanePolicy,
@@ -143,8 +139,42 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			}, nil
 		}
 	}
-	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return command.SandboxWriteRootResult{}, err
+	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
+	// What the person protects counts before any folder the call may use.
+	call := hitl.ActionScope{
+		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
+		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
+	}
+	approvalMatches, denying, err := b.rulesForPath(ctx, call, proposed)
+	if err != nil {
+		return out, err
+	}
+	if len(denying) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, denying)
+		return command.SandboxWriteRootResult{
+			Denied:            true,
+			DenialCause:       isolation.PathDenialApprovalRule,
+			DeniedRules:       denying,
+			ProposedWriteRoot: proposed,
+		}, nil
+	}
+	userRules := askedRules(approvalMatches, proposed)
+	var location *sensitivepath.Match
+	if b.Locations != nil {
+		if m, ok := b.Locations.ClassifyResolved(proposed, sensitivepath.ModeWrite); ok {
+			location = &m
+		}
+	}
+	// guarded paths need an answer that was given for them, not for a wider folder.
+	guarded := len(userRules) > 0 || location != nil && location.Protected
+	// The invocation's own scratch is already inside its boundary.
+	if confine.WithinSessionDirectory(proposed, in.SessionScratchRoot) && !guarded {
+		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+	}
 	roots := []string{}
 	if projectDir != "" {
 		roots = []string{projectDir}
@@ -155,33 +185,23 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
-	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants); ok {
+	answers := func(granted pathgrant.Path) bool {
+		return !guarded || b.answersGuard(granted, approvalMatches, location)
+	}
+	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, answers); ok {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
 	}
-	if subject.Kind == confine.WriteSubjectOrdinary && inRoots {
+	if subject.Kind == confine.WriteSubjectOrdinary && inRoots && !guarded {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 	}
-	var userRule *gate.UserRule
-	var approvalMatches []hitl.ApprovalRuleMatch
-	if b.Rule != nil {
-		rule, matched := b.Rule(ctx, in.ProjectID, projectDir, proposed)
-		if matched && rule.Effect == settings.ApprovalEffectDeny {
-			matches := []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
-			b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, matches)
-			return command.SandboxWriteRootResult{
-				Denied:            true,
-				DenialCause:       isolation.PathDenialApprovalRule,
-				DeniedRules:       matches,
-				ProposedWriteRoot: proposed,
-			}, nil
+	// The call's other folders are open to it unless the person protects the path.
+	if subject.Kind == confine.WriteSubjectOrdinary && !guarded {
+		own, err := confine.WriteRootsForBoundary(in.ControlPlaneScope.Roots, nil, "")
+		if err != nil {
+			return out, err
 		}
-		if matched && rule.Effect == settings.ApprovalEffectAsk {
-			approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
-			userRule = &gate.UserRule{
-				Category: string(settings.ApprovalCategoryPath),
-				Pattern:  rule.Pattern,
-				Subject:  proposed,
-			}
+		if confine.PathWithinRoots(proposed, own) {
+			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 		}
 	}
 	if in.CreateDirectory {
@@ -193,8 +213,13 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if len(pathSubject.Create) > 0 {
 		var createErr error
 		creations, createErr = hitl.ApprovedCreationsForSubject(pathSubject)
-		if createErr != nil && in.CreateDirectory {
-			return out, createErr
+		if createErr != nil {
+			if in.CreateDirectory {
+				return out, createErr
+			}
+			// Only refuse early when the host itself is asked to create the
+			// directory; otherwise still ask without host-side creations.
+			pathSubject.Create = nil
 		}
 	}
 	// The posture decides whether declared authority needs a prompt.
@@ -207,19 +232,17 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		target.ProtectedSubject = true
 	}
 	// ClassifyResolved covers sensitive descendants and symlink aliases using the file-write boundary.
-	if b.Locations != nil {
-		if m, ok := b.Locations.ClassifyResolved(proposed, sensitivepath.ModeWrite); ok {
-			target.Sensitive = true
-			target.CatalogID = m.ID
-			target.CatalogTitle = m.Title
-			target.ProtectedSubject = target.ProtectedSubject || m.Protected
-		}
+	if location != nil {
+		target.Sensitive = true
+		target.CatalogID = location.ID
+		target.CatalogTitle = location.Title
+		target.ProtectedSubject = target.ProtectedSubject || location.Protected
 	}
 	facts := gate.Facts{
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerDetection | gate.ProducerConsent |
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
-		File: target, UserRule: userRule,
+		File: target, UserRules: userRules,
 	}
 	posture := b.posture(projectDir)
 	if in.AfterRefusal {
@@ -252,7 +275,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}, nil
 	}
 
-	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
+	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations, answers)
 }
 
 // writeRootAskSubject builds the reviewed subject. ok is false when the
@@ -286,26 +309,18 @@ func writeRootAskSubject(in command.SandboxWriteRootAsk) (pathgrant.Subject, com
 	return subject, command.SandboxWriteRootResult{}, true
 }
 
-// coveringWriteGrant returns the granted path that already covers proposed.
-// A protected subject needs a grant that names protected authority; ordinary
-// paths may also use a covering chat write root.
-func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, chatRoots []string) (string, bool) {
-	for _, g := range b.gatePathGrants(rootSessionID, projectID) {
-		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) {
+// coveringWriteGrant returns a granted path that already covers proposed and
+// answers what the person protects there.
+// A protected subject needs a grant that names protected authority.
+func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, answers func(granted pathgrant.Path) bool) (string, bool) {
+	for _, g := range b.Runtime.PathGrants(rootSessionID, projectID) {
+		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) || !answers(g) {
 			continue
 		}
 		if kind != confine.WriteSubjectOrdinary && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
 			continue
 		}
 		return g.Path, true
-	}
-	if kind != confine.WriteSubjectOrdinary {
-		return "", false
-	}
-	for _, root := range chatRoots {
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}, proposed, pathgrant.AccessWrite) {
-			return root, true
-		}
 	}
 	return "", false
 }
@@ -320,14 +335,23 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
 	creations []hitl.ApprovedWriteRootCreation,
+	answers func(granted pathgrant.Path) bool,
 ) (command.SandboxWriteRootResult, error) {
 	proposed := pathSubject.Path
-	reviewKey := proposed
+	var (
+		reviewKey approvalstate.AskKey
+		keyErr    error
+	)
 	if in.CreateDirectory && len(creations) > 0 {
-		reviewKey = "create-directory:" + proposed
+		reviewKey, keyErr = approvalstate.CreateDirectoryAskKey(proposed)
+	} else {
+		reviewKey, keyErr = approvalstate.WritePathAskKey(proposed)
+	}
+	if keyErr != nil {
+		return command.SandboxWriteRootResult{}, keyErr
 	}
 	if !in.AfterRefusal {
-		defer b.trackActiveAsk(invokingSessionID, reviewKey)()
+		defer b.Runtime.EnterAsk(invokingSessionID, reviewKey)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
@@ -335,6 +359,10 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 		ReservationID: in.ReviewExecutionID,
 		ProjectID:     in.ProjectID, Tool: "write_root",
 		AskFamily: authzledger.AskFamilyWriteRoot, CheckpointLabel: "write-root",
+		AlreadyAuthorized: func() bool {
+			_, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, answers)
+			return ok
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
 		},
@@ -398,7 +426,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 				ProjectID:         in.ProjectID,
 				Roots:             projectRoots(projectDir),
 				OverlayWriteRoots: b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID),
-				PathGrants:        b.gatePathGrants(rootSessionID, in.ProjectID),
+				PathGrants:        b.Runtime.PathGrants(rootSessionID, in.ProjectID),
 			}),
 		},
 	}
@@ -430,13 +458,6 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	}, nil
 }
 
-func approvalRuleMatch(rule settings.ApprovalRule) hitl.ApprovalRuleMatch {
-	return hitl.ApprovalRuleMatch{
-		Category: string(rule.Category), Pattern: rule.Pattern, Effect: string(rule.Effect),
-		UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope),
-	}
-}
-
 // recordRuleDeny records a declared path a deny rule refused before any card.
 func (b *WriteRootCheckpointBroker) recordRuleDeny(
 	ctx context.Context,
@@ -466,17 +487,6 @@ func resolvedUserGuidance(final *hitl.CheckpointResponse) string {
 		return ""
 	}
 	return strings.TrimSpace(final.Result.Comments)
-}
-
-// gatePathGrants returns the authority's active path grants for a chat and project.
-func (b *WriteRootCheckpointBroker) gatePathGrants(rootSessionID, projectID string) []pathgrant.Path {
-	provider, ok := b.Authority.(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	})
-	if !ok {
-		return nil
-	}
-	return provider.PathGrants(rootSessionID, projectID)
 }
 
 func (b *WriteRootCheckpointBroker) persistAutoChatGrant(ctx context.Context, toolCallID string, grant hitl.ApprovalGrant) {
@@ -512,20 +522,11 @@ func (b *WriteRootCheckpointBroker) SessionWriteRoots(ctx context.Context, sessi
 	if b == nil || b.Runtime == nil {
 		return nil
 	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
-	return b.Runtime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
-}
-
-// SessionWriteRootsForProject returns live write grants for the chat session and explicit project.
-func (b *WriteRootCheckpointBroker) SessionWriteRootsForProject(ctx context.Context, sessionID, parentSessionID, projectID string) []string {
-	if b == nil || b.Runtime == nil {
+	_, rootSessionID, err := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	if err != nil {
 		return nil
 	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
-	if strings.TrimSpace(projectID) == "" {
-		projectID = b.sessionProjectID(ctx, rootSessionID)
-	}
-	return b.Runtime.SessionWriteRoots(rootSessionID, projectID)
+	return b.Runtime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
 // projectRoots is the write-jail root set a write-root card is reviewed under.

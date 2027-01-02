@@ -2,18 +2,17 @@ package wiring
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -59,7 +58,7 @@ func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, s
 					Tool:           "command",
 					Outcome:        wire.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("File %d body: %s", i, strings.Repeat("package detail ", 240)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("%s-rcpt-%d", prefix, i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("%s-rcpt-%d", prefix, i), ToolCallID: callID, Tool: "command", Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("%s-prog-%d", prefix, i), ParentReceiptID: fmt.Sprintf("%s-rcpt-%d", prefix, i), State: "completed", StatusCode: &exitZero},
 				},
 			},
@@ -132,7 +131,6 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 	// adoption and Pass 2 stages durably into pending.
 	_, err = histSvc.Load(ownerCtx, reloadedSess)
 	testutil.FailErr(t, "hold active prefix before enrichment", err)
-	histSvc.Wait()
 	testutil.FailErr(t, "wait after held load", histSvc.Runner.WaitContext(ownerCtx))
 
 	var obsGen int
@@ -168,7 +166,6 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 		reloadedSess, err = h.Store.Sessions.Get(ownerCtx, sessID)
 		testutil.FailErr(t, "reload session before schedule", err)
 		histSvc.Schedule(ownerCtx, reloadedSess)
-		histSvc.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 	}
 	t.Fatalf("expected durable pending enrichment to be staged before reopen (gen=%d reason=%q summary=%d through=%d hasPending=%v)",
@@ -212,7 +209,6 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 			break
 		}
 		reopenHist.Schedule(reopenCtx, reopenSess)
-		reopenHist.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait reopen pass %d", pass), reopenHist.Runner.WaitContext(reopenCtx))
 	}
 
@@ -223,7 +219,6 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 		t.Fatal("reopen skipped remaining synthesis for ongoing staged work")
 	}
 	reopenHist.Schedule(reopenCtx, reopenSess)
-	reopenHist.Wait()
 	testutil.FailErr(t, "wait quiet pass after reopen", reopenHist.Runner.WaitContext(reopenCtx))
 	if got := reopenSynth.synthCalls.Load(); got != callsAfterSettle {
 		t.Fatalf("quiet same-generation replay after reopen spent %d extra calls, want 0", got-callsAfterSettle)
@@ -240,7 +235,7 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 		t.Fatalf("reopened view did not settle cleanly: ok=%v view=%+v (want NextSummaryPageID=%d)",
 			ok, settledView, stagedBeforeClose.NextSummaryPageID+uint64(callsAfterSettle))
 	}
-	verifyRecalledRetainedSource(t, reopen, reopenCtx, reopenSess, workspace, settledView.Continuation)
+	verifyRecalledRetainedSource(t, reopen, reopenSess, settledView.Continuation)
 
 	competing := *settledView
 	competing.Generation = settledView.Generation + 1
@@ -249,57 +244,38 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 	return competing.Generation
 }
 
-func recallCompactedRecord(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, throughOrd int64, messageID, wantHandle string) recall.HistoryEntry {
+// summarizedRecord reads a message that only a summary of the chat still holds,
+// through the session records.
+func summarizedRecord(t *testing.T, h *Harness, sess *wire.Session, messageID, wantHandle string) string {
 	t.Helper()
-	var full strings.Builder
-	var first recall.HistoryEntry
-	offset := 0
-	for firstPage := true; ; firstPage = false {
-		args := map[string]any{
-			"through_ord": throughOrd,
-			"message_id":  messageID,
-			"format":      "record",
-		}
-		if offset > 0 {
-			args["offset"] = offset
-		}
-		rawRecall, err := h.ToolRegistry.Run(
-			ownerCtx,
-			recall.ToolName,
-			map[string]any{"history": args},
-			h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
-		)
-		testutil.FailErr(t, "recall compacted source", err)
-		var recalled recall.Result
-		testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
-		if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 {
-			t.Fatalf("recall did not match compacted source %s: %+v", messageID, recalled)
-		}
-		entry := recalled.History.Entries[0]
-		if entry.MessageID != messageID || !slices.Contains(entry.Handles, wantHandle) {
-			t.Fatalf("recall entry mismatch for %s (%s): got id=%q handles=%v", messageID, wantHandle, entry.MessageID, entry.Handles)
-		}
-		if firstPage {
-			first = entry
-		}
-		full.WriteString(entry.Content)
-		if recalled.History.NextOffset == nil {
-			if gotRunes := utf8.RuneCountInString(full.String()); gotRunes != first.Runes {
-				t.Fatalf("recalled record %s rune count = %d, want %d", messageID, gotRunes, first.Runes)
-			}
-			first.Content = full.String()
-			return first
-		}
-		nextOffset := *recalled.History.NextOffset
-		if nextOffset <= offset || nextOffset > first.Runes {
-			t.Fatalf("recall NextOffset made invalid progress for %s: offset=%d next=%d runes=%d",
-				messageID, offset, nextOffset, first.Runes)
-		}
-		offset = nextOffset
+	readers := &recordrelations.Readers{}
+	recall.NewService(h.DB, t.TempDir()).BindRelations(readers, recall.RelationCaller{
+		ProjectID: sess.ProjectID, Topology: recordrelations.Topology{SessionID: sess.ID, RootSessionID: sess.ID},
+	})
+	request := recordrelations.Request{Equal: map[string]any{"message_id": messageID}}
+	messages, _, err := readers.Messages(t.Context(), request)
+	testutil.FailErr(t, "read summarized message", err)
+	if len(messages) != 1 {
+		t.Fatalf("%d messages are %s, want one", len(messages), messageID)
 	}
+	parts, _, err := readers.MessageParts(t.Context(), request)
+	testutil.FailErr(t, "read parts of summarized message", err)
+	content, handles := messages[0].Body, []string{}
+	for _, part := range parts {
+		if part.Body != nil {
+			content += "\n" + *part.Body
+		}
+		if part.HandleId != nil {
+			handles = append(handles, *part.HandleId)
+		}
+	}
+	if !slices.Contains(handles, wantHandle) {
+		t.Fatalf("%s lists the handles %v, want %s", messageID, handles, wantHandle)
+	}
+	return content
 }
 
-func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
+func verifyRecalledRetainedSource(t *testing.T, h *Harness, sess *wire.Session, cont *messageview.Continuation) {
 	t.Helper()
 	var retained *messageview.ContinuationSource
 	for i := range cont.Sources {
@@ -312,11 +288,11 @@ func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Con
 	if retained == nil {
 		t.Fatal("settled continuation missing retained tool source with evidence handles")
 	}
-	recallCompactedRecord(t, h, ownerCtx, sess, workspace, cont.ThroughOrd, retained.MessageID, retained.Handles[0])
+	summarizedRecord(t, h, sess, retained.MessageID, retained.Handles[0])
 }
 
 // Select the recall target from canonical storage so survival in Sources is verified independently.
-func verifyDerivedRecentSeededSourceRecall(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
+func verifyDerivedRecentSeededSourceRecall(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, cont *messageview.Continuation) {
 	t.Helper()
 	canonical, err := h.Store.Transcript.GetMessages(ownerCtx, sess.ID)
 	testutil.FailErr(t, "read canonical transcript for recall target", err)
@@ -344,10 +320,9 @@ func verifyDerivedRecentSeededSourceRecall(t *testing.T, h *Harness, ownerCtx co
 		t.Fatalf("durable continuation missing derived recent summarized source %s (%s) at ord %d (SummaryThroughOrd=%d)",
 			target.ID, wantHandle, target.Ord, cont.SummaryThroughOrd)
 	}
-	entry := recallCompactedRecord(t, h, ownerCtx, sess, workspace, cont.ThroughOrd, target.ID, wantHandle)
-	if !strings.Contains(entry.Content, target.ToolResult.Content) {
-		t.Fatalf("recall did not recover fixture body for %s (entry runes=%d, body len=%d)",
-			target.ID, entry.Runes, len(target.ToolResult.Content))
+	content := summarizedRecord(t, h, sess, target.ID, wantHandle)
+	if !strings.Contains(content, target.ToolResult.Content) {
+		t.Fatalf("the records lost the body of %s: %d of %d bytes", target.ID, len(content), len(target.ToolResult.Content))
 	}
 }
 

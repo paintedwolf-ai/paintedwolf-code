@@ -50,6 +50,8 @@ type inputs struct {
 	currentCloser io.Closer
 	text          string
 	captured      *source
+	// documents are the captured file's YAML documents, when already read.
+	documents []any
 }
 
 // Next yields the next input, or with --stream the next event of it.

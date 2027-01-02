@@ -29,22 +29,14 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			if gap := f.nativeGap(ctx, spec, argv, fields, nil); gap != nil {
 				return f.dispatch(ctx, s, fields, nil)
 			}
-			f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
+			f.hostRefusal(ctx, spec.Name, argv.Word, argv.Expected, argv.Code)
 			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, err)
 			refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
 			return refusal
 		}
 		return err
 	}
-	_, raw := bound.Last("-r")
-	delim := byte('\n')
-	if opt, ok := bound.Last("-d"); ok {
-		if len(opt.Values) > 0 && len(opt.Values[0].Value) > 0 {
-			delim = opt.Values[0].Value[0]
-		} else {
-			delim = 0
-		}
-	}
+	reader := newRecordReader(bound, f.io.streams.Input, f.e.limits["record_bytes"])
 	operands := bound.Operands()
 	names := []string{"REPLY"}
 	hasTargets := len(operands) > 0
@@ -52,7 +44,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		names = make([]string, len(operands))
 		for i, op := range operands {
 			if !VariableName(op.Value) {
-				f.hostRefusal("read", op.Value, "a valid variable name", policycode.CommandOperandInvalid)
+				f.hostRefusal(ctx, "read", op.Value, "a valid variable name", policycode.CommandOperandInvalid)
 				refusal := f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "a valid variable name", nil)
 				refusal.Command, refusal.Option, refusal.Form = "read", op.Value, spec.Argv
 				return refusal
@@ -75,18 +67,19 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			}
 			return ordinaryResult(1), nil
 		}
-		reader := recordReader{input: f.io.streams.Input, limit: f.e.limits["record_bytes"], delimiter: delim, raw: raw}
 		var record inputRecord
 		var readErr error
 		if timed && !IsNullInput(reader.input) {
-			record, readErr = f.readWithin(ctx, reader, duration, fields)
+			option, _ := bound.Last("-t")
+			record, readErr = reader.readWithin(ctx, duration, f.parent.SourceUnitID, option.Values, fields, f.e.clock(), f.wait)
 		} else {
 			record, readErr = reader.read(ctx)
 		}
 		if readErr != nil {
 			return ownerResult(readErr), readErr
 		}
-		if toolcontract.SecretReferenceTokenPattern.MatchString(string(record.text)) {
+		_, delimited := bound.Last("-d")
+		if HoldsSecretMark(string(record.text)) && (!reader.raw || delimited || len(names) > 1) {
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
 			return ownerResult(opaqueErr), f.expansionRefusal(ctx, s.SyntaxLocation, opaqueErr)
 		}
@@ -94,20 +87,13 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if !set {
 			ifs = defaultIFS
 		}
-		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && raw, ifs)
+		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && reader.raw, ifs)
 		for i, name := range names {
 			if err := f.state.vars.Assign(ctx, name, values[i]); err != nil {
 				return ownerResult(err), f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			}
 		}
-		status := 0
-		if !record.complete {
-			status = 1
-		}
-		if record.timedOut {
-			status = 142
-		}
-		return ordinaryResult(status), nil
+		return ordinaryResult(record.status()), nil
 	})
 }
 
@@ -120,6 +106,19 @@ type recordReader struct {
 	raw       bool
 }
 
+func newRecordReader(bound BoundArgv, input io.Reader, limit int64) recordReader {
+	_, raw := bound.Last("-r")
+	delim := byte('\n')
+	if opt, ok := bound.Last("-d"); ok {
+		if len(opt.Values) > 0 && len(opt.Values[0].Value) > 0 {
+			delim = opt.Values[0].Value[0]
+		} else {
+			delim = 0
+		}
+	}
+	return recordReader{input: input, limit: limit, delimiter: delim, raw: raw}
+}
+
 // inputRecord is a record's bytes, which of them were escaped, and whether its
 // delimiter came before the input or the time ended.
 type inputRecord struct {
@@ -127,6 +126,16 @@ type inputRecord struct {
 	escaped  []bool
 	complete bool
 	timedOut bool
+}
+
+func (r inputRecord) status() int {
+	if r.timedOut {
+		return 142
+	}
+	if !r.complete {
+		return 1
+	}
+	return 0
 }
 
 func (r recordReader) read(ctx context.Context) (inputRecord, error) {

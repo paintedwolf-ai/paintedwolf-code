@@ -45,9 +45,9 @@ func (d *dirAwareMutationDoor) RenamePath(ctx context.Context, req PublishMoveRe
 			return PublishResult{}, err
 		}
 		return PublishResult{CommittedRevision: DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "dir:moved",
+			RootID:          req.Target.RootID,
+			Branch:          req.Target.Branch,
+			BackingIdentity: "dir:moved",
 		}}, nil
 	}
 	return d.testMutationDoor.RenamePath(ctx, req)
@@ -99,7 +99,7 @@ func TestOverlayRenameDirectoryMovesDescendantsInOverlayAndOnDisk(t *testing.T) 
 			t.Fatalf("Stat /ws/dirA/hello.txt = %v, want ENOENT", stErrno)
 		}
 
-		report, err := adapter.Settle(ctx, true)
+		report, err := publishChanges(ctx, adapter)
 		if err != nil || len(report.Published) == 0 {
 			t.Fatalf("Settle: report=%+v err=%v", report, err)
 		}
@@ -157,7 +157,7 @@ func TestOverlayRenameDirectoryMovesDescendantsInOverlayAndOnDisk(t *testing.T) 
 			t.Fatalf("Stat /ws/oldDir/added.txt = %v, want ENOENT", stErrno)
 		}
 
-		report, err := adapter.Settle(ctx, true)
+		report, err := publishChanges(ctx, adapter)
 		if err != nil || len(report.Published) == 0 {
 			t.Fatalf("Settle: report=%+v err=%v", report, err)
 		}
@@ -463,7 +463,7 @@ func TestOverlayRenameDirectoryIsLazyAndSurfacesUnreadableFileOnOpen(t *testing.
 		t.Fatalf("read /ws/new/ok.txt = %q, want %q", string(buf[:n]), "hello")
 	}
 
-	if _, err := adapter.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, adapter); err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(rootDir, "new", "ok.txt"))
@@ -522,7 +522,7 @@ func TestOverlayRenameMoveOutThenTouchOrRemainsOrderedBeforeFolderMove(t *testin
 				wantPath = filepath.Join(rootDir, "y.txt")
 			}
 
-			report, err := adapter.Settle(ctx, true)
+			report, err := publishChanges(ctx, adapter)
 			if err != nil {
 				t.Fatalf("Settle(%s): %v (report=%+v)", variant, err, report)
 			}
@@ -550,7 +550,7 @@ func TestRelocateRelPathCaseInsensitiveCutsByPathParts(t *testing.T) {
 	}
 }
 
-func TestOverlayRenameDirSetTimesUnopenedFileAndPostSettleRead(t *testing.T) {
+func TestOverlayRenameDirSetTimesUnopenedFile(t *testing.T) {
 	ctx := context.Background()
 	rootDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(rootDir, "old"), 0o750); err != nil {
@@ -558,9 +558,6 @@ func TestOverlayRenameDirSetTimesUnopenedFileAndPostSettleRead(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(rootDir, "old", "unopened.txt"), []byte("still-here"), 0o600); err != nil {
 		t.Fatalf("write unopened.txt: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(rootDir, "old", "untouched.txt"), []byte("read-after-settle"), 0o600); err != nil {
-		t.Fatalf("write untouched.txt: %v", err)
 	}
 
 	door := &dirAwareMutationDoor{testMutationDoor: &testMutationDoor{rootDir: rootDir}}
@@ -578,18 +575,11 @@ func TestOverlayRenameDirSetTimesUnopenedFileAndPostSettleRead(t *testing.T) {
 	if errno := adapter.Utimens(ctx, "/ws/new/unopened.txt", targetTime, targetTime, true); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Utimens unopened file: %v", errno)
 	}
-	if _, err := adapter.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, adapter); err != nil {
 		t.Fatalf("Settle after Utimes on unopened renamed file: %v", err)
 	}
-	// Post-settle read of an untouched file through the same adapter must resolve at new/untouched.txt.
-	f, openErr := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/ws/new/untouched.txt", Flags: pythonruntime.OpenRead})
-	if openErr != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open /ws/new/untouched.txt after Settle: %v", openErr)
-	}
-	buf := make([]byte, 32)
-	n, _ := f.Read(buf)
-	_ = f.Close()
-	if string(buf[:n]) != "read-after-settle" {
-		t.Fatalf("post-settle read = %q, want read-after-settle", string(buf[:n]))
+	info, err := os.Stat(filepath.Join(rootDir, "new", "unopened.txt"))
+	if err != nil || info.ModTime().UnixNano() != targetTime {
+		t.Fatalf("new/unopened.txt = %v (%v), want the time the program set", info, err)
 	}
 }

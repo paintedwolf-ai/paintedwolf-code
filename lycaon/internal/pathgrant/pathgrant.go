@@ -5,6 +5,7 @@ package pathgrant
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -40,6 +41,19 @@ type Path struct {
 	Path   string `json:"path" yaml:"path"`
 	Access Access `json:"access" yaml:"access"`
 	Tree   bool   `json:"tree" yaml:"tree"`
+	// Rules are the patterns of the person's ask rules that the card for this
+	// grant named. A rule that is not among them, such as a newer one, still asks.
+	Rules []string `json:"rules,omitempty,omitzero" yaml:"rules,omitempty"`
+}
+
+// Answers reports whether the card for the grant named every one of rules.
+func (p Path) Answers(rules []string) bool {
+	return !slices.ContainsFunc(rules, func(rule string) bool { return !slices.Contains(p.Rules, rule) })
+}
+
+// Equal reports two grants of the same access, named for the same rules.
+func (p Path) Equal(other Path) bool {
+	return p.Path == other.Path && p.Access == other.Access && p.Tree == other.Tree && slices.Equal(p.Rules, other.Rules)
 }
 
 // Canonical reduces an absolute path (or ~/... home-relative path) to its
@@ -58,11 +72,45 @@ func Canonical(path string) string {
 	return resolved
 }
 
+// NamedLink returns the physical path of the link that spelled names when it
+// leads to the canonical path target. It is empty when spelled names the file
+// itself, in whatever spelling.
+func NamedLink(spelled, target string) string {
+	spelled = absoluteSpelling(spelled)
+	if spelled == "" || target == "" {
+		return ""
+	}
+	if named := strings.TrimRight(spelled, string(filepath.Separator)); named != "" {
+		spelled = named
+	}
+	if entry := fspath.EntryPath(spelled); !confine.PathEqual(entry, target) {
+		return entry
+	}
+	return ""
+}
+
+// LeadsOutside returns the physical path that abs reaches when it is spelled
+// inside one of roots and a link on the way leaves all of them, else "". A
+// change of the link itself stays where the link is.
+func LeadsOutside(abs string, roots []string, write bool) string {
+	within := func(path string) bool {
+		return path == "" || slices.ContainsFunc(roots, func(root string) bool {
+			return confine.PathAtOrUnder(path, root) || confine.PathAtOrUnder(path, Canonical(root))
+		})
+	}
+	if !filepath.IsAbs(abs) || !within(abs) || write && within(Canonical(filepath.Dir(filepath.Clean(abs)))) {
+		return ""
+	}
+	if reached := Canonical(abs); !within(reached) {
+		return reached
+	}
+	return ""
+}
+
 // absoluteSpelling expands a home-relative path. It returns "" for a path that
 // is not absolute.
 func absoluteSpelling(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" || strings.ContainsRune(path, 0) {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
 		return ""
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {

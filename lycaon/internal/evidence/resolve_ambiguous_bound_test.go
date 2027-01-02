@@ -2,7 +2,7 @@ package evidence
 
 import "testing"
 
-func TestResolveAmbiguousDifferingBytesAndBoundStaleOrdinal(t *testing.T) {
+func TestResolveSettlesOnTheLastReadingAndBindsStaleOrdinal(t *testing.T) {
 	t.Parallel()
 
 	roots := CitationRoots{ProjectDir: "/tmp/r02-04-06-test"}
@@ -37,7 +37,7 @@ func TestResolveAmbiguousDifferingBytesAndBoundStaleOrdinal(t *testing.T) {
 		}
 	})
 
-	t.Run("differing_bytes_at_cited_line_returns_ambiguous", func(t *testing.T) {
+	t.Run("differing_bytes_at_cited_line_settle_on_the_last_reading", func(t *testing.T) {
 		t.Parallel()
 		ev := AssembleLedger([]Record{
 			{
@@ -62,8 +62,8 @@ func TestResolveAmbiguousDifferingBytesAndBoundStaleOrdinal(t *testing.T) {
 			},
 		})
 		res := Resolve(roots, Triple{Path: "internal/dup.go", Line: 11}, ev, "")
-		if res.Verdict != VerdictAmbiguous || res.Verdict.Grounded() || res.Handle != "" {
-			t.Fatalf("differing-bytes ambiguity = %+v, want ambiguous with empty handle", res)
+		if res.Verdict != VerdictTraced || res.Handle != "read#2" {
+			t.Fatalf("differing bytes = %+v, want traced on the last reading read#2", res)
 		}
 	})
 

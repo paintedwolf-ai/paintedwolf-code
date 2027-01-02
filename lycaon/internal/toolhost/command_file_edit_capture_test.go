@@ -56,7 +56,7 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 		want      api.FileEditSnapshot
 	}{
 		"edit in the primary root": {
-			source: `edit --path notes.txt --old-string alpha --new-string beta`,
+			source: `sed -i s/alpha/beta/ notes.txt`,
 			want:   api.FileEditSnapshot{RootID: "r1", Path: "notes.txt", After: "beta\n"},
 		},
 		"redirect in the primary root": {
@@ -65,7 +65,7 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 		},
 		"edit in a second root": {
 			secondary: true,
-			source:    `edit --path "$docs/notes.txt" --old-string alpha --new-string beta`,
+			source:    `sed -i s/alpha/beta/ "$docs/notes.txt"`,
 			want:      api.FileEditSnapshot{RootID: "r2", Path: "notes.txt", After: "beta\n"},
 		},
 		"removal in the primary root": {
@@ -96,8 +96,9 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 	}
 }
 
-// Only a removal of text the host serves for editing has a diff to show.
-func TestCommandMutationsWithoutEditableTextRecordNoEdit(t *testing.T) {
+// Only a removal of text the host serves for editing has a diff to show; every
+// one of these still counts as a change.
+func TestCommandMutationsWithoutEditableTextRecordTheChangeOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		seed   func(t *testing.T, f *captureFixture)
 		source string
@@ -127,6 +128,14 @@ func TestCommandMutationsWithoutEditableTextRecordNoEdit(t *testing.T) {
 			seed:   func(t *testing.T, f *captureFixture) { f.seed(t, f.Dir, "notes.txt", "alpha\n") },
 			source: `mv notes.txt moved.txt`,
 		},
+		"folder move": {
+			seed:   func(t *testing.T, f *captureFixture) { f.seed(t, f.Dir, "old/notes.txt", "alpha\n") },
+			source: `mv old new`,
+		},
+		"new folder": {
+			seed:   func(*testing.T, *captureFixture) {},
+			source: `mkdir fresh`,
+		},
 		"copy": {
 			seed:   func(t *testing.T, f *captureFixture) { f.seed(t, f.Dir, "notes.txt", "alpha\n") },
 			source: `cp notes.txt copy.txt`,
@@ -135,8 +144,60 @@ func TestCommandMutationsWithoutEditableTextRecordNoEdit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newCaptureFixture(t)
 			tc.seed(t, f)
-			if got := f.run(t, tc.source).FileEdits; len(got) != 0 {
-				t.Fatalf("recorded %+v, want no edit", got)
+			out := f.run(t, tc.source)
+			if len(out.FileEdits) != 0 || !out.FilesChanged() {
+				t.Fatalf("recorded edits %+v, changed %t; want a change without an edit", out.FileEdits, out.FilesChanged())
+			}
+		})
+	}
+}
+
+// An open document takes the edit in place of the file; the call changed it all the same.
+func TestCommandEditsOfAnOpenDocumentRecordAChange(t *testing.T) {
+	for name, source := range map[string]string{
+		"redirect":      `printf 'beta\n' > notes.txt`,
+		"append":        `printf 'beta\n' >> notes.txt`,
+		"tee":           `printf 'beta\n' | tee notes.txt`,
+		"in-place edit": `sed -i s/alpha/beta/ notes.txt`,
+		"patch": `patch notes.txt <<'DIFF'
+--- notes.txt
++++ notes.txt
+@@ -1 +1 @@
+-alpha
++beta
+DIFF`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCaptureFixture(t)
+			docs, configure := newStubEditorDocs(), f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.EditorDocuments = docs
+			}
+			f.seed(t, f.Dir, "notes.txt", "alpha\n")
+			docs.addOpen("r1", "notes.txt", filepath.Join(f.Dir, "notes.txt"), "doc-notes", "alpha\n")
+			if out := f.run(t, "cat notes.txt"); out.FilesChanged() {
+				t.Fatal("reading the document recorded a change")
+			}
+			out := f.run(t, source)
+			if docs.applyCalls != 1 || !out.FilesChanged() {
+				t.Fatalf("document took %d edits, changed %t; want one edit that counts", docs.applyCalls, out.FilesChanged())
+			}
+		})
+	}
+}
+
+func TestCommandsThatChangeNoFileRecordNoChange(t *testing.T) {
+	for name, source := range map[string]string{
+		"read":             `cat notes.txt`,
+		"search":           `grep alpha notes.txt`,
+		"text in a stream": `sed s/alpha/beta/ notes.txt`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCaptureFixture(t)
+			f.seed(t, f.Dir, "notes.txt", "alpha\n")
+			if out := f.run(t, source); out.FilesChanged() {
+				t.Fatalf("recorded a change: %v", out.ChangedFiles)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package workeroutcomes_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -16,7 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -38,6 +42,17 @@ type failingLedger struct {
 	workeroutcomes.CycleLedger
 	listErr    error
 	pendingErr error
+	// failRead is the job read that fails, counted from 1; 0 fails none.
+	failRead int
+	reads    int
+}
+
+func (f *failingLedger) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	f.reads++
+	if f.reads == f.failRead {
+		return nil, false, errors.New("sqlite busy")
+	}
+	return f.CycleLedger.ReadTask(ctx, id)
 }
 
 func (f *failingLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -47,11 +62,11 @@ func (f *failingLedger) ListBySession(ctx context.Context, projectID, sessionID 
 	return f.CycleLedger.ListBySession(ctx, projectID, sessionID, status...)
 }
 
-func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+func (f *failingLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	if f.pendingErr != nil {
 		return nil, f.pendingErr
 	}
-	return f.CycleLedger.ListPendingOutcomes(ctx)
+	return f.CycleLedger.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
 }
 
 type lifecycleFixture struct {
@@ -61,7 +76,7 @@ type lifecycleFixture struct {
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
-	recovery     map[string]bool
+	recovery     map[string]workerstate.RecoveryCause
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -86,7 +101,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
-		recovery:     map[string]bool{},
+		recovery:     map[string]workerstate.RecoveryCause{},
 		projectID:    projectID,
 		parentID:     parentID,
 		workspaceDir: workspaceDir,
@@ -224,11 +239,10 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
-			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				return f.recovery[workerID], nil
 			},
 			ApprovalWait: func(_ context.Context, childID string) (bool, error) {
@@ -437,10 +451,16 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 		if !r.Obligations().HasUnresolvedOverlays {
 			t.Fatal("expected Obligations().HasUnresolvedOverlays = true")
 		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("changes of a worker carrying on wait on the coordinator: %v", got)
+		}
 
 		// Settle ordinal 2 with no changes, account both; ordinal 1 overlay still pending.
 		f.settleJob(t, w, 2, job2, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 		r = f.read(t)
+		if got := r.WakeableOverlayJobs(); !slices.Equal(got, []string{job1}) {
+			t.Fatalf("changes waiting on the coordinator = %v, want %s", got, job1)
+		}
 		if !r.WholeSetWait("").Satisfied {
 			t.Fatal("execution should be idle once round 2 settles")
 		}
@@ -448,16 +468,21 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 			t.Fatalf("older pending overlay = %v, want [%s]", r.PendingOverlayJobs, job1)
 		}
 
-		// Shelve ordinal 1's overlay: must NOT count as pending promotion.
-		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = '' WHERE id = ?`, job1)
-		testutil.FailErr(t, "clear merge_status on shelve", err)
-		_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
+		// Shelve ordinal 1's overlay through the real operation (leaving merge_status = 'pending'):
+		// must NOT count as pending promotion or wake the coordinator.
+		_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
 			State: workerrecords.ChangeShelved, ShelveReason: "deferred to follow-up",
 		})
 		testutil.FailErr(t, "shelve change", err)
 		r = f.read(t)
 		if r.Work().PendingOverlayCount != 0 || r.Work().ShelvedOverlayCount != 1 {
 			t.Fatalf("shelved overlay should not count as pending promotion: work=%+v", r.Work())
+		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("shelved overlay should not wake coordinator: %v", got)
+		}
+		if len(r.PendingOverlayJobs) != 0 {
+			t.Fatalf("shelved overlay should not be in PendingOverlayJobs: %v", r.PendingOverlayJobs)
 		}
 	})
 
@@ -544,7 +569,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 
 		// Recovery required -> typed unknown, never satisfied.
 		wRec := f.createWorker(t, "recovering-w", "c-rec", "implementer", "write", "")
-		f.recovery[wRec.ID] = true
+		f.recovery[wRec.ID] = workerstate.RecoveryNeeded
 		r, err = workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
@@ -552,7 +577,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			Ledger:               f.tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
-				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 					return f.recovery[workerID], nil
 				},
 			},
@@ -597,15 +622,15 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 
 	// Prove transaction rollback leaves neither a changed fact, a bumped generation,
 	// nor a phantom delivery.
-	genPreRollback, err := f.records.ParentGeneration(t.Context(), f.parentID)
+	genPreRollback, err := f.tasks.ParentGeneration(t.Context(), f.parentID)
 	testutil.FailErr(t, "ParentGeneration pre-rollback", err)
 
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "BeginTx", err)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(t.Context(),
-		`INSERT INTO worker_outcome_deliveries(worker_job_id, delivered_at) VALUES(?, ?)`, job1, now)
-	testutil.FailErr(t, "insert phantom delivery in tx", err)
+		`UPDATE worker_results SET delivered_at = ? WHERE worker_job_id = ?`, now, job1)
+	testutil.FailErr(t, "mark phantom delivery in tx", err)
 	_, err = tx.ExecContext(t.Context(),
 		`UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, job2)
 	testutil.FailErr(t, "update job2 in tx", err)
@@ -616,7 +641,7 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	}
 	testutil.FailErr(t, "Rollback", tx.Rollback())
 
-	genPostRollback, err := f.records.ParentGeneration(t.Context(), f.parentID)
+	genPostRollback, err := f.tasks.ParentGeneration(t.Context(), f.parentID)
 	testutil.FailErr(t, "ParentGeneration post-rollback", err)
 	if genPostRollback != genPreRollback {
 		t.Fatalf("rollback leaked generation bump: pre=%d post=%d", genPreRollback, genPostRollback)
@@ -636,18 +661,17 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	}
 }
 
-type mutatingGenReader struct {
-	delegate workeroutcomes.ParentGenerationReader
-	onCall   func(call int)
-	calls    int
+// mutatingLedger changes its parent's workers while a reading asks for the generation.
+type mutatingLedger struct {
+	workeroutcomes.CycleLedger
+	onCall func(call int)
+	calls  int
 }
 
-func (m *mutatingGenReader) ParentGeneration(ctx context.Context, parentID string) (int64, error) {
+func (m *mutatingLedger) ParentGeneration(ctx context.Context, parentID string) (int64, error) {
 	m.calls++
-	if m.onCall != nil {
-		m.onCall(m.calls)
-	}
-	return m.delegate.ParentGeneration(ctx, parentID)
+	m.onCall(m.calls)
+	return m.CycleLedger.ParentGeneration(ctx, parentID)
 }
 
 // TestTornReadExhaustionReturnsTypedUnknownThenRecovers proves that when
@@ -662,8 +686,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 
 	// Every even call is the post-read verification check; mutate on each one
 	// so every attempt tears, admitting a running worker on the final tear.
-	mutator := &mutatingGenReader{
-		delegate: f.records,
+	mutator := &mutatingLedger{
+		CycleLedger: f.tasks,
 		onCall: func(call int) {
 			switch call {
 			case 2:
@@ -680,10 +704,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
+		Ledger:               mutator,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
-		Generations:          mutator,
 	})
 	uerr, ok := workeroutcomes.IsReadUnknown(err)
 	if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || !errors.Is(err, workeroutcomes.ErrTornWorkerRead) {
@@ -700,40 +722,9 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 	}
 }
 
-type spyBoundedLedger struct {
-	*worker.TaskReads
-	fullPendingCalls   int
-	fullCompleteCalls  int
-	parentPendingCalls int
-	parentOverlayCalls int
-}
-
-func (s *spyBoundedLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	s.fullPendingCalls++
-	return s.TaskReads.ListPendingOutcomes(ctx)
-}
-
-func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	if slices.Contains(status, api.WorkerStatusComplete) {
-		s.fullCompleteCalls++
-	}
-	return s.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
-}
-
-func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	s.parentPendingCalls++
-	return s.ParentReads.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
-}
-
-func (s *spyBoundedLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	s.parentOverlayCalls++
-	return s.ParentReads.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
-}
-
-// TestBoundedParentReadIgnoresHistoryAndUnrelatedParents proves that
-// ReadParent uses parent-scoped unresolved SQL queries rather than scanning
-// all parents' pending outcomes or all historical completed jobs, while still
-// retaining an older unresolved overlay for this parent.
+// TestBoundedParentReadIgnoresHistoryAndUnrelatedParents: settled history and
+// another parent's pending outcome stay out of the reading, and an older
+// unresolved overlay of this parent stays in it.
 func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 	f := newLifecycleFixture(t)
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -765,27 +756,288 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 		f.settleJob(t, w, ord, j, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 	}
 
-	spy := &spyBoundedLedger{TaskReads: f.tasks}
 	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               spy,
-		BoundedLedger:        spy,
+		Ledger:               f.tasks,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 	})
 	testutil.FailErr(t, "ReadParent bounded", err)
 
-	if spy.fullPendingCalls != 0 || spy.fullCompleteCalls != 0 {
-		t.Fatalf("expected bounded parent queries only; got fullPending=%d fullComplete=%d", spy.fullPendingCalls, spy.fullCompleteCalls)
-	}
-	if spy.parentPendingCalls == 0 || spy.parentOverlayCalls == 0 {
-		t.Fatalf("expected parent-scoped bounded queries to run; got parentPending=%d parentOverlay=%d", spy.parentPendingCalls, spy.parentOverlayCalls)
-	}
 	if len(reading.PendingDeliveryJobs) != 0 {
 		t.Fatalf("unrelated parent pending outcome leaked into reading: %v", reading.PendingDeliveryJobs)
 	}
 	if !slices.Equal(reading.PendingOverlayJobs, []string{oldOverlayJob}) {
 		t.Fatalf("older unresolved overlay = %v, want [%s]", reading.PendingOverlayJobs, oldOverlayJob)
+	}
+}
+
+// A job the reading cannot load leaves the whole reading unknown, whichever
+// read it was: absence and failure are different answers.
+func TestEveryUnreadableJobLeavesTheParentReadingUnknown(t *testing.T) {
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
+	f := newLifecycleFixture(t)
+
+	producer := f.createWorker(t, "producer", "c-prod", "implementer", "write", "")
+	producerJob := f.enqueueAndAdmit(t, producer, "job-prod", api.WorkerStatusRunning, writeScope, "wt/prod", nil)
+	dependent := f.createWorker(t, "dependent", "", "implementer", "write", "")
+	f.enqueueAndAdmit(t, dependent, "job-dep", api.WorkerStatusPending, writeScope, "wt/dep", []string{producerJob})
+	settled := f.createWorker(t, "settled", "c-set", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, settled, "job-set", api.WorkerStatusRunning, readScope, "", nil)
+	f.settleJob(t, settled, 1, "job-set", api.WorkerStatusComplete, "complete", "", "", true)
+
+	read := func(ledger *failingLedger) (workeroutcomes.ParentReading, error) {
+		return workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+			ProjectID:            f.projectID,
+			CoordinatorSessionID: f.parentID,
+			WorkerEnabled:        true,
+			Ledger:               ledger,
+			Facts:                workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+		})
+	}
+	whole := &failingLedger{CycleLedger: f.tasks}
+	reading, err := read(whole)
+	testutil.FailErr(t, "ReadParent", err)
+	if !reading.Known || whole.reads == 0 {
+		t.Fatalf("reading known=%v after %d job reads", reading.Known, whole.reads)
+	}
+	for n := 1; n <= whole.reads; n++ {
+		reading, err := read(&failingLedger{CycleLedger: f.tasks, failRead: n})
+		unknown, ok := workeroutcomes.IsReadUnknown(err)
+		if !ok || unknown.Kind != workeroutcomes.ReadUnknownReadFailed || reading.Known || reading.WholeSetWait("").Satisfied {
+			t.Errorf("job read %d of %d failed, reading = %+v, err = %v", n, whole.reads, reading, err)
+		}
+	}
+}
+
+func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
+	f := newLifecycleFixture(t)
+	scope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	producer := f.createWorker(t, "producer", "c-prod", "path-explorer", "read", "")
+	first := f.enqueueAndAdmit(t, producer, "first", api.WorkerStatusRunning, scope, "", nil)
+	f.settleJob(t, producer, 1, first, api.WorkerStatusComplete, "partial", "", "", true)
+	next := f.enqueueAndAdmit(t, producer, "next", api.WorkerStatusRunning, scope, "", nil)
+	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
+	id := f.enqueueAndAdmit(t, dependent, "dependent", api.WorkerStatusPending, scope, "", []string{first})
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = created_at, legacy_folder_holders = 0 WHERE job_id = ?`, next)
+	testutil.FailErr(t, "settle second round", err)
+	reader := workerops.Reader{Jobs: f.tasks, Records: f.records}
+	for _, tc := range []struct {
+		raw   string
+		state api.WorkerDependencyState
+	}{
+		{`{"status":42}`, api.WorkerDependencyStateUnreadable},
+		{`{"status":"complete"}`, api.WorkerDependencyStateReady},
+	} {
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json=? WHERE id=?`, tc.raw, next)
+		testutil.FailErr(t, "update second round", err)
+		task, found, err := f.tasks.ReadTask(t.Context(), id)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != tc.state {
+			t.Fatalf("dependent = %+v, %v", task, err)
+		}
+		view, err := reader.Read(t.Context(), f.actor, dependent)
+		testutil.FailErr(t, "read dependent roster entry", err)
+		if latest := view.Facts.Latest; latest == nil || latest.Held != (tc.state != api.WorkerDependencyStateReady) {
+			t.Fatalf("round for %s = %+v", tc.raw, latest)
+		}
+	}
+}
+
+func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		f := newLifecycleFixture(t)
+		ctx := t.Context()
+		job := api.WorkerTask{ProjectID: f.projectID, ParentSessionID: f.parentID, AgentType: "implementer", Prompt: "read", Brief: "read", ExecutionTarget: api.ExecutionTargetLocal}
+		producer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue producer", err)
+		job.AfterWorkers = []string{producer}
+		consumer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue dependent", err)
+		if active {
+			job.AfterWorkers = nil
+			_, err = f.queue.Enqueue(ctx, job)
+			testutil.FailErr(t, "enqueue sibling", err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',scope_json='[]',result_json='{"status":"complete"}' WHERE id=?`, producer)
+		testutil.FailErr(t, "damage producer", err)
+		_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) SELECT 'result', id, status, created_at FROM worker_jobs WHERE id=?`, producer)
+		testutil.FailErr(t, "record result", err)
+		testutil.FailErr(t, "acknowledge delivery", f.queue.MarkOutcomeDelivered(ctx, producer))
+		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.tasks,
+			Facts: workeroutcomes.WorkerFactsPort{Records: f.records},
+		})
+		wait := reading.WholeSetWait("")
+		if _, unknown := workeroutcomes.IsReadUnknown(err); !unknown || reading.Known || wait.Known || wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptUnknown {
+			t.Errorf("active=%v reading error=%v wait=%+v", active, err, wait)
+		}
+		task, found, err := f.tasks.ReadTask(ctx, consumer)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+			t.Fatalf("dependent=%+v err=%v", task, err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{}' WHERE id=?`, producer)
+		testutil.FailErr(t, "repair producer", err)
+		if got := f.read(t).WholeSetWait(""); !got.Known || got.Satisfied || len(got.OutstandingWorkers) == 0 {
+			t.Fatalf("after repair: %+v", got)
+		}
+	}
+}
+
+func TestDamagedQueuedWorkerCannotSustainWholeSetWait(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := t.Context()
+	w := f.createWorker(t, "queued", "c-q", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, w, "job-q", api.WorkerStatusPending, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+	_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", w.ID)
+	testutil.FailErr(t, "damage criteria", err)
+	if job, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "reader", ExecutionTarget: api.ExecutionTargetLocal}); job != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
+		t.Fatalf("claim=%+v error=%v", job, err)
+	}
+	r := f.read(t)
+	wait := r.WholeSetWait("")
+	if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || r.Work().QueuedCount != 0 {
+		t.Fatalf("unclaimable job: work=%+v wait=%+v", r.Work(), wait)
+	}
+}
+
+func TestDamagedRoundRosterAndWait(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      api.WorkerStatus
+		state       api.WorkerState
+		op          workerstate.Operation
+		interrupt   workeroutcomes.WaitInterruptReason
+		open, slots int
+	}{
+		{"running", api.WorkerStatusRunning, api.WorkerStateWorking, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"approval", api.WorkerStatusRunning, api.WorkerStateWorking, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"parked", api.WorkerStatusWaiting, api.WorkerStateWorking, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 0},
+		{"asking", api.WorkerStatusHeld, api.WorkerStateAsking, workerstate.OpAnswer, workeroutcomes.WaitInterruptDecision, 1, 0},
+		{"held", api.WorkerStatusHeld, api.WorkerStateRecovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"queued", api.WorkerStatusPending, api.WorkerStateRecovering, workerstate.OpCancel, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"settled", api.WorkerStatusRunning, api.WorkerStateRecovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+		{"absent", "", api.WorkerStateRecovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			ctx := t.Context()
+			w := f.createWorker(t, "reader", "child", "path-explorer", "read", "")
+			if tc.status != "" {
+				f.enqueueAndAdmit(t, w, "job", tc.status, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+			}
+			switch tc.name {
+			case "settled":
+				f.settleJob(t, w, 1, "job", api.WorkerStatusComplete, "complete", "", "", true)
+			case "approval":
+				f.approvals["child"] = true
+			case "held":
+				_, err := f.db.ExecContext(ctx, "UPDATE worker_jobs SET hold_reason='pause' WHERE id='job'")
+				testutil.FailErr(t, "pause the run", err)
+			case "asking":
+				f.decisions.byChild["child"] = api.WorkerDecisionRequest{WorkerID: "job", Question: "Proceed?"}
+			}
+			_, err := f.db.ExecContext(ctx, "UPDATE workers SET files_json='[null]' WHERE id=?", w.ID)
+			testutil.FailErr(t, "damage files", err)
+			reader := workerops.Reader{Records: f.records, Jobs: f.tasks, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) (bool, error) { return f.approvals[id], nil }}
+			roster, err := (workerroster.Source{Reader: reader}).Build(ctx, f.parentID)
+			testutil.FailErr(t, "roster", err)
+			r := f.read(t)
+			if len(roster.Rows) != 1 || len(r.Workers) != 1 {
+				t.Fatalf("roster=%+v wait=%+v", roster, r)
+			}
+			row, wr := roster.Rows[0], r.Workers[0]
+			if wr.State != tc.state || wr.Reason != workerstate.ReasonUnreadable || row.State != wr.State || row.Reason != wr.Reason || wr.Reusable || slices.Contains(wr.Ops, workerstate.OpInstruct) || !slices.Contains(wr.Ops, tc.op) || !slices.Contains(wr.Ops, workerstate.OpHistory) {
+				t.Fatalf("roster=%+v worker=%+v", row, wr)
+			}
+			if tc.name == "asking" {
+				id, unlock, err := (&workerops.Service{Reader: reader}).Asking(ctx, f.actor, w.Name)
+				testutil.FailErr(t, "answer admission", err)
+				unlock()
+				if id != "job" {
+					t.Fatalf("answer targets %q", id)
+				}
+			}
+			work, wait := r.Work(), r.WholeSetWait("")
+			if wait.InterruptReason != tc.interrupt || wait.Satisfied != (tc.open == 0) || work.OutstandingCount != tc.open || r.Capacity().OccupiedSlots != tc.slots || (tc.interrupt == workeroutcomes.WaitInterruptInstructions && (work.RunnableCount != 0 || len(wait.BlockedByInstructions) != 1 || !r.Obligations().HasActiveWork)) {
+				t.Fatalf("work=%+v wait=%+v capacity=%+v", work, wait, r.Capacity())
+			}
+			if tc.name == "settled" && !r.Obligations().HasUnaccountedResults {
+				t.Fatal("lost prior result")
+			}
+		})
+	}
+}
+
+func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
+	for _, name := range []string{"live", "reopened"} {
+		t.Run(name, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			ctx := t.Context()
+			scope := api.TaskScope{Mode: api.TaskScopeModeRead}
+			blocked := f.createWorker(t, "damaged", "child-b", "path-explorer", "read", "")
+			peer := f.createWorker(t, "peer", "child-p", "path-explorer", "read", "")
+			f.enqueueAndAdmit(t, blocked, "previous", api.WorkerStatusRunning, scope, "", nil)
+			prior := f.settleJob(t, blocked, 1, "previous", api.WorkerStatusComplete, "complete", "", "", true)
+			f.enqueueAndAdmit(t, blocked, "blocked", api.WorkerStatusPending, scope, "", nil)
+			f.enqueueAndAdmit(t, peer, "active", api.WorkerStatusRunning, scope, "", nil)
+			_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", blocked.ID)
+			testutil.FailErr(t, "damage", err)
+			if name == "reopened" {
+				f.records = workerrecords.New(f.db)
+				services := worker.NewSQLServices(f.db, 8)
+				f.queue, f.tasks = services.Queue, services.Tasks
+			}
+			r := f.read(t)
+			wait := r.WholeSetWait("")
+			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || !slices.Equal(wait.InterruptHandles(), []string{blocked.Name}) || r.Work().OutstandingCount != 2 || r.Work().RunnableCount != 1 || r.Capacity().OccupiedSlots != 1 {
+				t.Fatalf("mixed workers=%+v wait=%+v", r.Work(), wait)
+			}
+			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.tasks}}
+			roster := workerroster.Source{Reader: svc.Reader, Shown: workerroster.NewShownQuestions()}
+			checkRoster := func(beforeStop bool) {
+				t.Helper()
+				rows, omitted, err := roster.Template(ctx, f.parentID)
+				testutil.FailErr(t, "live roster", err)
+				if omitted != 0 || len(rows) != 2 {
+					t.Fatalf("rows=%+v omitted=%d", rows, omitted)
+				}
+				row := rows[0]
+				if row["name"] != blocked.Name || row["state"] != string(api.WorkerStateRecovering) || row["reason"] != strings.ReplaceAll(string(workerstate.ReasonUnreadable), "_", " ") {
+					t.Fatalf("blocked worker not reported: %+v", rows)
+				}
+				if beforeStop && row["result_handle"] != prior {
+					t.Fatalf("lost earlier result %s in %+v", prior, row)
+				}
+			}
+			if selected := wait.SelectInterruptions([]string{peer.Name}); selected.InterruptReason != workeroutcomes.WaitInterruptNone || selected.Satisfied {
+				t.Fatalf("unaffected peer's wait=%+v", selected)
+			}
+			checkRoster(true)
+			var stopped workerops.Stop
+			err = db.InTx(ctx, f.db, db.New(f.db), nil, func(_ *db.Queries, tx *sql.Tx) (err error) {
+				stopped, err = svc.StopTx(ctx, tx, f.actor, workerrecords.Op{ID: "stop"}, blocked.ID, "")
+				return err
+			})
+			testutil.FailErr(t, "record stop", err)
+			testutil.FailErr(t, "stop round", f.queue.Cancel(ctx, stopped.JobID, nil))
+			if stopped.JobID != "blocked" {
+				t.Fatalf("stopped %+v", stopped)
+			}
+			testutil.FailErr(t, "deliver stop", f.queue.MarkOutcomeDelivered(ctx, "blocked"))
+			checkRoster(false)
+			wait = f.read(t).WholeSetWait("")
+			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptNone || len(wait.OutstandingWorkers) != 1 || wait.OutstandingWorkers[0].WorkerID != peer.ID {
+				t.Fatalf("after stop=%+v", wait)
+			}
+		})
+	}
+}
+
+func TestWaitWorkerHandlesNameEachWorkerOnce(t *testing.T) {
+	p := workeroutcomes.WholeSetProjection{InterruptReason: workeroutcomes.WaitInterruptInstructions, BlockedByInstructions: []workeroutcomes.WorkerRoundKey{{WorkerName: "reader", JobID: "job"}, {WorkerName: " reader "}, {JobID: "j"}, {WorkerID: "w"}, {}}}
+	if got := p.InterruptHandles(); !slices.Equal(got, []string{"reader", "j", "w"}) {
+		t.Fatalf("handles=%v", got)
 	}
 }

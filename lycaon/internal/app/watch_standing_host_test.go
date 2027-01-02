@@ -182,7 +182,7 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 			defer lock.Unlock()
 			return &promptresult.Result{}, runOutcome
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context()},
@@ -359,8 +359,9 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ lifecycle.Turn, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(runCtx context.Context, _ lifecycle.Turn, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
+			submissionstate.MarkTurnStored(runCtx)
 			mu.Lock()
 			executed = true
 			executedAuthor = in.AuthorPersonID
@@ -374,7 +375,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 			}
 			return &promptresult.Result{}, tc.execErr
 		},
-		nil, nil, func(context.Context, string) bool { return tc.hostBlocked },
+		nil, nil, func(context.Context, string) (bool, error) { return tc.hostBlocked, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -475,7 +476,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 		observeStandingWatchEvent(ctx, b, engine, tracker, api.EventEnvelope{Topic: api.EventTopicCheckpoint, Data: cpPending})
 		sessIdle, _ := json.Marshal(api.SessionEvent{ID: run.SessionID, Status: api.SessionStatusIdle})
 		observeStandingWatchEvent(ctx, b, engine, tracker, api.EventEnvelope{Topic: api.EventTopicSession, Data: sessIdle})
-		_ = engine.MarkWaitingForOwner(ctx, run.SessionID)
+		_ = engine.MarkWaitingForOwnerByID(ctx, run.RunID, run.SessionID, "")
 		_ = engine.SettleRun(ctx, run.SessionID, watch.RunCompleted)
 
 		var afterStatus string
@@ -612,7 +613,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 			mu.Unlock()
 			return &promptresult.Result{}, err
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup:   startupBootstrap{ctx: ctx},
@@ -702,6 +703,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
 		func(runCtx context.Context, _ lifecycle.Turn, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
+			submissionstate.MarkTurnStored(runCtx)
 			// Simulate a SessionEvent{Status: idle} (with empty IdleDisposition) arriving
 			// while HostTurnWithAdmission is still in-flight before returning its failure.
 			idleEv, mErr := json.Marshal(api.SessionEvent{
@@ -716,7 +718,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 			})
 			return nil, errors.New("coordinator turn failed")
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b = &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -790,7 +792,7 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 			mu.Unlock()
 			return &promptresult.Result{}, nil
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -882,7 +884,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 			mu.Unlock()
 			return &promptresult.Result{}, nil
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -911,8 +913,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 
 	// Hold the session's dispatch lane so AmbientWakeEligible succeeds while the session is idle,
 	// then mark the session busy before the async goroutine can acquire LockDispatch and admit.
-	dispatchLock := subs.DispatchLock(sess.ID)
-	dispatchLock.Lock()
+	_, releaseDispatch := subs.LockDispatch(ctx, sess.ID)
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	if permanent {
@@ -921,7 +922,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 	} else {
 		testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
 	}
-	dispatchLock.Unlock()
+	releaseDispatch()
 	wg.Wait()
 
 	mu.Lock()
@@ -1054,7 +1055,7 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 			mu.Unlock()
 			return &promptresult.Result{}, nil
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b = &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -1080,12 +1081,11 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
-	dispatchLock := subs.DispatchLock(sess.ID)
-	dispatchLock.Lock()
+	_, releaseDispatch := subs.LockDispatch(ctx, sess.ID)
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-	dispatchLock.Unlock()
+	releaseDispatch()
 	// No subsequent idle event is sent after wg.Wait(); the scoped wake after requeue must retry the exact same run_id.
 	wg.Wait()
 

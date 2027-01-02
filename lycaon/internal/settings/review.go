@@ -12,8 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/pkg/pathglob"
-	"gopkg.in/yaml.v3"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ContentReviewRule matches edits by path and optional tool.
@@ -35,7 +34,7 @@ type ReviewStore struct {
 	mu         sync.RWMutex
 	globalPath string
 	bundled    ReviewConfig
-	global     *ReviewConfig
+	global     *settingsoverlay.DeviceFile[ReviewConfig]
 }
 
 // NewReviewStoreAt loads the global overlay at globalPath.
@@ -46,14 +45,8 @@ func NewReviewStoreAt(globalPath string) (*ReviewStore, error) {
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
 	}
-	if data, err := os.ReadFile(globalPath); err == nil {
-		var cfg ReviewConfig
-		if err := config.DecodeYAML(data, &cfg); err != nil {
-			return nil, err
-		}
-		cfg = normalizeReviewConfig(cfg)
-		s.global = &cfg
-	} else if !os.IsNotExist(err) {
+	var err error
+	if s.global, err = settingsoverlay.OpenDeviceFile(globalPath, decodeReview); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -77,15 +70,11 @@ func (s *ReviewStore) reloadBundled() error {
 		}
 		return err
 	}
-	s.bundled = cfg
+	s.bundled = normalizeReviewConfig(cfg)
 	return nil
 }
 
-func loadReviewFile(path string) (ReviewConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ReviewConfig{}, err
-	}
+func decodeReview(data []byte) (ReviewConfig, error) {
 	var cfg ReviewConfig
 	if err := decodeProjectFile(data, &cfg); err != nil {
 		return ReviewConfig{}, err
@@ -107,35 +96,49 @@ func normalizeReviewConfig(cfg ReviewConfig) ReviewConfig {
 	return cfg
 }
 
+// ReviewOrigin names the settings layer that holds a rule.
+type ReviewOrigin string
+
+const (
+	ReviewOriginBundled ReviewOrigin = "bundled"
+	ReviewOriginGlobal  ReviewOrigin = "global"
+)
+
+// InheritedReviewRule is a rule of a layer below the one being read.
+type InheritedReviewRule struct {
+	Rule   ContentReviewRule
+	Origin ReviewOrigin
+	// File holds a global rule; bundled rules have none.
+	File string
+}
+
+// Get applies all layers. An unreadable device file cannot silently remove its rules.
+func (s *ReviewStore) Get(scope llm.SettingsScope, projectDir string) ReviewConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	snap, err := s.layersLocked(scope, projectDir)
+	if err != nil {
+		return ReviewConfig{ReviewPaths: []ContentReviewRule{{Path: "**", Reason: "Every edit asks for review until the device review settings can be read."}}}
+	}
+	return snap.Effective
+}
+
 func (s *ReviewStore) readProject(projectDir string) (ReviewConfig, bool, *ProjectRejection) {
 	if projectDir == "" {
 		return ReviewConfig{}, false, nil
 	}
-	return readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
-}
-
-// Get returns effective review config for scope.
-func (s *ReviewStore) Get(scope llm.SettingsScope, projectDir string) ReviewConfig {
-	s.mu.RLock()
-	cfg := s.bundled
-	if s.global != nil {
-		cfg = mergeReviewConfig(cfg, *s.global)
-	}
-	s.mu.RUnlock()
-	if scope == llm.SettingsScopeProject && projectDir != "" {
-		proj, ok, rejected := s.readProject(projectDir)
-		switch {
-		case ok:
-			cfg = mergeReviewConfig(cfg, proj)
-		case rejected != nil:
-			cfg = mergeReviewConfig(cfg, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
-		}
-	}
-	return cfg
+	return readProjectFile(projectDir, settingsoverlay.BasenameReview, decodeReview)
 }
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
 // read: the paths it protected are unknown, so every edit asks for review.
+// reviewRuleAppliesToTool reports whether the rule is about tool. One without a
+// tool is about every tool.
+func reviewRuleAppliesToTool(rule ContentReviewRule, tool string) bool {
+	ruleTool := strings.TrimSpace(rule.Tool)
+	return ruleTool == "" || toolcontract.ReviewNameCovers(ruleTool, tool)
+}
+
 func reviewEverythingRule(rejected ProjectRejection) ContentReviewRule {
 	return ContentReviewRule{Path: "**", Reason: "Every edit asks for review until this project's review settings can be read (" + rejected.Detail + ")."}
 }
@@ -146,90 +149,33 @@ func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
 	return rejections(rejected)
 }
 
-func mergeReviewConfig(base, overlay ReviewConfig) ReviewConfig {
-	out := base
-	if len(overlay.ReviewPaths) > 0 {
-		out.ReviewPaths = append(append([]ContentReviewRule(nil), out.ReviewPaths...), overlay.ReviewPaths...)
-	}
-	return normalizeReviewConfig(out)
-}
-
-// MergedFrom reports which layers contributed.
-func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []string {
-	var layers []string
-	s.mu.RLock()
-	layers = append(layers, "bundled")
-	if s.global != nil {
-		layers = append(layers, "global")
-	}
-	s.mu.RUnlock()
-	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if _, ok, _ := s.readProject(projectDir); ok {
-			layers = append(layers, "project")
-		}
-	}
-	return layers
-}
-
-// PutGlobal persists global user review overlay.
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
-	cfg = normalizeReviewConfig(cfg)
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	if err := writeSettingsFile(s.globalPath, data); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	copied := cfg
-	s.global = &copied
-	s.mu.Unlock()
-	return nil
+	_, err := s.PutScoped(llm.SettingsScopeGlobal, "", cfg, "")
+	return err
 }
 
-// PutProject persists project overlay at <overlay>/review.yaml.
 func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
-	if len(s.ProjectRejected(projectDir)) > 0 {
-		return ErrProjectSettingsNeedRepair
-	}
-	cfg = normalizeReviewConfig(cfg)
-	path := projectReviewPath(projectDir)
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	return writeSettingsFile(path, data)
+	_, err := s.PutScoped(llm.SettingsScopeProject, projectDir, cfg, "")
+	return err
 }
 
-// MatchesReviewPath reports whether tool/path requires human edit review.
-// A rule paused by DisabledUntil is inert until that instant passes.
-func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
+// MatchesReviewPath reports whether a change by tool to path, in the folder
+// root, requires human edit review. A rule paused by DisabledUntil is inert
+// until that instant passes.
+func (cfg ReviewConfig) MatchesReviewPath(tool, root, path string) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
+		if !reviewRuleAppliesToTool(r, tool) {
 			continue
 		}
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {
 			continue
 		}
-		if reviewPathCovers(r.Path, path) {
+		if patternCoversFile(root, r.Path, path) {
 			return true
 		}
 	}
 	return false
-}
-
-// reviewPathCovers reports whether a review rule's path glob covers path. A bare
-// `*` or `**` names the whole tree; everything else is repo-relative coverage,
-// where a plain directory names its descendants. An empty pattern cannot arrive
-// here — normalizeReviewConfig drops a rule that names no path.
-func reviewPathCovers(pattern, path string) bool {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "*" || pattern == "**" {
-		return true
-	}
-	return pathglob.Covers(pattern, path)
 }
 
 func userReviewPath() (string, error) {

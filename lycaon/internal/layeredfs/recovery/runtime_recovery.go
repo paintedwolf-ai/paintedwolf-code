@@ -141,7 +141,7 @@ const (
 	ReasonSalvageFailed        RecoveryReason = "salvage_failed"
 )
 
-// WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker.
+// WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker branch.
 type WorkerRuntimeReport struct {
 	WorkerID     string
 	ViewID       string
@@ -162,7 +162,7 @@ type RuntimeBlockedError struct {
 }
 
 func (e *RuntimeBlockedError) Error() string {
-	return fmt.Sprintf("recovery: worker %s runtime %s (%s): %v", e.Report.WorkerID, e.Report.Disposition, e.Report.Reason, e.Report.Err)
+	return fmt.Sprintf("recovery: worker branch %s runtime %s (%s): %v", e.Report.WorkerID, e.Report.Disposition, e.Report.Reason, e.Report.Err)
 }
 
 func (e *RuntimeBlockedError) Unwrap() error { return e.Report.Err }
@@ -212,7 +212,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 			return report
 		}
 	}
-	claims, err := c.ListClaims()
+	claims, err := c.claimsFor(workerID)
 	if err != nil {
 		return report.refuse(err)
 	}
@@ -267,7 +267,7 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 	workerID := proof.worker
 	j, err := c.LoadWorkerJournal(workerID)
 	if errors.Is(err, os.ErrNotExist) && proof.view == "" {
-		return c.releaseStackedClaims(workerID)
+		return releaseStackedClaims(c, workerID)
 	}
 	if err != nil {
 		return err
@@ -282,11 +282,11 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 	if err := proof.validate(j); err != nil {
 		return err
 	}
-	if err := proof.retireBacking(); err != nil {
+	claims, err := c.claimsFor(workerID)
+	if err != nil {
 		return err
 	}
-	claims, err := c.ListClaims()
-	if err != nil {
+	if err := proof.retireBacking(); err != nil {
 		return err
 	}
 	var errs []error
@@ -300,7 +300,7 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	if err := c.removeWorkerJournal(workerID); err != nil {
+	if err := removeWorkerJournal(c, workerID); err != nil {
 		return err
 	}
 	if j.BackingDir != "" {
@@ -313,8 +313,8 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 }
 
 // releaseStackedClaims drops what a materialized stacked child held on its parents.
-func (c *Coordinator) releaseStackedClaims(workerID string) error {
-	claims, err := c.ListClaims()
+func releaseStackedClaims(c *Coordinator, workerID string) error {
+	claims, err := c.claimsFor(workerID)
 	if err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func (c *Coordinator) releaseStackedClaims(workerID string) error {
 	return errors.Join(errs...)
 }
 
-func (c *Coordinator) removeWorkerJournal(workerID string) error {
+func removeWorkerJournal(c *Coordinator, workerID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	err := os.Remove(filepath.Join(c.journalsDir, workerID+".json"))

@@ -63,7 +63,7 @@ var wireRoundTripCases = []wireRoundTripCase{
 	}},
 	{"SecurityOverview", api.SecurityOverview{
 		ProjectID: "project-1", Enabled: true, Coverage: api.ScanCoverageBounded,
-		Baseline: &api.SecurityBaseline{SnapshotID: "snap-1", CreatedAt: roundTripTime, FileCount: 12, UnobservedDirectories: 1},
+		Baseline: &api.SecurityBaseline{SnapshotID: "snap-1", CreatedAt: roundTripTime, FileCount: 12, UnobservedPaths: 1},
 		LastFull: &api.SecurityFullPass{AssessmentID: "assessment-1", StartedAt: &roundTripTime, CoverageStatus: api.ScanCoverageBounded, Trigger: api.ScanTriggerManual},
 		Scanners: []api.SecurityScannerState{{ID: "lycaon-sast", Label: "Code analysis", Categories: []api.ScanCategory{api.ScanCategorySAST}, Available: true}},
 	}},

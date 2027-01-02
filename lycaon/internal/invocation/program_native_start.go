@@ -28,7 +28,7 @@ func prepareNativeStart(operation toolcontract.BoundOperation, modelCallID strin
 		return start, fmt.Errorf("native child requires actual outer model call")
 	}
 	var err error
-	start.classes, err = json.Marshal(operation.Effects().Classes())
+	start.classes, err = json.Marshal(operation.Effects().Names())
 	if err != nil {
 		return start, err
 	}

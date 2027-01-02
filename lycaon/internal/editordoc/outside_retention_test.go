@@ -154,7 +154,7 @@ func TestClosingLastOutsideTabReleasesInSeparateTransactions(t *testing.T) {
 		WHERE project_id = ? AND branch_id = '' AND root_id = ? AND parent_id IS NULL`, p.ID, rootID).Scan(&outsideRootDirID)
 	testutil.FailErr(t, "lookup outside root dir", err)
 	_, err = f.store.db.ExecContext(ctx, `
-		INSERT INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
+		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
 		VALUES ('extra-outside-dir', ?, ?, ?, 'extra-outside-dir', 1, 0, ?)`, p.ID, rootID, outsideRootDirID, now)
 	testutil.FailErr(t, "insert outside dir", err)
 	seedTx, err := f.store.db.BeginTx(ctx, nil)

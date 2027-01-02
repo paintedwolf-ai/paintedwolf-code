@@ -1,7 +1,7 @@
 //go:build !grammar_subset || grammar_subset_kotlin
 
 // Code generated from tree-sitter parser.c; DO NOT EDIT.
-// Source: https://github.com/fwcd/tree-sitter-kotlin cbed96ab13dbc082eeeb2e8333c342a62829c29d src/parser.c
+// Source: /home/chris/.local/share/paintedwolf-combined-milestones/tmp/parser-languages/kg/repo bf373021174fe38cb0e6231cf70c690ac4966831 src/parser.c
 
 package grammars
 

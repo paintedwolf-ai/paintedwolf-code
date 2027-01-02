@@ -55,44 +55,6 @@ func TestValidateToolArgsAcceptsValid(t *testing.T) {
 	}
 }
 
-func TestValidateToolArgsSummarizeSchema(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	if err != nil {
-		t.Fatalf("LoadSchemaDir: %v", err)
-	}
-	meta, ok := cfg.ToolMeta("summarize")
-	if !ok {
-		t.Fatal("summarize schema missing")
-	}
-	schema := meta.ArgsSchema
-	// The handler owns SUMMARIZE_NO_INPUT; the schema validates supplied fields.
-	cases := []struct {
-		name string
-		args map[string]any
-		ok   bool
-	}{
-		{"path only", map[string]any{"path": "pkg/a.go"}, true},
-		{"path and task", map[string]any{"path": "pkg/a.go", "task": "explain"}, true},
-		{"paths only", map[string]any{"paths": []any{"a.go", "b.go"}}, true},
-		{"content only", map[string]any{"content": strings.Repeat("x", 200)}, true},
-		{"task only (handler rejects, schema ok)", map[string]any{"task": "explain"}, true},
-		{"path pattern", map[string]any{"path": "pkg", "pattern": "func"}, true},
-		{"wrong type path", map[string]any{"path": 42}, false},
-		{"unknown key", map[string]any{"path": "a.go", "nope": "x"}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tools.ValidateToolArgs(schema, tc.args)
-			if tc.ok && err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tc.ok && err == nil {
-				t.Fatal("expected validation error")
-			}
-		})
-	}
-}
-
 func TestValidateToolArgsCommandAcceptsDirectIPTrue(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	if err != nil {
@@ -159,26 +121,6 @@ func TestValidateToolArgsHTTPRequestRequiresStructuredJSON(t *testing.T) {
 		if !ok || branch["type"] != want {
 			t.Fatalf("provider body_json branch %d = %#v, want %s", i, branches[i], want)
 		}
-	}
-}
-
-func TestValidateToolArgsCommandOutputRequiresCursor(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	if err != nil {
-		t.Fatalf("LoadSchemaDir: %v", err)
-	}
-	meta, ok := cfg.ToolMeta("command_output")
-	if !ok {
-		t.Fatal("command_output schema missing")
-	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1"}); err == nil {
-		t.Fatal("command_output without cursor must be rejected")
-	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1", "cursor": 0}); err != nil {
-		t.Fatalf("initial cursor must be accepted: %v", err)
-	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1", "cursor": -1}); err == nil {
-		t.Fatal("negative cursor must be rejected")
 	}
 }
 
@@ -273,12 +215,12 @@ func TestInvokeMalformedArgsRejectsBeforeHandler(t *testing.T) {
 	wireFixtureGuidanceRenderer(t)
 	reg := tools.NewDefaultRegistry()
 	var called bool
-	_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	registerTestDefinition(t, reg, "any_tool", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		called = true
 		return "ok", nil
 	})
 	exec := NewExecutor(nil, reg, "implement")
-	_, err := exec.Invoke(t.Context(), "summarize", nil, tools.ToolContext{
+	_, err := exec.Invoke(t.Context(), "any_tool", nil, tools.ToolContext{
 		Effects: tools.InvocationEffects{ArgsMalformed: true},
 	})
 	if err == nil {
@@ -443,21 +385,13 @@ func TestValidateCallArgumentsIntrospectionConflictKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("replace_lines")
+	meta, ok := cfg.ToolMeta("secret_revoke")
 	if !ok {
-		t.Fatal("replace_lines schema missing")
+		t.Fatal("secret_revoke schema missing")
 	}
 
-	args := map[string]any{
-		"path":        "src/main.go",
-		"start_line":  1,
-		"end_line":    2,
-		"new_content": "updated",
-		"operations": []any{
-			map[string]any{"kind": "replace", "start_line": 1, "end_line": 2, "new_content": "updated"},
-		},
-	}
-	reject := tools.ValidateCallArguments("replace_lines", args, meta.ArgsSchema, tools.ToolContext{})
+	args := map[string]any{"reference": "{{paintedwolf-secret:a}}", "variable": "TOKEN"}
+	reject := tools.ValidateCallArguments("secret_revoke", args, meta.ArgsSchema, tools.ToolContext{})
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}

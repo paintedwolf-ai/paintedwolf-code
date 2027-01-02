@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProgramFeedbackAdmission charges retained feedback before SQL strings or JSON
@@ -125,8 +124,8 @@ func (r *SQLRecorder) readProgramFeedback(ctx context.Context, session, program,
 	if err != nil {
 		return nil, err
 	}
-	if !aggregate && execution == "" && (out.Projection.Program.State != api.CommandProgramStateRejected || out.Projection.Program.ProgressState != api.CommandProgramProgressStateRejected || out.Projection.Program.StopCode == "") {
-		return nil, fmt.Errorf("program feedback without execution requires rejected progress envelope")
+	if !aggregate && execution == "" {
+		return nil, fmt.Errorf("program feedback requires an execution")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -154,10 +153,7 @@ func feedbackStateBytes(ctx context.Context, tx *sql.Tx, session, program, execu
 		total += n
 		return nil
 	}
-	if err := add(`SELECT `+sqlByteSum("p.id,p.parent_receipt_id,p.catalog_digest,p.source_unit_id,p.source_digest,p.source_ref,p.state,p.stop_code,p.detail_ref,p.progress_state,p.progress_ref,p.started_at,p.settled_at,r.tool_call_id,r.tool_name,r.session_id")+` FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE p.id=? AND r.session_id=?`, program, session); err != nil {
-		return 0, err
-	}
-	if err := add(`SELECT COALESCE(sum(`+sqlByteSum("execution_id,program_id,root_session_id,state,arguments_representation,arguments_digest,arguments_ref,detail_ref")+`),0) FROM invocation_program_progress WHERE program_id=?`, program); err != nil {
+	if err := add(`SELECT `+sqlByteSum("p.id,p.parent_receipt_id,p.catalog_digest,p.source_unit_id,p.source_digest,p.source_ref,p.state,p.stop_code,p.detail_ref,p.started_at,p.settled_at,r.tool_call_id,r.tool_name,r.session_id")+` FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE p.id=? AND r.session_id=?`, program, session); err != nil {
 		return 0, err
 	}
 	if execution != "" {
@@ -165,7 +161,7 @@ func feedbackStateBytes(ctx context.Context, tx *sql.Tx, session, program, execu
 			return 0, err
 		}
 	}
-	columns := "e.id,e.program_id,e.node_id,e.parent_execution_id,e.owner,e.lifecycle,e.definition_digest,e.arguments_representation,e.arguments_digest,e.reviewed_arguments_representation,e.reviewed_arguments_digest,e.reviewed_arguments_ref,e.native_command,e.effect_mode,e.effect_classes_json,e.arguments_ref,e.canonical,e.state,e.stop_code,e.host_stop_code,e.effect_certainty,e.evidence_kind,e.evidence_ref,e.owner_ref,e.recovery_ref,e.held_version_id,e.accepted_revision,e.published_revision,e.detail_ref,e.approval_ref,e.job_handle,e.conflict_path,e.conflict_expected_revision,e.conflict_observed_revision,n.source_unit_id"
+	columns := "e.id,e.program_id,e.node_id,e.parent_execution_id,e.owner,e.lifecycle,e.definition_digest,e.arguments_representation,e.arguments_digest,e.reviewed_arguments_representation,e.reviewed_arguments_digest,e.reviewed_arguments_ref,e.native_command,e.effect_mode,e.effect_classes_json,e.arguments_ref,e.canonical,e.state,e.stop_code,e.host_stop_code,e.effect_certainty,e.evidence_kind,e.evidence_ref,e.owner_ref,e.recovery_ref,e.held_version_id,e.accepted_revision,e.published_revision,e.detail_ref,e.approval_ref,e.job_handle,e.conflict_path,e.conflict_expected_revision,e.conflict_observed_revision,e.statements_json,n.source_unit_id"
 	for _, kind := range []string{"completed", "uncertain", "stopped", "nonzero"} {
 		limit := maximum
 		if kind == "stopped" {

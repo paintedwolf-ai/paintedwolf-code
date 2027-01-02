@@ -16,14 +16,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -36,14 +36,14 @@ type recordTurns struct {
 }
 
 func (m *recordTurns) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if wiring.SchemaHasTool(req.Tools, "complete_leg") {
+	if workercontext.Job(ctx) != "" {
 		return m.workerScriptMock.Complete(ctx, req)
 	}
 	return m.coordinator.Complete(ctx, req)
 }
 
 func (m *recordTurns) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	if wiring.SchemaHasTool(req.Tools, "complete_leg") {
+	if workercontext.Job(ctx) != "" {
 		return m.workerScriptMock.Stream(ctx, req)
 	}
 	return m.coordinator.Stream(ctx, req)
@@ -110,12 +110,7 @@ func TestWorkerSeesPeerReservations(t *testing.T) {
 	child, err := h.Store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer", Prompt: "timer-leg"})
 	testutil.FailErr(t, "create holder session", err)
 	testutil.FailErr(t, "link holder", h.Workers.Queue.SetChildSessionID(t.Context(), holder.ID, child.ID))
-	_, err = h.ToolRegistry.Run(t.Context(), "handoff_reserve", map[string]any{"paths": []string{"timer.go"}}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: parent.WorkspaceRootID, Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: parent.WorkspaceRootID},
-		Identity: tools.InvocationIdentity{
-			SessionID: child.ID, ParentSessionID: parent.ID, HandoffSessionID: parent.ID, HandoffAgentID: holder.ID, WorkerJobID: holder.ID,
-		},
-	})
+	_, err = h.Boards.Calls.Reserve(t.Context(), parent.ID, []string{"timer.go"}, holder.ID)
 	testutil.FailErr(t, "reserve a path", err)
 
 	peer := claim("parser-leg")
@@ -140,6 +135,23 @@ func TestWorkerSeesPeerReservations(t *testing.T) {
 	testutil.FailErr(t, "restore holds", restore)
 	if out.Status == 0 {
 		t.Errorf("unreadable holds were read as none: %+v", out)
+	}
+}
+
+// A worker a plan recorded is listed before it starts, beside one that has run.
+func TestCoordinatorReadsWorkersThatHaveNotStarted(t *testing.T) {
+	f := newWorkerFlow(t, "planned")
+	f.seed("main.go", "package main\n")
+	f.scripts.Push("implementer", writes("main.go", "package main\n\nfunc main() {}\n"), delivers("complete", "Wrote main"))
+	f.start("writer", "implementer", "Write main", "main.go")
+	f.drain()
+	_, err := f.h.Workers.Records.CreateWorker(f.ctx, f.actor, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+		Name: "planned", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+	})
+	testutil.FailErr(t, "record a planned worker", err)
+	got := coordinatorRows(t, f.h, f.scripts, f.sess.ID, `sqlite3 -readonly "$db/records.db" "SELECT name FROM workers ORDER BY name"`)
+	if !slices.Equal(got, []string{"planned", "writer"}) {
+		t.Errorf("workers = %q, want the planned one and the one that ran", got)
 	}
 }
 
@@ -191,7 +203,7 @@ func TestLandedChangeLeavesTheCompletePassAsItWas(t *testing.T) {
 	f.scripts.Push("implementer", writes("main.go", "package main\n\nfunc main() {}\n"), delivers("complete", "Wrote main"))
 	f.start("writer", "implementer", "Write main", "main.go")
 	f.drain()
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("writer", 1).ResultID})
+	f.land(f.result("writer", 1).ResultID, nil)
 	f.wantPrimary("main.go", "package main\n\nfunc main() {}\n")
 	if got := coordinatorRows(t, f.h, f.scripts, f.sess.ID, read); !slices.Equal(got, before) {
 		t.Errorf("passes with the change's scan pending = %q, want %q", got, before)

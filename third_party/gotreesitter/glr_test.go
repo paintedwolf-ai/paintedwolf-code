@@ -4520,7 +4520,7 @@ func TestGSSMainMergeCLinkPolicyRetiresCandidateAtEightLinkCap(t *testing.T) {
 	before := snapshotGSSMainLinks(incumbent.gss.head)
 	candidate := buildStack(99)
 	scratch := glrMergeScratch{
-		language:                    &Language{CompactPackedGSSVersionOrderCertified: true},
+		language:                    &Language{},
 		packedGSSVersionOrderActive: true,
 	}
 	if !gssMainCanMergeWithScratch(&scratch, &incumbent, &candidate) {

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -45,7 +46,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	cfg.ChunkStrategyDefault = "truncate"
 
 	svc, st := newCompactionManager(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	synthModel := &countingSynthesisModel{}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, synthModel))
 
@@ -73,7 +74,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("Output %d: %s", i, strings.Repeat("test passed ", 70)),
-					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("rcpt-%d", i), ToolCallID: callID, Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("rcpt-%d", i), ToolCallID: callID, Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("prog-%d", i), ParentReceiptID: fmt.Sprintf("rcpt-%d", i), State: "completed", StatusCode: &exitCode},
 				},
 			},
@@ -83,7 +84,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 
 	// Pass 1: background admission + controlled synthesis completion.
 	svc.Schedule(t.Context(), sess)
-	svc.Wait()
 	testutil.FailErr(t, "wait synthesis pass 1", svc.Runner.WaitContext(t.Context()))
 
 	view1, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -124,7 +124,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	testutil.FailErr(t, "reload session before pass 2", err)
 	genBeforeOnlyPass := sess.CompactionGeneration
 	svc.Schedule(t.Context(), sess)
-	svc.Wait()
 	testutil.FailErr(t, "wait synthesis pass 2", svc.Runner.WaitContext(t.Context()))
 	sessAfterOnlyPass, err := st.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload session after continuation-only pass", err)
@@ -141,7 +140,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 		api.Message{ID: "tail-asst", Role: api.MessageRoleAssistant, Content: "latest assistant reply"},
 	))
 	svc.Schedule(t.Context(), sessAfterOnlyPass)
-	svc.Wait()
 	testutil.FailErr(t, "wait synthesis pass 3", svc.Runner.WaitContext(t.Context()))
 
 	view3, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -189,7 +187,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	}
 	first := canonical[0]
 	first.Content = "edited canonical row"
-	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, first.ID, first)
+	_, err = storetest.ReplaceMessage(t.Context(), st.Transcript, sess.ID, first.ID, first)
 	testutil.FailErr(t, "edit canonical row for stale check", err)
 	if err := publishTestSynthesis(t.Context(), svc, compaction.SessionInfo{ID: sess.ID}, *view3, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected synthesisStale for changed canonical source, got %v", err)
@@ -276,7 +274,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 					summarizer = &countingSynthesisModel{}
 				}
 				svc.SetCompactor(compaction.NewSimpleCompactor(cfg, summarizer))
-				t.Cleanup(svc.Wait)
+				t.Cleanup(func() { _ = svc.Runner.WaitContext(context.Background()) })
 				return svc
 			}
 
@@ -293,7 +291,6 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 			}
 
 			svc1.Schedule(t.Context(), reopenedSess)
-			svc1.Wait()
 			testutil.FailErr(t, "wait synthesis on first reopen", svc1.Runner.WaitContext(t.Context()))
 
 			repairedView, ok, err := st1.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -327,7 +324,6 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 				t.Fatalf("expected valid view on second reopen, ok=%v gen=%d want=%d", ok, view2.Generation, genAfterFirstRepair)
 			}
 			svc2.Schedule(t.Context(), sess2)
-			svc2.Wait()
 			testutil.FailErr(t, "wait synthesis on second reopen", svc2.Runner.WaitContext(t.Context()))
 
 			sessAfterSecond, err := st2.Sessions.Get(t.Context(), sess.ID)
@@ -342,10 +338,10 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 func TestBackgroundSynthesisBudgetSpansBaselinePages(t *testing.T) {
 	cfg := boundaryTestConfig(t)
 	svc, st, sess := newTurnSession(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	model := &countingSynthesisModel{}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, model))
-	cfg = svc.compactionConfig(t.Context(), sess)
+	cfg = requireHistoryBudget(t, svc, sess)
 	rows := seedTurn(t, st, sess.ID, UncompactedLimit, boundaryBody)
 	svc.Schedule(t.Context(), sess)
 	testutil.FailErr(t, "drain background pass", svc.Runner.WaitContext(t.Context()))

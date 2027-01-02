@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,7 +61,7 @@ func newFakeEditorBridge() *fakeEditorBridge {
 	}
 }
 
-func (e *fakeEditorBridge) SetDraft(relPath, docID, rev string, content []byte, dirty bool) {
+func (e *fakeEditorBridge) SetDraft(relPath, docID string, rev int64, content []byte, dirty bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.drafts[relPath] = pythondocuments.EditorDraft{
@@ -68,7 +69,7 @@ func (e *fakeEditorBridge) SetDraft(relPath, docID, rev string, content []byte, 
 		Revision:   rev,
 		Bytes:      append([]byte(nil), content...),
 		BaseSHA256: pythondocuments.SHA256Hex(content),
-		Dirty:      dirty,
+		Unsaved:    dirty,
 	}
 }
 
@@ -84,6 +85,10 @@ func (e *fakeEditorBridge) PublishCount() int {
 	return e.publishCount
 }
 
+func (e *fakeEditorBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	return e.CaptureDraft(ctx, rootID, branch, relPath)
+}
+
 func (e *fakeEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -95,11 +100,16 @@ func (e *fakeEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string)
 	return d, true, nil
 }
 
+func (*fakeEditorBridge) UnreadVersion(_ context.Context, _ string, current int64) (int64, error) {
+	return current, nil
+}
+
 func (e *fakeEditorBridge) PublishDraft(
 	_ context.Context,
-	rootID, branch, relPath string,
-	baseRev pythondocuments.DocumentRevision,
+	_, rootID, branch, relPath string,
+	base pythondocuments.DocumentVersion,
 	data []byte,
+	begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -107,29 +117,30 @@ func (e *fakeEditorBridge) PublishDraft(
 	if !ok {
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
-	if baseRev.DocumentRevision != "" && baseRev.DocumentRevision != d.Revision {
+	if base.Revision() != d.Revision {
 		return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
 			Conflict: pythonruntime.RevisionConflict{
 				Target:           pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: rootID, Branch: branch, RelPath: relPath},
-				ExpectedRevision: baseRev.Identity(),
-				ActualRevision:   d.Revision,
+				ExpectedRevision: fmt.Sprint(base.Revision()),
+				ActualRevision:   fmt.Sprint(d.Revision),
 			},
 		}
 	}
-	nextRev := d.Revision + "+1"
+	begin()
+	nextRev := d.Revision + 1
 	d.Revision = nextRev
 	d.Bytes = append([]byte(nil), data...)
 	d.BaseSHA256 = pythondocuments.SHA256Hex(data)
-	d.Dirty = true
+	d.Unsaved = true
 	e.drafts[relPath] = d
 	e.publishCount++
 	return pythondocuments.DocumentRevision{
-		RootID:           rootID,
-		Branch:           branch,
-		DocumentID:       d.DocumentID,
-		DocumentRevision: nextRev,
-		DiskSHA256:       d.BaseSHA256,
-		UnsavedDraft:     true,
+		RootID:       rootID,
+		Branch:       branch,
+		DocumentID:   d.DocumentID,
+		Version:      nextRev,
+		DiskSHA256:   d.BaseSHA256,
+		UnsavedDraft: true,
 	}, true, nil
 }
 
@@ -160,7 +171,7 @@ func TestEndToEndCPythonWASI_DirectToolReadTransformWrite(t *testing.T) {
 	wantContent := strings.Replace(draftContent, "'httpx==0.27.0'", "'httpx==0.28.1'", 1)
 
 	editor := newFakeEditorBridge()
-	editor.SetDraft("pyproject.toml", "doc-pyproject", "editor-rev-7", []byte(draftContent), true)
+	editor.SetDraft("pyproject.toml", "doc-pyproject", 7, []byte(draftContent), true)
 
 	roots := []pythondocuments.HostRootConfig{
 		{ID: "ws-main", Dir: wsDir},
@@ -423,7 +434,7 @@ func extractWorkflowDir(t *testing.T, files map[string][]byte, prefix string) st
 // TestEndToEndCPythonWASI_FrozenWorkloadReplay runs the frozen agent programs
 // (`dependency-review` with tomllib+csv and `workbook` with openpyxl+PyYAML)
 // inside actual Portable Python CPython/WASI through Service.ExecuteTool and
-// grades their real settled outputs with PY06's independent oracles.
+// grades their real settled outputs with independent oracles.
 func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	ctx := context.Background()
@@ -458,7 +469,7 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 			files["dependency-review/after/train-host/requirements-cuda.txt"],
 		)
 		testutil.FailErr(t, "compute expected dep diff", err)
-		testutil.FailErr(t, "grade dependency-changes.csv with PY06 oracle", pporacle.GradeDependencyDiff(depExp, depCSV, map[string][]string{"before": nil, "after": nil}))
+		testutil.FailErr(t, "grade dependency-changes.csv", pporacle.GradeDependencyDiff(depExp, depCSV, map[string][]string{"before": nil, "after": nil}))
 	})
 
 	t.Run("actual end-to-end CPython/WASI frozen workbook (openpyxl + PyYAML)", func(t *testing.T) {
@@ -483,8 +494,8 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 
 		wbBytes, err := os.ReadFile(filepath.Join(wbDir, "repositories.xlsx"))
 		testutil.FailErr(t, "read settled repositories.xlsx", err)
-		testutil.FailErr(t, "grade repositories.xlsx (frozen replay) with PY06 oracle", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookFrozenReplay))
-		testutil.FailErr(t, "grade repositories.xlsx (live mode) with PY06 oracle", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookLiveDeliverable))
+		testutil.FailErr(t, "grade repositories.xlsx (frozen replay)", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookFrozenReplay))
+		testutil.FailErr(t, "grade repositories.xlsx (live mode)", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookLiveDeliverable))
 	})
 }
 
@@ -963,19 +974,5 @@ func assertAdmittedDocumentParents(t *testing.T, resp *portablepython.ToolRespon
 		if pathsByOpen[publication.ParentOperationID] != publication.Target.RelPath {
 			t.Fatalf("publication %s did not retain its admitted open %q", publication.OperationID, publication.ParentOperationID)
 		}
-	}
-	if resp.EvidenceSummary == nil || len(resp.EvidenceSummary.PublishedDiffs) != 1 {
-		t.Fatalf("published diff missing from live activity: %+v", resp.EvidenceSummary)
-	}
-	for _, group := range resp.EvidenceSummary.ReadGroups {
-		for _, member := range group.Members {
-			if member.Target.RelPath == "report.txt" && pathsByOpen[member.ParentOperationID] != "report.txt" {
-				t.Fatalf("projected read %s did not retain its admitted open %q", member.OperationID, member.ParentOperationID)
-			}
-		}
-	}
-	projected := resp.EvidenceSummary.PublishedDiffs[0]
-	if pathsByOpen[projected.ParentOperationID] != projected.Target.RelPath {
-		t.Fatalf("projected publication did not retain its admitted open: %+v", projected)
 	}
 }

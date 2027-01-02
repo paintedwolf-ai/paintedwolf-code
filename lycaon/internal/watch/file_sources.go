@@ -123,7 +123,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 			if !ok || grant.Path == "" {
 				return nil, nil, false, invalidField(fmt.Sprintf("conditions.%d.root", altIdx), "watch root is unavailable")
 			}
-			oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
+			oid, exists, err := git.ResolveFullRef(ctx, grant.Path, cond.Ref)
 			if err != nil {
 				return nil, nil, false, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.root", altIdx), Message: err.Error()}
 			}
@@ -222,7 +222,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
 	if _, statErr := os.Stat(grant.Path); statErr != nil {
-		return handleSourceReadError(s, ctx, reg, grant.Path, statErr)
+		return handleSourceReadError(s, ctx, reg, cond.Kind, grant.Path, statErr)
 	}
 
 	persisted := reg.Cursors[fileManifestCursorKey(altIdx)]
@@ -241,9 +241,9 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		return false, ctx.Err()
 	}
 	if err != nil {
-		return handleSourceReadError(s, ctx, reg, grant.Path, err)
+		return handleSourceReadError(s, ctx, reg, cond.Kind, grant.Path, err)
 	}
-	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg, cond.Kind); !ok || err != nil {
 		return true, err
 	}
 	if exceeded {

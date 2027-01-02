@@ -9,7 +9,7 @@ import (
 )
 
 func readFresh(content string, reportPhase bool) CloseoutRead {
-	return ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, citationmd.Options{})
+	return ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, citationmd.Options{}, nil)
 }
 
 func TestReadCloseoutReportFencePlacement(t *testing.T) {

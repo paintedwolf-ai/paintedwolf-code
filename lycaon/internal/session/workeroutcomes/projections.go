@@ -10,17 +10,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// WaitInterruptReason classifies why a whole-set wait cannot sleep or settle as
-// satisfied and must instead wake with a specific priority reason.
-type WaitInterruptReason string
-
-const (
-	WaitInterruptNone               WaitInterruptReason = ""
-	WaitInterruptUnknown            WaitInterruptReason = "unknown"
-	WaitInterruptDecision           WaitInterruptReason = "decision_pending"
-	WaitInterruptPrerequisiteAction WaitInterruptReason = "prerequisite_action_required"
-)
-
 // WorkProjection summarizes active, parked, asking, prerequisite-held,
 // delivered, and idle worker counts derived from a ParentReading.
 type WorkProjection struct {
@@ -55,22 +44,6 @@ type CapacityProjection struct {
 	OccupiedJobs       []api.WorkerTask
 }
 
-// WholeSetProjection evaluates all_workers_idle / cycle-idle semantics from a
-// ParentReading, honoring the narrow publishing-job exclusion and surfacing
-// priority interrupts (pending decisions, actionable failed prerequisites, or
-// unknown reads) instead of fabricating an idle match.
-type WholeSetProjection struct {
-	Known                   bool
-	Unknown                 *ReadUnknownError
-	Generation              int64
-	Satisfied               bool
-	InterruptReason         WaitInterruptReason
-	AskingWorkers           []WorkerRoundKey
-	ActionableDependents    []WorkerRoundKey
-	OutstandingWorkers      []WorkerRoundKey
-	OutstandingDeliveryJobs []string
-}
-
 // ObligationsProjection summarizes unresolved coordinator obligations derived
 // from the same ParentReading.
 type ObligationsProjection struct {
@@ -94,7 +67,7 @@ type ObligationsProjection struct {
 // and report-eligibility evaluation.
 type WorkerOutcomeFact struct {
 	Key                 WorkerRoundKey
-	State               workerstate.State
+	State               api.WorkerState
 	Reason              workerstate.Reason
 	OutcomeStatus       string
 	ResultID            string
@@ -129,6 +102,11 @@ type EligibilityInputs struct {
 	LatestEffectiveOutcomes []WorkerOutcomeFact
 }
 
+// A damaged record with a settled or absent round needs no intervention to end a wait.
+func (w WorkerReading) blockedByInstructions() bool {
+	return w.State == api.WorkerStateRecovering && w.Reason == workerstate.ReasonUnreadable && w.RoundOpen
+}
+
 // Work derives the work-state counts from r.
 func (r ParentReading) Work() WorkProjection {
 	p := WorkProjection{
@@ -141,7 +119,7 @@ func (r ParentReading) Work() WorkProjection {
 	for _, w := range r.Workers {
 		workerOutstanding := false
 		switch w.State {
-		case workerstate.Working:
+		case api.WorkerStateWorking:
 			workerOutstanding = true
 			p.RunnableCount++
 			switch {
@@ -154,10 +132,10 @@ func (r ParentReading) Work() WorkProjection {
 			default:
 				p.RunningCount++
 			}
-		case workerstate.Asking:
+		case api.WorkerStateAsking:
 			workerOutstanding = true
 			p.AskingCount++
-		case workerstate.Waiting:
+		case api.WorkerStateWaiting:
 			if w.Reason == workerstate.ReasonRunPaused {
 				workerOutstanding = true
 				break
@@ -166,12 +144,14 @@ func (r ParentReading) Work() WorkProjection {
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
 				p.ActionablePrerequisiteCount++
 			}
-		case workerstate.Delivered:
-		case workerstate.Idle, workerstate.Failed:
+		case api.WorkerStateDelivered:
+		case api.WorkerStateIdle, api.WorkerStateFailed:
 			if isPartialOrFailedOutcome(w) {
 				p.IdlePartialOrFailedCount++
 			}
-		case workerstate.Planned, workerstate.Closed, workerstate.Recovering:
+		case api.WorkerStateRecovering:
+			workerOutstanding = w.blockedByInstructions()
+		case api.WorkerStatePlanned, api.WorkerStateClosed:
 		}
 		if len(w.UnaccountedJobs) > 0 {
 			p.UnaccountedCount += len(w.UnaccountedJobs)
@@ -212,7 +192,7 @@ func (r ParentReading) Capacity() CapacityProjection {
 		Generation: r.Generation,
 	}
 	for _, w := range r.Workers {
-		if w.State != workerstate.Working {
+		if w.State != api.WorkerStateWorking {
 			continue
 		}
 		if w.Parked || w.Reason == workerstate.ReasonParked {
@@ -231,66 +211,27 @@ func (r ParentReading) Capacity() CapacityProjection {
 	return p
 }
 
-// WholeSetWait evaluates whether the parent's worker set is idle for whole-set
-// waits. excludingJobID applies narrowly to an exact terminal job whose outcome
-// delivery is outstanding; it never excludes a non-terminal job or an active
-// successor on a newer ordinal.
-func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
-	p := WholeSetProjection{
-		Known:      r.Known,
-		Unknown:    r.Unknown,
-		Generation: r.Generation,
-	}
-	if !r.Known {
-		p.InterruptReason = WaitInterruptUnknown
-		return p
-	}
-	exclude := strings.TrimSpace(excludingJobID)
-
+// WakeableOverlayJobs lists the jobs whose open changes wait on the coordinator
+// now: those of every worker with no round running, queued, asking or held. A
+// worker still carrying on may add to its earlier parts, so they wait for it.
+func (r ParentReading) WakeableOverlayJobs() []string {
+	carryingOn := map[string]struct{}{}
 	for _, w := range r.Workers {
 		switch w.State {
-		case workerstate.Working:
-			// Active work (running, queued, approval wait, parked) is always
-			// outstanding; a publishing exclusion cannot erase an active round.
-			p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
-		case workerstate.Asking:
-			p.AskingWorkers = append(p.AskingWorkers, w.Key)
-			p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
-		case workerstate.Waiting:
-			if w.Reason == workerstate.ReasonRunPaused {
-				// It goes on with its run, so its result is still to come.
-				p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
-				break
+		case api.WorkerStateWorking, api.WorkerStateAsking, api.WorkerStateWaiting:
+			for _, id := range w.PendingOverlayJobs {
+				carryingOn[id] = struct{}{}
 			}
-			// Held solely on prerequisite is excluded from runnable count;
-			// surface actionable producer failures so dependents never deadlock.
-			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
-				p.ActionableDependents = append(p.ActionableDependents, w.Key)
-			}
-		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Closed, workerstate.Recovering:
+		case api.WorkerStatePlanned, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed, api.WorkerStateClosed, api.WorkerStateRecovering:
 		}
 	}
-
-	for _, jobID := range r.PendingDeliveryJobs {
-		if exclude != "" && jobID == exclude && !slices.Contains(r.NonTerminalDeliveryJobs, jobID) {
-			continue
+	var out []string
+	for _, id := range r.PendingOverlayJobs {
+		if _, ok := carryingOn[id]; !ok {
+			out = append(out, id)
 		}
-		p.OutstandingDeliveryJobs = append(p.OutstandingDeliveryJobs, jobID)
 	}
-
-	switch {
-	case len(p.AskingWorkers) > 0:
-		p.InterruptReason = WaitInterruptDecision
-		p.Satisfied = false
-	case len(p.ActionableDependents) > 0:
-		p.InterruptReason = WaitInterruptPrerequisiteAction
-		p.Satisfied = false
-	case len(p.OutstandingWorkers) > 0 || len(p.OutstandingDeliveryJobs) > 0:
-		p.Satisfied = false
-	default:
-		p.Satisfied = true
-	}
-	return p
+	return out
 }
 
 // Obligations derives the unresolved coordinator obligations from r.
@@ -303,14 +244,14 @@ func (r ParentReading) Obligations() ObligationsProjection {
 	}
 	for _, w := range r.Workers {
 		switch w.State {
-		case workerstate.Working:
+		case api.WorkerStateWorking:
 			p.HasActiveWork = true
-		case workerstate.Asking:
+		case api.WorkerStateAsking:
 			p.HasAskingDecisions = true
 			if id := strings.TrimSpace(w.Key.JobID); id != "" {
 				p.AskingJobIDs = append(p.AskingJobIDs, id)
 			}
-		case workerstate.Waiting:
+		case api.WorkerStateWaiting:
 			if w.Reason == workerstate.ReasonRunPaused {
 				p.HasActiveWork = true
 				break
@@ -321,7 +262,9 @@ func (r ParentReading) Obligations() ObligationsProjection {
 					p.ActionableDependentJobIDs = append(p.ActionableDependentJobIDs, id)
 				}
 			}
-		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Recovering, workerstate.Closed:
+		case api.WorkerStateRecovering:
+			p.HasActiveWork = p.HasActiveWork || w.blockedByInstructions()
+		case api.WorkerStatePlanned, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed, api.WorkerStateClosed:
 		}
 		if len(w.UnaccountedJobs) > 0 {
 			p.HasUnaccountedResults = true
@@ -409,7 +352,7 @@ func (r ParentReading) RuntimeOccupied() bool {
 func (r ParentReading) DeliveredJobIDs() []string {
 	var ids []string
 	for _, w := range r.Workers {
-		if w.State != workerstate.Delivered {
+		if w.State != api.WorkerStateDelivered {
 			continue
 		}
 		id := strings.TrimSpace(w.Key.JobID)
@@ -425,7 +368,7 @@ func (r ParentReading) DeliveredJobIDs() []string {
 }
 
 func isPartialOrFailedOutcome(w WorkerReading) bool {
-	return w.State == workerstate.Failed || outcomeLeftWorkOpen(w.OutcomeStatus)
+	return w.State == api.WorkerStateFailed || outcomeLeftWorkOpen(w.OutcomeStatus)
 }
 
 // outcomeLeftWorkOpen reports whether a settled round's outcome status, its

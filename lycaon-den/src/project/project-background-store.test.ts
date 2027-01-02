@@ -45,6 +45,7 @@ function makeProcess(
 describe("formatBackgroundTerminationReason", () => {
   it("maps every host termination reason to plain words and falls back to Ended", () => {
     const cases: Array<[BackgroundProcessTerminationReason, string]> = [
+      ["stopped", "Stopped"],
       ["stopped_by_user", "Stopped by you"],
       ["stopped_by_agent", "Stopped by the agent"],
       ["root_detached", "Stopped when the folder was removed"],

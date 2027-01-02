@@ -4,16 +4,16 @@ kind: policy
 on: tool.post_invoke
 selector:
   tools:
-    - verify
-requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.denial_subject, paintedwolf.destination]
+    - command
+requires_facts: [paintedwolf.check_unverifiable, paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.denial_subject, paintedwolf.destination]
 when: >-
-  paintedwolf.confine_applied && "boundary_refused" in paintedwolf.confine_signals
+  paintedwolf.check_unverifiable && paintedwolf.confine_applied && "boundary_refused" in paintedwolf.confine_signals
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:verify
 x-paintedwolf-families: [sandbox_post_invoke]
-message: verify reached no verdict because confinement stopped the run
-what: verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work.
+message: The check reached no verdict because confinement stopped the run
+what: The check settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work.
 cause: The host observed a boundary refusal{% if paintedwolf.denial_subject %} for {{ paintedwolf.denial_subject }}{% endif %}{% if paintedwolf.destination %} at {{ paintedwolf.destination }}{% endif %}. Other failures in the same run may have independent causes; inspect them separately.
 why: An unverifiable receipt is completed evidence the wrap-up gate cannot treat as passed. It is not an owner failure.
 fix: ''
@@ -21,4 +21,4 @@ instead: ''
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      tool: verify
+      tool: command

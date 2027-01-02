@@ -179,7 +179,8 @@ func TestNativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			}
 
 			// Approve the matching rung offer on the native write card.
-			offers := ruleGate.GrantOffers(nativeAction, evalRes)
+			offers, offerErr := ruleGate.GrantOffers(nativeAction, evalRes)
+			testutil.FailErr(t, "build approval offers", offerErr)
 			var chosen *hitl.ApprovalGrantOffer
 			for i := range offers {
 				if offers[i].Rung == rung {
@@ -205,6 +206,7 @@ func TestNativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 			chks := &grantCheckpoints{gate: ruleGate, selectRung: rung}
 			broker := &session.WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: chks,
 				Runtime:     writeRT,
 				ReadRuntime: readRT,
@@ -286,6 +288,7 @@ func TestNativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 			chks := &grantCheckpoints{gate: ruleGate, selectRung: rung}
 			broker := &session.WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: chks,
 				Runtime:     writeRT,
 				ReadRuntime: readRT,

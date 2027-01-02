@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,11 +19,7 @@ func (m *Children) AcknowledgePhaseEntry(ctx context.Context, runID string, entr
 	if m == nil || m.Vars == nil || strings.TrimSpace(runID) == "" || entryID <= 0 {
 		return nil
 	}
-	_, _, err := m.Vars.StampForPhaseEntry(ctx, runID, entryID, phase, func(_ context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		updated, changed := runstate.ClearPhaseWakeOwed(vars, current, entryID, phase)
-		return updated, changed, nil
-	})
-	return err
+	return m.Vars.AcknowledgePhaseWake(ctx, runID, entryID, phase)
 }
 
 type entryDeliveryDecision struct {
@@ -245,7 +242,13 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 			}
 			if isPermanentRunReadError(err) {
 				target := &runs[i]
-				if loaded, loadErr := m.Runs.Get(ctx, failID); loadErr == nil && loaded != nil {
+				loaded, loadErr := m.Runs.Get(ctx, failID)
+				if loadErr != nil && !errors.Is(loadErr, runstate.ErrNotFound) && !isPermanentRunReadError(loadErr) {
+					slog.WarnContext(ctx, "workflow recovery could not reload failing child run; preserving parent linkage",
+						"parent_run_id", target.ID, "child_run_id", failID, "load_error", loadErr, "error", err)
+					continue
+				}
+				if loaded != nil {
 					target = loaded
 				}
 				seen[failID] = struct{}{}
@@ -279,24 +282,24 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 			}
 		}
 	}
-	paused, err := m.Runs.ListPausedOnChild(ctx)
-	if err != nil {
-		return err
+	var unread error
+	for _, list := range []func(context.Context) ([]api.WorkflowRun, error){m.Runs.ListPausedOnChild, m.Runs.ListRunning} {
+		runs, err := list(ctx)
+		unread = errors.Join(unread, err)
+		if _, fault := bootrecovery.SplitItems(err); fault != nil {
+			return unread
+		}
+		reconcileList(runs)
 	}
-	reconcileList(paused)
-	running, err := m.Runs.ListRunning(ctx)
-	if err != nil {
-		return err
-	}
-	reconcileList(running)
 	if len(deferred) > 0 {
 		m.deferredRecoveryMu.Lock()
 		m.deferredRecovery = append(m.deferredRecovery, deferred...)
 		m.deferredRecoveryMu.Unlock()
 	}
 	pausedHolding, err := m.Runs.ListPausedHoldingWorkers(ctx)
-	if err != nil {
-		return err
+	unread = errors.Join(unread, err)
+	if _, fault := bootrecovery.SplitItems(err); fault != nil {
+		return unread
 	}
 	for i := range pausedHolding {
 		if _, dup := seen[pausedHolding[i].ID]; dup {
@@ -308,7 +311,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				"run_id", pausedHolding[i].ID, "error", err)
 		}
 	}
-	return nil
+	return unread
 }
 
 func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) {

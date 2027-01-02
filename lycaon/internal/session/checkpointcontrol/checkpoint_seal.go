@@ -59,7 +59,10 @@ func (m *Capture) SealPromptCheckpoint(ctx context.Context, sessionID, anchorMes
 	if store == nil {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return err
+	}
 	return m.Capture.Open(ctx, store, rootID, anchorMessageID)
 }
 
@@ -75,7 +78,11 @@ func (m *Capture) RecordPrimaryMutation(ctx context.Context, sessionID, projectR
 	if sessionID == "" || relPath == "" {
 		return
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "cannot identify the chat for a rewind checkpoint", "session_id", sessionID, "error", err)
+		return
+	}
 	store, err := m.ForSession(ctx, sessionID)
 	if err != nil || store == nil {
 		return
@@ -113,7 +120,11 @@ func (m *Capture) RecordBlueprintBinding(ctx context.Context, sessionID, path st
 	if sessionID == "" || path == "" {
 		return
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "cannot identify the chat for a rewind checkpoint", "session_id", sessionID, "error", err)
+		return
+	}
 	store, err := m.ForSession(ctx, sessionID)
 	if err != nil || store == nil {
 		return
@@ -126,33 +137,4 @@ func (m *Capture) RecordPromotedPrimaryPaths(ctx context.Context, sessionID stri
 	for _, p := range paths {
 		m.RecordPrimaryMutation(ctx, sessionID, p.RootID, p.RelPath)
 	}
-}
-
-// RemoveOrphanCheckpoints deletes checkpoint trees without live sessions.
-func (m *Capture) RemoveOrphanCheckpoints(ctx context.Context, projectDir string) int {
-	if m == nil || (m.sessionStore == nil || m.references == nil) {
-		return 0
-	}
-	store := sessioncheckpoint.New(m.dataDir, projectDir, m.references)
-	if store == nil {
-		return 0
-	}
-	stored, err := store.ListSessions()
-	if err != nil || len(stored) == 0 {
-		return 0
-	}
-	live, err := m.sessionStore.ExistingSessionIDs(ctx, stored)
-	if err != nil {
-		return 0
-	}
-	removed := 0
-	for _, sessionID := range stored {
-		if _, ok := live[sessionID]; ok {
-			continue
-		}
-		if err := store.DropSession(ctx, sessionID); err == nil {
-			removed++
-		}
-	}
-	return removed
 }

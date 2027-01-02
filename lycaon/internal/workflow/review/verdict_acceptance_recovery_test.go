@@ -1,26 +1,31 @@
 package review_test
 
 import (
-	context "context"
-	json "encoding/json"
-	errors "errors"
-	evidence "github.com/lycaon/lycaon/internal/evidence"
-	inspector "github.com/lycaon/lycaon/internal/inspector"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/policycode"
-	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
-	testutil "github.com/lycaon/lycaon/internal/testutil"
-	toolrejection "github.com/lycaon/lycaon/internal/toolrejection"
-	tools "github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
-	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
-	api "github.com/lycaon/lycaon/pkg/api"
-	testing "testing"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAcceptedReviewReportRetainsItsSubject(t *testing.T) {
-	mgr, run, manifest := reviewAssignmentFixture(t)
+	mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 	task := api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
+	bindReview(t, mgr, database, run, &task)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
 	testutil.FailErr(t, "read assignment", err)
 	task.Status = api.WorkerStatusComplete
@@ -106,19 +111,6 @@ func TestReviewInputFenceRejectsConcurrentChange(t *testing.T) {
 	}
 }
 
-type beforeVerdictCommitStore struct {
-	runstate.VerdictsRepository
-	before func()
-}
-
-func (s beforeVerdictCommitStore) PrepareVerdictOperation(ctx context.Context, op runstate.VerdictOperation) (*runstate.VerdictOperation, bool, error) {
-	stored, created, err := s.VerdictsRepository.PrepareVerdictOperation(ctx, op)
-	if err == nil {
-		s.before()
-	}
-	return stored, created, err
-}
-
 type failingReviewEvidence struct {
 	inspector.EvidenceStore
 	fail     bool
@@ -133,130 +125,113 @@ func (s *failingReviewEvidence) Append(ctx context.Context, dir string, record e
 	return s.EvidenceStore.Append(ctx, dir, record)
 }
 
+// A verdict row whose inputs change before its commit leaves nothing.
+func TestAVerdictRowWithChangedInputsHasNoEffect(t *testing.T) {
+	r := startFencedReview(t)
+	r.rows.BeforeApply = func() {
+		_, err := r.database.ExecContext(t.Context(), "UPDATE workflow_runs SET review_revision=review_revision+1 WHERE id=?", r.run.ID)
+		testutil.FailErr(t, "change input", err)
+	}
+	_, err := r.rows.Insert(t.Context(), "sess-1", runrows.GiveVerdict, r.verdict)
+	reject := workflowrowstest.RequireRefusal(t, err, policycode.SubmitVerdictReviewContextChanged)
+	if reject.Data["action"] != "refresh_context" {
+		t.Fatalf("refusal = %+v", reject.Data)
+	}
+	testutil.FailErr(t, "recover", r.mgr.Verdicts.RecoverVerdictOperations(t.Context()))
+	if r.ledger.appended != 0 || len(r.accounted) != 0 {
+		t.Fatalf("a refused verdict had effects: appended=%d accounted=%v", r.ledger.appended, r.accounted)
+	}
+}
+
+// A committed verdict keeps its acceptance when what follows fails. Recovery
+// finishes it once, from what was accepted.
 func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testing.T) {
-	for _, race := range []bool{true, false} {
-		t.Run(map[bool]string{true: "concurrent input", false: "publication recovery"}[race], func(t *testing.T) {
-			mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
-			task := api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-			testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
-			binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
-			testutil.FailErr(t, "read binding", err)
-			task.Status = api.WorkerStatusComplete
-			task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", CoverageReview: &api.CoverageReview{Revision: binding.Subject.Facts.Revision, Assessments: []api.CoverageAssessment{}}}}
-			setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) { return []api.WorkerTask{task}, nil })
-			facts, err := mgr.Coverage.CoverageFacts(t.Context(), run, manifest)
-			testutil.FailErr(t, "read facts", err)
-			dir := t.TempDir()
-			ledger := &failingReviewEvidence{EvidenceStore: inspector.NewJSONLStore(inspector.DefaultEvidenceDir), fail: !race}
-			mgr.Verdicts.EvidenceStore = ledger
-			mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
-			mgr.Verdicts.WorkerJobsSettled = func(context.Context, string, []string) (bool, error) { return true, nil }
-			var accountedCalls int
-			var accountedJobs []string
-			mgr.Verdicts.OnVerdictWorkersAccounted = func(_ context.Context, _, _ string, jobIDs []string) error {
-				accountedCalls++
-				accountedJobs = append([]string(nil), jobIDs...)
-				return nil
+	for _, tc := range []struct {
+		name           string
+		fault, recover func(*fencedReview)
+	}{
+		{
+			name:    "failed publication",
+			fault:   func(r *fencedReview) { r.ledger.fail = true },
+			recover: func(r *fencedReview) { r.ledger.fail = false },
+		},
+		{
+			name:    "stopped host",
+			fault:   func(r *fencedReview) { r.rows.Stop = true },
+			recover: func(*fencedReview) {},
+		},
+		{
+			name:    "missing accounting",
+			fault:   func(r *fencedReview) { r.mgr.Verdicts.OnVerdictWorkersAccounted = nil },
+			recover: func(r *fencedReview) { r.mgr.Verdicts.OnVerdictWorkersAccounted = r.account },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := startFencedReview(t)
+			tc.fault(r)
+			given, err := r.rows.Insert(t.Context(), "sess-1", runrows.GiveVerdict, r.verdict)
+			testutil.FailErr(t, "give verdict", err)
+			op, found, err := r.mgr.Store.Verdicts.GetVerdictOperation(t.Context(), given[0].RowID)
+			testutil.FailErr(t, "read acceptance", err)
+			if !found || op.Status != "committed" || op.EvidencePublished || len(r.accounted) != 0 {
+				t.Fatalf("acceptance = %+v, accounted = %v", op, r.accounted)
 			}
-			store := mgr.Store.Verdicts
-			if race {
-				mgr.Verdicts.Records = beforeVerdictCommitStore{VerdictsRepository: store, before: func() {
-					_, err := database.ExecContext(t.Context(), "UPDATE workflow_runs SET review_revision=review_revision+1 WHERE id=?", run.ID)
-					testutil.FailErr(t, "race input", err)
-				}}
-			}
-			reg := catalogRegistry(t)
-			testutil.FailErr(t, "register submit", workflowreview.RegisterSubmitVerdictTool(reg, mgr.Verdicts))
-			tctx := toolContext("coordinator", "sess-1", dir)
-			tctx.Identity.ToolCallID = "fenced-verdict"
-			tctx.Effects.Out = &tools.ToolInvocationOut{}
-			args := map[string]any{"verdict": map[string]any{"verdict": "SELECTED", "coverage": map[string]any{"revision": facts.Revision, "assessments": []any{}}}, "cited_evidence": []any{map[string]any{"handle": "read#1"}}}
-			_, err = reg.Run(t.Context(), "submit_verdict", args, tctx)
-			op, found, readErr := store.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
-			testutil.FailErr(t, "read journal", readErr)
-			if !found {
-				t.Fatalf("no operation: %v", err)
-			}
-			if race {
-				rejected := toolrejection.AsToolReject(err)
-				if rejected == nil || rejected.Code != policycode.SubmitVerdictReviewContextChanged || rejected.Data["action"] != "refresh_context" || tctx.Effects.Out.Facts.FeedbackFor(policycode.SubmitVerdictReviewContextChanged).Details["action"] != "refresh_context" || tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected {
-					t.Fatalf("missing structured fence feedback: %v", err)
-				}
-				if op.Status != "diverged" || ledger.appended != 0 {
-					t.Fatalf("unaccepted evidence escaped: %+v / %d", op, ledger.appended)
-				}
-				mgr.Verdicts.Records = store
-				testutil.FailErr(t, "recover rejected operation", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
-				pending, err := store.PendingVerdictOperations(t.Context())
-				testutil.FailErr(t, "read pending", err)
-				if len(pending) != 0 || ledger.appended != 0 || accountedCalls != 0 {
-					t.Fatalf("fenced verdict replayed: pending=%d appended=%d accounted=%d", len(pending), ledger.appended, accountedCalls)
-				}
-			} else {
-				if err == nil || op.Status != "committed" || op.EvidencePublished || accountedCalls != 0 {
-					t.Fatalf("publication failure lost committed receipt: %+v / %v / accounted=%d", op, err, accountedCalls)
-				}
-				ledger.fail = false
-				setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) {
-					return nil, errors.New("recovery must not revalidate current inputs")
-				})
-				testutil.FailErr(t, "recover publication", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
-				testutil.FailErr(t, "repeat recovery", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
-				op, _, err = store.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
-				testutil.FailErr(t, "read published receipt", err)
-				if !op.EvidencePublished || ledger.appended != 1 || accountedCalls != 1 || len(accountedJobs) != 1 || accountedJobs[0] != task.ID {
-					t.Fatalf("publication replay mismatch: %+v / appended=%d accountedCalls=%d jobs=%v", op, ledger.appended, accountedCalls, accountedJobs)
-				}
+			tc.recover(r)
+			setReviewWorkerTasks(r.mgr, func(context.Context, string) ([]api.WorkerTask, error) {
+				return nil, errors.New("recovery must not judge the inputs again")
+			})
+			testutil.FailErr(t, "recover", r.mgr.Verdicts.RecoverVerdictOperations(t.Context()))
+			published := r.ledger.appended
+			testutil.FailErr(t, "recover again", r.mgr.Verdicts.RecoverVerdictOperations(t.Context()))
+			op, _, err = r.mgr.Store.Verdicts.GetVerdictOperation(t.Context(), given[0].RowID)
+			testutil.FailErr(t, "read published acceptance", err)
+			if !op.EvidencePublished || published == 0 || r.ledger.appended != published || !slices.Equal(r.accounted, []string{"review"}) {
+				t.Fatalf("acceptance = %+v, appended = %d then %d, accounted = %v", op, published, r.ledger.appended, r.accounted)
 			}
 		})
 	}
+}
 
-	t.Run("missing accounting hook fails closed and recovers when restored", func(t *testing.T) {
-		mgr, run, manifest, _ := reviewAssignmentDatabaseFixture(t)
-		task := api.WorkerTask{ID: "review-missing-hook", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-		testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
-		binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
-		testutil.FailErr(t, "read binding", err)
-		task.Status = api.WorkerStatusComplete
-		task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", CoverageReview: &api.CoverageReview{Revision: binding.Subject.Facts.Revision, Assessments: []api.CoverageAssessment{}}}}
-		setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) { return []api.WorkerTask{task}, nil })
-		facts, err := mgr.Coverage.CoverageFacts(t.Context(), run, manifest)
-		testutil.FailErr(t, "read facts", err)
-		dir := t.TempDir()
-		mgr.Verdicts.EvidenceStore = inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
-		mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
-		mgr.Verdicts.WorkerJobsSettled = func(context.Context, string, []string) (bool, error) { return true, nil }
-		mgr.Verdicts.OnVerdictWorkersAccounted = nil
+// fencedReview is a review that one worker's finished report settles.
+type fencedReview struct {
+	mgr       *workflow.RunManager
+	run       *api.WorkflowRun
+	database  db.Handle
+	rows      *workflowrowstest.Writer
+	ledger    *failingReviewEvidence
+	verdict   map[string]any
+	accounted []string
+}
 
-		reg := catalogRegistry(t)
-		testutil.FailErr(t, "register submit", workflowreview.RegisterSubmitVerdictTool(reg, mgr.Verdicts))
-		tctx := toolContext("coordinator", "sess-1", dir)
-		tctx.Identity.ToolCallID = "missing-hook-verdict"
-		tctx.Effects.Out = &tools.ToolInvocationOut{}
-		args := map[string]any{"verdict": map[string]any{"verdict": "SELECTED", "coverage": map[string]any{"revision": facts.Revision, "assessments": []any{}}}, "cited_evidence": []any{map[string]any{"handle": "read#1"}}}
-		_, err = reg.Run(t.Context(), "submit_verdict", args, tctx)
-		if err == nil {
-			t.Fatal("expected error when OnVerdictWorkersAccounted is nil for nonempty AcceptedWorkerJobs")
-		}
-		op, found, readErr := mgr.Store.Verdicts.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
-		testutil.FailErr(t, "read journal", readErr)
-		if !found || op.Status != "committed" || op.EvidencePublished {
-			t.Fatalf("expected retryable committed operation when accounting hook is missing: found=%v op=%+v", found, op)
-		}
+func (r *fencedReview) account(_ context.Context, _, _ string, jobs []string) error {
+	r.accounted = append(r.accounted, jobs...)
+	return nil
+}
 
-		var accountedCalls int
-		var accountedJobs []string
-		mgr.Verdicts.OnVerdictWorkersAccounted = func(_ context.Context, _, _ string, jobIDs []string) error {
-			accountedCalls++
-			accountedJobs = append([]string(nil), jobIDs...)
-			return nil
-		}
-		testutil.FailErr(t, "recover after restoring hook", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
-		testutil.FailErr(t, "repeat recovery", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
-		op, _, err = mgr.Store.Verdicts.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
-		testutil.FailErr(t, "read published receipt", err)
-		if !op.EvidencePublished || accountedCalls != 1 || len(accountedJobs) != 1 || accountedJobs[0] != task.ID {
-			t.Fatalf("recovery after restoring hook mismatch: op=%+v calls=%d jobs=%v", op, accountedCalls, accountedJobs)
-		}
-	})
+func startFencedReview(t *testing.T) *fencedReview {
+	t.Helper()
+	mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
+	task := api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
+	bindReview(t, mgr, database, run, &task)
+	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
+	testutil.FailErr(t, "read binding", err)
+	task.Status = api.WorkerStatusComplete
+	task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", CoverageReview: &api.CoverageReview{Revision: binding.Subject.Facts.Revision, Assessments: []api.CoverageAssessment{}}}}
+	setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) { return []api.WorkerTask{task}, nil })
+	facts, err := mgr.Coverage.CoverageFacts(t.Context(), run, manifest)
+	testutil.FailErr(t, "read facts", err)
+	dir := t.TempDir()
+	r := &fencedReview{
+		mgr: mgr, run: run, database: database, rows: workflowrowstest.New(t, database, mgr),
+		ledger: &failingReviewEvidence{EvidenceStore: inspector.NewJSONLStore(inspector.DefaultEvidenceDir)},
+		verdict: map[string]any{
+			"verdict":        map[string]any{"verdict": "SELECTED", "coverage": map[string]any{"revision": facts.Revision, "assessments": []any{}}},
+			"cited_evidence": []any{map[string]any{"handle": "read#1"}},
+		},
+	}
+	mgr.Verdicts.EvidenceStore = r.ledger
+	mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
+	mgr.Verdicts.WorkerJobsSettled = func(context.Context, string, []string) (bool, error) { return true, nil }
+	mgr.Verdicts.OnVerdictWorkersAccounted = r.account
+	return r
 }

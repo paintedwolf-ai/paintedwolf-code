@@ -68,14 +68,14 @@ func TestHostResourceAskSurvivesNetworkApproval(t *testing.T) {
 	applyHostResourceResolution(&tc, resolution)
 
 	// Applying approved socket and direct-IP preflight results updates only network axes.
-	executor.applySocketPreflight(&tc, &socketCapabilityPreflightResult{
+	applySocketPreflight(executor.Capabilities, &tc, &socketCapabilityPreflightResult{
 		SocketGrants: []confine.SocketGrant{{
 			ApprovedPath: "/var/run/docker.sock",
 			ResolvedPath: "/var/run/docker.sock",
 		}},
 		ApprovalSatisfied: true,
 	})
-	executor.applyDirectIPPreflight(&tc, &directIPCapabilityPreflightResult{
+	applyDirectIPPreflight(executor.Capabilities, &tc, &directIPCapabilityPreflightResult{
 		Requested:  true,
 		Authorized: true,
 		Declared:   []string{"https://registry.example.test"},

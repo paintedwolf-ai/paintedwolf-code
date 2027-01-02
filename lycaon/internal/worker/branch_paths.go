@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
@@ -52,33 +53,32 @@ func OpenPromoteResult(ctx context.Context, task *api.WorkerTask, roots []projec
 	return &PromoteResult{PromoteRoots: PromoteRootsForTask(task, roots), WorkerResult: result, task: task}, nil
 }
 
-// ReadPairBytes loads exact primary and branch bytes for a qualified promote path.
-func (p *PromoteResult) ReadPairBytes(ctx context.Context, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
+// ReadPair reads the primary and the branch file of a qualified promote path.
+func (p *PromoteResult) ReadPair(ctx context.Context, qualifiedPath string) (primary, branch checkpoint.Content, branchPresent bool, err error) {
 	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" {
-		return nil, nil, false, nil
+		return primary, branch, false, nil
 	}
 	id, err := p.locateIdentity(p.task, qualifiedPath)
 	if err != nil {
-		return nil, nil, false, err
+		return primary, branch, false, err
 	}
-	return p.ReadPairBytesAt(ctx, id.RootID, id.ScopeRel)
+	return p.ReadPairAt(ctx, id.RootID, id.ScopeRel)
 }
 
-// ReadPairBytesAt loads exact primary and branch bytes for a structured root
-// identity without re-resolving display strings.
-func (p *PromoteResult) ReadPairBytesAt(ctx context.Context, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
+// ReadPairAt reads the primary and the branch file of a structured root identity without re-resolving display strings.
+func (p *PromoteResult) ReadPairAt(ctx context.Context, rootID, scopeRel string) (primary, branch checkpoint.Content, branchPresent bool, err error) {
 	id, err := p.identityAt(p.task, rootID, scopeRel)
 	if err != nil {
-		return nil, nil, false, err
+		return primary, branch, false, err
 	}
 	project, err := p.observeProject(p.task, id)
 	if err != nil {
-		return nil, nil, false, err
+		return primary, branch, false, err
 	}
 	if !p.Live() {
-		body, present, err := p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
-		return project.content, body, present, err
+		content, present, err := p.PublishedContent(ctx, id.RootID, id.ScopeRel)
+		return project.content, content, present, err
 	}
 	snapshot, err := observePromoteFile(p.BranchRoot, id.Branch)
 	return project.content, snapshot.content, snapshot.exists, err
@@ -195,11 +195,16 @@ func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(id.Primary), 0o750); err != nil {
-		return err
-	}
 	primaryRoot, err := p.primaryRootAt(task, id)
 	if err != nil {
+		return err
+	}
+	parent, err := filepath.Rel(primaryRoot, filepath.Dir(id.Primary))
+	if err != nil {
+		return err
+	}
+	// Folders are made inside the project folder only; one that is gone stays gone.
+	if _, err := fseffect.MkdirAll(fseffect.Location{Root: primaryRoot, Rel: parent}, 0o750); err != nil {
 		return err
 	}
 	if err := syncPromoteDirectoryTree(primaryRoot, filepath.Dir(id.Primary)); err != nil {

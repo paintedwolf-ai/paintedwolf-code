@@ -11,7 +11,7 @@ import (
 )
 
 func TestPageEvidenceBoundsUntrustedConsoleOutput(t *testing.T) {
-	ev := &pageEvidence{screen: func(line string) (string, error) { return line, nil }}
+	ev := newPageEvidence(0, func(line string) (string, error) { return line, nil })
 	line := strings.Repeat("界", MaxConsoleLogLineBytes)
 	for range MaxConsoleLogEntries + 10 {
 		ev.appendConsole(line)
@@ -34,7 +34,7 @@ func TestPageEvidenceBoundsUntrustedConsoleOutput(t *testing.T) {
 }
 
 func TestPageEvidenceKeepsTheNewestConsoleLinesAndReportsEachDriveDelta(t *testing.T) {
-	ev := &pageEvidence{screen: func(line string) (string, error) { return line, nil }}
+	ev := newPageEvidence(0, func(line string) (string, error) { return line, nil })
 	for i := range MaxConsoleLogEntries + 5 {
 		ev.appendConsole(fmt.Sprintf("line %d", i))
 	}

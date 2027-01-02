@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 )
 
 // claimedPath returns the stored key a claim's ledger key names on rec. A claim
@@ -32,7 +32,7 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 		}
 		return idx
 	}
-	if rec.SourceTool == toolcontract.ToolSourceHistory {
+	if rec.SourceTool == toolpresentation.ReleasedSourceHistory {
 		if lines, projected := sourceHistoryLineIndex(rec, cmp.Or(stored, NormalizeLedgerPath(claimPath))); projected {
 			return lines
 		}
@@ -89,6 +89,12 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 	return idx
 }
 
+// LineAt returns what rec showed at a line of path.
+func (rec Record) LineAt(path string, line int) (string, bool) {
+	text, ok := lineContentIndex(rec, path)[line]
+	return text, ok
+}
+
 // excerptLinesNormalized returns the excerpt's non-empty lines in match form.
 func excerptLinesNormalized(excerpt string) []string {
 	excerpt = strings.TrimSpace(excerpt)
@@ -107,15 +113,18 @@ func excerptLinesNormalized(excerpt string) []string {
 
 func excerptAtCitedLine(rec Record, claimPath string, line int, excerpt string, window int) bool {
 	excerpt = strings.TrimSpace(excerpt)
-	if excerpt == "" || line <= 0 || !ExcerptMeaningful(excerpt) {
-		return false
-	}
-	exLines := excerptLinesNormalized(excerpt)
-	if len(exLines) == 0 {
+	if excerpt == "" || line <= 0 {
 		return false
 	}
 	idx := lineContentIndex(rec, claimPath)
 	if idx == nil {
+		return false
+	}
+	if wholeLine(idx[line], line, excerpt) {
+		return true
+	}
+	exLines := excerptLinesNormalized(excerpt)
+	if len(exLines) == 0 || !ExcerptMeaningful(excerpt) {
 		return false
 	}
 	if window < 0 {
@@ -174,12 +183,8 @@ func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool)
 	if len(exLines) == 0 {
 		return 0, "", false
 	}
-	handles := ev.ByPath[path]
-	if len(handles) == 0 {
-		return 0, "", false
-	}
 	matched := map[int]string{}
-	for _, h := range handles {
+	for _, h := range HandlesForPath(ev, path) {
 		rec, ok := ResolveHandle(ev, h)
 		if !ok || rec.SupersededBy != "" {
 			continue
@@ -194,7 +199,7 @@ func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool)
 				matches, _ = verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
 			}
 			if line > 0 && matches {
-				if existing, exists := matched[line]; !exists || h < existing {
+				if _, exists := matched[line]; !exists {
 					matched[line] = h
 				}
 			}

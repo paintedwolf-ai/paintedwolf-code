@@ -4834,6 +4834,7 @@ func (s *diagnosticParserCoreGenericScheduler) relexTokenForState(state StateID,
 		s.tokenSource.relexProbeLexer = probe
 	}
 	*probe = Lexer{
+		work:            s.tokenSource.lexer.work,
 		states:          lang.LexStates,
 		asciiTable:      lang.LexAsciiTable(),
 		source:          source,
@@ -10022,6 +10023,7 @@ func (s *diagnosticParserCoreGenericScheduler) s3ErrorModeRelex(startByte uint32
 		return Token{}, false
 	}
 	lx := Lexer{
+		work:                s.tokenSource.lexer.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,

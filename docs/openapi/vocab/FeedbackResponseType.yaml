@@ -5,19 +5,20 @@ description: >
   text answers go to feedback, choices to decisions, and secret values to the
   protected secret endpoint.
 tool_schemas:
-  - lycaon/config/packs/painted-wolf/platform/tools/schemas/ask_user.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml
 groups:
   choice: The response selects from structured options.
+  visible: The answer is no secret, so it is kept with the question.
   artifact_compatible: A review can present artifacts for this response type.
 values:
   - id: text
-    groups: [artifact_compatible]
+    groups: [visible, artifact_compatible]
     comment: "is open-ended freeform input."
   - id: single_choice
-    groups: [choice, artifact_compatible]
+    groups: [visible, choice, artifact_compatible]
     comment: "is one option from the ask's options."
   - id: multi_choice
-    groups: [choice]
+    groups: [visible, choice]
     comment: "is any number of options from the ask's options."
   - id: secret
-    comment: "collects a value through the protected secret path. It is valid for coordinator ask_user only, never manifest feedback."
+    comment: "collects a value through the protected secret path. Only the agent's own question can ask for it, never manifest feedback."

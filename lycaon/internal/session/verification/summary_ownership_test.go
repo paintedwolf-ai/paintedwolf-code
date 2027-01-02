@@ -121,7 +121,7 @@ func TestBuildVerificationSummarySettlementSessionOwnership(t *testing.T) {
 		CurrentTurnID:     "turn-1",
 		Settlements: []invocation.VerificationSettlement{
 			{
-				ProgramID: "prog-child", TerminalOccurrenceID: "occ-child",
+				ProgramID: "prog-child",
 				SessionID: "sess-child", RootSessionID: "sess-parent", TurnID: "turn-1",
 				ToolCallID: "call-child", RunDisposition: "related", ExecutionState: "executed",
 				ObservedVerdict: "passed", ExitCode: intPtr(0),
@@ -129,7 +129,7 @@ func TestBuildVerificationSummarySettlementSessionOwnership(t *testing.T) {
 				DisplayName: "child check", SettledAt: base.Add(time.Second),
 			},
 			{
-				ProgramID: "prog-parent", TerminalOccurrenceID: "occ-parent",
+				ProgramID: "prog-parent",
 				SessionID: "sess-parent", RootSessionID: "sess-parent", TurnID: "turn-1",
 				ToolCallID: "call-parent", RunDisposition: "related", ExecutionState: "executed",
 				ObservedVerdict: "passed", ExitCode: intPtr(0),

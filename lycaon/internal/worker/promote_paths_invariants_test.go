@@ -1066,7 +1066,12 @@ func assertLandingCaseChoices(
 		}
 		switch c.choice {
 		case api.WorkerPromoteResolutionActionKeepTheirs:
-			if want, got := at(worker, path), at(after, path); want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
+			want, got := at(worker, path), at(after, path)
+			if held := at(before, path); c.worker == landingRespelled && want.Kind == held.Kind && want.Kind != "dir" {
+				// The worker changed only the name, so the content or the link's target stays the project's.
+				want.Bytes = held.Bytes
+			}
+			if want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
 				t.Errorf("%+v: the worker's %s %q was chosen and %s %q landed", c, want.Kind, want.Bytes, got.Kind, got.Bytes)
 			}
 		case api.WorkerPromoteResolutionActionKeepBoth:

@@ -112,11 +112,15 @@ func TestHostFactsTakesZeroStateReadings(t *testing.T) {
 		}
 
 		before := transcript.reads
-		facts, err := resolver.HostFacts(t.Context(), sess)
+		facts, err := resolver.HostFacts(t.Context(), sess, "")
 		testutil.FailErr(t, "HostFacts", err)
 		if transcript.reads != before {
 			t.Fatalf("trial %d (sess=%q child=%v): HostFacts triggered %d state transcript reads, want 0",
 				trial, sessID, sess.IsWorkerChild(), transcript.reads-before)
+		}
+		if got := facts.RecordsDatabase != ""; got != sess.IsWorkerChild() {
+			t.Fatalf("trial %d (sess=%q child=%v): names the session records %v; a worker's instructions are written before its databases open",
+				trial, sessID, sess.IsWorkerChild(), got)
 		}
 		if !sess.IsWorkerChild() {
 			want := declared

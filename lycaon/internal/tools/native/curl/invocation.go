@@ -17,14 +17,16 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// Transfer is one completed exchange's identity: the request body as sent,
+// Transfer is one completed exchange's identity: the request body as sent
+// over all its requests, with its digest if one carried all of it,
 // the bytes the server sent and the response body handed downstream, after
 // any requested decompression.
 type Transfer struct {
@@ -55,7 +57,6 @@ type invocation struct {
 	stderr     io.Writer
 	dests      *mutation.Destinations
 	started    time.Time
-	sent       bool
 	exchange   *httpaction.Exchange
 	headers    string
 	transfer   Transfer
@@ -79,47 +80,31 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 
 // capture pins an optional destination operand before the request is sent;
 // "-" for -D means stdout.
-func (inv *invocation) capture(file *fileOperand) (*mutation.Destination, string, error) {
+func (inv *invocation) capture(file *fileOperand) (*mutation.Destination, error) {
 	operand := file.path()
 	if operand == "" || operand == "-" {
-		return nil, "", nil
-	}
-	var displayPath string
-	if inv.program.Paths != nil {
-		if bound, err := inv.program.Paths.Bind(inv.ctx, operand, true); err == nil && !bound.Null {
-			displayPath = bound.Resolved.DisplayPath
-		}
+		return nil, nil
 	}
 	dest, err := inv.dests.Capture(inv.ctx, operand)
+	if missing := errornode.Direct[*projectpaths.UtilityError](err); missing != nil {
+		return nil, &curlFailure{code: writeFailed, message: missing.Error(), cause: err}
+	}
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return &dest, displayPath, nil
-}
-
-func (inv *invocation) recordWrittenFile(path string) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return
-	}
-	for _, existing := range inv.provenance.WrittenFiles {
-		if existing == path {
-			return
-		}
-	}
-	inv.provenance.WrittenFiles = append(inv.provenance.WrittenFiles, path)
+	return &dest, nil
 }
 
 func (inv *invocation) run() error {
-	output, outputPath, err := inv.capture(inv.opts.output)
+	output, err := inv.capture(inv.opts.output)
 	if err != nil {
 		return err
 	}
-	headerFile, headerPath, err := inv.capture(inv.opts.dumpHeader)
+	headerFile, err := inv.capture(inv.opts.dumpHeader)
 	if err != nil {
 		return err
 	}
-	jarFile, jarPath, err := inv.capture(inv.opts.cookieJar)
+	jarFile, err := inv.capture(inv.opts.cookieJar)
 	if err != nil {
 		return err
 	}
@@ -155,9 +140,11 @@ func (inv *invocation) run() error {
 	if inv.opts.location {
 		// curl follows up to 50 redirects; the owner's ceiling is lower.
 		limits.RedirectLimit = outboundhttp.MaxRedirectLimit
+		if inv.opts.redirectLimit > 0 {
+			limits.RedirectLimit = min(inv.opts.redirectLimit, limits.RedirectLimit)
+		}
 	}
 	inv.started = time.Now()
-	inv.sent = true
 	// The connection card and its detections name this curl command, not the
 	// HTTP owner it runs through.
 	ctx := egressgate.WithAttribution(inv.ctx, confine.EgressCommand{
@@ -170,9 +157,17 @@ func (inv *invocation) run() error {
 	inv.ctx = ctx
 	ex, err := httpaction.Perform(inv.ctx, inv.owners.HTTP, args, inv.tc, limits)
 	if err != nil {
+		if ex.Response.Status != 0 {
+			inv.exchange = &ex
+			inv.transfer = Transfer{
+				Status: ex.Response.Status, FinalURL: ex.FinalURL, SentBytes: ex.SentBodyBytes, SentSHA256: ex.SentBodySHA256,
+				ReceivedBytes: ex.Response.Bytes, ReceivedSHA256: ex.Response.SHA256,
+			}
+		}
 		return err
 	}
 	resp := ex.Response
+	content := evidence.ExternalContent{Held: ex.External, URLs: ex.ObservedURLs}
 	inv.exchange = &ex
 	inv.transfer = Transfer{
 		Status: resp.Status, FinalURL: ex.FinalURL, SentBytes: ex.SentBodyBytes, SentSHA256: ex.SentBodySHA256,
@@ -209,11 +204,9 @@ func (inv *invocation) run() error {
 			inv.provenance.WroteStdout = true
 		}
 	} else if headerFile != nil {
-		if err := inv.dests.Publish(inv.ctx, *headerFile, []byte(headers)); err != nil {
+		err := inv.dests.Publish(inv.ctx, *headerFile, []byte(headers), content)
+		if err != nil {
 			return err
-		}
-		if ex.External {
-			inv.recordWrittenFile(headerPath)
 		}
 	}
 	failed := inv.opts.fail != failNever && resp.Status >= 400
@@ -237,11 +230,9 @@ func (inv *invocation) run() error {
 	sum := sha256.Sum256(received)
 	inv.transfer.EmittedBytes, inv.transfer.EmittedSHA256 = int64(len(received)), hex.EncodeToString(sum[:])
 	if output != nil {
-		if err := inv.dests.Publish(inv.ctx, *output, body.Bytes()); err != nil {
+		err := inv.dests.Publish(inv.ctx, *output, body.Bytes(), content)
+		if err != nil {
 			return err
-		}
-		if ex.External {
-			inv.recordWrittenFile(outputPath)
 		}
 	} else {
 		if _, err := inv.stdout.Write(body.Bytes()); err != nil {
@@ -255,11 +246,9 @@ func (inv *invocation) run() error {
 		}
 	}
 	if jarFile != nil {
-		if err := inv.dests.Publish(inv.ctx, *jarFile, jar.netscape()); err != nil {
+		err := inv.dests.Publish(inv.ctx, *jarFile, jar.netscape(), content)
+		if err != nil {
 			return err
-		}
-		if ex.External {
-			inv.recordWrittenFile(jarPath)
 		}
 	}
 	if failed {
@@ -271,7 +260,7 @@ func (inv *invocation) run() error {
 // httpFailure is --fail's exit for an HTTP error status; the exchange
 // completed.
 func httpFailure(status int) error {
-	return &curlFailure{code: 22, message: fmt.Sprintf("The requested URL returned error: %d", status), certainty: toolcontract.EffectCompleted}
+	return &curlFailure{code: 22, message: fmt.Sprintf("The requested URL returned error: %d", status)}
 }
 
 func presentedBlock(statusLine string, headers []outboundhttp.Header, wire *outboundhttp.WireHeaders) string {

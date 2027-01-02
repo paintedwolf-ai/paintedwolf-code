@@ -10,7 +10,8 @@ import (
 // from its parse. A resolved file reference becomes a path link at its validated
 // coordinates. Handles without a path, control directives, unresolved references
 // and damaged nodes are removed; their evidence presents through structured
-// metadata. An observed link stays; an unvalidated one keeps only its label.
+// metadata. An observed link and a reader address stay; an unvalidated link keeps
+// only its label.
 // Literal zones and surrounding prose are untouched.
 func PresentCloseoutMarkdown(draft CloseoutDraft, resolved DraftCitationResolution) string {
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
@@ -33,7 +34,9 @@ func PresentCloseoutMarkdown(draft CloseoutDraft, resolved DraftCitationResoluti
 			if accepted {
 				return citationmd.Rendition{Keep: true}
 			}
-			return citationmd.Rendition{Text: citationmd.RejectedLabel(*o.Link)}
+			return citationmd.Rendition{Text: citationmd.RejectedLabel(o)}
+		case citationmd.KindReaderAddress:
+			return citationmd.Rendition{Keep: true}
 		case citationmd.KindArtifact, citationmd.KindRepair:
 		}
 		return citationmd.Rendition{}

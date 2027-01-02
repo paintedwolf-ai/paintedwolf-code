@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // CommitDeliveredSource persists a confirmed source delivery and its evidence.
@@ -34,7 +35,7 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 	}
 	// The stored identity is the screened one.
 	fact := screenedEvidenceText(ctx, projectID, sessionID, rec).Index.SourceDelivery
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, s, q, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -82,4 +83,27 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 	bumpUntrusted(s, sessionID, rec)
 	bumpSecretExposure(s, sessionID, rec)
 	return rec.Handle, nil
+}
+
+// DeliveredSources returns each content of one file that the session read, the
+// last one read first.
+func (r *sqlEvidence) DeliveredSources(ctx context.Context, sessionID, rootID, path string) ([]toolcontract.SourcePin, error) {
+	rows, err := r.core.queries.ListSourceDeliveries(ctx, db.ListSourceDeliveriesParams{SessionID: sessionID, Path: path, RootID: rootID})
+	if err != nil {
+		return nil, err
+	}
+	pins := make([]toolcontract.SourcePin, len(rows))
+	for i, raw := range rows {
+		stored, err := decodeEvidenceLineRanges(raw)
+		if err != nil {
+			return nil, err
+		}
+		pins[i] = stored.SourceDelivery.Source
+	}
+	return pins, nil
+}
+
+// DeliveredSourcePaths names the files in one folder that the session read.
+func (r *sqlEvidence) DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error) {
+	return r.core.queries.ListSourceDeliveryPathsUnder(ctx, db.ListSourceDeliveryPathsUnderParams{SessionID: sessionID, RootID: rootID, Folder: folder})
 }

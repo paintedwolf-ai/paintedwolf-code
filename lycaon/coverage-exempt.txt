@@ -19,3 +19,4 @@ internal/testutil/sourceoutage
 internal/guidance/ledgertest
 internal/prompts/promptstest
 internal/report/reporttest
+internal/howl/hardening/hardeningtest

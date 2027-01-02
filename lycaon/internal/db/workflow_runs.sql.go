@@ -11,6 +11,28 @@ import (
 	"strings"
 )
 
+const acknowledgeWorkflowRunWake = `-- name: AcknowledgeWorkflowRunWake :execrows
+UPDATE workflow_runs
+SET vars_json = ?1
+WHERE id = ?2 AND revision = ?3
+`
+
+type AcknowledgeWorkflowRunWakeParams struct {
+	VarsJson string `json:"vars_json"`
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+}
+
+// AcknowledgeWorkflowRunWake keeps the revision: what the host has delivered
+// does not change the run a person decides about.
+func (q *Queries) AcknowledgeWorkflowRunWake(ctx context.Context, arg AcknowledgeWorkflowRunWakeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, acknowledgeWorkflowRunWake, arg.VarsJson, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const activeWorkflowRunByProjectAndBlueprintPath = `-- name: ActiveWorkflowRunByProjectAndBlueprintPath :one
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,

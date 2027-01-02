@@ -22,6 +22,7 @@ type PhaseExitView struct {
 	DepthParam          string
 	CoordinatorAdvances bool
 	AdvancesOnGates     bool
+	Repeats             bool
 	OpenGates           []string
 	DormantGates        []string
 	UnreadGates         []string
@@ -29,15 +30,26 @@ type PhaseExitView struct {
 	ReviewLoopKey       string
 	ReviewLoopCap       int
 	FollowupAttempts    int
-	// VerdictOutline renders the verdict member of SubmitVerdictArgsSchema,
-	// the submit_verdict call a review phase accepts.
-	VerdictOutline          string
-	SubmitVerdictArgsSchema map[string]any
+	// VerdictOutline and VerdictMembers describe the verdict that a review phase
+	// accepts, on one line and member by member.
+	VerdictOutline string
+	VerdictMembers []VerdictMember
 	// ReviewAgents is the verdict-owed reviewer roster for a review_loop phase.
 	ReviewAgents      []string
 	HumanApproval     bool
 	InvokeWorkflowID  string
 	ChoiceTransitions []PhaseExitChoiceArm
+}
+
+// VerdictMember is one member of a verdict, or of an object inside it.
+type VerdictMember struct {
+	Name     string
+	About    string
+	Depth    int
+	Optional bool
+	List     bool
+	Values   []string
+	Limit    int
 }
 
 // PhaseExitChoiceArm is one declared choice transition for inject teaching.
@@ -46,7 +58,7 @@ type PhaseExitChoiceArm struct {
 	Label  string
 	Actors []string
 	// CoordinatorMayFire reports whether the coordinator is a declared actor,
-	// so the template can tell it to call workflow_transition or to stand down.
+	// so the template can tell it to take the exit or to stand down.
 	CoordinatorMayFire bool
 }
 
@@ -63,9 +75,11 @@ type WorkflowRuntimeSnapshot struct {
 	PhaseRequireThreatModel bool
 	// ReportRating is the rating a report document answers, when the workflow
 	// declares one.
-	CoverageReview    string
-	ReportRating      *ReportRatingView
-	Topology          string
+	CoverageReview string
+	ReportRating   *ReportRatingView
+	Topology       string
+	// WaitsForUnread names the data the run waits for while it cannot be read.
+	WaitsForUnread    string
 	Phases            []WorkflowPhaseRow
 	Blueprint         *BlueprintView
 	BlueprintApproval *BlueprintApprovalView
@@ -109,6 +123,8 @@ type WorkflowPhaseRow struct {
 	ID                string
 	CompleteWhen      string
 	BindTopologyStage string
+	// HostStartsWorkers reports that the host starts the phase's workers itself.
+	HostStartsWorkers bool
 	Gates             []WorkflowGateState
 	Next              string
 	Terminal          bool
@@ -160,6 +176,8 @@ type ActiveWorkflowInjectData struct {
 	CompleteWhen            string
 	Topology                string
 	TopologyPhaseID         string
+	HostStartsWorkers       bool
+	WaitsForUnread          string
 	RequiresIsolation       bool
 	CoordinatorBrief        string
 	FanoutPlan              string
@@ -221,6 +239,7 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		RunStatus:               strings.TrimSpace(runCtx.RunStatus),
 		CurrentPhase:            strings.TrimSpace(runCtx.CurrentPhase),
 		Topology:                strings.TrimSpace(snap.Topology),
+		WaitsForUnread:          snap.WaitsForUnread,
 		RequiresIsolation:       runCtx.RequiresIsolation,
 		CoordinatorBrief:        strings.TrimSpace(runCtx.CoordinatorBrief),
 		FanoutPlan:              strings.TrimSpace(snap.FanoutPlan),
@@ -256,6 +275,7 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		if isCurrent {
 			out.PhaseIndex = i + 1
 			out.CompleteWhen = strings.TrimSpace(row.CompleteWhen)
+			out.HostStartsWorkers = row.HostStartsWorkers
 			out.CurrentGates = actionableGateStates(row.Gates)
 			// Gated phases keep only live failed leaves.
 			if len(row.Gates) > 0 {
@@ -385,6 +405,8 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 		"complete_when":           data.CompleteWhen,
 		"topology":                data.Topology,
 		"topology_phase_id":       data.TopologyPhaseID,
+		"host_starts_workers":     data.HostStartsWorkers,
+		"waits_for_unread":        data.WaitsForUnread,
 		"requires_isolation":      data.RequiresIsolation,
 		"coordinator_brief":       data.CoordinatorBrief,
 		"fanout_plan":             data.FanoutPlan,
@@ -420,6 +442,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 			"depth_param":          data.PhaseExit.DepthParam,
 			"coordinator_advances": data.PhaseExit.CoordinatorAdvances,
 			"advances_on_gates":    data.PhaseExit.AdvancesOnGates,
+			"repeats":              data.PhaseExit.Repeats,
 			"open_gates":           append([]string(nil), data.PhaseExit.OpenGates...),
 			"dormant_gates":        append([]string(nil), data.PhaseExit.DormantGates...),
 			"unread_gates":         append([]string(nil), data.PhaseExit.UnreadGates...),
@@ -432,6 +455,16 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 			"review_agents":        append([]string(nil), data.PhaseExit.ReviewAgents...),
 			"human_approval":       data.PhaseExit.HumanApproval,
 			"invoke_workflow_id":   data.PhaseExit.InvokeWorkflowID,
+		}
+		if len(data.PhaseExit.VerdictMembers) > 0 {
+			members := make([]map[string]any, len(data.PhaseExit.VerdictMembers))
+			for i, m := range data.PhaseExit.VerdictMembers {
+				members[i] = map[string]any{
+					"name": m.Name, "about": m.About, "indent": strings.Repeat("  ", m.Depth),
+					"optional": m.Optional, "list": m.List, "values": m.Values, "limit": m.Limit,
+				}
+			}
+			pe["verdict_members"] = members
 		}
 		if len(data.PhaseExit.ChoiceTransitions) > 0 {
 			arms := make([]map[string]any, 0, len(data.PhaseExit.ChoiceTransitions))

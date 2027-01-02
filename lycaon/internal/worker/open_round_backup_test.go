@@ -4,14 +4,18 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backup"
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -87,7 +91,7 @@ func checkOpenRoundBackup(t *testing.T, mode string, selector *adapter.Selector)
 	write(first, "first.txt")
 	f.finish(t, first)
 	second := f.claim(t, "job-second", func() {
-		_, err := f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "start"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-second", ExecutionTarget: "local", Instruction: "go on"})
+		_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "start"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-second", ExecutionTarget: "local", Instruction: "go on"})
 		testutil.FailErr(t, "start second round", err)
 	})
 	if second.WorkspaceRoot != first.WorkspaceRoot {
@@ -159,16 +163,52 @@ func (f laneRounds) finish(t *testing.T, task *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
 	}
+	// The worker's next round starts once the coordinator has this outcome.
+	testutil.FailErr(t, "deliver outcome", f.services.Queue.MarkOutcomeDelivered(t.Context(), task.ID))
 }
 
 func (f laneRounds) backUp(t *testing.T, state string) (string, backup.Manifest) {
 	t.Helper()
 	archive := filepath.Join(t.TempDir(), "backup.zip")
-	manifest, err := backup.Create(t.Context(), backup.CreateOpts{
-		ConfigDir: state, DBPath: filepath.Join(state, "store.db"), SQLDB: f.database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion,
-	}, archive)
-	testutil.FailErr(t, "back up", err)
+	var manifest backup.Manifest
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		manifest, err = backup.Create(t.Context(), backup.CreateOpts{
+			ConfigDir: state, DBPath: filepath.Join(state, "store.db"), SQLDB: &reclaimedStore{Store: f.database, state: state}, AppVersion: "test", SchemaUserVersion: db.SchemaVersion,
+		}, archive)
+		done <- err
+	}()
+	testutil.FailErr(t, "back up", testutil.Receive(t, "the backup beside a reclamation", done))
 	return archive, manifest
+}
+
+// reclaimedStore asks to reclaim stored bodies when the backup first reads the rounds it has to save.
+type reclaimedStore struct {
+	*db.Store
+	state string
+	once  sync.Once
+}
+
+func (s *reclaimedStore) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	s.once.Do(func() {
+		device, reclaimed := bloblifecycle.ForDevice(s.state), make(chan struct{})
+		go func() {
+			device.Lock()
+			defer device.Unlock()
+			close(reclaimed)
+		}()
+		for device.TryRLock() {
+			device.RUnlock()
+			select {
+			case <-reclaimed:
+				return
+			default:
+				runtime.Gosched()
+			}
+		}
+	})
+	return s.Store.QueryContext(ctx, query, args...)
 }
 
 func restoreRound(t *testing.T, archive, jobID string) (string, *db.Store, *api.WorkerTask) {

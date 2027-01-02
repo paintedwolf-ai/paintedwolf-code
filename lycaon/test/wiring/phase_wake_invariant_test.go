@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -13,10 +14,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -324,4 +329,144 @@ func (d *phaseWakeDriver) approve(t *testing.T, run *wire.WorkflowRun) {
 	testutil.FailErr(t, "get blueprint", err)
 	_, err = approvals.ApprovePlan(d.ctx, run.ProjectID, run.BlueprintPath, d.dir, run.ID, run.Revision, workflowdef.HashBlueprintContent(bp.Content))
 	testutil.FailErr(t, "approve "+run.CurrentPhase, err)
+}
+
+func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *testing.T) {
+	t.Run("park the active turn", func(t *testing.T) {
+		checkHostHoldAnswer(t, false)
+	})
+	t.Run("preceding turn finished before parking", func(t *testing.T) {
+		checkHostHoldAnswer(t, true)
+	})
+}
+
+func checkHostHoldAnswer(t *testing.T, finishBeforePark bool) {
+	t.Helper()
+	h := BuildForTest(t, WithRecordingLLM())
+	h.Sessions.Manager.Limits.SetProvider(&phaseWakeLimits{})
+	ctx := h.OwnerCtx(t, t.Context())
+	projectDir := h.ProjectDir(t, "host-hold-targeting")
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
+	testutil.FailErr(t, "create session", err)
+
+	// Register a pending host obligation so the initial phase parks on start.
+	pendingOb := &stubObligationKind{name: "survey_scan"}
+	pendingOb.status.Store(wire.ObligationStatusPending)
+	h.Workflows.Manager.Obligations.Register(pendingOb)
+	condDeps := conditionstest.Dependencies()
+	condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": pendingOb}
+	condReg, err := conditions.NewDefaultRegistry(condDeps)
+	testutil.FailErr(t, "conditions registry", err)
+	h.Workflows.Manager.SetConditionRegistry(condReg)
+	h.RegisterManifest(workflowdef.Manifest{
+		ID:       "host-hold-start",
+		Version:  "1.0.0",
+		Name:     "Host Hold Start",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
+		Phases:   []string{"ingest", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "ingest",
+				ActivityLabel: "Ingest",
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{workflowdef.ObligationGateLeaf("survey_scan")},
+				OnEnter: workflowdef.PhaseOnEnter{
+					PromptCoordinator: true,
+					Obligations:       []workflowdef.ObligationDef{{Kind: "survey_scan"}},
+				},
+				Next: "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	// Run releases its cancellation registration before admission unlocks the prompt.
+	lifetime := h.Sessions.Manager.Runner.Execution
+	beginTurn := func() (context.Context, func()) {
+		t.Helper()
+		lock := lifetime.Prompt.Acquire(sess.ID)
+		if !lock.TryLock() {
+			t.Fatal("session still holds the previous prompt")
+		}
+		turn, err := lifetime.Attach(ctx, sess.ID)
+		testutil.FailErr(t, "attach turn", err)
+		finish := sync.OnceFunc(func() {
+			lifetime.Cancel(sess.ID)
+			lock.Unlock()
+		})
+		t.Cleanup(finish)
+		return turn, finish
+	}
+	first, finishFirst := beginTurn()
+	var answer context.Context
+	var finishAnswer func()
+	pendingOb.onEnterHook = func() {
+		if first.Err() != nil {
+			t.Fatalf("turn ended before phase entry: %v", context.Cause(first))
+		}
+		if !finishBeforePark {
+			if other := lifetime.Prompt.Acquire(sess.ID); other.TryLock() {
+				other.Unlock()
+				t.Fatal("two prompts acquired the same session")
+			}
+			return
+		}
+		finishFirst()
+		if lifetime.Running(sess.ID) {
+			t.Fatal("the finished turn retained its cancellation registration")
+		}
+		answer, finishAnswer = beginTurn()
+	}
+
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	if got := pendingOb.onEnterCalls.Load(); got != 1 {
+		t.Fatalf("entered obligation %d times, want once", got)
+	}
+	if !finishBeforePark {
+		if !errors.Is(context.Cause(first), lifecycle.ErrHostContinuation) {
+			t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(first))
+		}
+		finishFirst()
+		answer, finishAnswer = beginTurn()
+	}
+	if answer == nil {
+		t.Fatal("the answer did not start during phase entry")
+	}
+	if answer.Err() != nil {
+		t.Fatalf("parking canceled the answer: %v", context.Cause(answer))
+	}
+	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
+	testutil.FailErr(t, "ReconcileRun during host hold", err)
+	if answer.Err() != nil {
+		t.Fatalf("reconciling the parked phase canceled the answer: %v", context.Cause(answer))
+	}
+
+	obs := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Observations
+	obs.ObservePrompt(ctx, sess.ID)(inject.CoordinatorTurnFrame{
+		WorkflowRevision:   run.Revision,
+		WorkflowEntryID:    1,
+		AnsweringUnderHost: true,
+		RunContext:         wire.CoordinatorRunContext{RunID: run.ID, CurrentPhase: "ingest"},
+	})
+	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read vars after AnsweringUnderHost", err)
+	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); !ok || !wake.WakeOwed {
+		t.Fatalf("WakeOwed cleared by AnsweringUnderHost: (%+v, %v)", wake, ok)
+	}
+	finishAnswer()
+	obs.ObservePrompt(ctx, sess.ID)(inject.CoordinatorTurnFrame{
+		WorkflowRevision:   run.Revision,
+		WorkflowEntryID:    1,
+		AnsweringUnderHost: false,
+		RunContext:         wire.CoordinatorRunContext{RunID: run.ID, CurrentPhase: "ingest"},
+	})
+	vars, err = h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read vars after matching observation", err)
+	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); !ok || wake.WakeOwed {
+		t.Fatalf("WakeOwed not cleared by matching observation: (%+v, %v)", wake, ok)
+	}
 }

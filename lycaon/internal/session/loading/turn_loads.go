@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -59,6 +60,15 @@ func (m *Service) RequiredLoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.RequiredActive(sessionID)
 }
 
+// JoinControls adds live resources' controls to those the chat was offered.
+func (m *Service) JoinControls(sessionID string, live []string) []string {
+	var ledger *turnload.Ledger
+	if m != nil {
+		ledger = m.Ledger
+	}
+	return ledger.JoinControls(sessionID, live)
+}
+
 // OfferOrder preserves the relative order of surviving tools a session offers
 // across floor/joined membership changes.
 func (m *Service) OfferOrder(sessionID string, present []string) []string {
@@ -67,6 +77,13 @@ func (m *Service) OfferOrder(sessionID string, present []string) []string {
 		ledger = m.Ledger
 	}
 	return ledger.OfferOrder(sessionID, present)
+}
+
+// RecordOffered stores the tools of a request as the session's offer order.
+func (m *Service) RecordOffered(sessionID string, offered []string) {
+	if m != nil {
+		m.Ledger.RecordOffered(sessionID, offered)
+	}
 }
 
 // StandingActivations returns the loads whose tools still stand, with what
@@ -99,6 +116,7 @@ func (m *Service) Decider() decide.Decider {
 
 // Decision is what one turn's load decision established.
 type Decision struct {
+	workerHost *prompts.HostFacts
 	host       promptunit.Host
 	state      turnload.State
 	storedUser string
@@ -118,19 +136,22 @@ type Decision struct {
 // turnToolSets lists what a turn offers on every call and what it could load,
 // with policy-filtered authorized names, catalog identities, and cards for the
 // loadable part.
-func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard) {
+func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard, err error) {
 	if m == nil || m.policy == nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, nil
 	}
 	policy := m.policy()
 	if policy == nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, nil
 	}
 	listCtx := ctx
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
-	metas := policy.ListForPrompt(listCtx, sess, profileID)
+	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		return turnload.Surface{}, nil, err
+	}
 	webEnabled := m.webSearchEnabled == nil || m.webSearchEnabled()
 	byName := make(map[string]tools.ToolMeta, len(metas))
 	identities := make(map[string]string, len(metas))
@@ -166,7 +187,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 				surf.Immediate = append(surf.Immediate, meta.Name)
 			}
 		}
-		return surf, cards
+		return surf, cards, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	if sess != nil {
@@ -174,7 +195,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, err
 	}
 	for _, name := range plan.ImmediateNames() {
 		if _, permitted := byName[name]; !permitted {
@@ -202,19 +223,37 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 			}
 		}
 	}
-	return surf, cards
+	return surf, cards, nil
 }
 
 // Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
-) *Decision {
-	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
-		return nil
+) (*Decision, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if m == nil || m.Ledger == nil || sess == nil {
+		return nil, nil
+	}
+	var workerHost *prompts.HostFacts
+	if sess.IsWorkerChild() && m.hostFacts != nil {
+		facts, err := m.hostFacts(ctx, sess, profileID)
+		if err != nil {
+			return nil, err
+		}
+		workerHost = &facts
+		ctx = toolpolicy.WithPythonSource(ctx, facts.PythonSession.Source)
 	}
 	sessionID := sess.ID
-	rootCount := m.Workspace.RootCount(ctx, sess)
-	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	rootCount, err := m.Workspace.RootCount(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	surf, cards, err := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	if err != nil {
+		return nil, err
+	}
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {
 		availability = turnload.RankingUnavailable
@@ -233,33 +272,36 @@ func (m *Service) Begin(
 	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
 		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
-		return nil
+		return nil, nil
 	}
 	if sess.IsWorkerChild() {
-		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
+		text, ok, err = m.WorkerRequest(ctx, sess, in.WorkerJobID, openingMessageID, source)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
+			m.beginUndecidedTurn(ctx, sess, surf, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
-			return nil
+			return nil, nil
 		}
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	host := promptunit.HostWorker
 	if guard.IsCoordinatorProfile(profileID) {
 		host = promptunit.HostCoordinator
 	}
-	decision := &Decision{host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
+	decision := &Decision{workerHost: workerHost, host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
 	decision.floor = surf.Immediate
 	decision.loadable = surf.Loadable
 	candidates := turnload.ToolCandidates(cards)
@@ -277,7 +319,7 @@ func (m *Service) Begin(
 		Surface:         stateSurface,
 		RecentTools:     recentToolNames(history, catalog.State.RecentTools),
 		Attachments:     attachmentKinds(in),
-		Loaded:          neededForTurn(m.Ledger.Needed(sessionID), history, epoch),
+		Loaded:          m.Ledger.Needed(sessionID),
 	}
 	decision.storedUser = decision.state.User
 	if m.screenText != nil {
@@ -299,7 +341,7 @@ func (m *Service) Begin(
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
 	m.Ledger.ExposeCatalog(sessionID, decision.ranking.Failure)
-	return decision
+	return decision, nil
 }
 
 // decideTurn asks the engine for the turn's tools and then its skill. One

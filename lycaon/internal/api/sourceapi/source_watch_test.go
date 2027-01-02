@@ -22,8 +22,10 @@ import (
 
 // countingInventory records the full passes the handler schedules.
 type countingInventory struct {
-	mu     sync.Mutex
-	passes int
+	mu         sync.Mutex
+	passes     int
+	named      int
+	headRested bool
 }
 
 func (f *countingInventory) EnsureInventory(context.Context, sourceledger.InventoryRequest) error {
@@ -41,7 +43,12 @@ func (*countingInventory) InventoryState(context.Context, string, sourcebranch.I
 	return sourceledger.InventoryState{Phase: sourceledger.InventoryReady, Complete: true}, nil
 }
 
-func (*countingInventory) ObservePaths(context.Context, string, []sourceledger.RootSpec, []sourceledger.PathRef) (int, error) {
+func (f *countingInventory) HeadMovedSincePass(context.Context, string, []sourceledger.RootSpec) bool {
+	return !f.headRested
+}
+
+func (f *countingInventory) ObservePaths(_ context.Context, _ string, _ []sourceledger.RootSpec, paths []sourceledger.PathRef) (int, error) {
+	f.named += len(paths)
 	return 0, nil
 }
 
@@ -68,11 +75,34 @@ func TestObserveWorkspaceChangesRoutesNamedBatchesToPaths(t *testing.T) {
 		t.Fatalf("a named batch scheduled %d full passes", got)
 	}
 
+	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{RefsChanged: true})
+	server.Views.background.Wait(context.Background())
+	if got := inventory.count(); got != 0 {
+		t.Fatalf("a changed remote branch scheduled %d full passes", got)
+	}
+
+	// Another checkout of the repository moved its branch.
+	inventory.headRested, inventory.named = true, 0
+	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{
+		HeadMoved: true, Changes: []sourcefeed.Change{{RootID: p.Roots[0].ID, Path: "a.txt"}},
+	})
+	testutil.FailErr(t, "wait watch work", server.Watch.Wait(t.Context()))
+	if got := inventory.count(); got != 0 || inventory.named != 1 {
+		t.Fatalf("another checkout's branch scheduled %d full passes and recorded %d named paths", got, inventory.named)
+	}
+
+	inventory.headRested = false
+	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{HeadMoved: true})
+	testutil.FailErr(t, "wait watch work", server.Watch.Wait(t.Context()))
+	if got := inventory.count(); got != 1 {
+		t.Fatalf("the checkout's own move scheduled %d full passes, want 1", got)
+	}
+
 	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{Resync: true})
 	testutil.FailErr(t, "wait watch work", server.Watch.Wait(t.Context()))
 	server.Views.background.Wait(context.Background())
-	if got := inventory.count(); got != 1 {
-		t.Fatalf("a resync scheduled %d full passes, want 1", got)
+	if got := inventory.count(); got != 2 {
+		t.Fatalf("a resync scheduled %d full passes, want 1", got-1)
 	}
 }
 

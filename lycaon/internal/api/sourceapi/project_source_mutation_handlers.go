@@ -1,7 +1,6 @@
 package sourceapi
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/project"
@@ -217,7 +217,7 @@ func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Req
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
+	if req.From == "" || req.To == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "from and to are required")
 		return
 	}
@@ -227,35 +227,15 @@ func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Req
 		return
 	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
-	var retargetID string
 	result, err := s.SourceMutations.Rename(r.Context(), operationID.String(), p, projectsource.SourceRenameRequest{
-		RootID: strings.TrimSpace(req.RootID),
-		From:   req.From,
-		To:     req.To,
-		Prepare: func(ctx context.Context, plan projectsource.SourceRenamePlan) error {
-			var prepareErr error
-			retargetID, prepareErr = s.EditorDocuments.PrepareRetarget(ctx, p, plan)
-			return prepareErr
-		},
+		RootID:    strings.TrimSpace(req.RootID),
+		From:      req.From,
+		To:        req.To,
 		SessionID: sessionID,
 		Turn:      turn,
 	})
-	var retargetErr error
-	if retargetID != "" {
-		retargetErr = s.EditorDocuments.ReconcileRetarget(r.Context(), retargetID)
-	}
-	if err == nil {
-		retargetErr = errors.Join(retargetErr, s.EditorDocuments.ReconcilePendingRetargets(r.Context()))
-	}
 	if err != nil {
-		if retargetErr != nil {
-			s.responses.Logger.ErrorContext(r.Context(), "reconcile editor documents after source rename failure", "error", retargetErr)
-		}
 		s.Workspace.WriteProjectSourceError(w, r, err)
-		return
-	}
-	if retargetErr != nil {
-		s.responses.InternalError(w, r, retargetErr)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.ProjectSourceLifecycleResponse{
@@ -278,7 +258,7 @@ func (s *Mutations) HandleCopyProjectSource(w http.ResponseWriter, r *http.Reque
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
+	if req.From == "" || req.To == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "from and to are required")
 		return
 	}

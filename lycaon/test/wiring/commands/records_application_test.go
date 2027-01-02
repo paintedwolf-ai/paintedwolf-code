@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -85,7 +86,7 @@ func newRecordsRoots(t *testing.T) *recordsRoots {
 		_, err := run.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ? WHERE "+where, label)
 		testutil.FailErr(t, "label "+label, err)
 	}
-	posted, err := findings.NewSQLStore(run.h.DB).Append(t.Context(), run.session, "coordinator", recordsNote, "tracked.txt", "")
+	posted, err := findingstest.Over(run.h.DB, findings.NewSQLStore(run.h.DB)).Append(t.Context(), run.session, "coordinator", recordsNote, "tracked.txt", "")
 	testutil.FailErr(t, "post finding", err)
 	if !posted {
 		t.Fatal("finding not posted")
@@ -291,6 +292,59 @@ func TestApplicationSavedRecordRowsStayUntrusted(t *testing.T) {
 	}
 }
 
+// A program that catches a refused copy still saves nothing it staged, before
+// or after the refusal, in the database or in files.
+func TestApplicationCaughtCopyRefusalSavesNothing(t *testing.T) {
+	r := newRecordsRoots(t)
+	_, err := r.run.h.Store.Sessions.SetMode(t.Context(), r.run.session, wire.SessionModeAgent)
+	testutil.FailErr(t, "let the session write", err)
+	for _, copies := range []bool{false, true} {
+		t.Run(fmt.Sprintf("copies=%t", copies), func(t *testing.T) {
+			made := filepath.Join(r.run.dir, "made.txt")
+			out := recordsTurn(t, r.run, recordScript(fmt.Sprintf(`import os, sqlite3
+db = os.environ["db"]
+root = sqlite3.connect(f"{db}/alpha.db")
+root.execute("CREATE TABLE before_copy(x)")
+root.commit()
+with open("made.txt", "w") as f:
+    f.write("made")
+if %s:
+    rows = sqlite3.connect(f"{db}/records.db").execute("SELECT summary FROM shared_findings").fetchall()
+    assert rows
+    try:
+        root.execute("CREATE TABLE copied(body)")
+        root.executemany("INSERT INTO copied VALUES(?)", rows)
+        root.commit()
+    except sqlite3.DatabaseError as err:
+        print("refused~" + err.host_code)
+        root.rollback()
+try:
+    root.execute("CREATE TABLE after_copy(x)")
+    root.commit()
+except sqlite3.DatabaseError:
+    pass
+`, map[bool]string{false: "False", true: "True"}[copies])))
+			if copies != strings.Contains(fmt.Sprintf("%+v", out[0]), policycode.CommandRecordsCopyRefused.String()) {
+				t.Fatalf("refusal reported=%t, want %t: %+v", !copies, copies, out[0])
+			}
+			saved := recordsTurn(t, r.run, wiring.CitableStep{Command: `sqlite3 -readonly "$db/alpha.db" "SELECT count(*) FROM sqlite_schema WHERE name IN ('before_copy','copied','after_copy')"`})
+			want := "2"
+			if copies {
+				want = "0"
+			}
+			if got := strings.TrimSpace(completedProbeStdout(t, saved[0], "command")); got != want {
+				t.Errorf("saved tables = %s, want %s", got, want)
+			}
+			if _, err := os.Stat(made); (err == nil) == copies {
+				t.Errorf("file saved = %t, want %t", err == nil, !copies)
+			}
+			if !copies {
+				recordsTurn(t, r.run, wiring.CitableStep{Command: `sqlite3 "$db/alpha.db" "DROP TABLE before_copy; DROP TABLE after_copy"; rm made.txt`})
+			}
+		})
+	}
+}
+
 func TestApplicationRecordsListWorkflowTemplates(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
@@ -305,5 +359,55 @@ func TestApplicationRecordsListWorkflowTemplates(t *testing.T) {
 	results := recordsTurn(t, run, wiring.CitableStep{Command: `sqlite3 -separator '~' "$db/records.db" "SELECT source, id FROM workflows WHERE source = 'template' AND parameters IS NOT NULL ORDER BY id"`})
 	if got := strings.Fields(completedProbeStdout(t, results[0], "command")); !slices.Equal(got, sorted(want)) {
 		t.Fatalf("templates = %q, want %q", got, sorted(want))
+	}
+}
+
+// Comparing two closed columns with unlisted values in one query or across two
+// queries shows the agent every column's allowed values for both command and Python.
+func TestApplicationUnlistedValuesShowEveryWrongColumn(t *testing.T) {
+	r := newRecordsRoots(t)
+	surfaces := []struct {
+		tool string
+		step func(string, []string, []string) wiring.CitableStep
+	}{
+		{"command", recordsShellStep},
+		{"python", recordsPythonStep},
+	}
+	cases := []struct {
+		name string
+		sql  []string
+	}{
+		{
+			name: "two wrong columns in one query",
+			sql:  []string{"SELECT body FROM messages WHERE kind = 'not-a-kind' AND role = 'not-a-role'"},
+		},
+		{
+			name: "one wrong column each in two queries",
+			sql: []string{
+				"SELECT body FROM messages WHERE kind = 'not-a-kind'",
+				"SELECT body FROM messages WHERE role = 'not-a-role'",
+			},
+		},
+	}
+	for _, tc := range cases {
+		for _, surface := range surfaces {
+			t.Run(tc.name+"/"+surface.tool, func(t *testing.T) {
+				out := recordsTurn(t, r.run, surface.step("records", nil, tc.sql))
+				if len(out) != 1 || out[0] == nil {
+					t.Fatalf("expected 1 tool result, got %+v", out)
+				}
+				content := out[0].Content
+				for _, want := range []string{
+					"`kind` in `messages`",
+					"Compare `kind` with one of these values:",
+					"`role` in `messages`",
+					"Compare `role` with one of these values:",
+				} {
+					if !strings.Contains(content, want) {
+						t.Errorf("%s (%s) missing %q in agent-visible output:\n%s", tc.name, surface.tool, want, content)
+					}
+				}
+			})
+		}
 	}
 }

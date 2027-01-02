@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -80,7 +79,7 @@ func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, 
 	}))
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build qualification runtime", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -124,7 +123,7 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 		checkInstalledNetworkAndStreaming(t, ctx)
 	})
 
-	// 3. PY05 Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
+	// 3. Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
 	// exercised through a fresh composed execution.Build runtime (never opening
 	// FileReceiptStore or BlobRetainedStreamPort manually in the test).
 	t.Run("Files/Den/session reopen and cross-session/worker isolation", func(t *testing.T) {
@@ -190,7 +189,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		t.Fatalf("blocked_via_cmd.txt must not exist under worker_readonly via command tool, statErr=%v", statErr)
 	}
 
-	tc := workspaceTC("preview-python", "implement", "", wsDir)
+	tc := workspaceTC(fixture.Session, "implement", "", wsDir)
 	tc.Host.SessionScratchDir = scratchDir
 	if _, err := rt.Host.Registry.Run(ctx, "python", map[string]any{"code": "pass", "module": "os"}, tc); err == nil || !strings.Contains(err.Error(), "TOOL_ARGS_INVALID") {
 		t.Fatalf("direct tool accepted conflicting modes: %v", err)
@@ -220,31 +219,20 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	))
 	outPytest, err := runCmd("implement", "", []string{"command"}, "pytest -q")
 	testutil.FailErr(t, "run managed pytest via command tool", err)
-	// On hardened macOS (wazero interpreter), pytest import can exceed the
-	// synchronous command parking threshold (~30s) and return state="running"
-	// with a handle; poll command_output until completion.
+	// On hardened macOS (wazero interpreter) the run can outlast the call and go
+	// on as a job.
 	var parked struct {
 		State  string `json:"state"`
 		Handle string `json:"handle"`
 	}
 	if json.Unmarshal([]byte(outPytest), &parked) == nil && parked.State == "running" && parked.Handle != "" {
-		deadline := time.Now().Add(180 * time.Second)
-		for time.Now().Before(deadline) {
-			time.Sleep(1 * time.Second)
-			polled, pollErr := fixture.Invoke(t, ctx, "command_output", map[string]any{"handle": parked.Handle}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				tc.Identity.Agent = "implement"
-				toolstest.OfferNative(t, &tc.Turn, "command", "command_output")
-				tc.Host.SessionScratchDir = scratchDir
-				return rt.Host.Registry.Run(callCtx, "command_output", args, tc)
-			})
-			testutil.FailErr(t, "poll parked managed pytest via command_output", pollErr)
-			outPytest = polled
-			var nextState struct {
-				Running bool `json:"running"`
-			}
-			if json.Unmarshal([]byte(polled), &nextState) != nil || !nextState.Running {
-				break
-			}
+		_, _, err := fixture.Background.Lifecycle.Wait(ctx, fixture.Session, parked.Handle)
+		testutil.FailErr(t, "wait for managed pytest", err)
+		output, err := fixture.Background.Output.ReadCommandOutput(ctx, fixture.Session, parked.Handle, 0)
+		testutil.FailErr(t, "read the output of managed pytest", err)
+		outPytest = ""
+		for _, chunk := range output.Output.Chunks {
+			outPytest += chunk.Text
 		}
 	}
 	if !strings.Contains(outPytest, "1 passed") {
@@ -316,7 +304,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "create admitted alias with unadmitted missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with admitted missing target", os.Symlink("admitted-missing.txt", filepath.Join(fixture.Dir, "admitted-dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with outside-root target", os.Symlink(outsideTarget, filepath.Join(fixture.Dir, "outside-alias.txt")))
-	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
+	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC(fixture.Session, "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
 	}
@@ -435,9 +423,11 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	}
 
 	// Execute a denied protected write in the same session.
+	denyTC := workspaceTC("sess-reopen-a", "implement", "", wsDir)
+	denyTC.Identity.ToolCallID = "call-sess-reopen-a-deny"
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
-	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	}, denyTC)
 	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -45,7 +44,7 @@ func TestProgramEntrySearchesIndexedAndLiveSource(t *testing.T) {
 	catalog := sourcecatalog.New()
 	catalog.SetScopes(partialCommandIndexScope{})
 	t.Cleanup(func() { testutil.FailErr(t, "drain command source catalog", catalog.Drain(context.Background())) })
-	_, _, err := catalog.ObserveWithin(t.Context(), testdbseed.DefaultProjectID, []sourcecatalog.Root{{ID: "r1", Path: f.Dir}}, time.Minute)
+	_, err := catalog.Snapshot(t.Context(), testdbseed.DefaultProjectID, []sourcecatalog.Root{{ID: "r1", Path: f.Dir}})
 	testutil.FailErr(t, "observe partial index", err)
 	testutil.WaitFor(t, "the catalog index is published", func() bool {
 		status, err := catalog.Trees.IndexStatus(t.Context(), testdbseed.DefaultProjectID, sourcecatalog.Root{ID: "r1", Path: f.Dir})
@@ -117,8 +116,8 @@ func wireSearchOwners(f *programtest.Fixture, searches *search.Owners) {
 		natives := map[string]command.NativeOperation{}
 		for _, name := range owners.Commands() {
 			tool, _ := owners.Operation(name)
-			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := owners.Prepare(paths, dispatch, request)
+			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := owners.Prepare(ctx, paths, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}

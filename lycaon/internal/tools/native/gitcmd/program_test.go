@@ -64,7 +64,7 @@ func TestProgramEntryRunsGitReadFormsThroughTheUmbrella(t *testing.T) {
 	gitRun("commit", "-q", "-m", "seed commit")
 	testutil.FailErr(t, "dirty", os.WriteFile(filepath.Join(f.dir, "new.txt"), []byte("n\n"), 0o644))
 
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	natives := map[string]command.NativeOperation{"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -72,7 +72,7 @@ func TestProgramEntryRunsGitReadFormsThroughTheUmbrella(t *testing.T) {
 		if err != nil {
 			return command.NativePrepared{}, err
 		}
-		return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+		return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 	}}}
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		return command.ProgramOwners{Natives: natives}, nil
@@ -114,7 +114,7 @@ func TestProgramEntryInitializesRepositoryAndCommits(t *testing.T) {
 	t.Parallel()
 	f := newProgramFixture(t)
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.dir, "a"), []byte("a\n"), 0o644))
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
@@ -123,7 +123,7 @@ func TestProgramEntryInitializesRepositoryAndCommits(t *testing.T) {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}}, nil
 	}
 	out, err := f.call(t, t.Context(), "git init -q && git add a && git commit -q -m first && git status --short")
@@ -149,7 +149,7 @@ func TestProgramEntryRunsGlobalConfigOverridesNatively(t *testing.T) {
 	f := newProgramFixture(t)
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.dir, "README.txt"), []byte("new\n"), 0o644))
 	testutil.FailErr(t, "fresh", os.Mkdir(filepath.Join(f.dir, "fresh"), 0o755))
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
@@ -158,7 +158,7 @@ func TestProgramEntryRunsGlobalConfigOverridesNatively(t *testing.T) {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}}, nil
 	}
 	out, err := f.call(t, t.Context(), "git --no-pager -C fresh -c init.defaultBranch=other init -q -b trunk && git -c init.defaultBranch=other init -q && git add README.txt && "+
@@ -227,8 +227,8 @@ func newProgramFixture(t *testing.T) *programFixture {
 	testutil.FailErr(t, "compile profile effects", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", CommandEffects: classes}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
-	owner := progress.NewSQLStore(database, store.NewSQL(database))
-	progresstest.SeedRows(t, owner, session, progress.RowSpec{Label: "Run the fixture program"})
+	owner := progresstest.Over(database, progress.NewSQLStore(database, store.NewSQL(database)))
+	progresstest.SeedRows(t, owner, session, progresstest.Item{Label: "Run the fixture program"})
 	background := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = background.Lifecycle.Close(context.Background()) })
 	evidenceStore := store.NewSQL(database).Evidence
@@ -254,7 +254,7 @@ func (f *programFixture) call(t *testing.T, ctx context.Context, source string) 
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.dir, IsPrimary: true}}, ActiveRootID: "r1", SourceWorkspaceKind: api.SourceWorkspaceKindProject}}
 	tc.Host.SessionOutputDir = t.TempDir()
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = "fixture", testdbseed.DefaultProjectID, f.session, callID
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, f.recorder, testdbseed.DefaultProjectID, f.session, "", callID, "command", parent.ArgsDigest, contract)
 	return f.runtime.Run(ctx, "command", args, tc)
 }
 
@@ -332,7 +332,7 @@ func (f *programFixture) bindMutationOwners(t *testing.T) {
 		Move: &native.MoveTool{Boundary: boundary}, Copy: &native.CopyTool{Boundary: boundary}, Mkdir: &native.MkdirTool{Boundary: boundary}, Chmod: &native.ChmodTool{Boundary: boundary},
 		Chown: &native.ChownTool{Boundary: boundary}, Times: &native.TimesTool{Boundary: boundary}, Extract: &native.ExtractArchiveTool{Boundary: boundary}})
 	testutil.FailErr(t, "mutation owners", err)
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {

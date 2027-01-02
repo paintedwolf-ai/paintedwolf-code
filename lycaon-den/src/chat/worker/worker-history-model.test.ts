@@ -1,23 +1,50 @@
 import { describe, expect, it } from "vitest";
 import {
+  allWorkerMessageReadStates,
+  allWorkerMessageSenderRoles,
+  allWorkerReplyStates,
+} from "../../api/enum-registries.ts";
+import {
   mergeWorkerHistoryMessages,
   mergeWorkerHistoryRounds,
   workerHistorySectionId,
   workerHistorySenderLabel,
-  workerInstructionStatusLabel,
+  workerMessageReadStateLabel,
+  workerReplyStateLabel,
   workerRoundDisposition,
 } from "./worker-history-model.ts";
 
 describe("worker-history-model", () => {
-  it("formats sender roles, instruction statuses, section ids, and round dispositions", () => {
+  it("maps every generated sender role, read state, and reply state to its label", () => {
     expect(workerHistorySectionId("job-1")).toBe("worker-history-job-1");
-    expect(workerHistorySenderLabel("coordinator")).toBe("Coordinator");
-    expect(workerHistorySenderLabel("worker")).toBe("Worker");
-    expect(workerHistorySenderLabel("person")).toBe("You");
-    expect(workerHistorySenderLabel("host")).toBe("Host");
-    expect(workerInstructionStatusLabel("applied")).toBe("Applied");
-    expect(workerInstructionStatusLabel("queued")).toBe("Queued");
-    expect(workerInstructionStatusLabel("not_applied")).toBe("Not applied");
+
+    const senderLabels: Record<string, string> = {
+      coordinator: "Coordinator",
+      worker: "Worker",
+      person: "You",
+      host: "Host",
+    };
+    for (const role of allWorkerMessageSenderRoles()) {
+      expect(workerHistorySenderLabel(role)).toBe(senderLabels[role]);
+    }
+
+    const readStates: Record<string, string> = {
+      read: "Read",
+      unread: "Unread",
+      blocked: "Could not be shown",
+    };
+    for (const state of allWorkerMessageReadStates()) {
+      expect(workerMessageReadStateLabel(state)).toBe(readStates[state]);
+    }
+
+    const replyStates: Record<string, string> = {
+      waiting: "Waiting for a reply",
+      answered: "Answered",
+      ended: "Closed without a reply",
+    };
+    for (const state of allWorkerReplyStates()) {
+      expect(workerReplyStateLabel(state)).toBe(replyStates[state]);
+    }
 
     expect(
       workerRoundDisposition(
@@ -43,8 +70,8 @@ describe("worker-history-model", () => {
           seq: 3,
           sender_role: "coordinator",
           body: "updated",
-          delivered: true,
-          instruction_status: "queued",
+          read: false,
+          read_state: "unread",
           created_at: "2026-11-15T01:03:00Z",
         },
       ],
@@ -53,23 +80,27 @@ describe("worker-history-model", () => {
           seq: 1,
           sender_role: "worker",
           body: "question",
-          delivered: true,
+          read: true,
+          read_state: "read",
+          read_at: "2026-11-15T01:02:00Z",
           needs_reply: true,
+          reply_state: "waiting",
           created_at: "2026-11-15T01:01:00Z",
         },
         {
           seq: 3,
           sender_role: "coordinator",
           body: "updated",
-          delivered: true,
-          instruction_status: "applied",
+          read: true,
+          read_state: "read",
+          read_at: "2026-11-15T01:04:00Z",
           created_at: "2026-11-15T01:03:00Z",
         },
       ],
     );
-    expect(mergedMessages.map((m) => [m.seq, m.instruction_status])).toEqual([
-      [1, undefined],
-      [3, "applied"],
+    expect(mergedMessages.map((m) => [m.seq, m.read_state, m.reply_state])).toEqual([
+      [1, "read", "waiting"],
+      [3, "read", undefined],
     ]);
 
     const mergedRounds = mergeWorkerHistoryRounds(

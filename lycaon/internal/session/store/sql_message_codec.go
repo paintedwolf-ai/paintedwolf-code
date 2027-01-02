@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -118,11 +120,13 @@ type messageJSONColumn struct {
 	updatable bool
 }
 
+const hostSecretRedactionColumn = "host_secret_redaction"
+
 // messageJSONColumns is the one list of JSON columns the message codec reads
 // and writes; navigation_refs pairs two fields and has its own codec.
 var messageJSONColumns = []messageJSONColumn{
 	{"tool_calls", func(m *api.Message) any { return &m.ToolCalls }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolCallsJson }, true},
-	{"host_secret_redaction", func(m *api.Message) any { return &m.HostSecretRedaction }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.HostSecretRedactionJson }, true},
+	{hostSecretRedactionColumn, func(m *api.Message) any { return &m.HostSecretRedaction }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.HostSecretRedactionJson }, true},
 	{"content_parts", func(m *api.Message) any { return &m.ContentParts }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ContentPartsJson }, true},
 	{"tool_result", func(m *api.Message) any { return &m.ToolResult }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolResultJson }, true},
 	{"worker_summary", func(m *api.Message) any { return &m.WorkerSummary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkerSummaryJson }, true},
@@ -161,6 +165,43 @@ func updateMessageJSONColumns(ctx context.Context, tx *sql.Tx, sessionID, messag
 	}
 	_, err := tx.ExecContext(ctx, updateMessageColumnsSQL, append(args, sessionID, messageID)...)
 	return err
+}
+
+// ErrMessageColumnUnreadable refuses a change that would replace stored data
+// the host cannot read.
+var ErrMessageColumnUnreadable = errors.New("stored message column cannot be read")
+
+// keepUnreadableColumns puts the stored text of every column that cannot be
+// read back into a changed row. The change saw such a column as absent, so a
+// value it wrote there is refused. A rescreen may still replace the record of
+// what was withheld, because withholding a secret must not fail on that record.
+func keepUnreadableColumns(row db.ListSessionMessagesRow, encoded *db.ListSessionMessagesRow, rescreen bool, screen func(string) string) error {
+	for _, column := range messageJSONColumns {
+		raw := *column.cell(&row)
+		if !column.updatable || db.UnmarshalJSON(raw, column.field(&api.Message{})) == nil {
+			continue
+		}
+		cell := column.cell(encoded)
+		if cell.Valid {
+			if rescreen && column.name == hostSecretRedactionColumn {
+				continue
+			}
+			return fmt.Errorf("%w: %s", ErrMessageColumnUnreadable, column.name)
+		}
+		if screen != nil {
+			raw.String = screen(raw.String)
+			// The column takes only JSON, and screening can break its quoting.
+			if !json.Valid([]byte(raw.String)) {
+				quoted, err := json.Marshal(raw.String)
+				if err != nil {
+					return fmt.Errorf("keep message %s: %w", column.name, err)
+				}
+				raw.String = string(quoted)
+			}
+		}
+		*cell = raw
+	}
+	return nil
 }
 
 // encodeMessageJSONFields encodes every declared JSON column into the row shape.

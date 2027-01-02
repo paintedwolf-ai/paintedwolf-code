@@ -28,23 +28,6 @@ type stubCoordinator struct {
 	prevByID    map[string]*api.CodeScan
 }
 
-func (s *stubCoordinator) List(_ context.Context, paths []string, limit int) ([]api.CodeScan, error) {
-	want := map[string]bool{}
-	for _, p := range paths {
-		want[p] = true
-	}
-	var out []api.CodeScan
-	for _, sc := range s.scans {
-		if len(want) == 0 || want[sc.CanonicalPath] {
-			out = append(out, sc)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
-}
-
 func (s *stubCoordinator) Get(_ context.Context, id string) (*api.CodeScan, error) {
 	sc, ok := s.scans[id]
 	if !ok {
@@ -105,7 +88,7 @@ func (s *stubPassStore) ListPassesWithScansForProject(_ context.Context, project
 	return out, nil
 }
 
-func (s *stubPassStore) PassIDsWithoutRoots(context.Context, string) ([]string, error) {
+func (s *stubPassStore) PassGaps(context.Context, string, string, string, string) ([]scanbase.PassGap, error) {
 	return nil, nil
 }
 
@@ -215,12 +198,24 @@ func (r *stubPassReadSession) ScanByID(_ context.Context, scanID string) (*api.C
 	return nil, nil
 }
 
+func (r *stubPassReadSession) SessionScans(_ context.Context, _, scanID string, _ func(string) bool) ([]api.CodeScan, error) {
+	var out []api.CodeScan
+	for _, pass := range r.store.passes {
+		for _, sc := range r.store.passScans[pass.PassID] {
+			if scanID == "" || sc.ID == scanID {
+				out = append(out, sc)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (r *stubPassReadSession) ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	return r.store.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
 
-func (r *stubPassReadSession) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	return r.store.PassIDsWithoutRoots(ctx, canonicalPath)
+func (r *stubPassReadSession) PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassGap, error) {
+	return r.store.PassGaps(ctx, projectID, rootID, incarnation, canonicalPath)
 }
 
 func (s *stubPassStore) ResolveScanPassForScope(_ context.Context, projectID, rootID, incarnation, _, scanID string) (string, bool, error) {
@@ -370,8 +365,8 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Coordinator: coord,
 		Passes:      passes,
 		Accounting:  acct,
-		ScannedDigest: func(_ context.Context, revision, rootPath, path string) string {
-			return revision + ":" + rootPath + "/" + path
+		ScannedDigest: func(_ context.Context, revision, rootPath, path string) (string, error) {
+			return revision + ":" + rootPath + "/" + path, nil
 		},
 	}
 	scope := scanrecords.RootScope{Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
@@ -595,7 +590,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		t.Errorf("scan_status of an unread session = %q, want an error", out)
 	}
 
-	// (b) Denied controls: unauthorized session or empty project returns zero rows.
+	// (b) A reader who is not admitted gets no rows, and hears that they are withheld.
 	for _, tc := range []struct {
 		name  string
 		scope scanrecords.SessionSummaryScope
@@ -605,10 +600,18 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 	} {
 		deniedReaders := &recordrelations.Readers{}
 		prov.BindSession(deniedReaders, sessionScope(tc.scope))
-		deniedOut, err := runSQL(t.Context(), deniedReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
+		status, statusGaps, err := deniedReaders.ScanStatus(t.Context(), recordrelations.Request{})
 		testutil.FailErr(t, "scan_status "+tc.name, err)
-		if deniedOut != "" {
-			t.Fatalf("scan_status %s leaked rows:\n%s", tc.name, deniedOut)
+		details, detailGaps, err := deniedReaders.ScanDetails(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "scan_details "+tc.name, err)
+		if len(status) != 0 || len(details) != 0 {
+			t.Fatalf("%s leaked rows: status %+v, details %+v", tc.name, status, details)
+		}
+		withheld := func(rel recordrelations.Name) []recordrelations.Incomplete {
+			return []recordrelations.Incomplete{{Reason: recordrelations.ReasonWithheld, Subject: string(rel), Count: 1}}
+		}
+		if !slices.Equal(statusGaps, withheld(recordrelations.ScanStatus)) || !slices.Equal(detailGaps, withheld(recordrelations.ScanDetails)) {
+			t.Errorf("%s: status gaps %+v, detail gaps %+v, want one withheld gap each", tc.name, statusGaps, detailGaps)
 		}
 	}
 }
@@ -829,4 +832,61 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 	if direct != want || unfiltered != want || joined != want {
 		t.Fatalf("page-boundary parity mismatch: direct=%q unfiltered=%q joined=%q, want %q", direct, unfiltered, joined, want)
 	}
+}
+
+func TestScanFindingsSeverityNormalizationAndDigestErrorPropagation(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	s1 := api.CodeScan{
+		ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: "/repo/a", ScannerID: "opengrep",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
+		SourceSnapshotID: "snap-1", SessionID: "sess-1", CreatedAt: now,
+		Findings: []api.SecurityFinding{
+			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-err"}, Level: api.FindingLevel("error"), Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
+			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-crit"}, Level: api.FindingLevel("CRITICAL"), Locations: []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}}},
+		},
+	}
+	coord := &stubCoordinator{
+		scans: map[string]api.CodeScan{"scan-1": s1},
+	}
+	passes := &stubPassStore{
+		passes: []scanbase.PassRecord{{
+			PassID: "pass-1", ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z",
+			RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: "/repo/a"}},
+			State:         "settled", Complete: true,
+		}},
+		passScans: map[string][]api.CodeScan{"pass-1": {s1}},
+	}
+	scope := scanrecords.RootScope{
+		Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1",
+		CanonicalPath: "/repo/a", Audience: "coord",
+	}
+
+	t.Run("normalizes vendor severities via shared rules", func(t *testing.T) {
+		prov := &scanrecords.Provider{Coordinator: coord, Passes: passes}
+		readers := &recordrelations.Readers{}
+		prov.BindRoot(readers, scope, "sess-1")
+		out, err := runSQL(ctx, readers, false, "SELECT fingerprint, severity, severity_rank FROM scan_findings ORDER BY severity_rank ASC, fingerprint")
+		testutil.FailErr(t, "scan_findings vendor severity", err)
+		want := "fp-crit|critical|0\nfp-err|high|1"
+		if out != want {
+			t.Fatalf("got %q, want %q", out, want)
+		}
+	})
+
+	t.Run("propagates ScannedDigest errors instead of emitting empty digest", func(t *testing.T) {
+		prov := &scanrecords.Provider{
+			Coordinator: coord,
+			Passes:      passes,
+			ScannedDigest: func(_ context.Context, _, _, _ string) (string, error) {
+				return "", errors.New("snapshot store unavailable")
+			},
+		}
+		readers := &recordrelations.Readers{}
+		prov.BindRoot(readers, scope, "sess-1")
+		_, err := runSQL(ctx, readers, false, "SELECT fingerprint, artifact_digest FROM scan_findings")
+		if err == nil {
+			t.Fatal("expected ScannedDigest error propagation, got nil")
+		}
+	})
 }

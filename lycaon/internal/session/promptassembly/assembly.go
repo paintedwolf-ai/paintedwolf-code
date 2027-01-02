@@ -4,7 +4,6 @@ package promptassembly
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -17,7 +16,6 @@ var assemblyLog = observability.LazyComponent("prompt_assembly")
 type Config struct {
 	CompactionViewApplied bool
 	CompactionConfig      compaction.CompactionConfig
-	SurfaceID             string
 }
 
 // Report describes prompt-history assembly steps applied for operator debug.
@@ -54,10 +52,6 @@ func Assemble(sess *api.Session, history []api.Message, deps Config) ([]api.Mess
 	report := Report{
 		TokensBefore: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(out)),
 		Strategies:   strategies,
-	}
-	if surface.IsOverlayAdjudication(deps.SurfaceID) {
-		out = compaction.DietOverlayPromoteMessages(out)
-		report.Strategies = append(report.Strategies, "surface:overlay_promote")
 	}
 	sealed := sealToolRoleBodies(out)
 	report.Strategies = append(report.Strategies, "seal:tool_bodies")

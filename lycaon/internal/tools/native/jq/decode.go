@@ -11,32 +11,32 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mikefarah/yq/v4/pkg/yqlib"
 	"gopkg.in/op/go-logging.v1"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/tools/native/docedit"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
-const maxDocumentDepth = 32
+var silenceYqlibLogging sync.Once
 
-var (
-	errDocumentDepthExceeded = errors.New("document depth exceeded")
-	silenceYqlibLogging      sync.Once
-)
+// silenceYqlib keeps the library's own log off the host's output.
+func silenceYqlib() {
+	silenceYqlibLogging.Do(func() { logging.SetLevel(logging.ERROR, "yq-lib") })
+}
 
 type documentFormat struct {
 	priority   int
 	extensions []string
-	parse      func(string) (editDocument, error)
+	open       func(string) (*docedit.Document, error)
 }
 
 // Auto detection tries concrete decoders in priority order.
 var documentFormats = map[string]documentFormat{
 	"auto": {},
-	"json": {1, []string{".json"}, parseJSONEdit},
-	"yaml": {2, []string{".yaml", ".yml"}, func(text string) (editDocument, error) { return parseYAMLEdit(text) }},
-	"toml": {3, []string{".toml"}, parseTOMLEdit},
+	"json": {1, []string{".json"}, docedit.OpenJSON},
+	"yaml": {2, []string{".yaml", ".yml"}, openYAML},
+	"toml": {3, []string{".toml"}, docedit.OpenTOML},
 }
 
 func formatsByPriority() []string {
@@ -74,62 +74,27 @@ func DetectFormat(path, explicit string) (string, error) {
 	return "auto", nil
 }
 
-// DecodeYAMLStream returns all documents in source order.
+// DecodeYAMLStream returns all documents in source order, as an edit of the
+// same text gives them to its program.
 func DecodeYAMLStream(data []byte) ([]any, error) {
-	silenceYqlibLogging.Do(func() {
-		logging.SetLevel(logging.ERROR, "yq-lib")
-	})
-	docs, err := yqlib.ReadDocuments(bytes.NewReader(data), yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
+	nodes, err := readYAMLNodes(string(data))
 	if err != nil {
 		return nil, err
 	}
-	if docs == nil || docs.Len() == 0 {
+	if len(nodes) == 0 {
 		return nil, errors.New("no document in file")
 	}
-	var inputs []any
-	for e := docs.Front(); e != nil; e = e.Next() {
-		node, ok := e.Value.(*yqlib.CandidateNode)
-		if !ok || node == nil {
-			continue
-		}
-		if candidateDepth(node) > maxDocumentDepth {
-			return nil, errDocumentDepthExceeded
-		}
-		v, err := candidateToAny(node)
+	inputs := make([]any, len(nodes))
+	for i, node := range nodes {
+		value, err := candidateValue(node, 0, false)
 		if err != nil {
 			return nil, err
 		}
-		inputs = append(inputs, v)
-	}
-	if len(inputs) == 0 {
-		return nil, errors.New("no document in file")
-	}
-	return inputs, nil
-}
-
-func candidateDepth(n *yqlib.CandidateNode) int {
-	if n == nil {
-		return 0
-	}
-	maxChild := 0
-	for _, c := range n.Content {
-		if d := candidateDepth(c); d > maxChild {
-			maxChild = d
+		if inputs[i], err = queryValue(value); err != nil {
+			return nil, err
 		}
 	}
-	return maxChild + 1
-}
-
-func candidateToAny(node *yqlib.CandidateNode) (any, error) {
-	raw, err := node.MarshalJSON()
-	if err != nil {
-		return nil, err
-	}
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 {
-		return nil, io.EOF
-	}
-	return decodeJSONValue(raw)
+	return inputs, nil
 }
 
 // DecodeJSONStream preserves integer identity across JSON values.

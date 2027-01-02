@@ -575,3 +575,31 @@ func TestGateReuseCeilings(t *testing.T) {
 		}
 	}
 }
+
+// Quieting a card about path rules that do not hold covers the rules it named.
+func TestAQuietedAnswerCoversOnlyThePathRulesItsCardNamed(t *testing.T) {
+	t.Parallel()
+	card := func(rules ...string) *gate.Decision {
+		d := &gate.Decision{Primary: api.GateUnobservedChannel, ReasonKey: "unobserved_channel:unconfined", Cited: []gate.Fact{
+			{Gate: api.GateUnobservedChannel, Key: "boundary.applied", Value: "no", Source: "confine"},
+		}}
+		for _, rule := range rules {
+			d.Cited = append(d.Cited, gate.Fact{Gate: api.GateUnobservedChannel, Key: gate.FactUnheldPathRule, Value: rule, Source: "rule"})
+		}
+		return d
+	}
+	quieted := map[string]bool{}
+	for _, subject := range hitl.QuietSubjectsFromDecision(card("notes.txt", "keys"), nil, "digest") {
+		quieted[subject.Key] = true
+	}
+	covers := func(key string) bool { return quieted[key] }
+	for _, tc := range []struct {
+		name  string
+		rules []string
+		want  bool
+	}{{"same", []string{"notes.txt", "keys"}, true}, {"fewer", []string{"keys"}, true}, {"none", nil, true}, {"new", []string{"keys", "plans"}, false}} {
+		if got := hitl.DecisionFullyQuieted(card(tc.rules...), nil, "digest", covers); got != tc.want {
+			t.Errorf("%s: quieted %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}

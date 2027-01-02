@@ -6,33 +6,27 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
-	report, err := workercompletion.DecodeCompleteLegArgs(args)
+// CheckDelivery decides whether a worker's report, given as the arguments of a
+// deliveries row, is acceptable. It records nothing.
+func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
+	report, err := workercompletion.DecodeReport(args)
 	if err != nil {
 		return nil, err
 	}
 	task, ok := r.Tasks.Lookup(ctx, tctx.Identity.WorkerJobID)
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
-	}
-	if len(report.CitedResults) > 0 {
-		actor := workerrecords.Actor{SessionID: tctx.Identity.SessionID, Role: workerrecords.RoleWorker, PrincipalID: tctx.Identity.SessionID}
-		earlier, err := r.Records.EarlierResults(ctx, actor)
-		if err != nil && !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-			return nil, err
-		}
-		if err := workercompletion.CheckCitedResults(report.CitedResults, earlier); err != nil {
-			return nil, err
-		}
 	}
 	if report.LegStatus == "complete" && validateCoverage != nil {
 		if err := validateCoverage(ctx, task, report.CoverageReview); err != nil {
@@ -43,11 +37,22 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 	if err != nil {
 		return nil, err
 	}
+	if len(report.CitedResults) > 0 {
+		actor := workerrecords.Actor{SessionID: tctx.Identity.SessionID, Role: workerrecords.RoleWorker, PrincipalID: tctx.Identity.SessionID}
+		earlier, err := r.Records.EarlierResults(ctx, actor)
+		if err != nil && !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+			return nil, err
+		}
+		input.Report.CitedResults, input.CitedRoundObservations, err = workercompletion.SettleCitedResults(report.CitedResults, earlier, input.ChildMessages)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return workercompletion.AcceptWorkerReport(ctx, task.ID, input)
 }
 
 func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, tctx tools.ToolContext, report workercompletion.WorkerCompletionReport) (workercompletion.WorkerSummaryEvalInput, error) {
-	if r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil {
+	if r.deps.Storage == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil {
 		return workercompletion.WorkerSummaryEvalInput{}, fmt.Errorf("worker report services unavailable")
 	}
 	child, err := r.deps.Storage.Sessions.Sessions.Get(ctx, tctx.Identity.SessionID)
@@ -69,10 +74,16 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 	if err != nil {
 		return workercompletion.WorkerSummaryEvalInput{}, err
 	}
-	projectRoots := manager.Workspace.ProjectRoots(ctx, task.ProjectID)
+	projectRoots, err := manager.Workspace.ProjectRoots(ctx, task.ProjectID)
+	if err != nil {
+		return workercompletion.WorkerSummaryEvalInput{}, err
+	}
+	var checkout []projectroot.RootRef
 	var workspaceChanges *workercompletion.WorkspaceChangeObservation
 	if task.WorkspaceRoot != "" {
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")
+		// Without the copy's record only what the round displayed can be cited.
+		checkout, _ = workspace.BranchRootAddresses(task.WorkspaceRoot)
 		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
 	}
 	bounds, err := manager.Workers.WorkerSummaryFinalizeOpts(ctx, child)
@@ -83,10 +94,11 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 		AgentType: task.AgentType, MaxChars: bounds.MaxChars, Report: report,
 		ChildSessionID: child.ID, ChildMessages: messages, ProjectDir: projectDir,
 		BaseRevision: r.workerBaseRevision(ctx, task, child.ID),
-		ProjectRoots: projectRoots, ActiveRootID: child.WorkspaceRootID,
+		ProjectRoots: projectRoots, ActiveRootID: child.WorkspaceRootID, Checkout: checkout,
 		WorkspaceChanges: workspaceChanges,
 		WorkspaceCheck:   bounds.WorkspaceCheck, Ledger: workercloseout.LedgerForMessages(bounds.Ledger, messages),
-		Hints: bounds.WorkflowHints, Pipeline: bounds.Pipeline, Reach: toolreach.FromContext(ctx),
+		SessionLedger: bounds.Ledger,
+		Hints:         bounds.WorkflowHints, Pipeline: bounds.Pipeline, Reach: toolreach.FromContext(ctx),
 	}, nil
 }
 
@@ -109,7 +121,7 @@ func (r *Runtime) workerBaseRevision(ctx context.Context, task *wire.WorkerTask,
 		return ""
 	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
-	w, err := r.Records.Worker(ctx, workerrecords.Actor{
+	w, err := r.Records.WorkerIdentity(ctx, workerrecords.Actor{
 		SessionID:   parentID,
 		Role:        workerrecords.RoleCoordinator,
 		PrincipalID: parentID,

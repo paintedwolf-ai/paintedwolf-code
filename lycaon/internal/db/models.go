@@ -232,6 +232,7 @@ type BriefingTargets struct {
 }
 
 type CallReservations struct {
+	RootID    string         `json:"root_id"`
 	Path      string         `json:"path"`
 	Agent     string         `json:"agent"`
 	SessionID sql.NullString `json:"session_id"`
@@ -263,8 +264,10 @@ type CheckpointAnchors struct {
 
 type CheckpointDecisionStamps struct {
 	SessionID    string `json:"session_id"`
+	CheckpointID string `json:"checkpoint_id"`
 	ToolCallID   string `json:"tool_call_id"`
 	DecisionJson string `json:"decision_json"`
+	AfterResult  int64  `json:"after_result"`
 	CreatedAt    string `json:"created_at"`
 }
 
@@ -353,13 +356,13 @@ type CodeScans struct {
 type CommandCompletions struct {
 	SessionID    string `json:"session_id"`
 	Handle       string `json:"handle"`
+	Attempt      int64  `json:"attempt"`
 	OccurrenceID string `json:"occurrence_id"`
 	Outcome      string `json:"outcome"`
 	Code         string `json:"code"`
 	Digest       string `json:"digest"`
 	FinishedAt   string `json:"finished_at"`
 	PublishedAt  string `json:"published_at"`
-	Observed     int64  `json:"observed"`
 }
 
 type CommandInvocations struct {
@@ -405,6 +408,14 @@ type ContentBlobObjects struct {
 type ContentBlobReclaimQueue struct {
 	ProjectID string `json:"project_id"`
 	Sha256    string `json:"sha256"`
+}
+
+type ContentReviewSkips struct {
+	ID        string         `json:"id"`
+	ProjectID string         `json:"project_id"`
+	RootID    sql.NullString `json:"root_id"`
+	Path      string         `json:"path"`
+	EndsAt    sql.NullString `json:"ends_at"`
 }
 
 type CoordinatorCompletionCues struct {
@@ -495,6 +506,7 @@ type EditorDocuments struct {
 	HeldAgentVersionID   string `json:"held_agent_version_id"`
 	Absent               int64  `json:"absent"`
 	OutsideParentBinding string `json:"outside_parent_binding"`
+	EntryIdentity        string `json:"entry_identity"`
 }
 
 type EditorMutations struct {
@@ -576,23 +588,51 @@ type EditorReplicas struct {
 	CreatedAt   string         `json:"created_at"`
 }
 
-type EditorRetargets struct {
-	BranchID          string `json:"branch_id"`
-	ID                string `json:"id"`
-	ProjectID         string `json:"project_id"`
-	RootID            string `json:"root_id"`
-	SourceOperationID string `json:"source_operation_id"`
-	FromPath          string `json:"from_path"`
-	ToPath            string `json:"to_path"`
-	CreatedAt         string `json:"created_at"`
-}
-
 type EditorSavePins struct {
 	OperationID string `json:"operation_id"`
 	DocumentID  string `json:"document_id"`
 	Revision    int64  `json:"revision"`
 	ClientID    string `json:"client_id"`
 	CreatedAt   string `json:"created_at"`
+}
+
+type EventLog struct {
+	GlobalSeq        int64          `json:"global_seq"`
+	Epoch            string         `json:"epoch"`
+	SessionID        sql.NullString `json:"session_id"`
+	PayloadJson      sql.NullString `json:"payload_json"`
+	Kind             string         `json:"kind"`
+	TaskID           sql.NullString `json:"task_id"`
+	RequirementID    sql.NullString `json:"requirement_id"`
+	Round            int64          `json:"round"`
+	SourceRecordID   string         `json:"source_record_id"`
+	TaskOutcome      sql.NullString `json:"task_outcome"`
+	RequirementState sql.NullString `json:"requirement_state"`
+	CreatedAt        string         `json:"created_at"`
+}
+
+type EventLogAudience struct {
+	GlobalSeq int64  `json:"global_seq"`
+	SessionID string `json:"session_id"`
+}
+
+type EventLogState struct {
+	Singleton int64  `json:"singleton"`
+	Epoch     string `json:"epoch"`
+}
+
+type EventLogVisibilityEpochs struct {
+	SessionID    string `json:"session_id"`
+	LedgerEpoch  string `json:"ledger_epoch"`
+	BasisKey     string `json:"basis_key"`
+	VisibleEpoch string `json:"visible_epoch"`
+	NextSeq      int64  `json:"next_seq"`
+}
+
+type EventLogVisibleSeq struct {
+	VisibleEpoch string `json:"visible_epoch"`
+	Seq          int64  `json:"seq"`
+	GlobalSeq    int64  `json:"global_seq"`
 }
 
 type EventOutbox struct {
@@ -850,6 +890,7 @@ type InvocationProgramExecutions struct {
 	StartedAt                       string         `json:"started_at"`
 	SettledAt                       sql.NullString `json:"settled_at"`
 	NativeGapJson                   string         `json:"native_gap_json"`
+	StatementsJson                  string         `json:"statements_json"`
 }
 
 type InvocationProgramNodes struct {
@@ -861,27 +902,6 @@ type InvocationProgramNodes struct {
 	Line         int64  `json:"line"`
 	ColumnNumber int64  `json:"column_number"`
 	State        string `json:"state"`
-}
-
-type InvocationProgramObjectives struct {
-	ProgramID         string `json:"program_id"`
-	SessionID         string `json:"session_id"`
-	RootSessionID     string `json:"root_session_id"`
-	TurnID            string `json:"turn_id"`
-	ObjectiveID       string `json:"objective_id"`
-	ToolCallID        string `json:"tool_call_id"`
-	ToolName          string `json:"tool_name"`
-	RunDisposition    string `json:"run_disposition"`
-	ArtifactKind      string `json:"artifact_kind"`
-	ArtifactIdentity  string `json:"artifact_identity"`
-	ArtifactVersion   string `json:"artifact_version"`
-	PredicateKind     string `json:"predicate_kind"`
-	PredicateChecker  string `json:"predicate_checker"`
-	PredicateSelector string `json:"predicate_selector"`
-	PredicateExpected string `json:"predicate_expected"`
-	DisplayName       string `json:"display_name"`
-	DeclaredAt        string `json:"declared_at"`
-	AdmittedAt        string `json:"admitted_at"`
 }
 
 type InvocationProgramOutputs struct {
@@ -904,23 +924,24 @@ type InvocationProgramOutputs struct {
 	InlineDigest      string         `json:"inline_digest"`
 	InlineBody        []byte         `json:"inline_body"`
 	BlobID            sql.NullString `json:"blob_id"`
+	State             string         `json:"state"`
+	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
-type InvocationProgramProgress struct {
-	ExecutionID             string         `json:"execution_id"`
-	ProgramID               string         `json:"program_id"`
-	ActorID                 string         `json:"actor_id"`
-	SessionID               string         `json:"session_id"`
-	RootSessionID           string         `json:"root_session_id"`
-	ScopeJson               string         `json:"scope_json"`
-	ArgumentsRepresentation string         `json:"arguments_representation"`
-	ArgumentsDigest         string         `json:"arguments_digest"`
-	ArgumentsRef            string         `json:"arguments_ref"`
-	State                   string         `json:"state"`
-	OwnerInvoked            int64          `json:"owner_invoked"`
-	DetailRef               string         `json:"detail_ref"`
-	StartedAt               string         `json:"started_at"`
-	SettledAt               sql.NullString `json:"settled_at"`
+type InvocationProgramPublicationFallbacks struct {
+	WriteID        string         `json:"write_id"`
+	ProgramID      sql.NullString `json:"program_id"`
+	PortionIndex   int64          `json:"portion_index"`
+	SessionID      string         `json:"session_id"`
+	ChatSessionID  string         `json:"chat_session_id"`
+	FallbackJson   string         `json:"fallback_json"`
+	FallbackDigest string         `json:"fallback_digest"`
+}
+
+type InvocationProgramPublicationPages struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
 }
 
 type InvocationProgramPublications struct {
@@ -933,6 +954,7 @@ type InvocationProgramPublications struct {
 	ChatSessionID       string `json:"chat_session_id"`
 	SharedCustodyStart  int64  `json:"shared_custody_start"`
 	Materialized        int64  `json:"materialized"`
+	DamagedError        string `json:"damaged_error"`
 }
 
 type InvocationProgramRevisionPinSegments struct {
@@ -991,8 +1013,6 @@ type InvocationPrograms struct {
 	StatusCode      sql.NullInt64  `json:"status_code"`
 	StopCode        string         `json:"stop_code"`
 	DetailRef       string         `json:"detail_ref"`
-	ProgressState   string         `json:"progress_state"`
-	ProgressRef     string         `json:"progress_ref"`
 	TraceEvents     int64          `json:"trace_events"`
 	TraceBytes      int64          `json:"trace_bytes"`
 	StartedAt       string         `json:"started_at"`
@@ -1014,7 +1034,7 @@ type InvocationReceipts struct {
 	EvidencePolicy       string         `json:"evidence_policy"`
 	RecoveryPolicy       string         `json:"recovery_policy"`
 	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
+	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
 	OwnerRef             string         `json:"owner_ref"`
@@ -1029,6 +1049,14 @@ type InvocationReceipts struct {
 	FailureOwnerRef      string         `json:"failure_owner_ref"`
 	StartedAt            string         `json:"started_at"`
 	SettledAt            sql.NullString `json:"settled_at"`
+}
+
+type LandableWorkerOverlays struct {
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	WorkspaceRelpath string         `json:"workspace_relpath"`
+	CreatedAt        string         `json:"created_at"`
 }
 
 type LandedChanges struct {
@@ -1257,24 +1285,6 @@ type MessagesFts struct {
 	Kind    string `json:"kind"`
 }
 
-type MidTurnNoteRepairs struct {
-	SessionID              string `json:"session_id"`
-	CarrierID              string `json:"carrier_id"`
-	DraftRevision          int64  `json:"draft_revision"`
-	IntentID               string `json:"intent_id"`
-	Token                  string `json:"token"`
-	SurfaceID              string `json:"surface_id"`
-	ScreenedDraftRef       string `json:"screened_draft_ref"`
-	ScreenedDraftText      string `json:"screened_draft_text"`
-	EvidenceBoundaryJson   string `json:"evidence_boundary_json"`
-	Status                 string `json:"status"`
-	PublishedNoteID        string `json:"published_note_id"`
-	PublishedContentSha256 string `json:"published_content_sha256"`
-	AcceptedBodySha256     string `json:"accepted_body_sha256"`
-	CreatedAt              string `json:"created_at"`
-	UpdatedAt              string `json:"updated_at"`
-}
-
 type ModelOutputProjections struct {
 	ModelOutputID string `json:"model_output_id"`
 	MessageSeq    int64  `json:"message_seq"`
@@ -1295,6 +1305,18 @@ type ModelOutputs struct {
 	FinishReason      string `json:"finish_reason"`
 	CreatedAt         string `json:"created_at"`
 	SettledAt         string `json:"settled_at"`
+}
+
+type OwedResults struct {
+	SessionID      string         `json:"session_id"`
+	Kind           string         `json:"kind"`
+	SourceID       string         `json:"source_id"`
+	Attempt        int64          `json:"attempt"`
+	OpenedAt       string         `json:"opened_at"`
+	StartsTurn     int64          `json:"starts_turn"`
+	ChecklistWaits int64          `json:"checklist_waits"`
+	ClosedAt       sql.NullString `json:"closed_at"`
+	ClosedRef      sql.NullString `json:"closed_ref"`
 }
 
 type PendingCheckpointScopes struct {
@@ -1340,21 +1362,22 @@ type PersonActions struct {
 }
 
 type ProcessRuns struct {
-	Handle      string         `json:"handle"`
-	Attempt     int64          `json:"attempt"`
-	SessionID   string         `json:"session_id"`
-	Incarnation string         `json:"incarnation"`
-	Mode        string         `json:"mode"`
-	Command     string         `json:"command"`
-	StartedAt   string         `json:"started_at"`
-	EndedAt     sql.NullString `json:"ended_at"`
-	Outcome     sql.NullString `json:"outcome"`
-	SubState    sql.NullString `json:"sub_state"`
-	Reason      sql.NullString `json:"reason"`
-	Failure     sql.NullString `json:"failure"`
-	ExitCode    sql.NullInt64  `json:"exit_code"`
-	Signal      sql.NullString `json:"signal"`
-	Refusals    sql.NullInt64  `json:"refusals"`
+	Handle       string         `json:"handle"`
+	Attempt      int64          `json:"attempt"`
+	SessionID    string         `json:"session_id"`
+	Incarnation  string         `json:"incarnation"`
+	Mode         string         `json:"mode"`
+	Backgrounded int64          `json:"backgrounded"`
+	Command      string         `json:"command"`
+	StartedAt    string         `json:"started_at"`
+	EndedAt      sql.NullString `json:"ended_at"`
+	Outcome      sql.NullString `json:"outcome"`
+	SubState     sql.NullString `json:"sub_state"`
+	Reason       sql.NullString `json:"reason"`
+	Failure      sql.NullString `json:"failure"`
+	ExitCode     sql.NullInt64  `json:"exit_code"`
+	Signal       sql.NullString `json:"signal"`
+	Refusals     sql.NullInt64  `json:"refusals"`
 }
 
 type ProjectPromotions struct {
@@ -1465,9 +1488,77 @@ type PythonReceipts struct {
 	CompletedAt string `json:"completed_at"`
 }
 
+type PythonSettlementSteps struct {
+	ID             int64          `json:"id"`
+	ExecutionID    string         `json:"execution_id"`
+	Position       int64          `json:"position"`
+	ChangeJson     string         `json:"change_json"`
+	Content        []byte         `json:"content"`
+	OperationsJson string         `json:"operations_json"`
+	ExpectedJson   string         `json:"expected_json"`
+	PublishedJson  sql.NullString `json:"published_json"`
+	FailureJson    sql.NullString `json:"failure_json"`
+	Finished       int64          `json:"finished"`
+}
+
+type PythonSettlements struct {
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	Outcome     string `json:"outcome"`
+	RecordJson  string `json:"record_json"`
+}
+
+type QueueHolds struct {
+	SessionID string `json:"session_id"`
+	Holder    string `json:"holder"`
+}
+
+type RecordCommits struct {
+	SessionID      string         `json:"session_id"`
+	OperationID    string         `json:"operation_id"`
+	Position       int64          `json:"position"`
+	ToolCallID     string         `json:"tool_call_id"`
+	Principal      string         `json:"principal"`
+	State          string         `json:"state"`
+	SetAside       string         `json:"set_aside"`
+	CommitRequests sql.NullString `json:"commit_requests"`
+	EndRequests    sql.NullString `json:"end_requests"`
+	CommitOutcome  sql.NullString `json:"commit_outcome"`
+	EndOutcome     sql.NullString `json:"end_outcome"`
+	RootID         string         `json:"root_id"`
+	RootGeneration int64          `json:"root_generation"`
+	Holder         string         `json:"holder"`
+	Fence          int64          `json:"fence"`
+	CreatedAt      string         `json:"created_at"`
+	SettledAt      string         `json:"settled_at"`
+	StoppedAt      string         `json:"stopped_at"`
+	ApprovalID     string         `json:"approval_id"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`
+}
+
+type ReleasedFiles struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+type ResultDecisions struct {
+	ID                   string         `json:"id"`
+	SessionID            string         `json:"session_id"`
+	Relation             string         `json:"relation"`
+	ResultID             string         `json:"result_id"`
+	RequestJson          string         `json:"request_json"`
+	ToolCallID           string         `json:"tool_call_id"`
+	Outcome              string         `json:"outcome"`
+	Code                 string         `json:"code"`
+	ConflictingPathsJson string         `json:"conflicting_paths_json"`
+	ReportJson           string         `json:"report_json"`
+	RequestedAt          string         `json:"requested_at"`
+	SettledAt            sql.NullString `json:"settled_at"`
 }
 
 type RewindOperations struct {
@@ -1618,6 +1709,20 @@ type ScanPassRootProofs struct {
 	RecordedAt        string `json:"recorded_at"`
 }
 
+type ScanRequests struct {
+	ID             string         `json:"id"`
+	SessionID      string         `json:"session_id"`
+	CategoriesJson string         `json:"categories_json"`
+	PathsJson      sql.NullString `json:"paths_json"`
+	StartJson      string         `json:"start_json"`
+	State          string         `json:"state"`
+	PassID         string         `json:"pass_id"`
+	ScanIdsJson    string         `json:"scan_ids_json"`
+	SelectionFault string         `json:"selection_fault"`
+	Error          string         `json:"error"`
+	CreatedAt      string         `json:"created_at"`
+}
+
 type ScanRunFacts struct {
 	ScanID                string `json:"scan_id"`
 	BaseSnapshotID        string `json:"base_snapshot_id"`
@@ -1633,6 +1738,7 @@ type ScanRunFacts struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 type ScanSecretIdentities struct {
@@ -1742,15 +1848,15 @@ type SessionProgress struct {
 	UpdatedAt       string `json:"updated_at"`
 	DocumentVersion int64  `json:"document_version"`
 	NextItemSeq     int64  `json:"next_item_seq"`
+	NextCheckSeq    int64  `json:"next_check_seq"`
 }
 
 type SessionProgressItems struct {
-	SessionID        string `json:"session_id"`
-	ItemID           string `json:"item_id"`
-	Ord              int64  `json:"ord"`
-	State            string `json:"state"`
-	Label            string `json:"label"`
-	VerificationJson string `json:"verification_json"`
+	SessionID string `json:"session_id"`
+	ItemID    string `json:"item_id"`
+	Ord       int64  `json:"ord"`
+	State     string `json:"state"`
+	Label     string `json:"label"`
 }
 
 type SessionScanBindings struct {
@@ -1836,6 +1942,7 @@ type Sessions struct {
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
 	ScratchName          string         `json:"scratch_name"`
 	WorkerGeneration     int64          `json:"worker_generation"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 }
 
 type SourceAgentPresentations struct {
@@ -1921,9 +2028,14 @@ type SourceCommandWindowCoverage struct {
 	OmittedBoundaries int64  `json:"omitted_boundaries"`
 }
 
-type SourceCommandWindowObjects struct {
-	WindowID string `json:"window_id"`
-	Sha256   string `json:"sha256"`
+type SourceCommandWindowStarts struct {
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
 }
 
 type SourceCommandWindows struct {
@@ -2405,6 +2517,23 @@ type StoreMeta struct {
 	Value string `json:"value"`
 }
 
+type TaskEventWatermarks struct {
+	TaskID           string        `json:"task_id"`
+	TaskKind         string        `json:"task_kind"`
+	SessionID        string        `json:"session_id"`
+	LedgerEpoch      string        `json:"ledger_epoch"`
+	StartedGlobalSeq int64         `json:"started_global_seq"`
+	SettledGlobalSeq sql.NullInt64 `json:"settled_global_seq"`
+}
+
+type TaskVisibleWatermarks struct {
+	TaskID       string        `json:"task_id"`
+	SessionID    string        `json:"session_id"`
+	VisibleEpoch string        `json:"visible_epoch"`
+	StartedSeq   int64         `json:"started_seq"`
+	SettledSeq   sql.NullInt64 `json:"settled_seq"`
+}
+
 type TurnAttemptCloseouts struct {
 	TurnAttemptID string `json:"turn_attempt_id"`
 	CloseoutJson  string `json:"closeout_json"`
@@ -2473,6 +2602,16 @@ type Turns struct {
 	CompletedAt         sql.NullString `json:"completed_at"`
 	ProgressedAt        string         `json:"progressed_at"`
 	ContinuationHandoff int64          `json:"continuation_handoff"`
+	StoppedBy           string         `json:"stopped_by"`
+	LossRecovered       int64          `json:"loss_recovered"`
+}
+
+type UndecidedWorkerOverlays struct {
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	WorkspaceRelpath string         `json:"workspace_relpath"`
+	CreatedAt        string         `json:"created_at"`
 }
 
 type VaultUnlocks struct {
@@ -2485,30 +2624,6 @@ type VaultUnlocks struct {
 	UnlockedAt    string         `json:"unlocked_at"`
 	EndedAt       sql.NullString `json:"ended_at"`
 	EndReason     sql.NullString `json:"end_reason"`
-}
-
-type VerificationSettlements struct {
-	ProgramID            string        `json:"program_id"`
-	TerminalOccurrenceID string        `json:"terminal_occurrence_id"`
-	SessionID            string        `json:"session_id"`
-	RootSessionID        string        `json:"root_session_id"`
-	TurnID               string        `json:"turn_id"`
-	ObjectiveID          string        `json:"objective_id"`
-	ToolCallID           string        `json:"tool_call_id"`
-	ChildReceiptID       string        `json:"child_receipt_id"`
-	RunDisposition       string        `json:"run_disposition"`
-	ExecutionState       string        `json:"execution_state"`
-	ObservedVerdict      string        `json:"observed_verdict"`
-	ObjectiveDecision    string        `json:"objective_decision"`
-	ExitCode             sql.NullInt64 `json:"exit_code"`
-	AssertionSatisfied   sql.NullInt64 `json:"assertion_satisfied"`
-	SourceRevision       string        `json:"source_revision"`
-	SourceRootDigest     string        `json:"source_root_digest"`
-	Subject              string        `json:"subject"`
-	DetailRef            string        `json:"detail_ref"`
-	RefusalCode          string        `json:"refusal_code"`
-	DisplayName          string        `json:"display_name"`
-	SettledAt            string        `json:"settled_at"`
 }
 
 type WaitLeases struct {
@@ -2560,6 +2675,15 @@ type WatchDeliveries struct {
 	CommittedAt      sql.NullString `json:"committed_at"`
 }
 
+type WatchFiresOwedTurn struct {
+	SessionID      string `json:"session_id"`
+	PresentationID string `json:"presentation_id"`
+}
+
+type WatchFiresWithJob struct {
+	PresentationID string `json:"presentation_id"`
+}
+
 type WatchMatches struct {
 	MatchID            string         `json:"match_id"`
 	WatchID            string         `json:"watch_id"`
@@ -2576,21 +2700,80 @@ type WatchMatches struct {
 	ReceiptHandle      sql.NullString `json:"receipt_handle"`
 }
 
-type WatchPresentationClaims struct {
-	ClaimID              string         `json:"claim_id"`
-	SessionID            string         `json:"session_id"`
-	WorkerJobID          sql.NullString `json:"worker_job_id"`
-	DestinationScope     string         `json:"destination_scope"`
-	ProducerOccurrenceID string         `json:"producer_occurrence_id"`
-	ClaimKind            string         `json:"claim_kind"`
-	State                string         `json:"state"`
-	ReceiptID            string         `json:"receipt_id"`
-	CreatedAt            string         `json:"created_at"`
-}
-
 type WatchProjectSequences struct {
 	ProjectID string `json:"project_id"`
 	Sequence  int64  `json:"sequence"`
+}
+
+type WatchQueryDeliveries struct {
+	ID                    int64          `json:"id"`
+	PresentationID        string         `json:"presentation_id"`
+	WatchID               string         `json:"watch_id"`
+	Handle                string         `json:"handle"`
+	SessionID             string         `json:"session_id"`
+	OwnerID               string         `json:"owner_id"`
+	VisibilityFingerprint string         `json:"visibility_fingerprint"`
+	EnvelopeJson          string         `json:"envelope_json"`
+	RowBytes              int64          `json:"row_bytes"`
+	CreatedAt             string         `json:"created_at"`
+	OfferedAt             sql.NullString `json:"offered_at"`
+	JobHandle             string         `json:"job_handle"`
+	ShownAt               sql.NullString `json:"shown_at"`
+	ShownRef              sql.NullString `json:"shown_ref"`
+}
+
+type WatchQueryRetainedBodies struct {
+	Handle    string `json:"handle"`
+	WatchID   string `json:"watch_id"`
+	BodyJson  string `json:"body_json"`
+	ExpiresAt string `json:"expires_at"`
+	CreatedAt string `json:"created_at"`
+}
+
+type WatchQuerySubscriptions struct {
+	SavedObjectsJson       string `json:"saved_objects_json"`
+	WatchID                string `json:"watch_id"`
+	Handle                 string `json:"handle"`
+	InvocationID           string `json:"invocation_id"`
+	ProjectID              string `json:"project_id"`
+	SessionID              string `json:"session_id"`
+	OwnerID                string `json:"owner_id"`
+	Role                   string `json:"role"`
+	VisibilityFingerprint  string `json:"visibility_fingerprint"`
+	RootID                 string `json:"root_id"`
+	BaselineID             string `json:"baseline_id"`
+	IncludedResultsJson    string `json:"included_results_json"`
+	SqlText                string `json:"sql_text"`
+	DatabaseOperand        string `json:"database_operand"`
+	Mode                   string `json:"mode"`
+	ParamsJson             string `json:"params_json"`
+	AttachedJson           string `json:"attached_json"`
+	OnJson                 string `json:"on_json"`
+	KeysJson               string `json:"keys_json"`
+	Since                  string `json:"since"`
+	Repeat                 int64  `json:"repeat"`
+	DeliveryMode           string `json:"delivery_mode"`
+	ExpiresAt              string `json:"expires_at"`
+	Standing               int64  `json:"standing"`
+	State                  string `json:"state"`
+	Paused                 int64  `json:"paused"`
+	Held                   int64  `json:"held"`
+	TerminalReason         string `json:"terminal_reason"`
+	PositionJson           string `json:"position_json"`
+	Complete               int64  `json:"complete"`
+	Armed                  int64  `json:"armed"`
+	MultisetJson           string `json:"multiset_json"`
+	KeyedJson              string `json:"keyed_json"`
+	ResultDigest           string `json:"result_digest"`
+	OccurrenceEpoch        string `json:"occurrence_epoch"`
+	ExaminedThrough        int64  `json:"examined_through"`
+	DeliveredThrough       int64  `json:"delivered_through"`
+	PendingOccJson         string `json:"pending_occ_json"`
+	ConsecutiveSqlFailures int64  `json:"consecutive_sql_failures"`
+	AnchorTime             string `json:"anchor_time"`
+	LastEvalID             int64  `json:"last_eval_id"`
+	LastBootID             string `json:"last_boot_id"`
+	UpdatedAt              string `json:"updated_at"`
 }
 
 type WatchRegistrations struct {
@@ -2681,11 +2864,34 @@ type WatchSessionState struct {
 	QueuedWakeBatchID  sql.NullString `json:"queued_wake_batch_id"`
 }
 
+type WatchTableRevisions struct {
+	TableName string `json:"table_name"`
+	Revision  int64  `json:"revision"`
+}
+
 type WatchWaitSelections struct {
 	LeaseID   string         `json:"lease_id"`
 	WatchID   string         `json:"watch_id"`
 	Handle    string         `json:"handle"`
 	ExpiresAt sql.NullString `json:"expires_at"`
+}
+
+type WatchWakeWork struct {
+	ID        int64  `json:"id"`
+	Store     string `json:"store"`
+	TableName string `json:"table_name"`
+	ProjectID string `json:"project_id"`
+	Folder    string `json:"folder"`
+	Revision  int64  `json:"revision"`
+	CreatedAt string `json:"created_at"`
+}
+
+type WorkerAssignmentState struct {
+	WorkerID             string `json:"worker_id"`
+	LatestJobID          string `json:"latest_job_id"`
+	LatestRoundUnsettled int64  `json:"latest_round_unsettled"`
+	HasUnlandedChanges   int64  `json:"has_unlanded_changes"`
+	LatestChangedState   string `json:"latest_changed_state"`
 }
 
 type WorkerAttempts struct {
@@ -2714,11 +2920,47 @@ type WorkerBaselines struct {
 	CreatedAt      string `json:"created_at"`
 }
 
+type WorkerCurrentOutcomes struct {
+	WorkerJobID     string         `json:"worker_job_id"`
+	ProjectID       string         `json:"project_id"`
+	ParentSessionID string         `json:"parent_session_id"`
+	OutcomeKind     string         `json:"outcome_kind"`
+	OutcomeID       sql.NullString `json:"outcome_id"`
+	DeliveredAt     sql.NullString `json:"delivered_at"`
+	CompletedAt     sql.NullString `json:"completed_at"`
+	CreatedAt       string         `json:"created_at"`
+}
+
+type WorkerDecisionLog struct {
+	DecisionID      string         `json:"decision_id"`
+	Transition      string         `json:"transition"`
+	ParentSessionID string         `json:"parent_session_id"`
+	ChildSessionID  string         `json:"child_session_id"`
+	JobID           string         `json:"job_id"`
+	Question        string         `json:"question"`
+	OptionsJson     string         `json:"options_json"`
+	BlockerClass    string         `json:"blocker_class"`
+	ArtifactIdsJson string         `json:"artifact_ids_json"`
+	RetryOf         sql.NullString `json:"retry_of"`
+	CreatedAt       string         `json:"created_at"`
+}
+
 type WorkerDecisions struct {
-	ChildSessionID string `json:"child_session_id"`
-	JobID          string `json:"job_id"`
-	DecisionJson   string `json:"decision_json"`
-	CreatedAt      string `json:"created_at"`
+	ChildSessionID string         `json:"child_session_id"`
+	JobID          string         `json:"job_id"`
+	DecisionJson   string         `json:"decision_json"`
+	CreatedAt      string         `json:"created_at"`
+	ID             string         `json:"id"`
+	DeliveredAt    sql.NullString `json:"delivered_at"`
+}
+
+type WorkerDeliveries struct {
+	JobID            string `json:"job_id"`
+	ReportJson       string `json:"report_json"`
+	ToolCallID       string `json:"tool_call_id"`
+	SourceRevision   string `json:"source_revision"`
+	SourceRootDigest string `json:"source_root_digest"`
+	AcceptedAt       string `json:"accepted_at"`
 }
 
 type WorkerDependencies struct {
@@ -2787,17 +3029,30 @@ type WorkerJobs struct {
 	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
 	HoldReason          string         `json:"hold_reason"`
 	IsolatedWorkspace   int64          `json:"isolated_workspace"`
+	WorkspaceRootsJson  string         `json:"workspace_roots_json"`
 }
 
-type WorkerMessageDeliveries struct {
-	WorkerID            string        `json:"worker_id"`
-	RecipientSessionID  string        `json:"recipient_session_id"`
-	Generation          int64         `json:"generation"`
-	DeliveredThroughSeq int64         `json:"delivered_through_seq"`
-	PageID              string        `json:"page_id"`
-	PageFirstSeq        sql.NullInt64 `json:"page_first_seq"`
-	PageLastSeq         sql.NullInt64 `json:"page_last_seq"`
-	UpdatedAt           string        `json:"updated_at"`
+type WorkerMessageBlocks struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	Reason          string `json:"reason"`
+	At              string `json:"at"`
+}
+
+type WorkerMessageReads struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	ReadAt          string `json:"read_at"`
+	Source          string `json:"source"`
+	Ref             string `json:"ref"`
+}
+
+type WorkerMessageReplies struct {
+	WorkerID   string `json:"worker_id"`
+	MessageSeq int64  `json:"message_seq"`
+	ReplyToSeq int64  `json:"reply_to_seq"`
 }
 
 type WorkerMessages struct {
@@ -2807,10 +3062,10 @@ type WorkerMessages struct {
 	SenderRole    string        `json:"sender_role"`
 	SenderID      string        `json:"sender_id"`
 	RecipientRole string        `json:"recipient_role"`
+	Kind          string        `json:"kind"`
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`
-	ReplyToSeq    sql.NullInt64 `json:"reply_to_seq"`
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
@@ -2825,14 +3080,18 @@ type WorkerOperations struct {
 	CreatedAt     string `json:"created_at"`
 }
 
-type WorkerOutcomeDeliveries struct {
-	WorkerJobID string `json:"worker_job_id"`
-	DeliveredAt string `json:"delivered_at"`
-}
-
 type WorkerPrerequisites struct {
 	WorkerJobID    string `json:"worker_job_id"`
 	PrerequisiteID string `json:"prerequisite_id"`
+}
+
+type WorkerReplyRequests struct {
+	WorkerID  string         `json:"worker_id"`
+	Seq       int64          `json:"seq"`
+	State     string         `json:"state"`
+	ClosedBy  string         `json:"closed_by"`
+	ClosedAt  sql.NullString `json:"closed_at"`
+	AnswerSeq sql.NullInt64  `json:"answer_seq"`
 }
 
 type WorkerResultDispositions struct {
@@ -2848,18 +3107,6 @@ type WorkerResultDispositions struct {
 	CriteriaOutcomesJson string         `json:"criteria_outcomes_json"`
 }
 
-type WorkerResultNotices struct {
-	MessageID string `json:"message_id"`
-	ResultID  string `json:"result_id"`
-}
-
-type WorkerResultPresentations struct {
-	ResultID string         `json:"result_id"`
-	OutputID sql.NullString `json:"output_id"`
-	NoticeID string         `json:"notice_id"`
-	LeaseID  string         `json:"lease_id"`
-}
-
 type WorkerResults struct {
 	ID              string         `json:"id"`
 	WorkerJobID     string         `json:"worker_job_id"`
@@ -2869,48 +3116,72 @@ type WorkerResults struct {
 	Error           string         `json:"error"`
 	FailureJson     sql.NullString `json:"failure_json"`
 	CreatedAt       string         `json:"created_at"`
+	DeliveredAt     sql.NullString `json:"delivered_at"`
 }
 
 type WorkerRoundChanges struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
-	ResultID            sql.NullString `json:"result_id"`
-	ChangeState         sql.NullString `json:"change_state"`
-	UndoneAt            sql.NullString `json:"undone_at"`
-	AccountedAt         sql.NullString `json:"accounted_at"`
-	ShelveReason        sql.NullString `json:"shelve_reason"`
-	Changed             sql.NullBool   `json:"changed"`
-	AwaitingDecision    interface{}    `json:"awaiting_decision"`
-	FileResult          bool           `json:"file_result"`
+	WorkerID              string         `json:"worker_id"`
+	Ordinal               int64          `json:"ordinal"`
+	JobID                 string         `json:"job_id"`
+	InstructionFirstSeq   sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq    sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget       string         `json:"execution_target"`
+	ReviewSubjectJson     string         `json:"review_subject_json"`
+	OperationID           string         `json:"operation_id"`
+	CreatedAt             string         `json:"created_at"`
+	SettledAt             sql.NullString `json:"settled_at"`
+	CheckpointID          sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID     sql.NullString `json:"start_checkpoint_id"`
+	PreparationGeneration int64          `json:"preparation_generation"`
+	LegacyFolderHolders   sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief                 string         `json:"brief"`
+	StartedBy             string         `json:"started_by"`
+	NextRound             sql.NullInt64  `json:"next_round"`
+	NextRefused           string         `json:"next_refused"`
+	ResultID              sql.NullString `json:"result_id"`
+	ChangeState           sql.NullString `json:"change_state"`
+	UndoneAt              sql.NullString `json:"undone_at"`
+	AccountedAt           sql.NullString `json:"accounted_at"`
+	ShelveReason          sql.NullString `json:"shelve_reason"`
+	Changed               sql.NullBool   `json:"changed"`
+	AwaitingDecision      interface{}    `json:"awaiting_decision"`
+	FileResult            bool           `json:"file_result"`
+}
+
+type WorkerRoundOpenings struct {
+	WorkerID string `json:"worker_id"`
+	Round    int64  `json:"round"`
+	Seq      int64  `json:"seq"`
 }
 
 type WorkerRounds struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
+	WorkerID              string         `json:"worker_id"`
+	Ordinal               int64          `json:"ordinal"`
+	JobID                 string         `json:"job_id"`
+	InstructionFirstSeq   sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq    sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget       string         `json:"execution_target"`
+	ReviewSubjectJson     string         `json:"review_subject_json"`
+	OperationID           string         `json:"operation_id"`
+	CreatedAt             string         `json:"created_at"`
+	SettledAt             sql.NullString `json:"settled_at"`
+	CheckpointID          sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID     sql.NullString `json:"start_checkpoint_id"`
+	PreparationGeneration int64          `json:"preparation_generation"`
+	LegacyFolderHolders   sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief                 string         `json:"brief"`
+	StartedBy             string         `json:"started_by"`
+	NextRound             sql.NullInt64  `json:"next_round"`
+	NextRefused           string         `json:"next_refused"`
+}
+
+type WorkerStops struct {
+	WorkerJobID string `json:"worker_job_id"`
+	ID          string `json:"id"`
+	RequestedBy string `json:"requested_by"`
+	Reason      string `json:"reason"`
+	MessageSeq  int64  `json:"message_seq"`
+	RequestedAt string `json:"requested_at"`
 }
 
 type WorkerTurns struct {
@@ -2922,10 +3193,14 @@ type WorkerWorkspacePreparations struct {
 	WorkerID          string         `json:"worker_id"`
 	Generation        int64          `json:"generation"`
 	SourceResultID    sql.NullString `json:"source_result_id"`
+	BaseResultID      string         `json:"base_result_id"`
 	PreparationRef    string         `json:"preparation_ref"`
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
+	StartLeftOut      int64          `json:"start_left_out"`
+	LostRoundJobID    string         `json:"lost_round_job_id"`
+	LostLaneRef       string         `json:"lost_lane_ref"`
 }
 
 type Workers struct {
@@ -2954,6 +3229,8 @@ type Workers struct {
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	TextCopied        int64          `json:"text_copied"`
 }
 
 type WorkflowCommands struct {

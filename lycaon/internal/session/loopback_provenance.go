@@ -97,12 +97,6 @@ type LoopbackProvenanceResolver interface {
 	HeldByOther(ctx context.Context, sessionID, workspaceDir string, port uint16) bool
 }
 
-// LoopbackEndpointInspector inspects the listeners answering a specific loopback address and port.
-type LoopbackEndpointInspector interface {
-	LoopbackProvenanceResolver
-	InspectEndpoint(ctx context.Context, sessionID, workspaceDir string, endpoint netip.AddrPort) (bool, ProvenanceEvidence)
-}
-
 // socketListener is one process holding one listening TCP socket. PID is zero
 // when the holder cannot be inspected; Addr is invalid when the bind address
 // could not be read.
@@ -487,16 +481,7 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 	if info, ok := p.resolveLineage(l.PID); ok && info.SessionID != "" {
 		meta := p.resolveHolderSessionMeta(ctx, info.SessionID, info.LineageID, info.Owner)
 		callerRoot := p.rootSessionID(ctx, sessionID)
-		sameSession := sessionID != "" && (info.SessionID == sessionID ||
-			(callerRoot != "" && (meta.RootSessionID == callerRoot || info.SessionID == callerRoot)))
-		kind := api.LoopbackHolderKindOtherSession
-		if sameSession {
-			kind = api.LoopbackHolderKindThisSession
-		}
-		targetSessionID := meta.RootSessionID
-		if targetSessionID == "" {
-			targetSessionID = info.SessionID
-		}
+		kind, targetSessionID := sessiontree.ListenerChat(sessionID, callerRoot, info.SessionID, meta.RootSessionID)
 		return LoopbackHolder{
 			Kind:         kind,
 			PID:          l.PID,
@@ -573,13 +558,8 @@ func (p *DefaultLoopbackProvenance) rootSessionID(ctx context.Context, sessionID
 	p.mu.RLock()
 	sessions := p.sessions
 	p.mu.RUnlock()
-	if sessions == nil {
-		return sessionID
-	}
-	if root := sessiontree.RootID(ctx, sessions, sessionID); root != "" {
-		return root
-	}
-	return sessionID
+	root, _ := sessiontree.RootOf(ctx, sessions, sessionID)
+	return root
 }
 
 func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context, sessionID, lineageID, ownerSubject string) holderSessionMeta {
@@ -592,16 +572,12 @@ func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context
 
 	if override != nil {
 		if meta, ok := override(ctx, sessionID, lineageID, ownerSubject); ok {
-			if meta.RootSessionID == "" {
-				meta.RootSessionID = meta.SessionID
-			}
 			return meta
 		}
 	}
 
 	meta := holderSessionMeta{
-		SessionID:     sessionID,
-		RootSessionID: sessionID,
+		SessionID: sessionID,
 	}
 	if processesFn != nil {
 		if reg := processesFn(); reg != nil && lineageID != "" {
@@ -638,7 +614,7 @@ func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context
 	}
 
 	if sessions != nil && sessionID != "" {
-		rootID := sessiontree.RootID(ctx, sessions, sessionID)
+		rootID, _ := sessiontree.RootOf(ctx, sessions, sessionID)
 		if rootID != "" {
 			meta.RootSessionID = rootID
 		}

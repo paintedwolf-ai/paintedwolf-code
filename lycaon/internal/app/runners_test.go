@@ -22,6 +22,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -318,7 +319,7 @@ func TestWorkflowDeferredRecoveryRunnerStopsBeforeDatabaseClose(t *testing.T) {
 
 	parentID := "parent-shutdown-1"
 	childID := "child-shutdown-1"
-	testutil.FailErr(t, "create parent", wfStore.State.CreateState(ctx, &api.WorkflowRun{
+	testutil.FailErr(t, "create parent", runstatetest.Start(ctx, wfStore, &api.WorkflowRun{
 		ID:              parentID,
 		SessionID:       sess.ID,
 		WorkflowID:      parentManifest.ID,
@@ -327,7 +328,7 @@ func TestWorkflowDeferredRecoveryRunnerStopsBeforeDatabaseClose(t *testing.T) {
 		CurrentPhase:    "execute",
 		Revision:        1,
 	}, sess.WorkspacePath, workflow.SetChildRunIDVar(nil, childID)))
-	testutil.FailErr(t, "create child", wfStore.State.CreateState(ctx, &api.WorkflowRun{
+	testutil.FailErr(t, "create child", runstatetest.Start(ctx, wfStore, &api.WorkflowRun{
 		ID:              childID,
 		SessionID:       sess.ID,
 		ParentRunID:     &parentID,

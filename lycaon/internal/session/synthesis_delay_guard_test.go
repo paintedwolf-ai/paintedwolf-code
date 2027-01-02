@@ -28,10 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,7 +46,7 @@ func newSynthesisDelayManager(t *testing.T) (*Host, *api.Session, *sessionstore.
 	testdbseed.InsertWorkflowRun(t, store.DB(), "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	rejectFmt := guidance.NewStaticRejectFormatter(hints)
 	mgr := NewHost(store, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetProgressStore(progress.NewSQLStore(store.DB(), store))
+	mgr.SetProgressStore(progresstest.Over(store.DB(), progress.NewSQLStore(store.DB(), store)))
 	mgr.SetRejectFormatter(rejectFmt)
 	schemaDir := filepath.Join("..", "..", "..", "schemas")
 	loader, err := oar.NewLoader(schemaDir)
@@ -94,7 +91,7 @@ func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string
 
 func TestCloseoutSkipsOpenProgressWhenInvokeGated(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "review"})
 
 	if _, block := finishOpenProgress(context.Background(), mgr, sess, "implement_investigate", false); block {
 		t.Fatal("expected no open-progress hold when invokeAllowed=false")
@@ -104,8 +101,8 @@ func TestCloseoutSkipsOpenProgressWhenInvokeGated(t *testing.T) {
 func TestCloseoutBlocksOnOpenSteps(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID,
-		progress.RowSpec{Label: "survey", State: "done"},
-		progress.RowSpec{Label: "review"},
+		progresstest.Item{Label: "survey", State: "done"},
+		progresstest.Item{Label: "review"},
 	)
 
 	reject, block := rejectCloseout(t, mgr, sess, "implement_investigate")
@@ -120,13 +117,13 @@ func TestCloseoutBlocksOnOpenSteps(t *testing.T) {
 func TestCloseoutAllowsWhenTerminal(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	seeded := progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID,
-		progress.RowSpec{Label: "survey"},
-		progress.RowSpec{Label: "review"},
-		progress.RowSpec{Label: "synthesize report", State: "optional"},
+		progresstest.Item{Label: "survey"},
+		progresstest.Item{Label: "review"},
+		progresstest.Item{Label: "synthesize report", State: "optional"},
 	)
 	progresstest.UpdateRows(t, mgr.RewindRuntime.Progress, sess.ID,
-		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
-		progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
+		progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
+		progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
 	)
 
 	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate"); block {
@@ -136,7 +133,7 @@ func TestCloseoutAllowsWhenTerminal(t *testing.T) {
 
 func TestCloseoutSkipsReadOnlySynthesisAndNonProseSurfaces(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "review"})
 
 	if _, block := rejectCloseout(t, mgr, sess, "implement_synthesis"); block {
 		t.Fatal("the read-only synthesis surface must never carry the open-plan push")
@@ -148,7 +145,7 @@ func TestCloseoutSkipsReadOnlySynthesisAndNonProseSurfaces(t *testing.T) {
 
 func TestCloseoutBoundedPerPrompt(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "review"})
 	ctx := context.Background()
 
 	for i := 0; i < 2; i++ {
@@ -176,32 +173,26 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 
 func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register progress", native.RegisterUpdateProgressTool(reg, mgr.RewindRuntime.Progress, func(_ context.Context, id string) string { return id }, nil))
-	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
-	for attempt := 0; attempt < 2; attempt++ {
-		args := map[string]any{"replace": []any{map[string]any{"label": "Build feature"}}}
+	plans := mgr.RewindRuntime.Progress
+	progresstest.SeedRows(t, plans, sess.ID, progresstest.Item{Label: "Build feature"})
+	for attempt := range 2 {
 		if attempt > 0 {
-			args = map[string]any{"update": []any{map[string]any{"id": "p1", "label": "Build feature"}}}
+			progresstest.UpdateRows(t, plans, sess.ID, progresstest.Change{ID: "p1", Label: progresstest.Label("Build feature")})
 		}
-		_, err := exec.Invoke(t.Context(), "update_progress", args, tctx)
-		testutil.FailErr(t, "record pending work", err)
 		refusal, blocked := finishOpenProgress(t.Context(), mgr, sess, "implement_investigate", true)
 		if !blocked || refusal == nil || refusal.Code() != policycode.ProgressOpenBeforeCloseout {
 			t.Fatalf("pending closeout = %v, %v", refusal, blocked)
 		}
-		snap, err := mgr.RewindRuntime.Progress.Snapshot(t.Context(), sess.ID)
+		snap, err := plans.Snapshot(t.Context(), sess.ID)
 		testutil.FailErr(t, "snapshot", err)
 		if len(snap.Rows) != 1 || snap.Rows[0].State != progress.ProgressStatePending {
 			t.Fatalf("closeout recovery changed unfinished work: %+v", snap.Rows)
 		}
-		if _, armed := mgr.Coordinator.ProgressClosure.Baseline(sess.ID); armed {
-			t.Fatal("pending work armed a worker-completion latch")
+		if waiting, err := mgr.Coordinator.ProgressClosure.Reconciliation(t.Context(), sess.ID); err != nil || waiting != nil {
+			t.Fatalf("pending work waits for worker results: %+v, %v", waiting, err)
 		}
 	}
-	_, err := exec.Invoke(t.Context(), "update_progress", map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}, tctx)
-	testutil.FailErr(t, "record completed work", err)
+	progresstest.UpdateRows(t, plans, sess.ID, progresstest.Change{ID: "p1", State: progresstest.State("done")})
 	if _, blocked := finishOpenProgress(t.Context(), mgr, sess, "implement_investigate", true); blocked {
 		t.Fatal("completed work still blocks closeout")
 	}
@@ -251,7 +242,6 @@ func TestManagerPromptToolProfileUsesWorkflowManifest(t *testing.T) {
 	mgr.Profiles.SetAgentRegistry(loadAgentsForTest(t))
 	mgr.SetWorkflowDomains(workflowDomainFixture(stubWorkflowManifest{
 		manifest: workflowfacts.ActiveWorkflowManifest{CoordinatorProfile: "worker_readonly"},
-		ok:       true,
 	}))
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec, AgentType: orchestration.ProfileCoordinator}
 	got, err := mgr.Profiles.PromptToolProfile(context.Background(), sess)
@@ -292,7 +282,6 @@ postures:
 
 type stubWorkflowManifest struct {
 	manifest workflowfacts.ActiveWorkflowManifest
-	ok       bool
 }
 
 func (s stubWorkflowManifest) AssertSessionRunnable(context.Context, string) error  { return nil }
@@ -305,8 +294,8 @@ func (s stubWorkflowManifest) ActiveCloseoutGateState(context.Context, string) (
 	return workflowfacts.WorkflowCloseoutGateState{}, nil
 }
 
-func (s stubWorkflowManifest) ActivePhaseHasReviewLoop(context.Context, string) bool {
-	return false
+func (s stubWorkflowManifest) ActivePhaseHasReviewLoop(context.Context, string) (bool, error) {
+	return false, nil
 }
 func (s stubWorkflowManifest) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
 	return workflowfacts.ReportPhase{}, nil
@@ -314,18 +303,19 @@ func (s stubWorkflowManifest) ReportPhase(context.Context, string) (workflowfact
 func (s stubWorkflowManifest) PendingObligations(context.Context, string) (workflowfacts.PendingObligations, error) {
 	return workflowfacts.PendingObligations{}, nil
 }
-func (s stubWorkflowManifest) AllowedAgents(context.Context, string) []string { return nil }
 func (s stubWorkflowManifest) ResolvedRequest(context.Context, string) (workflowfacts.ResolvedWorkflowRequest, error) {
 	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
-func (s stubWorkflowManifest) ActiveManifest(context.Context, string) (workflowfacts.ActiveWorkflowManifest, bool) {
-	return s.manifest, s.ok
+func (s stubWorkflowManifest) ActiveManifest(context.Context, string) (workflowfacts.ActiveWorkflowManifest, error) {
+	return s.manifest, nil
 }
-func (s stubWorkflowManifest) ParallelTaskMaxWorkers(context.Context, string) int      { return 0 }
-func (s stubWorkflowManifest) ParallelTaskMaxReadWorkers(context.Context, string) int  { return 0 }
-func (s stubWorkflowManifest) ParallelTaskMaxWriteWorkers(context.Context, string) int { return 0 }
-func (s stubWorkflowManifest) PhaseTouchPaths(context.Context, string) []string        { return nil }
+func (s stubWorkflowManifest) ParallelTaskLimits(context.Context, string) (workflowfacts.ParallelTaskLimits, error) {
+	return workflowfacts.ParallelTaskLimits{}, nil
+}
+func (s stubWorkflowManifest) PhaseTouchPaths(context.Context, string) ([]string, error) {
+	return nil, nil
+}
 func (s stubWorkflowManifest) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
 	return nil, nil
 }
@@ -356,6 +346,9 @@ func (s stubWorkflowManifest) StampMessages(context.Context, string, []api.Messa
 }
 
 func (s stubWorkflowManifest) AnnouncePendingAsk(context.Context, string) {}
+func (s stubWorkflowManifest) UndeliveredAnswers(context.Context, string) ([]api.Message, error) {
+	return nil, nil
+}
 func (s stubWorkflowManifest) RecordWorkerTerminalProof(context.Context, string, string, string) error {
 	return nil
 }

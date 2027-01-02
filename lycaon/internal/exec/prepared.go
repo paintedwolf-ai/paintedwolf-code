@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/installbinding"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
@@ -20,11 +21,19 @@ type preparedLifecycle struct {
 	started, closed bool
 	cleanup         func()
 	untrack         func()
-	record          func(pid int) error
+	record          func(osprocess.Incarnation) error
 	confirm         func(context.Context, *exec.Cmd, int) error
 	executablePath  string
 	kind            LaunchKind
 	launchMark      sandboxmark.Launch
+	leavesPrograms  bool
+	exitReport      *os.File // where a relay confirms its service's exit
+}
+
+// leavesPrograms reports LaunchPlan.leavesPrograms of a prepared command.
+func leavesPrograms(cmd *exec.Cmd) bool {
+	value, ok := preparedLifecycles.Load(cmd)
+	return ok && value.(*preparedLifecycle).leavesPrograms
 }
 
 var preparedLifecycles sync.Map
@@ -171,6 +180,7 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		}
 		return nil
 	}
+	inputs.AttributeTo(boundary)
 	release, err := confine.BindProcessInputs(ctx, cmd, inputs, selected, name, args, final.Env, check)
 	if err != nil {
 		cancel()
@@ -181,7 +191,8 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 	}
 	state := &preparedLifecycle{
 		record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, kind: opts.Launch.Kind, launchMark: mark,
-		confirm: LaunchPlan{BeginWriteAccess: opts.Launch.BeginWriteAccess, Confinement: opts.Launch.Confinement}.confirmStage,
+		leavesPrograms: opts.Launch.leavesPrograms(),
+		confirm:        LaunchPlan{BeginWriteAccess: opts.Launch.BeginWriteAccess, Confinement: opts.Launch.Confinement}.confirmStage,
 	}
 	state.cleanup = func() {
 		cancel()
@@ -198,6 +209,9 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 			state.closed = true
 			untrack := state.untrack
 			state.untrack = nil
+			if state.exitReport != nil {
+				_ = state.exitReport.Close()
+			}
 			state.mu.Unlock()
 			if untrack != nil {
 				untrack()
@@ -257,6 +271,11 @@ func StartPreparedWith(ctx context.Context, cmd *exec.Cmd, start func() error, r
 	if err := confine.ValidateProcessInputs(ctx, cmd); err != nil {
 		return err
 	}
+	reported, err := state.reportServiceExit(cmd)
+	if err != nil {
+		return err
+	}
+	defer reported()
 	startErr := start()
 	if cmd.Process == nil {
 		if startErr != nil {
@@ -293,10 +312,8 @@ func StartPreparedWith(ctx context.Context, cmd *exec.Cmd, start func() error, r
 	if closed || untrack == nil {
 		return fail(fmt.Errorf("native process ownership unavailable or already released"))
 	}
-	if state.record != nil {
-		if err := state.record(cmd.Process.Pid); err != nil {
-			return fail(err)
-		}
+	if err := recordStarted(cmd, state.record); err != nil {
+		return fail(err)
 	}
 	if err := state.confirm(ctx, cmd, 0); err != nil {
 		return fail(fmt.Errorf("native launch handoff: %w", err))
@@ -310,7 +327,49 @@ func RunPrepared(ctx context.Context, cmd *exec.Cmd) error {
 	if err := StartPrepared(ctx, cmd); err != nil {
 		return err
 	}
-	return cmd.Wait()
+	_, err := WaitPrepared(cmd)
+	return err
+}
+
+// reportServiceExit gives a relayed service's relay the pipe on which it confirms
+// the exit. The returned function closes this process's copy of the relay's end.
+func (state *preparedLifecycle) reportServiceExit(cmd *exec.Cmd) (func(), error) {
+	if !relayedCommand(cmd) || commandSupervisor(cmd) {
+		return func() {}, nil
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.closed {
+		return nil, fmt.Errorf("prepared launch already released")
+	}
+	read, write, err := attachExitReport(cmd)
+	if err != nil {
+		return nil, err
+	}
+	state.exitReport = read
+	return func() { _ = write.Close() }, nil
+}
+
+// WaitPrepared reaps a service started with StartPrepared, before its launch is
+// released. The state is the service's own. It is nil when the launch broker did
+// not confirm an exit: cmd.ProcessState is then only the relay's.
+func WaitPrepared(cmd *exec.Cmd) (*os.ProcessState, error) {
+	err := cmd.Wait()
+	if !relayedCommand(cmd) || commandSupervisor(cmd) {
+		return cmd.ProcessState, err
+	}
+	value, ok := preparedLifecycles.Load(cmd)
+	if !ok {
+		return nil, ErrBrokerExitUnknown
+	}
+	state := value.(*preparedLifecycle)
+	state.mu.Lock()
+	report := state.exitReport
+	state.mu.Unlock()
+	if report == nil || !exitConfirmed(report, cmd.ProcessState) {
+		return nil, ErrBrokerExitUnknown
+	}
+	return cmd.ProcessState, err
 }
 
 func claimPrepared(cmd *exec.Cmd) (*preparedLifecycle, error) {

@@ -3,21 +3,25 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 // SQLStore persists worker jobs.
 type SQLStore struct {
-	now     func() time.Time
-	db      db.Handle
-	queries *db.Queries
-	jobs    jobstate.Reader
-	outbox  jobstate.JobEventOutbox
+	now              func() time.Time
+	db               db.Handle
+	queries          *db.Queries
+	jobs             jobstate.Reader
+	outbox           jobstate.JobEventOutbox
+	records          *workerrecords.Store
+	settlementCheck  SettlementAdmissionCheck
+	damaged          db.DamagedRows
+	outcomePageLimit int
+	failureCatalog   ExecuteFailureRenderer
 }
 
 // NewSQLStore creates a worker job store.
@@ -44,15 +48,13 @@ func (s *SQLStore) emitJobTx(ctx context.Context, tx *sql.Tx, jobID string) erro
 	return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
 }
 
-// enqueueReadableJobEventTx lets a transition stand that a damaged job or
-// dependent cannot announce: nothing could repair that, and the change is saved.
-func (s *SQLStore) enqueueReadableJobEventTx(ctx context.Context, tx *sql.Tx, jobID string) error {
-	err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
-	if errors.Is(err, db.ErrDamaged) {
-		slog.WarnContext(ctx, "worker event dropped", "job_id", jobID, "err", err)
-		return nil
+// emitReadableJobTx lets a transition stand that a damaged job cannot announce:
+// its damage outlives the transition, and the change is saved.
+func (s *SQLStore) emitReadableJobTx(ctx context.Context, tx *sql.Tx, jobID string) error {
+	if err := s.emitJobTx(ctx, tx, jobID); err != nil && !db.IsDamaged(err) {
+		return err
 	}
-	return err
+	return nil
 }
 
 func (s *SQLStore) notify() {
@@ -78,7 +80,7 @@ func (s *SQLStore) casInTx(ctx context.Context, jobID string, mutate func(q *db.
 		if !won {
 			return nil
 		}
-		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
+		return s.emitReadableJobTx(ctx, tx, jobID)
 	})
 	return won && err == nil, err
 }
@@ -89,6 +91,6 @@ func (s *SQLStore) mutateInTx(ctx context.Context, jobID string, mutate func(q *
 		if err := mutate(q); err != nil {
 			return err
 		}
-		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
+		return s.emitReadableJobTx(ctx, tx, jobID)
 	})
 }

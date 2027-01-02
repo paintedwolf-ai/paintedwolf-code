@@ -25,34 +25,34 @@ func TestCoreToolPredicates(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("tool_is_command = %v err=%v", ok, err)
 	}
-	ec.ToolName = "task"
+	ec.ToolName = "workers.insert"
 	ec.ToolArgs = map[string]any{"agent_type": "implementer"}
 	ok, err = reg.Evaluate("high_risk_tool", ec)
 	if err != nil || !ok {
 		t.Fatalf("high_risk_tool implementer = %v err=%v", ok, err)
 	}
-	ec.ToolName = "instruct_worker"
+	ec.ToolName = "instructions.insert"
 	ok, err = reg.Evaluate("high_risk_tool", ec)
 	if err != nil || !ok {
-		t.Fatalf("high_risk_tool instruct_worker to implementer = %v err=%v", ok, err)
+		t.Fatalf("high_risk_tool instructions.insert to implementer = %v err=%v", ok, err)
+	}
+	ok, err = reg.Evaluate("tool_is_delegation", ec)
+	if err != nil || ok {
+		t.Fatalf("tool_is_delegation instructions.insert = %v err=%v want false", ok, err)
+	}
+	ec.ToolArgs = map[string]any{"agent_type": "path-explorer"}
+	ok, err = reg.Evaluate("high_risk_tool", ec)
+	if err != nil || ok {
+		t.Fatalf("high_risk_tool instructions.insert to a reader = %v err=%v want false", ok, err)
+	}
+	ec.ToolName = "blueprint_plans.insert"
+	ok, err = reg.Evaluate("high_risk_tool", ec)
+	if err != nil || !ok {
+		t.Fatalf("high_risk_tool blueprint_plans.insert = %v err=%v", ok, err)
 	}
 	ok, err = reg.Evaluate("tool_is_delegation", ec)
 	if err != nil || !ok {
-		t.Fatalf("tool_is_delegation instruct_worker = %v err=%v", ok, err)
-	}
-	ec.ToolArgs = map[string]any{"worker": "scout"}
-	ok, err = reg.Evaluate("high_risk_tool", ec)
-	if err != nil || !ok {
-		t.Fatalf("high_risk_tool instruct_worker without an agent = %v err=%v", ok, err)
-	}
-	ec.ToolName = "plan_from_blueprint"
-	ok, err = reg.Evaluate("high_risk_tool", ec)
-	if err != nil || !ok {
-		t.Fatalf("high_risk_tool plan_from_blueprint = %v err=%v", ok, err)
-	}
-	ok, err = reg.Evaluate("tool_is_delegation", ec)
-	if err != nil || !ok {
-		t.Fatalf("tool_is_delegation plan_from_blueprint = %v err=%v", ok, err)
+		t.Fatalf("tool_is_delegation blueprint_plans.insert = %v err=%v", ok, err)
 	}
 	ec.ToolName = "delegate_dispatch"
 	ok, err = reg.Evaluate("tool_is_delegation", ec)
@@ -71,7 +71,7 @@ func TestCoreSpawnGuards(t *testing.T) {
 	ec := conditions.EvalContext{
 		Ctx:           context.Background(),
 		SessionID:     "sess-1",
-		ToolName:      "task",
+		ToolName:      "workers.insert",
 		ToolArgs:      map[string]any{"agent_type": "blocked-agent"},
 		AllowedAgents: []string{"writer"},
 	}

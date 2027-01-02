@@ -290,28 +290,37 @@ func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 
 // RenderTargetedHelp renders only the installed distributions and curated examples
 // matching query (e.g., "jwt", "repair text", "read .xls", "jproperties", "univers",
-// "spdx", "graphql", "css"). When query is empty, returns RenderCompactDiscoverySummary.
+// "spdx", "graphql", "css"). When nothing matches the whole query, it renders
+// what shares its most telling words and says so. When query is empty, returns RenderCompactDiscoverySummary.
 func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp bool) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return RenderCompactDiscoverySummary(manifest)
 	}
 	var matchedDists []DistributionRecord
-	var packages []map[string]any
 	for _, d := range manifest.PublicDistributions() {
 		if distributionMatchesQuery(manifest, d, q) {
 			matchedDists = append(matchedDists, d)
-			packages = append(packages, packageFacts(manifest, d))
 		}
 	}
 	examples, matchedExamples := RenderPackageExamples(manifest, q)
 	pages := mustHelpText().guidance.Pages
+	var b strings.Builder
 	if len(matchedDists) == 0 && matchedExamples == 0 {
-		return pages.NoMatch.render(map[string]any{"inventory_command": InventoryCommand})
+		closestDists, closestExamples := closestHelp(manifest, q)
+		if len(closestDists) == 0 && len(closestExamples) == 0 {
+			return pages.NoMatch.render(map[string]any{"inventory_command": InventoryCommand})
+		}
+		b.WriteString(pages.Closest.render(map[string]any{"inventory_command": InventoryCommand}))
+		matchedDists, matchedExamples = closestDists, len(closestExamples)
+		examples = renderExamples(manifest, closestExamples)
 	}
 
-	var b strings.Builder
 	if len(matchedDists) > 0 {
+		packages := make([]map[string]any, len(matchedDists))
+		for i, d := range matchedDists {
+			packages[i] = packageFacts(manifest, d)
+		}
 		b.WriteString(pages.Packages.render(map[string]any{"packages": packages}))
 	}
 	if help, ok := guidanceForQuery(matchedDists, q); ok {

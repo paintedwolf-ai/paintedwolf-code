@@ -27,17 +27,17 @@ func TestSourceSymbolsAndDeclarationsReportOverLimitDistinctFromEmpty(t *testing
 	if len(emptyRes.Symbols) != 0 {
 		t.Fatalf("empty.go symbols = %+v, want empty", emptyRes.Symbols)
 	}
-	emptySyms, _, _, ok := ReadSourceDeclarationsVersioned(t.Context(), p, p.Roots[0].ID, "empty.go")
-	if !ok || len(emptySyms) != 0 {
-		t.Fatalf("declarations for empty.go = (%v, ok=%v), want ([], ok=true)", emptySyms, ok)
+	emptyDecls := ReadSourceDeclarations(t.Context(), p, p.Roots[0].ID, "empty.go")
+	if emptyDecls.Problem != "" || len(emptyDecls.Symbols) != 0 {
+		t.Fatalf("declarations for empty.go = (%+v), want empty without problem", emptyDecls)
 	}
 
 	// Over-limit file must report ErrSourceTextTooLarge and not succeed as empty.
 	if res, err := ListProjectSourceSymbols(t.Context(), p, SourceSymbolsRequest{Path: "large.go"}); !errors.Is(err, ErrSourceTextTooLarge) {
 		t.Fatalf("symbols for large.go = (%+v, %v), want ErrSourceTextTooLarge", res, err)
 	}
-	if syms, _, _, ok := ReadSourceDeclarationsVersioned(t.Context(), p, p.Roots[0].ID, "large.go"); ok {
-		t.Fatalf("declarations for large.go succeeded with ok=true syms=%v, want ok=false", syms)
+	if decls := ReadSourceDeclarations(t.Context(), p, p.Roots[0].ID, "large.go"); decls.Problem == "" {
+		t.Fatalf("declarations for large.go succeeded without problem: %+v", decls)
 	}
 }
 

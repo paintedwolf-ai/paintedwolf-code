@@ -135,7 +135,7 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 	// Order 1: Child promotes directly before parent lands (even when trunk has matching prose).
 	trunkDirect := filepath.Join(fx.baseDir, "trunk-direct")
 	copyDirForTest(t, fx.trunkDir, trunkDirect)
-	writeFile(t, filepath.Join(trunkDirect, "NOTES.md"), "Prose mentioning cp-parent-A and parent-secret without landing receipt\n")
+	writeFile(t, filepath.Join(trunkDirect, "NOTES.md"), "Prose mentioning cp-parent-A and parent-secret\n")
 
 	promoterDirect, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
 		Store:       fx.cpStore,
@@ -143,28 +143,27 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 		PrimaryRoot: "primary",
 	})
 	testutil.FailErr(t, "checkpoint.NewPromoter failed", err)
-	planDirect, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkDirect},
 		Promoter:          promoterDirect,
+		Unlanded:          []string{"cp-parent-A"},
 	})
 	if err != nil {
 		t.Fatalf("ResolveStackedPromotionPlan (direct): %v", err)
-	}
-	if !slices.Equal(planDirect.UnlandedAncestors, []string{"cp-parent-A"}) || len(planDirect.LandedAncestors) != 0 {
-		t.Fatalf("expected cp-parent-A unlanded in direct order, got landed=%v unlanded=%v", planDirect.LandedAncestors, planDirect.UnlandedAncestors)
 	}
 	if err := promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkDirect},
 		Promoter:          promoterDirect,
+		Unlanded:          []string{"cp-parent-A"},
 		TransactionID:     "tx-direct-child-C",
 	}); err != nil {
 		t.Fatalf("PromoteStackedCheckpoint (direct): %v", err)
 	}
 	assertExpectedStackedTrunk(t, trunkDirect)
 
-	// Order 2: Parent promotes first (recording LandingReceipt), then Child promotes.
+	// Order 2: Parent promotes first, then Child promotes.
 	trunkSeq := filepath.Join(fx.baseDir, "trunk-seq")
 	copyDirForTest(t, fx.trunkDir, trunkSeq)
 	promoterSeq, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
@@ -183,23 +182,14 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 	if err := parentTxn.Commit(); err != nil {
 		testutil.FailErr(t, "parentTxn.Commit failed", err)
 	}
-	_ = fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-		CheckpointID:  "cp-parent-A",
-		TransactionID: "tx-cp-parent-A",
-		WorkerID:      "worker-parent",
-		ProjectID:     "proj-stack",
-	})
 
-	planSeq, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkSeq},
 		Promoter:          promoterSeq,
 	})
 	if err != nil {
 		t.Fatalf("ResolveStackedPromotionPlan (parent-then-child): %v", err)
-	}
-	if !slices.Equal(planSeq.LandedAncestors, []string{"cp-parent-A"}) {
-		t.Fatalf("expected cp-parent-A recognized as landed, got landed=%v unlanded=%v", planSeq.LandedAncestors, planSeq.UnlandedAncestors)
 	}
 	if err := promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
@@ -279,7 +269,20 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 		return nil
 	}
 	// Write unsealed mutation: EvictDisposableWorkingMaterial must refuse.
-	_, _ = view.Core.WriteFile(qpApp, []byte("package main // evict-v2-unsealed\n"), 0o644)
+	unsealed := []byte("package main // evict-v2-unsealed\n")
+	_, err = view.Core.WriteFile(qpApp, unsealed, 0o644)
+	testutil.FailErr(t, "write after publication", err)
+	working := filepath.Join(view.BackingDir, "working")
+	testutil.FailErr(t, "refuse listing", os.Chmod(working, 0o100))
+	t.Cleanup(func() { _ = os.Chmod(working, 0o700) })
+	if err := releaseWorker(t, fx.coord, "worker-evict"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("release after failed listing = %v", err)
+	}
+	testutil.FailErr(t, "allow listing", os.Chmod(working, 0o700))
+	data, err := view.Core.ReadFile(qpApp)
+	if err != nil || !bytes.Equal(data, unsealed) {
+		t.Fatalf("working bytes after failed listing = %q, %v", data, err)
+	}
 	if _, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused for unsealed mutation, got %v", err)
 	}
@@ -293,6 +296,15 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	testutil.FailErr(t, "disconnect before eviction", err)
 	proof, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil)
 	testutil.FailErr(t, "inspect disconnected view", err)
+	testutil.FailErr(t, "refuse eviction listing", os.Chmod(working, 0o100))
+	_, err = fx.coord.EvictDisposableWorkingMaterial(ctx, proof, func(checkpoint.Manifest) error {
+		t.Fatal("cleared a tree before accounting for inaccessible storage")
+		return nil
+	})
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("eviction after failed listing = %v", err)
+	}
+	testutil.FailErr(t, "restore eviction listing", os.Chmod(working, 0o700))
 	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, proof, verify)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
@@ -493,7 +505,7 @@ func TestAFailedStackedPreparationKeepsTheParentsOfAViewLeftBehind(t *testing.T)
 		ParentCheckpointID: "cp-parent", AdapterID: fx.mountedAdp.ID(), Releaser: fx.mountedAdp,
 		Prepare: func(context.Context, recovery.StackedParents) (*adapter.PreparedView, error) {
 			return nil, errors.Join(errors.New("mount in use"), fx.coord.AcquireClaim(recovery.RetentionClaim{
-				ClaimID: "claim-unsettled-" + childView, Kind: recovery.ClaimUnresolvedSettlement, WorkerID: child, ViewID: childView,
+				ClaimID: "claim-unsettled-" + childView, Kind: recovery.ClaimUnresolvedSettlement, HolderID: child, WorkerID: child, ViewID: childView,
 			}))
 		},
 	}); err == nil {

@@ -2,7 +2,6 @@ package workercompletion_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -12,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
+func TestBuildWorkerCompletionProofIncludesReceipts(t *testing.T) {
 	receiptOut := surveyreceipt.Attach(`[{"path":"a.go"}]`, surveyreceipt.New("grep", ".", 1, 32, false))
 	msgs := []api.Message{
 		{
@@ -21,13 +20,9 @@ func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
 		},
 		{Role: api.MessageRoleTool, Content: receiptOut},
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, nil, workercompletion.SourceRevision{})
 	if proof.ReceiptCount != 1 || len(proof.SurveyTools) != 1 {
 		t.Fatalf("proof = %+v", proof)
-	}
-	digest := workercompletion.FormatWorkerDigest("path-explorer", "job-1", "complete", "survey done", proof, workercompletion.WorkerCompletionReport{})
-	if !strings.Contains(digest, "Survey receipts: 1") {
-		t.Fatalf("digest = %q", digest)
 	}
 }
 
@@ -62,13 +57,9 @@ func TestCollectPresentableVisualArtifactIDsSkipsLiveRecording(t *testing.T) {
 	if len(ids) != 2 || ids[0] != "still-1" || ids[1] != "render-1" {
 		t.Fatalf("ids = %#v", ids)
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, nil, workercompletion.SourceRevision{})
 	if len(proof.VisualArtifactIDs) != 2 {
 		t.Fatalf("proof.VisualArtifactIDs = %#v", proof.VisualArtifactIDs)
-	}
-	digest := workercompletion.FormatWorkerDigest("implementer", "job-v", "complete", "ui done", proof, workercompletion.WorkerCompletionReport{})
-	if !strings.Contains(digest, "still-1") {
-		t.Fatalf("digest missing visuals: %q", digest)
 	}
 }
 
@@ -84,9 +75,30 @@ func TestBuildWorkerCompletionProofReadsStatedCommandVerdict(t *testing.T) {
 			},
 		},
 	}}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, nil, workercompletion.SourceRevision{})
 	if len(proof.InvocationReceipts) != 1 || proof.InvocationReceipts[0].Verdict != api.SourceVerdictPassed {
 		t.Fatalf("command verdict = %+v", proof.InvocationReceipts)
+	}
+}
+
+// A check that passed while it was a tool of its own still counts in a saved chat.
+func TestACheckSavedByTheRetiredToolStillPasses(t *testing.T) {
+	for name, args := range map[string]map[string]any{
+		"the project's own check": {},
+		"a stated check":          {"command": "go test ./..."},
+	} {
+		declared := "go test ./..."
+		proof := workercompletion.BuildWorkerCompletionProof(t.Context(), []api.Message{{
+			Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{ToolArgs: args, Invocation: &api.InvocationReceipt{
+				ID: "receipt", Tool: "verify", Status: api.InvocationStatusCompleted, SourceVerdict: api.SourceVerdictPassed,
+				SourceRevision: "rev", SourceRootDigest: "root",
+			}},
+		}}, nil, workercompletion.SourceRevision{Revision: "rev", RootDigest: "root"})
+		proof.Changed, proof.DeclaredCommand = &api.ChangedPathSummary{Files: 1}, &declared
+		if status, _, refs := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied || !slices.Equal(refs, []string{"receipt"}) {
+			t.Errorf("%s: %s with %v", name, status, refs)
+		}
 	}
 }
 
@@ -98,7 +110,7 @@ func TestBuildWorkerCompletionProofChangedPathsRequireBaseline(t *testing.T) {
 		},
 		{Role: api.MessageRoleTool, Content: `{"ok":true}`},
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, nil, workercompletion.SourceRevision{})
 	if len(proof.ChangedPaths) != 0 {
 		t.Fatalf("ChangedPaths = %v, want none without leg-start baseline", proof.ChangedPaths)
 	}
@@ -126,7 +138,7 @@ func TestCompletionProofKeepsRecordedNames(t *testing.T) {
 			for _, path := range tc.paths {
 				entries = append(entries, workercompletion.ChangedEntry{Path: path, Kind: workercompletion.ChangedEntryKindFile})
 			}
-			proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, []string{"z.go"}, workercompletion.SourceRevision{})
+			proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(t.Context(), nil, nil, entries, []string{"z.go"}, workercompletion.SourceRevision{})
 			testutil.FailErr(t, "build completion proof", err)
 			if !proof.WorkspaceDirty || !slices.Equal(proof.ChangedPaths, tc.paths) {
 				t.Fatalf("dirty = %v, changed paths = %q, want %q", proof.WorkspaceDirty, proof.ChangedPaths, tc.paths)
@@ -134,76 +146,6 @@ func TestCompletionProofKeepsRecordedNames(t *testing.T) {
 			summary := proof.EffectiveChangedSummary()
 			if summary == nil || summary.Files != len(tc.paths) || !slices.Equal(summary.Sample, tc.paths) || !slices.Equal(summary.Groups, tc.groups) {
 				t.Fatalf("summary for %q = %+v, want groups %+v", tc.paths, summary, tc.groups)
-			}
-		})
-	}
-}
-
-func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) {
-	batch := api.Message{
-		Role: api.MessageRoleAssistant,
-		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}},
-			{ID: "tc2", Name: "edit", Args: map[string]any{"path": "src/b.go"}},
-		},
-	}
-	okResult := func(id string) api.Message {
-		return api.Message{
-			Role:       api.MessageRoleTool,
-			Content:    `{"ok":true}`,
-			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted},
-		}
-	}
-	failedResult := func(id string) api.Message {
-		return api.Message{
-			Role:       api.MessageRoleTool,
-			Content:    `{"error":"denied"}`,
-			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeError},
-		}
-	}
-
-	for _, tc := range []struct {
-		name string
-		msgs []api.Message
-		want []string
-	}{
-		{
-			name: "success_then_failure",
-			msgs: []api.Message{batch, okResult("tc1"), failedResult("tc2")},
-			want: []string{"write"},
-		},
-		{
-			name: "failure_then_success",
-			msgs: []api.Message{batch, failedResult("tc1"), okResult("tc2")},
-			want: []string{"edit"},
-		},
-		{
-			name: "missing_result",
-			msgs: []api.Message{batch, okResult("tc2")},
-			want: []string{"edit"},
-		},
-		{
-			name: "repeated_result_after_failure",
-			msgs: []api.Message{
-				{
-					Role:      api.MessageRoleAssistant,
-					ToolCalls: []api.ToolCall{{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}}},
-				},
-				failedResult("tc1"),
-				okResult("tc1"),
-			},
-			want: nil,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			proof := workercompletion.BuildWorkerCompletionProof(tc.msgs, workercompletion.SourceRevision{})
-			if len(proof.MutationTools) != len(tc.want) {
-				t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
-			}
-			for i := range tc.want {
-				if proof.MutationTools[i] != tc.want[i] {
-					t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
-				}
 			}
 		})
 	}

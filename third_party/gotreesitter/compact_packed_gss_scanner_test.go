@@ -5,7 +5,7 @@ import "testing"
 func TestCertifiedCStackLinkCompactFullScannerStates(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
 	stateful := newC26lCheckpointScanner()
-	language := &Language{CompactPackedGSSVersionOrderCertified: true, ExternalScanner: stateful}
+	language := &Language{ExternalScanner: stateful}
 	if !arena.setExternalScannerCheckpointIdentityForLanguage(language) {
 		t.Fatal("arena rejected external-scanner identity")
 	}
@@ -55,7 +55,7 @@ func TestCertifiedCStackLinkCompactFullScannerStates(t *testing.T) {
 
 	mismatchedScanner := newC26lCheckpointScanner()
 	mismatchedScanner.grammarID = []byte("different-grammar")
-	mismatchedLanguage := &Language{CompactPackedGSSVersionOrderCertified: true, ExternalScanner: mismatchedScanner}
+	mismatchedLanguage := &Language{ExternalScanner: mismatchedScanner}
 	mismatchedScratch := *scratch
 	mismatchedScratch.language = mismatchedLanguage
 	mismatchedScratch.parser = &Parser{language: mismatchedLanguage}
@@ -66,7 +66,7 @@ func TestCertifiedCStackLinkCompactFullScannerStates(t *testing.T) {
 
 func TestCertifiedCStackLinkStatelessScannerAcrossLeafRepresentations(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true, ExternalScanner: &capabilityExternalScanner{}}
+	language := &Language{ExternalScanner: &capabilityExternalScanner{}}
 	scratch := &glrMergeScratch{
 		language:                    language,
 		packedGSSVersionOrderActive: true,
@@ -105,7 +105,7 @@ func TestCertifiedCStackLinkStatelessScannerAcrossLeafRepresentations(t *testing
 func TestCertifiedCStackLinkRejectsMalformedScannerCheckpointRanges(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
 	stateful := newC26lCheckpointScanner()
-	language := &Language{CompactPackedGSSVersionOrderCertified: true, ExternalScanner: stateful}
+	language := &Language{ExternalScanner: stateful}
 	if !arena.setExternalScannerCheckpointIdentityForLanguage(language) {
 		t.Fatal("arena rejected external-scanner identity")
 	}

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -643,6 +644,76 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 					checkEachTextStandsOnce(t, "after a restart", after, repos, sess.ID, kind.texts)
 				})
 			}
+		}
+	}
+}
+
+// A host turn that a restart left waiting has nobody's text to keep: a stop
+// cancels it and ends its turn, and nothing the host wrote for the model stands
+// in the chat or in the draft.
+func TestAStopEndsAWaitingHostTurnWithoutText(t *testing.T) {
+	for _, stopped := range []string{"its own chat", "a worker of the chat"} {
+		for _, opened := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/opened=%v", stopped, opened), func(t *testing.T) {
+				ctx := t.Context()
+				before, repos := newTestManager(t)
+				sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create session", err)
+				testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+				target := sess.ID
+				if stopped != "its own chat" {
+					child, err := repos.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: "implementer"})
+					testutil.FailErr(t, "create child", err)
+					target = child.ID
+				}
+				in := promptinput.Input{
+					TurnKind: turnkind.HostSignal, SubmissionID: uuid.NewString(), Text: "The watched file changed.",
+					HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"},
+				}
+				input, err := json.Marshal(in)
+				testutil.FailErr(t, "encode the host turn", err)
+				_, _, err = repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
+					ID: in.SubmissionID, SessionID: sess.ID, ProjectID: sess.ProjectID, InputDigest: "wake", InputJSON: string(input),
+					Origin: store.PromptSubmissionOriginLoopWake,
+				})
+				testutil.FailErr(t, "admit the host turn", err)
+				if opened {
+					_, claimed, err := repos.Submissions.ClaimPromptSubmission(ctx, in.SubmissionID)
+					testutil.FailErr(t, "claim the host turn", err)
+					if !claimed {
+						t.Fatal("the host turn was not claimed")
+					}
+					_, err = before.Runner.Turns.Begin(ctx, sess, in)
+					testutil.FailErr(t, "open the host turn", err)
+					_, err = repos.Turns.RecoverTurns(ctx)
+					testutil.FailErr(t, "recover the turn", err)
+					recovered, err := before.Submissions.RecoverPromptSubmissions(ctx)
+					testutil.FailErr(t, "recover the receipts", err)
+					if len(recovered) != 1 || recovered[0].ID != in.SubmissionID {
+						t.Fatalf("recovered %v, want the host turn", recovered)
+					}
+				}
+				mgr := newTestManagerWithStore(t, repos)
+				testutil.FailErr(t, "stop", mgr.Stops.Abort(ctx, target, "user stopped"))
+				testutil.FailErr(t, "drain after the stop", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+				row, err := repos.Submissions.GetPromptSubmission(ctx, in.SubmissionID)
+				testutil.FailErr(t, "read the receipt", err)
+				if row.Status != store.PromptSubmissionCanceled {
+					t.Errorf("the host turn is %s after the stop, want canceled", row.Status)
+				}
+				messages, err := repos.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read the messages", err)
+				if draft := mgr.Chats.Drafts.Snapshot(sess.ID); len(messages) != 0 || len(draft.QueueItems) != 0 || draft.Hold {
+					t.Errorf("a stopped host turn left messages %+v and the draft %+v", messages, draft)
+				}
+				var open int
+				testutil.FailErr(t, "count the open turns", repos.DB().QueryRowContext(ctx,
+					`SELECT count(*) FROM turns WHERE session_id = ? AND status IN ('running', 'recovering')`, sess.ID).Scan(&open))
+				if open != 0 {
+					t.Errorf("%d host turns still wait to run", open)
+				}
+			})
 		}
 	}
 }

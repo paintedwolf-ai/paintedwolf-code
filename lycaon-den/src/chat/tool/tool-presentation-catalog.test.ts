@@ -17,8 +17,6 @@ import {
   TOOL_ACTION_LABELS,
   TOOL_ACTIVITY_PRESENTATION,
   TOOL_CARD_KINDS,
-  TOOL_CHAT_ITEMS,
-  TOOL_CHICKLET_TITLE_KEYS,
   TOOL_PROGRAM_ACTIVITY,
   TOOL_RETIREMENT_SUCCESSORS,
   WAIT_TOOLS,
@@ -67,7 +65,8 @@ const SALIENCE_WEIGHTS = {
   primary: 3,
   defining: 6,
 } as const;
-const LIVE_TOOLS = Object.keys(TOOL_CHICKLET_TITLE_KEYS).sort();
+const RETIRED_ENTRIES = PRESENTATION_YAML.retired_tools ?? {};
+const LIVE_TOOLS = Object.keys(PRESENTATION_YAML.tools).sort();
 
 function samplePart(tool: string): ToolPartView {
   return {
@@ -129,17 +128,13 @@ describe("presentation catalog enumeration", () => {
         weight: expectedActivity!.weight,
         role: expectedActivity!.role,
       });
-
-      if (TOOL_CHAT_ITEMS[tool]) {
-        expect(expectedActivity!.role, `${tool} chat_item coordination role`).toBe("coordination");
-      }
     }
   });
 
   it("matches every live and retired emitted activity weight to the authored YAML salience", () => {
     const authoredEntries = [
       ...Object.entries(PRESENTATION_YAML.tools),
-      ...Object.entries(PRESENTATION_YAML.retired_tools ?? {}),
+      ...Object.entries(RETIRED_ENTRIES),
     ];
     expect(authoredEntries.length).toBeGreaterThan(0);
 
@@ -161,7 +156,7 @@ describe("presentation catalog enumeration", () => {
     let ownEntryCount = 0;
 
     for (const [name, retirement] of retiredEntries) {
-      if (Object.hasOwn(TOOL_CHICKLET_TITLE_KEYS, name)) {
+      if (LIVE_TOOLS.includes(name)) {
         liveOverlapCount += 1;
         expect(TOOL_RETIREMENT_SUCCESSORS[name], `live tool ${name} must not redirect`).toBeUndefined();
         expect(presentedToolName(name), `live tool ${name} keeps its own name`).toBe(name);
@@ -175,7 +170,7 @@ describe("presentation catalog enumeration", () => {
         continue;
       }
 
-      if (Array.isArray(retirement) && retirement.length > 0) {
+      if (Array.isArray(retirement) && !Object.hasOwn(RETIRED_ENTRIES, name)) {
         successorBackedCount += 1;
         const firstSuccessor = retirement[0]!;
         expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} successor`).toBe(firstSuccessor);
@@ -187,7 +182,7 @@ describe("presentation catalog enumeration", () => {
       }
 
       ownEntryCount += 1;
-      expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} has no successor tool`).toBeUndefined();
+      expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} is not presented by a successor`).toBeUndefined();
       expect(presentedToolName(name), `${name} keeps its own retired entry`).toBe(name);
       expect(classifyToolKind(name), `${name} card kind`).toBe(TOOL_CARD_KINDS[name] ?? "generic");
       expect(TOOL_ACTION_LABELS[name], `${name} declared label`).toBeTruthy();

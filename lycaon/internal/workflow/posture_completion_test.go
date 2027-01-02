@@ -119,3 +119,37 @@ func TestChildTerminalRestoresParentPosture(t *testing.T) {
 		})
 	}
 }
+
+// What the host records about its own delivery does not turn away the command that
+// a person sends about the run they see.
+func TestTheHostsAcknowledgementLeavesThePersonsCommandValid(t *testing.T) {
+	ctx := t.Context()
+	mgr, _, _, _ := testManager(t)
+	manifest := postureJourneyManifest("advance")
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest})
+	seen, err := startRun(ctx, mgr, "sess-1", manifest.ID, manifest.Version)
+	testutil.FailErr(t, "start workflow", err)
+	wake := func() runstate.PhaseWakeRecord {
+		t.Helper()
+		vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, seen.ID)
+		testutil.FailErr(t, "read the wake", err)
+		rec, ok := runstate.CommittedPhaseWakeFromVars(vars, seen)
+		if !ok {
+			t.Fatal("the run holds no wake")
+		}
+		return rec
+	}
+	owed := wake()
+	if !owed.WakeOwed {
+		t.Fatalf("nothing to acknowledge: %+v", owed)
+	}
+	testutil.FailErr(t, "acknowledge", mgr.Children.AcknowledgePhaseEntry(ctx, seen.ID, owed.EntryID, seen.CurrentPhase))
+	if wake().WakeOwed {
+		t.Fatal("the wake is still owed")
+	}
+	paused, err := mgr.Controls.Pause(runstate.WithExpectedRevision(ctx, seen.Revision), seen.ID, "")
+	testutil.FailErr(t, "pause the run the person saw", err)
+	if paused.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("status = %q", paused.Status)
+	}
+}

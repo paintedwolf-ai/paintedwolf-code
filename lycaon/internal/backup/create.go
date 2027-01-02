@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -44,8 +43,6 @@ type archiveSource struct {
 
 // Create streams a zip archive of the durable installation to destPath.
 func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, error) {
-	release := retainCaptureBodies(opts.ConfigDir)
-	defer release()
 	if opts.SQLDB == nil {
 		return Manifest{}, fmt.Errorf("backup: sql db required")
 	}
@@ -65,11 +62,15 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
-		return Manifest{}, err
-	}
+	// Saving a round takes the lock on the stored bodies itself. Taken here first, the two would
+	// wait for each other as soon as a cleanup asks for it in between.
 	if err := publishMountedRounds(ctx, opts.ConfigDir, opts.SQLDB); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+	}
+	release := retainCaptureBodies(opts.ConfigDir)
+	defer release()
+	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
+		return Manifest{}, err
 	}
 	snapshotPath := filepath.Join(tmpDir, storeRelPath)
 	if err := db.CreateSnapshot(ctx, opts.SQLDB, snapshotPath); err != nil {
@@ -252,20 +253,10 @@ func writeArchive(ctx context.Context, root, destPath string, manifest Manifest,
 	}()
 
 	_, commitErr := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(destPath),
-		Source:   io.TeeReader(reader, digest),
-		Mode:     fileMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			_, err := target.Lstat()
-			switch {
-			case err == nil:
-				return os.ErrExist
-			case errors.Is(err, os.ErrNotExist):
-				return nil
-			default:
-				return err
-			}
-		},
+		Location:  fseffect.PathLocation(destPath),
+		Source:    io.TeeReader(reader, digest),
+		Mode:      fileMode,
+		NoReplace: true,
 	})
 	if commitErr != nil {
 		_ = reader.CloseWithError(commitErr)

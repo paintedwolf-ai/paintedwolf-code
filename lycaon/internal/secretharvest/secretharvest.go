@@ -32,10 +32,14 @@ type Value struct {
 	// NonDisclosable prevents this exact value from crossing the model boundary.
 	NonDisclosable bool
 	secret         string
+	spellings      *secretmatch.Spellings
 }
 
 // Secret returns the raw value for exact matching.
 func (v Value) Secret() string { return v.secret }
+
+// Spellings returns the forms of the value that screens look for.
+func (v Value) Spellings() *secretmatch.Spellings { return v.spellings }
 
 // Runtime holds session evidence and retained project file bindings.
 type Runtime struct {
@@ -109,8 +113,8 @@ type ContainerRead struct {
 	// Container names the file as the read addressed it.
 	Container string
 	Content   []byte
-	// Held reports bytes already accounted for: model-authored or managed.
-	Held func(secretmatch.SecretFingerprint) bool
+	// Held reports a value already accounted for: model-authored or managed.
+	Held func(value string) bool
 }
 
 // Harvest records the bindings of a credential file read that no stronger
@@ -126,7 +130,7 @@ func (r *Runtime) Harvest(read ContainerRead) []Value {
 	r.BindSessionProject(read.RootSessionID, read.ProjectID)
 	values := make([]Value, 0, len(pairs))
 	for _, p := range pairs {
-		if read.Held != nil && r.fp != nil && read.Held(r.fp.Fingerprint(p.Value)) {
+		if read.Held != nil && read.Held(p.Value) {
 			continue
 		}
 		values = append(values, Value{
@@ -217,6 +221,7 @@ func (r *Runtime) add(rootSessionID string, values []Value) []Value {
 			out = append(out, held)
 			continue
 		}
+		v.spellings = secretmatch.SpellingsOf(v.secret)
 		sess[v.secret] = v
 		out = append(out, v)
 	}

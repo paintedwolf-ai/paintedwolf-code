@@ -22,7 +22,7 @@ INSERT INTO session_turn_heads(session_id, turn_id) VALUES (?, ?)
 ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id;
 
 -- name: SetSessionCloseoutHead :exec
-UPDATE session_turn_heads SET closeout_attempt_id=? WHERE session_id=?;
+UPDATE session_turn_heads SET closeout_attempt_id=? WHERE session_id=? AND turn_id=?;
 
 -- name: ClearSessionCloseoutHead :exec
 UPDATE session_turn_heads SET closeout_attempt_id=NULL WHERE session_id=?;

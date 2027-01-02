@@ -230,3 +230,34 @@ func TestTerminationReasonFromContextReadsCancelCauseAndRespectsOuterValue(t *te
 		t.Fatalf("outer reason = %q, want chat_deleted", got)
 	}
 }
+
+func TestTurnCleanupPreservesKnownAndUnknownRequesters(t *testing.T) {
+	for _, reason := range []bgprocess.TerminationReason{"", bgprocess.TerminationStoppedByUser, bgprocess.TerminationStoppedByAgent} {
+		reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+		stopped := make(chan bgprocess.TerminationReason, 1)
+		_, err := reg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+			SessionID: "session", ProjectID: "project", CommandLine: "continued", Continued: true,
+			OnStop: func(r bgprocess.TerminationReason) { stopped <- r },
+			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+				<-ctx.Done()
+				return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
+			},
+		})
+		testutil.FailErr(t, "start continued program", err)
+		ctx := bgprocess.WithTerminationReason(t.Context(), reason)
+		testutil.FailErr(t, "stop turn", reg.Lifecycle.StopTurnProcesses(ctx, "session", ""))
+		testutil.FailErr(t, "close registry", reg.Lifecycle.Close(t.Context()))
+		want := reason
+		if want == "" {
+			want = bgprocess.TerminationStopped
+		}
+		select {
+		case got := <-stopped:
+			if got != want {
+				t.Fatalf("reason %q: got %q, want %q", reason, got, want)
+			}
+		default:
+			t.Fatalf("reason %q: continued job never stopped", reason)
+		}
+	}
+}

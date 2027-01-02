@@ -73,7 +73,6 @@ func init() {
 		"awk":             AwkExternalScanner{},
 		"firrtl":          FirrtlExternalScanner{},
 		"just":            JustExternalScanner{},
-		"cairo":           CairoExternalScanner{},
 		"gitcommit":       GitcommitExternalScanner{},
 		"cmake":           CmakeExternalScanner{},
 		"teal":            TealExternalScanner{},

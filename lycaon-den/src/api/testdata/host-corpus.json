@@ -2218,7 +2218,6 @@
       "source_ref": "output:program-source:de067e5d-9880-4581-8b5c-5eca5beb5a61",
       "state": "running",
       "detail_ref": "",
-      "progress_state": "unchanged",
       "started_at": "2026-12-21T21:58:55.862228707Z",
       "activities": [
        {
@@ -2333,7 +2332,6 @@
       "source_ref": "output:program-source:de067e5d-9880-4581-8b5c-5eca5beb5a61",
       "state": "running",
       "detail_ref": "",
-      "progress_state": "unchanged",
       "started_at": "2026-12-21T21:58:55.862228707Z",
       "activities": [
        {
@@ -2455,7 +2453,6 @@
       "state": "completed",
       "status_code": 0,
       "detail_ref": "output:program-source:de067e5d-9880-4581-8b5c-5eca5beb5a61",
-      "progress_state": "unchanged",
       "started_at": "2026-12-21T21:58:55.862228707Z",
       "settled_at": "2026-12-21T21:58:55.935105399Z",
       "activities": [
@@ -2653,7 +2650,6 @@
        "state": "completed",
        "status_code": 0,
        "detail_ref": "output:program-source:de067e5d-9880-4581-8b5c-5eca5beb5a61",
-       "progress_state": "unchanged",
        "started_at": "2026-12-21T21:58:55.862228707Z",
        "settled_at": "2026-12-21T21:58:55.935105399Z",
        "activities": [
@@ -4158,7 +4154,6 @@
        "state": "completed",
        "status_code": 0,
        "detail_ref": "output:program-source:d3613234-fe47-441f-bd54-a23286f389ef",
-       "progress_state": "unchanged",
        "started_at": "2026-12-21T21:59:27.469289542Z",
        "settled_at": "2026-12-21T21:59:27.59453603Z",
        "activities": [

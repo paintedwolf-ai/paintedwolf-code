@@ -12,9 +12,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -493,5 +495,61 @@ func TestHarnessManualPendingCarriesAndOmitsCloseoutObservations(t *testing.T) {
 	}
 	testutil.FailErr(t, "settle populated request", provider.RespondWithChunks(pendObs.ID, "done", nil, nil))
 	for range streamObs {
+	}
+}
+
+func TestHarnessPathCardIsRaisedByTheGateForItsAccess(t *testing.T) {
+	t.Parallel()
+	read := hitl.ApprovalPathSubject{Path: "/harness/in.cfg", Access: pathgrant.AccessRead}
+	write := hitl.ApprovalPathSubject{Path: "/harness/out.cfg", Access: pathgrant.AccessWrite}
+	for _, tc := range []struct {
+		name     string
+		subjects []hitl.ApprovalPathSubject
+		want     wire.ApprovalGate
+	}{
+		{"read", []hitl.ApprovalPathSubject{read}, wire.GateOutsideRootsRead},
+		{"write", []hitl.ApprovalPathSubject{write}, wire.GateOutsideRootsWrite},
+		{"read and write", []hitl.ApprovalPathSubject{read, write}, wire.GateOutsideRootsWrite},
+		{"no path", nil, wire.GateExplicitApprovalRequest},
+	} {
+		verdict, decision := gate.Evaluate(harnessApprovalFacts(harnessToolApprovalReq{PathSubjects: tc.subjects}), gate.DefaultPosture)
+		if verdict != gate.Ask || decision.Primary != tc.want {
+			t.Errorf("%s: %v by %v, want asked by %v", tc.name, verdict, decision, tc.want)
+		}
+	}
+}
+
+func TestHarnessPathCardOffersCreationUnderAFolderThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		subject hitl.ApprovalPathSubject
+	}{
+		{"folder", hitl.ApprovalPathSubject{
+			Path: "/harness/absent/out", Access: pathgrant.AccessWrite, Folder: true,
+			Create: []string{"/harness/absent/out"},
+		}},
+		{"file with its parents", hitl.ApprovalPathSubject{
+			Path: "/harness/absent/a/f.txt", Access: pathgrant.AccessWrite,
+			Create: []string{"/harness/absent/a", "/harness/absent/a/f.txt"},
+		}},
+	} {
+		req := harnessToolApprovalReq{PathSubjects: []hitl.ApprovalPathSubject{tc.subject}}
+		cp := hitl.CheckpointRequest{ProposedAction: &hitl.ProposedAction{
+			Invocation:   hitl.ActionInvocation{Tool: "command"},
+			Presentation: hitl.ActionPresentation{Command: "mkdir"},
+			Scope:        hitl.ActionScope{SessionID: "s1", ProjectID: "p1"},
+		}}
+		if err := applyHarnessPathSubjects(&cp, req, "mkdir", "", ""); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		for _, option := range cp.ApprovalPlan.Options {
+			for _, delta := range option.Authority {
+				if delta.Grant != nil && len(delta.CreateDirectories) != len(tc.subject.Create) {
+					t.Errorf("%s: %s creates %v, want %v", tc.name, option.ID, delta.CreateDirectories, tc.subject.Create)
+				}
+			}
+		}
 	}
 }

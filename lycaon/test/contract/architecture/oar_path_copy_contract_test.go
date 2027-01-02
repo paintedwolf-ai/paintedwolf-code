@@ -24,13 +24,7 @@ var oarPathCopyCodes = []string{
 	"SESSION_SCRATCH_UNAVAILABLE",
 	"SESSION_OUTPUT_UNAVAILABLE",
 	"SURVEY_PATH_ESCAPE",
-	"SUMMARIZE_PATHS_MISSING",
 	"READ_PATH_NOT_FOUND",
-	"LIST_DIR_PATH_NOT_FOUND",
-	"GREP_PATH_NOT_FOUND",
-	"FIND_PATH_NOT_FOUND",
-	"JQ_PATH_NOT_FOUND",
-	"JQ_PATH_REQUIRED",
 	"EXTRACT_NOT_FOUND",
 	"GIT_COMMIT_NO_SESSION_AUTHORSHIP",
 	"GIT_PATH_DENIED",
@@ -51,7 +45,6 @@ var oarPathCopyCodes = []string{
 	"SCAN_NOT_FOUND",
 	"SCAN_PROJECT_DIR_HOST",
 	"SCAN_PACK_NO_HOST_ENGINE",
-	"COMMAND_PWD_NOT_CWD",
 	"CHMOD_SYMLINK_ESCAPE",
 	"SANDBOX_CONTROL_PLANE_DENIED",
 }
@@ -104,7 +97,7 @@ func TestOarPathCopyScenariosRenderWithoutHostPaths(t *testing.T) {
 			vars := guidance.ScenarioVars(entry, sc)
 			vars["attached_folders"] = attached
 			vars["attached_folder_variables"] = attachedVars
-			body, err := formatter.Format(code, vars)
+			body, err := formatter.Format(t.Context(), code, vars)
 			if err != nil {
 				t.Errorf("%s scenario %q: render failed: %v", code, sc.ID, err)
 				continue

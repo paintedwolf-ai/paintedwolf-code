@@ -3,7 +3,6 @@ package security
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,10 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -34,20 +31,11 @@ func TestStartPlanHTTPMatchesOpenAPI(t *testing.T) {
 	AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/sessions/{id}/workflow-runs", map[string]string{"id": sess.ID})
 }
 
-func TestCoordinatorProposesRunBeforeHumanStart(t *testing.T) {
+func TestAHumanStartShowsInTheCoordinatorContext(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	srv := h.Server
 	sess := createSessionHTTP(t, srv, t.TempDir())
-	toolReg := h.ToolRegistry
 	ctx := context.Background()
-
-	_, err := toolReg.Run(ctx, "state_start", map[string]any{
-		"workflow_id": "plan", "workflow_version": "1.0.1",
-	}, SecurityToolContext(sess.ID, sess.WorkspacePath, "coordinator"))
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowStartRequiresHumanApproval {
-		t.Fatalf("state_start without approval err = %v, want WORKFLOW_START_REQUIRES_HUMAN_APPROVAL reject", err)
-	}
 
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1",

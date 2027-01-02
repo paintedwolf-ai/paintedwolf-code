@@ -91,6 +91,59 @@ func TestIsOpenablePath(t *testing.T) {
 	}
 }
 
+func TestFolderOfKeyAndKeyInFolder(t *testing.T) {
+	folderCases := []struct {
+		key, want string
+	}{
+		{"C:/temp/a.txt", "C:/temp"},
+		{"C:/temp", "C:"},
+		{"C:", ""},
+		{"C:/", ""},
+		{"/tmp/a.txt", "/tmp"},
+		{"/tmp", "/"},
+		{"/", ""},
+		{"sub/a.txt", "sub"},
+		{"a.txt", "."},
+		{".", ""},
+		{"@scratch/a.txt", "@scratch"},
+		{"@scratch", ""},
+		{"", ""},
+	}
+	for _, tc := range folderCases {
+		if got := evidence.FolderOfKey(tc.key); got != tc.want {
+			t.Errorf("FolderOfKey(%q) = %q, want %q", tc.key, got, tc.want)
+		}
+	}
+
+	inFolderCases := []struct {
+		folder, key string
+		wantRel     string
+		wantOK      bool
+	}{
+		{".", "a.txt", "a.txt", true},
+		{".", "sub/a.txt", "sub/a.txt", true},
+		{".", "", "", false},
+		{".", ".", "", false},
+		{".", "@scratch/a.txt", "", false},
+		{".", "/tmp/a.txt", "", false},
+		{".", "C:/temp/a.txt", "", false},
+		{"/", "/tmp/a.txt", "tmp/a.txt", true},
+		{"/", "/", "", false},
+		{"C:/", "C:/temp/a.txt", "temp/a.txt", true},
+		{"C:", "C:/temp/a.txt", "temp/a.txt", true},
+		{"C:/", "C:/", "", false},
+		{"repo", "repo/a.txt", "a.txt", true},
+		{"repo", "repository/a.txt", "", false},
+		{"", "a.txt", "", false},
+	}
+	for _, tc := range inFolderCases {
+		rel, ok := evidence.KeyInFolder(tc.folder, tc.key)
+		if rel != tc.wantRel || ok != tc.wantOK {
+			t.Errorf("KeyInFolder(%q, %q) = (%q, %v), want (%q, %v)", tc.folder, tc.key, rel, ok, tc.wantRel, tc.wantOK)
+		}
+	}
+}
+
 func boolPtr(b bool) *bool { return &b }
 
 func sameBoolPtr(a, b *bool) bool {

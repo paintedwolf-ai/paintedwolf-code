@@ -45,7 +45,8 @@ func TestOperationPathsNameExactlyOneFolder(t *testing.T) {
 	t.Run("checkout", func(t *testing.T) {
 		t.Parallel()
 		dir := setup(t)
-		testutil.FailErr(t, "checkout", NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: paths, Worktree: true, Checkout: true}))
+		_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: paths, Worktree: true, Checkout: true})
+		testutil.FailErr(t, "checkout", err)
 		if named, other := body(t, dir, "sub*/f.txt"), body(t, dir, "sub-other/f.txt"); named != "committed\n" || other != "edited\n" {
 			t.Fatalf("named = %q, other = %q", named, other)
 		}

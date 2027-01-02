@@ -108,15 +108,16 @@ func (s *Handler) scannerLabels(r *http.Request, p *project.Project) map[string]
 
 func (s *Handler) writeFullScanError(w http.ResponseWriter, r *http.Request, err error) {
 	var selection *scancatalog.ErrInvalidScanEngineSelection
+	var unread *scancatalog.UnreadSelectionError
 	switch {
 	case errors.Is(err, scan.ErrSecurityScannersOff):
 		s.responses.Fail(w, wire.ApiErrorCodeSecurityDisabled, settings.SecurityScannersOffDetail())
 	case errors.Is(err, scan.ErrNoScannerAvailable):
 		s.responses.Fail(w, wire.ApiErrorCodeNoScannerAvailable, "no scanner is available for this folder")
+	case errors.As(err, &unread):
+		s.responses.FailReason(w, wire.ApiErrorCodeNoScannerAvailable, unread.Error())
 	case errors.As(err, &selection):
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
-			map[string]any{"field": "scanner_ids", "reason": "names a scanner this project does not select"},
-			"scanner_ids names a scanner this project does not select")
+		s.responses.InvalidField(w, "scanner_ids", "names a scanner this project does not select")
 	default:
 		s.responses.InternalError(w, r, err)
 	}

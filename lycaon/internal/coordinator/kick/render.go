@@ -10,14 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
-// Only the current worker attempt may contribute cached proof.
+// Only the current worker attempt may contribute its finish time.
 func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
 	obs := live.ObservedWorker
 	if obs == nil {
 		return m
 	}
 	if obs.Attempt == 0 || obs.Attempt != m.workerAttempt || live.DecisionPending != (len(m.workerDecisionRequest) > 0) {
-		m.workerDigest = ""
 		m.completedAt = nil
 	}
 	m.workerDecisionRequest = nil
@@ -28,7 +27,7 @@ func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
 	return m
 }
 
-func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
+func buildKickRenderData(ctx context.Context, meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
 	meta = meta.forObservation(live)
 	data := map[string]any{}
 	if live.WorkflowID != "" {
@@ -42,9 +41,6 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 			data["completed_ago"] = rel
 		}
 	}
-	if meta.workerDigest != "" {
-		data["worker_digest"] = meta.workerDigest
-	}
 	if len(meta.workerDecisionRequest) > 0 {
 		data["last_worker_decision_request"] = meta.workerDecisionRequest
 	}
@@ -54,8 +50,10 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if meta.commandCompletion != "" {
 		data["command_completion"] = meta.commandCompletion
 	}
-	if meta.commandRefusal != "" {
-		data["command_refusal"] = meta.commandRefusal
+	if meta.commandRefusal != nil {
+		if rendered := strings.TrimSpace(meta.commandRefusal(ctx)); rendered != "" {
+			data["command_refusal"] = rendered
+		}
 	}
 	if meta.topologyOutput != "" {
 		data["topology_output"] = meta.topologyOutput
@@ -77,6 +75,9 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	}
 	if live.PartialWorkers > 0 {
 		data["partial_workers"] = live.PartialWorkers
+	}
+	if len(live.PartialWorkerNames) > 0 {
+		data["partial_worker_names"] = append([]string(nil), live.PartialWorkerNames...)
 	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
@@ -117,14 +118,11 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
 	}
-	if live.CanResumeWait {
-		data["can_resume_wait"] = true
-	}
 	if live.SuppressGroupAction {
 		data["suppress_group_action"] = true
 	}
 	if live.splitPartsDelim != "" {
-		data["split_parts"] = live.splitPartsDelim
+		data[SplitPartsVar] = live.splitPartsDelim
 	}
 	return data
 }
@@ -160,6 +158,21 @@ func (k *KickEngine) resolveHintTarget(ctx context.Context, sessionID, kickID st
 	}
 }
 
+// RenderNow renders a template for the turn opening being written, without
+// queueing it.
+func (k *KickEngine) RenderNow(ctx context.Context, sessionID, templateID string, live CoordinatorKickRenderContext, opts ...KickOption) (RenderedKick, error) {
+	templateID = strings.TrimSpace(templateID)
+	var meta kickMeta
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&meta)
+		}
+	}
+	return renderKickParts(templateID, meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		return k.renderCoordinatorKick(ctx, sessionID, templateID, meta, live)
+	})
+}
+
 func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickID string, meta kickMeta, live CoordinatorKickRenderContext) (string, error) {
 	if text, handled, err := k.resolveHintTarget(ctx, sessionID, kickID, meta.renderTarget); handled {
 		return text, err
@@ -171,7 +184,7 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	if !live.Reader.Valid() {
 		return unreadKick(ctx, kickID), nil
 	}
-	data := buildKickRenderData(meta, live, time.Now().UTC())
+	data := buildKickRenderData(ctx, meta, live, time.Now().UTC())
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, live.Reader); err != nil {
 		return "", fmt.Errorf("kick policy vars: %w", err)
 	}

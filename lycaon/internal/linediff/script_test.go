@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // TestDiffScriptComparesTransformedLinesAndBoundsItsStorage covers the shared
@@ -148,6 +149,8 @@ func TestUnifiedDiffWithinNeedsNoSearchWhenOneSideOnlyGrew(t *testing.T) {
 func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 	for _, c := range []struct{ from, to, want string }{
 		{"", "", ""},
+		{"", "\n", "--- from\n+++ to\n@@ -1,0 +1,1 @@\n+ \n"},
+		{"\n", "", "--- from\n+++ to\n@@ -1,1 +1,0 @@\n- \n"},
 		{"", "a\nb\n", "--- from\n+++ to\n@@ -1,0 +1,2 @@\n+ a\n+ b\n"},
 		{"a\nb\n", "", "--- from\n+++ to\n@@ -1,2 +1,0 @@\n- a\n- b\n"},
 		{"a\nb\n", "a\nb\n", ""},
@@ -161,8 +164,6 @@ func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 			"--- from\n+++ to\n@@ -1,5 +1,6 @@\n  1\n- 2\n+ a\n+ b\n  3\n  4\n  5\n@@ -8,7 +9,5 @@\n  8\n  9\n  10\n- 11\n- 12\n  13\n  14\n",
 		},
 		{"same\n", "same\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  same\n+ \n"},
-		{"\n", "", ""},
-		{"", "\n", ""},
 		{"\n", "\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  \n+ \n"},
 		{"\n\n", "\n", "--- from\n+++ to\n@@ -1,2 +1,1 @@\n  \n- \n"},
 	} {
@@ -174,8 +175,8 @@ func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 	}
 
 	// Verify exact Hunks coordinates when two far-apart hunks have different sizes.
-	oldLines := SplitLines("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n")
-	newLines := SplitLines("1\na\nb\n3\n4\n5\n6\n7\n8\n9\n10\n13\n14\n")
+	oldLines := textfile.SplitLines("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n")
+	newLines := textfile.SplitLines("1\na\nb\n3\n4\n5\n6\n7\n8\n9\n10\n13\n14\n")
 	ops, err := Script(oldLines, newLines, nil, 0)
 	testutil.FailErr(t, "script two hunks", err)
 	hunks := Hunks(ops, 3, nil)

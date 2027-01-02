@@ -4,21 +4,34 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// settleUnattemptedCalls records calls skipped after a cycle boundary.
+// notRunCause is what kept the rest of a batch from starting.
+type notRunCause string
+
+const (
+	// notRunBoundary is an earlier call that ended the cycle, or a host pause.
+	notRunBoundary       notRunCause = ""
+	notRunWorkflowUnread notRunCause = "workflow_unread"
+	// notRunStopped is a run that had ended before the batch.
+	notRunStopped            notRunCause = "run_stopped"
+	notRunInstructionWaiting notRunCause = "instruction_waiting"
+)
+
+// settleUnattemptedCalls records the calls of a batch that never started.
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState,
+	lastToolTS *time.Time, st *promptLoopTurnState, cause notRunCause,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -30,7 +43,10 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
+		reject := l.Tools.toolReject(ctx, policycode.ToolBatchNotRun, map[string]any{
+			"tool": call.Name, "workflow_unread": cause == notRunWorkflowUnread,
+			"run_stopped": cause == notRunStopped, "instruction_waiting": cause == notRunInstructionWaiting,
+		})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,
@@ -38,7 +54,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if err != nil {
 			return history, turnTools, err
 		}
-		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, turnTools, st)
+		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, nil, msg.ToolResult, turnTools, st)
 	}
 	return history, turnTools, nil
 }
@@ -48,12 +64,14 @@ func (l *toolBatch) settleToolRow(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, toolName string,
+	operations []string,
+	result *api.ToolResult,
 	turnTools []string,
 	st *promptLoopTurnState,
 ) []string {
-	l.announceToolAskAfterCommit(ctx, sessionID, toolName)
+	l.announceToolAskAfterCommit(ctx, sessionID, result)
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().SettleCall(), false)
-	return append(turnTools, toolName)
+	return append(append(turnTools, toolName), operations...)
 }
 
 // attachRejectReceipt binds the settled invocation to its own tool result.
@@ -64,30 +82,30 @@ func attachRejectReceipt(out singleToolOutcome, receipt *api.InvocationReceipt) 
 	return out
 }
 
-func (l *toolBatch) settleToolResult(
+func (l *toolBatch) invocationSettlement(
 	ctx context.Context,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	toolMsg api.Message,
 	run toolInvocation,
-) (toolInvocation, error) {
+) (toolInvocation, invocation.Settlement) {
 	status := api.InvocationStatusCompleted
 	evidenceKind := string(run.contract.Evidence())
 	if run.hostAnswered {
 		// Host answers carry no subsystem evidence.
 		evidenceKind = "host_answer"
 	}
-	if ctx.Err() != nil {
-		status = api.InvocationStatusInterrupted
-		evidenceKind = "user_stop"
-		if run.failure == nil {
-			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
-		}
-	} else if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
+	// Cancellation of the enclosing turn may arrive after the owner
+	// finished. Only the owner result can establish interruption.
+	program := run.captures.commandProgram
+	if program != nil && program.State == api.CommandProgramStateRejected {
 		status = api.InvocationStatusRejected
 		evidenceKind = "rejection"
-		run.invoked = run.captures.commandStarted
+		run.invoked, run.invokedUnknown = run.captures.commandStarted, false
 		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(l.Tools.storedCode(ctx, toolCtx.Identity.SessionID, program.StopCode)).Details)
+	} else if run.interruption != nil {
+		status = api.InvocationStatusInterrupted
+		evidenceKind = "interrupted"
+		run.failure = run.interruptedFailure()
 	} else if !run.succeeded() {
 		status = api.InvocationStatusError
 		evidenceKind = "error"
@@ -95,23 +113,48 @@ func (l *toolBatch) settleToolResult(
 			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
 		}
 	}
-	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if tc.Name == toolcontract.ToolCompleteLeg {
-		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
+	if run.captures.workerReport != nil {
+		run.sourceRevision, run.sourceRootDigest = sourceledger.VerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
 	}
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
-	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	return run, invocation.Settlement{
+		Status:           status,
+		Invoked:          run.invoked,
+		InvokedUnknown:   run.invokedUnknown,
+		EvidenceKind:     evidenceKind,
+		Failure:          run.failure,
+		Isolation:        invocationIsolationOf(run),
+		SourceRevision:   run.sourceRevision,
+		SourceRootDigest: run.sourceRootDigest,
+		SourceVerdict:    sourceVerdictOf(run.captures.sourceRun),
+	}
 }
 
-func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
-	if l.Context.Deps.Limits == nil {
-		return 0, 0
+func (l *toolBatch) settleToolResult(
+	ctx context.Context,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	toolMsg api.Message,
+	run toolInvocation,
+) (toolInvocation, error) {
+	run, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
+	if report := run.captures.workerReport; report != nil {
+		if err := l.Tools.Deps.SealWorkerReport(ctx, report.WorkerID, run.sourceRevision, run.sourceRootDigest); err != nil {
+			return run, err
+		}
 	}
-	limits := l.Context.Deps.Limits(ctx, sess)
-	return limits.MaxToolResultBytes, limits.MaxToolSpillBytes
+	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
+	return l.Tools.settleInvocation(ctx, run, settled.Status, settled.EvidenceKind, toolMsg.ID, ownerRef)
+}
+
+func turnResultLimits(st *promptLoopTurnState) settings.SessionLimits {
+	if st != nil {
+		return st.limits
+	}
+	return settings.SessionLimits{}
 }
 
 func (l *toolBatch) preflightToolCall(
@@ -119,12 +162,10 @@ func (l *toolBatch) preflightToolCall(
 	sess *api.Session,
 	sessionID, responseID string,
 	tc api.ToolCall,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	reads *tools.AgentReadBases,
 ) (context.Context, int, *guidance.Refusal) {
-	if taskAllowlist != nil {
-		ctx = toolpolicy.WithTaskSpawnAllowlist(ctx, taskAllowlist)
-	}
+	ctx = toolpolicy.WithAgentRoster(ctx, roster)
 	if l.Context.Deps.Policy != nil {
 		if err := l.Context.Deps.Policy.EvaluateInvoke(ctx, sess, tc.Name, tc.Args); err != nil {
 			return ctx, 0, rejectForCallError(err)
@@ -197,7 +238,7 @@ func (l *toolBatch) settleRejectedInvocation(
 	}
 	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode().String(), run.captures.ownerRef)
 	if err != nil {
-		return l.settlementHostFault(tc, assistantMessageID, run, err)
+		return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, err)
 	}
 	return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, settled)
 }
@@ -222,27 +263,42 @@ func (l *toolBatch) settleRejectedToolCall(
 		_ = l.Nudges.recordDoomLoopAttempt(ctx, sessionID, assistantMessageID, tc.Name, tc.Args, failure, false)
 		// Recorded first so the escalation reads the current total.
 		if escalated := l.Nudges.escalateRepeatedCode(ctx, sessionID, tc.Name, run.asReject()); escalated != nil {
-			run.content += "\n\n" + escalated.Body
+			run.facts.HostNote += "\n\n" + escalated.Body
 			run.facts = run.facts.Merge(escalated.Facts)
 		}
 	}
 	if l.Projection.Deps.OnToolReject != nil {
-		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content, run.facts)
+		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content+run.facts.HostNote, run.facts)
 	}
-	out := singleToolOutcome{
+	out := l.rejectedOutcome(ctx, sess, sessionID, tc, assistantMessageID, run)
+	out.breakToolLoop = advance
+	return out
+}
+
+// rejectedOutcome builds the row of a refused result. The call may have run, so
+// the row and the turn keep what it did.
+func (l *toolBatch) rejectedOutcome(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	tc api.ToolCall,
+	assistantMessageID string,
+	run toolInvocation,
+) singleToolOutcome {
+	run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
+	msg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
+	if msg.ToolResult != nil {
+		msg.ToolResult.Invocation = run.receipt
+	}
+	return singleToolOutcome{
 		toolName:          tc.Name,
-		toolMsg:           l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, run.asReject()),
-		breakToolLoop:     advance,
+		toolMsg:           msg,
+		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
+		completion:        run.captures.completion,
+		taskCommitted:     run.startedWorker(),
+		operations:        run.captures.operations,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
-	if run.captures.commandProgram != nil {
-		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
-		out.toolMsg = l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
-	}
-	if out.toolMsg.ToolResult != nil {
-		out.toolMsg.ToolResult.Invocation = run.receipt
-	}
-	return out
 }
 
 // rejectForCallError projects pre-invocation errors as refusals.

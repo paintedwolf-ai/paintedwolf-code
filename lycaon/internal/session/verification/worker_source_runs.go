@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/evidence"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -25,14 +23,7 @@ func (m *Service) WorkerSourceRuns(ctx context.Context, sessionID string) ([]wor
 	if root == "" {
 		return nil, errors.New("worker evidence root unavailable")
 	}
-	runID := sessionID
-	if parent := strings.TrimSpace(sess.ParentSessionID); parent != "" {
-		runID, err = sessiontree.ResolveRoot(ctx, m.sessionStore, parent)
-		if err != nil {
-			return nil, err
-		}
-	}
-	records, err := m.evidenceStore.ReadAll(ctx, root, runID, VerifySlot, evidence.GateTypeVerify)
+	records, err := m.ReadSourceRecords(ctx, sess)
 	if err != nil {
 		return nil, err
 	}

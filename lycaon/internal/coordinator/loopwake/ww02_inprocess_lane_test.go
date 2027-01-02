@@ -12,13 +12,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +26,7 @@ import (
 // injected at the exact mid-lease-installation boundary (after store.Arm and sleep
 // arming, before wait() finishes returning) using real SQLite storage and LoopEngine.
 func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
-	loop, store, reg := completionWaitFixture(t)
+	loop, store := completionWaitFixture(t)
 
 	const (
 		sessionID = "s1"
@@ -86,18 +86,14 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 	}
 	loop.SetDeps(deps)
 
-	// Start wait(process_done, handles=[command-1]) in a goroutine; it will pause inside PublishWaitLease.
+	// Take up a stored wait for the command's end; it pauses inside PublishWaitLease.
+	_, err := store.Arm(t.Context(), awaitstore.Lease{
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, UntilComplete: true,
+		Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: []awaitstore.Condition{waitOn(WaitTriggerProcessDone, handle)},
+	})
+	testutil.FailErr(t, "store the wait", err)
 	waitDone := make(chan error, 1)
-	go func() {
-		_, err := reg.Run(t.Context(), "wait", completionWaitArgs(), tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				SessionID:  sessionID,
-				ProjectID:  testdbseed.DefaultProjectID,
-				ToolCallID: "ww02-wait-call-1",
-			},
-		})
-		waitDone <- err
-	}()
+	go func() { waitDone <- RecoverWaitLeases(t.Context(), loop.Subscriptions, store) }()
 
 	// 1. Verify mid-lease-installation barrier is reached.
 	testutil.AwaitClosed(t, "mid-lease-installation barrier", barrierReached)
@@ -122,9 +118,9 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 		anchor.Envelope{CommandCompletionDigest: report},
 	)
 
-	// 3. Unblock lease installation so wait() finishes returning.
+	// 3. Unblock lease installation so the wait is taken up.
 	close(barrierRelease)
-	testutil.FailErr(t, "wait() returned error", testutil.Receive(t, "wait() return after barrier release", waitDone))
+	testutil.FailErr(t, "take up the wait", testutil.Receive(t, "the wait taken up after barrier release", waitDone))
 
 	// 4. Wait for terminal receipt delivery and drain async turns.
 	testutil.WaitFor(t, "terminal receipt delivered", func() bool {

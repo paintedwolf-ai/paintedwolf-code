@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,7 +19,7 @@ import (
 
 func parallelFixture(t *testing.T, h *harness, ctx context.Context, output io.Writer) *grepRun {
 	t.Helper()
-	prepared, err := h.owners.Prepare(mustPaths(t, h), h.dispatch, requestFor(h, "grep", "needle"))
+	prepared, err := h.owners.Prepare(t.Context(), mustPaths(t, h), h.dispatch, requestFor(h, "grep", "needle"))
 	testutil.FailErr(t, "prepare grep", err)
 	inv := newInvocation(ctx, prepared, h.tc, commandprogram.Streams{Output: output})
 	matcher, err := textsearch.Compile(ctx, textsearch.Spec{Dialect: textsearch.Fixed, Patterns: []string{"needle"}}, h.owners.regex)
@@ -44,8 +45,8 @@ func TestGrepFileWorkersOverlapAndPublishInOrder(t *testing.T) {
 	h := newHarness(t, map[string]string{"a": "needle first\n", "b": "needle second\n"})
 	started := make(chan string, 2)
 	allow := make(chan struct{})
-	ctx := tools.WithCommandReadObserver(t.Context(), func(ctx context.Context, _, path string) error {
-		started <- path
+	ctx := tools.WithCommandReadObserver(t.Context(), func(ctx context.Context, path string) error {
+		started <- filepath.Base(path)
 		select {
 		case <-allow:
 			return nil
@@ -75,8 +76,8 @@ func TestGrepQuietMatchCancelsPendingReads(t *testing.T) {
 	h := newHarness(t, map[string]string{"a": "needle\n", "b": "needle later\n"})
 	second := make(chan struct{})
 	var canceled atomic.Bool
-	ctx := tools.WithCommandReadObserver(t.Context(), func(ctx context.Context, _, path string) error {
-		if path == "a" {
+	ctx := tools.WithCommandReadObserver(t.Context(), func(ctx context.Context, path string) error {
+		if filepath.Base(path) == "a" {
 			select {
 			case <-second:
 				return nil
@@ -107,8 +108,8 @@ func TestGrepDownstreamCloseCancelsPendingReads(t *testing.T) {
 	h := newHarness(t, map[string]string{"a": strings.Repeat("needle line\n", 100), "b": "needle later\n"})
 	second := make(chan struct{})
 	var canceled atomic.Bool
-	ctx := tools.WithCommandReadObserver(t.Context(), func(ctx context.Context, _, path string) error {
-		if path == "a" {
+	ctx := tools.WithCommandReadObserver(t.Context(), func(ctx context.Context, path string) error {
+		if filepath.Base(path) == "a" {
 			select {
 			case <-second:
 				return nil
@@ -137,7 +138,7 @@ func TestGrepCancellationReleasesQueuedFiles(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{})
 	var reads atomic.Int64
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, _, _ string) error {
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, _ string) error {
 		reads.Add(1)
 		close(started)
 		<-ctx.Done()

@@ -4,12 +4,10 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,9 +15,9 @@ import (
 
 type promptSurfaceDeps struct {
 	Agents                  AgentProfileResolver
-	EffectivePromptSurface  func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
+	EffectivePromptSurface  func(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error)
 	ImplementSessionState   func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
-	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	ModelVision             func(context.Context, *api.Session) bool
 	ExecutionModes          *surface.ExecutionModeStateStore
@@ -32,8 +30,7 @@ type promptSurfaceDeps struct {
 	WebSearchEnabled        func() bool
 	WorkspaceRoots          WorkspaceRootsLoader
 	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
-	CoordinatorProfile      func(context.Context, string) string
-	WorkflowArchive         func(context.Context, string) string
+	Workflows               WorkflowManifestSource
 }
 
 type turnContextDeps struct {
@@ -43,7 +40,6 @@ type turnContextDeps struct {
 	CommandJobs       func(sessionID string) []bgprocess.JobSnapshot
 	CoordinatorFrame  inject.CoordinatorTurnFrameSource
 	GateFeedback      *feedback.GateFeedbackCatalog
-	HeldCalls         func(sessionID string) []heldcall.Running
 	Injects           *prompts.InjectRenderer
 	PeerReservations  PeerReservationSource
 	ReadMessageWindow inject.MessageWindowReader
@@ -53,22 +49,19 @@ type turnContextDeps struct {
 	TurnSourceBriefs  func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	Workers           Workers
 	WorkflowHints     *guidance.HintConfig
-	WorkflowArchive   func(context.Context, string) string
+	Workflows         WorkflowManifestSource
 	PromptConfigured  bool
 }
 
 type promptProjection interface {
-	commandJobsReader(context.Context, *api.Session, bool, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, map[string]any, error)
 	coordinatorProfile(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (surface.TurnProfile, surface.ImplementSessionState)
 	invalidateState()
 	loadExecutionModeState(string) surface.ExecutionModeState
-	loadedTools(*api.Session) map[string]bool
+	recipientReader(context.Context, *api.Session, bool, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) *inject.AgentRoster
-	sessionCatalogView(context.Context, *api.Session) *catalogview.View
 	sessionState(context.Context, *api.Session) surface.ImplementSessionState
 	stampCurrentState(*inject.CoordinatorTurnFrame)
-	taskOffered(*api.Session, string, int) bool
-	toolAddressable(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch, string) bool
+	startsWorkers(*api.Session, string, int) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	workerTurnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, *TurnAssemblyScratch) (prompts.Reader, error)
 	withWorkspaceRoots(context.Context, *api.Session, prompts.Reader, *TurnAssemblyScratch) prompts.Reader
@@ -93,33 +86,16 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		WebSearchEnabled:        snapshot.WebSearchEnabled,
 		WorkspaceRoots:          snapshot.WorkspaceRoots,
 		ProjectDatabases:        snapshot.ProjectDatabases,
-	}
-	if workflows := snapshot.Workflows; workflows != nil {
-		surfaceDeps.CoordinatorProfile = func(ctx context.Context, sessionID string) string {
-			manifest, ok := workflows.ActiveManifest(ctx, sessionID)
-			if !ok {
-				return ""
-			}
-			return manifest.CoordinatorProfile
-		}
-		// A retired run reads guidance from its sealed version.
-		surfaceDeps.WorkflowArchive = func(ctx context.Context, sessionID string) string {
-			manifest, ok := workflows.ActiveManifest(ctx, sessionID)
-			if !ok {
-				return ""
-			}
-			return manifest.Archive
-		}
+		Workflows:               snapshot.Workflows,
 	}
 	prompt := &promptSurface{deps: surfaceDeps, cache: cache}
-	turn := &turnContextAssembler{surface: prompt, deps: turnContextDeps{
+	turn := &turnContextAssembler{surface: prompt, cache: cache, deps: turnContextDeps{
 		AgentsMD:          snapshot.AgentsMD,
 		Board:             snapshot.Board,
 		BoardOrientReady:  snapshot.BoardOrientReady,
 		CommandJobs:       snapshot.CommandJobs,
 		CoordinatorFrame:  snapshot.CoordinatorFrame,
 		GateFeedback:      snapshot.GateFeedback,
-		HeldCalls:         snapshot.HeldCalls,
 		Injects:           snapshot.Injects,
 		PeerReservations:  snapshot.PeerReservations,
 		ReadMessageWindow: snapshot.ReadMessageWindow,
@@ -129,7 +105,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		TurnSourceBriefs:  snapshot.TurnSourceBriefs,
 		Workers:           snapshot.Workers,
 		WorkflowHints:     snapshot.WorkflowHints,
-		WorkflowArchive:   surfaceDeps.WorkflowArchive,
+		Workflows:         snapshot.Workflows,
 		PromptConfigured:  snapshot.Prompts != nil,
 	}}
 	return prompt, turn

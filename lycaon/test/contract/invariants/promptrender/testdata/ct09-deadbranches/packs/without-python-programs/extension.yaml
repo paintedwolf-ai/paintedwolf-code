@@ -1,6 +1,6 @@
 manifest_version: 1
 id: fixture/without-python-programs
-name: Profiles without Portable Python command programs
+name: Profiles without Portable Python command programs; the implementer also lacks yq
 version: 1.0.0
 compatibility:
   extension_api: "^1.2.0"

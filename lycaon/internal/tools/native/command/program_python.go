@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -34,25 +35,43 @@ type PythonExecutionRequest struct {
 	RootPath string
 	RootID   string
 	ToolCtx  tools.ToolContext
+	// ExecutionID is the dispatched command's own.
+	ExecutionID string
 }
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
-	HTTPRequest              bool
-	Port                     uint16
-	InvalidPreparedURL       bool
-	ControlledHeader         string
-	Redirects                httpevidence.RedirectHops
-	ExitCode                 int
-	Stdout                   string
-	Stderr                   string
-	StopCode                 policycode.Code
-	StopMsg                  string
+	HTTPRequest        bool
+	Port               uint16
+	InvalidPreparedURL bool
+	ControlledHeader   string
+	Redirects          httpevidence.RedirectHops
+	ExitCode           int
+	Stdout             string
+	Stderr             string
+	StopCode           policycode.Code
+	StopMsg            string
+	ReadRefused        *toolrejection.ToolReject
+	// FileRefusal is why none of the program's changes were saved.
+	FileRefusal              *toolrejection.ToolReject
 	Untrusted                bool
 	CopyRelations            []string
 	CopyTarget               string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
+	CompletedEffects         int
+	UncertainEffects         int
+}
+
+// certainty reports what the run is known to have changed, also when it stopped.
+func (r PythonExecutionResponse) certainty() toolcontract.EffectCertainty {
+	switch {
+	case r.UncertainEffects > 0:
+		return toolcontract.EffectUnknown
+	case r.CompletedEffects > 0:
+		return toolcontract.EffectCompleted
+	}
+	return toolcontract.EffectNone
 }
 
 // PythonRunner executes managed pytest and markdown-it forms in the curated WASI image.
@@ -62,7 +81,6 @@ type PythonRunner interface {
 
 func pytestNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner, run *programRun) NativeOperation {
 	return NativeOperation{
-		ClosedForms: true,
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
 			argv := request.Argv.Values()
 			args := append([]string(nil), argv[1:]...)
@@ -89,7 +107,6 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 
 func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner) NativeOperation {
 	return NativeOperation{
-		ClosedForms: true,
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
 			argv := request.Argv.Values()
 			args := append([]string(nil), argv[1:]...)
@@ -133,7 +150,6 @@ func runManagedPython(
 	configure func(*PythonExecutionRequest) error,
 ) (toolcontract.ProducerResult, error) {
 	if runner == nil {
-		writeHostRefusal(streams, cmdName, "", policycode.CommandPlatformUnavailable.String())
 		return refusedResult(policycode.CommandPlatformUnavailable), toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
 			"command": cmdName,
 			"reason":  "portable python runtime is not configured",
@@ -151,13 +167,14 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
-		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
-		RootPath: cwd.Root.Path,
-		RootID:   rootID,
-		CWD:      cwd.Abs,
-		Env:      env,
-		Stdin:    streams.Input,
-		ToolCtx:  tc,
+		ExecutionID: request.Invocation.Identity.ExecutionID,
+		ReadOnly:    readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
+		RootPath:    cwd.Root.Path,
+		RootID:      rootID,
+		CWD:         cwd.Abs,
+		Env:         env,
+		Stdin:       streams.Input,
+		ToolCtx:     tc,
 	}
 	if err := configure(&req); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
@@ -217,13 +234,31 @@ func runManagedPython(
 		if resp.CopyTarget != "" {
 			facts["database_copy_target"] = resp.CopyTarget
 		}
-		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		if resp.ReadRefused != nil {
+			maps.Copy(facts, resp.ReadRefused.Data)
+		}
+		refused := refusedResult(resp.StopCode)
+		refused.EffectCertainty = resp.certainty()
+		reject := toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		if resp.ReadRefused != nil {
+			reject.ArgumentValidation = false
+			reject.FailureClass, reject.OwnerRef = resp.ReadRefused.FailureClass, resp.ReadRefused.OwnerRef
+		}
+		reject.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
+		return refused, reject
+	}
+	if resp.FileRefusal != nil {
+		refused := refusedResult(resp.FileRefusal.Code)
+		refused.EffectCertainty = resp.certainty()
+		reject := resp.FileRefusal.Clone()
+		reject.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
+		return refused, reject
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: resp.ExitCode == 0,
-		EffectCertainty:     toolcontract.EffectNone,
+		EffectCertainty:     resp.certainty(),
 	}, nil
 }

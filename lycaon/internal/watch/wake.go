@@ -15,6 +15,9 @@ import (
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
 type AmbientWakeGate struct {
+	// QueryFires reports whether a fire of a query subscription owes the session
+	// a turn and no wait holds it. Without it, only matches wake.
+	QueryFires      func(ctx context.Context, sessionID string) (bool, error)
 	SessionEligible func(ctx context.Context, sessionID string) (eligible bool, retryable bool)
 	WorkflowAdmit   func(ctx context.Context, sessionID string) (allow bool, hasWorkflow bool)
 	DispatchTurn    func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error
@@ -28,8 +31,11 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		return false, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || isTreeStopping(s, sessionID) {
+	if sessionID == "" {
 		return false, nil
+	}
+	if stopping, err := isTreeStopping(ctx, s, sessionID); err != nil || stopping {
+		return false, err
 	}
 	if !s.wakes.begin(sessionID) {
 		return false, nil
@@ -42,8 +48,15 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		}
 	}
 
+	fires := false
+	if gate.QueryFires != nil {
+		var err error
+		if fires, err = gate.QueryFires(ctx, sessionID); err != nil {
+			return false, err
+		}
+	}
 	now := s.clock.Now()
-	batch, retryAt, hasWork, err := prepareAmbientWakeBatch(ctx, s, sessionID, now)
+	batch, retryAt, hasWork, err := prepareAmbientWakeBatch(ctx, s, sessionID, now, fires)
 	if err != nil || !hasWork {
 		return false, err
 	}
@@ -133,7 +146,7 @@ func WithdrawAmbientWakeIfNoDemand(ctx context.Context, s *Store, sessionID stri
 	return nil
 }
 
-func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, now time.Time) (CollectedBatch, time.Time, bool, error) {
+func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, now time.Time, fires bool) (CollectedBatch, time.Time, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
@@ -143,9 +156,7 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 	var stoppedAt, admissionsJSON, queuedID sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT stopped_at, wake_admissions_json, queued_wake_batch_id FROM watch_session_state WHERE session_id = ?`,
-		sessionID).Scan(&stoppedAt, &admissionsJSON, &queuedID); errors.Is(err, sql.ErrNoRows) {
-		return CollectedBatch{}, time.Time{}, false, nil
-	} else if err != nil {
+		sessionID).Scan(&stoppedAt, &admissionsJSON, &queuedID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 	if stoppedAt.Valid && stoppedAt.String != "" {
@@ -167,13 +178,16 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 	}
 
 	hasWakePending, err := hasPendingWakeMatchesTx(ctx, tx, sessionID)
-	if err == nil && !hasWakePending {
+	if err == nil && !hasWakePending && !fires {
 		return CollectedBatch{}, time.Time{}, false, tx.Commit()
 	}
 	if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
+		return CollectedBatch{}, time.Time{}, false, err
+	}
 	pruned, retryAt := checkHourlyWakeBudget(admissionsJSON.String, now)
 	prunedBytes, err := json.Marshal(pruned)
 	if err != nil {
@@ -192,7 +206,7 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 		return CollectedBatch{}, retryAt, true, nil
 	}
 
-	batch, ok, err := reserveWakeMatchesTx(ctx, s, tx, sessionID, now)
+	batch, ok, err := reserveWakeMatchesTx(ctx, s, tx, sessionID, now, fires)
 	if err == nil && !ok {
 		return CollectedBatch{}, time.Time{}, false, tx.Commit()
 	}
@@ -243,85 +257,20 @@ func checkHourlyWakeBudget(rawJSON string, now time.Time) ([]string, time.Time) 
 	return kept, time.Time{}
 }
 
-func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations
+func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time, fires bool) (CollectedBatch, bool, error) {
+	regs, err := queryRegistrations(ctx, s, tx, `SELECT `+registrationColumns+` FROM watch_registrations
 		WHERE session_id = ? AND owner_kind = 'session' ORDER BY (delivery='wake') DESC,seq ASC`, sessionID)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, err := scanRegistration(rows)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		regs = append(regs, reg)
-	}
-	if err := rows.Err(); err != nil {
+
+	nowStr := now.UTC().Format(time.RFC3339Nano)
+	taken, err := takePendingTx(ctx, s, tx, SessionOwner(sessionID), regs, true, nowStr)
+	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	_ = rows.Close()
-
-	var claimed []RecordedMatch
-	var matchIDs, watchIDs []string
-	var overflow *OverflowSummary
-	owner := SessionOwner(sessionID)
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	usedBytes := 0
-	for _, reg := range regs {
-		if len(claimed) == 0 && reg.Lifecycle.Delivery != DeliveryWake {
-			break
-		}
-		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
-			return CollectedBatch{}, false, err
-		} else if !allowed {
-			continue
-		}
-		if overflow != nil && reg.Lifecycle.Overflow != nil {
-			continue
-		}
-		took := false
-		for _, m := range pending {
-			if m.Restricted {
-				continue
-			}
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
-			if err != nil {
-				return CollectedBatch{}, false, err
-			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
-					return CollectedBatch{}, false, err
-				}
-				continue
-			}
-			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
-			entryBytes := len(m.Evidence) + 64
-			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
-				break
-			}
-			claimed = append(claimed, m)
-			matchIDs = append(matchIDs, m.MatchID)
-			usedBytes += entryBytes
-			took = true
-		}
-		if took {
-			if reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
-			}
-			watchIDs = append(watchIDs, reg.WatchID)
-		}
-	}
-	if len(claimed) == 0 {
+	claimed, matchIDs := taken.matches, taken.matchIDs()
+	if len(claimed) == 0 && !fires {
 		return CollectedBatch{}, false, nil
 	}
 	projectID := ""
@@ -343,14 +292,15 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		DeliveryID:    deliveryID,
 		RequestKey:    deliveryID,
 		Matches:       claimed,
-		Overflow:      overflow,
+		Overflow:      taken.overflow,
 		ActiveHandles: activeHandleNames(regs),
+		QueryFires:    fires,
 	}
 	mJSON, err := json.Marshal(matchIDs)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	wJSON, err := json.Marshal(watchIDs)
+	wJSON, err := json.Marshal(taken.watchIDs())
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
@@ -383,14 +333,11 @@ func releaseAmbientWakeBatch(ctx context.Context, s *Store, sessionID, deliveryI
 }
 
 func reserveHourlyWakeTx(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) (bool, time.Time, error) {
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
+		return false, time.Time{}, err
+	}
 	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		raw = "[]"
-		if _, iErr := tx.ExecContext(ctx, `INSERT INTO watch_session_state (session_id) VALUES (?)`, sessionID); iErr != nil {
-			return false, time.Time{}, iErr
-		}
-	} else if err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&raw); err != nil {
 		return false, time.Time{}, err
 	}
 	kept, retryAt := checkHourlyWakeBudget(raw, now)

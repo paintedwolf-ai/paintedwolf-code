@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Streaming keeps directory width out of memory; traversal still owns one batch
@@ -46,6 +48,6 @@ func (w *surveyWalker) readFailure(rel string, err error) error {
 	if rel == "." || w.opts.OnBoundary == nil {
 		return err
 	}
-	w.boundary(rel, BoundaryUnreadable, err.Error(), 0)
+	w.boundary(rel, BoundaryUnreadable, fspath.UnreadReason(err), 0)
 	return nil
 }

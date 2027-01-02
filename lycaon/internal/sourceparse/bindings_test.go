@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/filekind"
 )
 
 // Use source spans on both sides of each binding. An identically named decoy
@@ -34,7 +36,12 @@ func (b bindingCase) check(t *testing.T) {
 		if got != want {
 			t.Fatalf("resolved %q, want %q", got, want)
 		}
-		trees := len(b.files)
+		trees := 0
+		for name := range b.files {
+			if filekind.LanguageForPath(name) != "" {
+				trees++
+			}
+		}
 		if b.lang == "vue" {
 			trees += 3
 		} // script setup and both event expressions
@@ -47,7 +54,7 @@ func (b bindingCase) check(t *testing.T) {
 var compiled = []bindingCase{
 	{"c", workspace{"a.c": "static int f(){return 1;} int g(){return f();}", "b.c": "static int f(){return 2;}"}, "a.c", "f()", "a.c", "static int f", 1, 0},
 	{"cpp", workspace{"a.cpp": "namespace A{int f(int x){return x;} int f(double x){return 0;}} int g(){return A::f(1);} template<class T> int h(T x){return A::f(x);}"}, "a.cpp", "A::f(1)", "a.cpp", "int f(int", 1, 3},
-	{"go", workspace{"a.go": "package a\nimport b \"example/b\"\nfunc g() int {return b.F()}\nfunc h(b T)int{return b.F ()}\n", "example/b/lib.go": "package b\nfunc F()int{return 1}\n"}, "a.go", "b.F()", "example/b/lib.go", "func F", 1, 3},
+	{"go", workspace{"a.go": "package a\nimport b \"example/b\"\nfunc g() int {return b.F()}\nfunc h(b T)int{return b.F ()}\n", "b/lib.go": "package b\nfunc F()int{return 1}\n", "go.mod": goManifest}, "a.go", "b.F()", "b/lib.go", "func F", 1, 3},
 	{"rust", workspace{"a.rs": "mod a { pub fn f()->i32 {1} } use a::f as h; fn g()->i32{h()}"}, "a.rs", "h()", "a.rs", "pub fn f", 1, 0},
 	{"move", workspace{"a.move": "module 0x1::A { public fun f(): u64 { 1 } fun g(): u64 { 0x1::A::f() } }", "b.move": "module 0x2::A { public fun f(): u64 { 2 } }"}, "a.move", "0x1::A::f()", "a.move", "public fun f", 1, 3},
 	{"solidity", workspace{"a.sol": "library A { function f() internal pure returns(uint){return 1;} } contract B { function g() public pure returns(uint){return A.f();} function h() public pure returns(uint){return f();} }"}, "a.sol", "A.f()", "a.sol", "function f", 1, 3},
@@ -103,6 +110,7 @@ var forms = []bindingCase{
 	{"r", workspace{"a.r": "f <- function() 1\nx <- quote(f())\ng <- function() f()"}, "a.r", "f()", "a.r", "f <-", 1, 3},
 	{"ruby", workspace{"a.rb": "module A\n def self.f; 1; end\nend\nA.f()\n"}, "a.rb", "A.f()", "a.rb", "def self.f", 0, 3},
 	{"scheme", workspace{"a.scm": "(letrec ((f (lambda () 1))) '(f) (f))"}, "a.scm", "(f)", "a.scm", "(f (lambda", 1, 3},
+	{"tsx", workspace{"a.tsx": "import {f as h} from './b'; export function g(){return <p>{h()}</p>}", "b.ts": "export function f(){return 1}"}, "a.tsx", "h()", "b.ts", "function f", 0, 0},
 	{"typescript", workspace{"a.ts": "import {f as h} from './b'; export function g():number{return h()}", "b.ts": "export function f(){return 1}", "c.ts": "import type {f as h} from './b'; function run(){return h()}"}, "a.ts", "h()", "b.ts", "function f", 1, 3},
 }
 

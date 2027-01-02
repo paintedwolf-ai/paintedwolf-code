@@ -24,6 +24,9 @@ values:
   - id: unknown_object
     comment: is SQL that does not compile. SQLite reports a missing name and most invalid SQL alike.
     groups: [stopped, request]
+  - id: value_count
+    comment: is an INSERT whose row has more or fewer values than the columns it names.
+    groups: [stopped, request]
   - id: unknown_name
     comment: is an operand that names no database in the caller's view.
     groups: [request, recovery_safe]
@@ -55,6 +58,9 @@ values:
     groups: [stopped, undecided]
   - id: budget_exceeded
     groups: [stopped, undecided]
+  - id: filling
+    comment: is a project read whose facts are still being gathered.
+    groups: [stopped, undecided]
   - id: already_published
     comment: is an operation that already has a receipt.
   - id: records_read_only
@@ -64,10 +70,22 @@ values:
     comment: is a record read without a value its relation requires.
     groups: [recovery_safe]
   - id: records_not_available
-    comment: is a read of a withheld relation or a refused scope widening.
+    comment: is a read of a withheld relation or one without a reader, or a refused scope widening.
     groups: [recovery_safe]
   - id: records_copy_refused
     groups: [recovery_safe]
   - id: records_coded
     comment: is a refusal that a record reader raises with a code of its own.
     groups: [recovery_safe]
+  - id: database_host_owned
+    comment: is a write naming a column filled by the host.
+    groups: [recovery_safe]
+  - id: plan_invalid
+    comment: is a record change that did not meet the relation's requirements.
+    groups: [recovery_safe]
+  - id: records_held
+    comment: is a write that stopped while waiting for an earlier commit to settle.
+    groups: [stopped]
+  - id: records_failed
+    comment: is a record change that an unexpected error in the host stopped.
+    groups: [stopped]

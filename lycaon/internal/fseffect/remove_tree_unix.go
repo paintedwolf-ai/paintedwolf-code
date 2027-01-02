@@ -11,13 +11,14 @@ import (
 	"os"
 	"path"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Remove deletes the entry at loc after proving it is still expected.
 func (r TreeRemoval) Remove(loc Location, expected string) error {
-	parent, err := openParent(loc, false, 0)
+	parent, err := openParent(loc, existingParent, 0)
 	if err != nil {
 		return err
 	}
@@ -30,9 +31,9 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 		return ErrPostcondition
 	}
 	if err := r.removeAt(parent.fd, parent.name, ".", expected); err != nil {
-		return treeWalkError(err)
+		return WithOutcome(PerhapsMade, treeWalkError(err))
 	}
-	return fsyncFD(parent.fd)
+	return WithOutcome(Made, syncParentFD(parent.fd))
 }
 
 func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result error) {
@@ -122,7 +123,7 @@ func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result e
 	if kept != nil {
 		return kept
 	}
-	if err := fsyncFD(fd); err != nil {
+	if err := syncParentFD(fd); err != nil {
 		return err
 	}
 	if r.Entries != nil && r.VerifyBeforeUnlink != nil {
@@ -274,7 +275,7 @@ func (r *TreeRemoval) removePlannedRegular(parent *openedParent, quarantine, rel
 		rescueErr := rescueUnlinkedFile(parentFD, parent.name, heldFile, entry.Mode)
 		return errors.Join(fmt.Errorf("source file %s changed during removal: %w", rel, ErrPostcondition), rescueErr)
 	}
-	return fsyncFD(parentFD)
+	return syncParentFD(parentFD)
 }
 
 func rescueUnlinkedFile(parentFD int, name string, heldFile *os.File, mode os.FileMode) error {
@@ -292,7 +293,7 @@ func rescueUnlinkedFile(parentFD int, name string, heldFile *os.File, mode os.Fi
 	_, copyErr := io.Copy(fdWriter(outFD), heldFile)
 	var syncErr error
 	if copyErr == nil {
-		syncErr = fsyncFD(outFD)
+		_, syncErr = fsyncFD(outFD)
 	}
 	closeErr := unix.Close(outFD)
 	if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
@@ -300,9 +301,9 @@ func rescueUnlinkedFile(parentFD int, name string, heldFile *os.File, mode os.Fi
 		return fmt.Errorf("rescue lost late writes for %q: %w", name, errors.Join(err, unlinkErr))
 	}
 	if renameErr := renameExclusive(parentFD, tempName, parentFD, name); renameErr != nil {
-		dirSyncErr := fsyncFD(parentFD)
+		dirSyncErr := syncParentFD(parentFD)
 		return errors.Join(fmt.Errorf("saved changed file at %q (could not restore %q: %w)", tempName, name, renameErr), dirSyncErr)
 	}
-	dirSyncErr := fsyncFD(parentFD)
+	dirSyncErr := syncParentFD(parentFD)
 	return errors.Join(fmt.Errorf("saved changed file at %q", name), dirSyncErr)
 }

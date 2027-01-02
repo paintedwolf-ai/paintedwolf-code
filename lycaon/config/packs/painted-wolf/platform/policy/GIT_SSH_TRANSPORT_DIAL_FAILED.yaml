@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.git_transport_cause, paintedwolf.git_transport_command, paintedwolf.git_transport_destination, paintedwolf.git_transport_error_class, paintedwolf.git_transport_exit_code]
 when: >-
   paintedwolf.confine_applied && paintedwolf.git_transport_cause == "dial_failed"
@@ -31,7 +30,7 @@ x-paintedwolf-scenarios:
       git_transport_exit_code: 128
   - id: dns_failed
     vars:
-      tool: command_output
+      tool: command
       confine_applied: true
       git_transport_cause: dial_failed
       git_transport_command: git fetch origin

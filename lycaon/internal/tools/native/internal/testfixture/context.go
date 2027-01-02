@@ -19,11 +19,11 @@ func Boundary(t *testing.T) *sandbox.Boundary {
 	}, []sandbox.ToolProfile{
 		{
 			ID:    toolprofiles.DefaultToolProfileID,
-			Tools: map[string]bool{"read": true, "write": true, "edit": true, "replace_lines": true, "grep": true, "find": true, "stat": true, "wc": true, "list_dir": true, "chmod": true, "delete": true, "survey_repo": true},
+			Tools: map[string]bool{"read": true, "write": true, "grep": true, "find": true, "stat": true, "wc": true, "list_dir": true, "chmod": true, "delete": true},
 		},
 		{
 			ID:    "coordinator",
-			Tools: map[string]bool{"read": true, "write": true, "edit": true, "replace_lines": true, "grep": true, "find": true, "stat": true, "wc": true, "list_dir": true, "chmod": true, "delete": true, "survey_repo": true},
+			Tools: map[string]bool{"read": true, "write": true, "grep": true, "find": true, "stat": true, "wc": true, "list_dir": true, "chmod": true, "delete": true},
 		},
 	})
 }

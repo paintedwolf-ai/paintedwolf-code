@@ -3,13 +3,18 @@ package runstate
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
 )
 
 type FanoutPlanLeg struct {
-	ID        string `json:"id"`
+	ID string `json:"id"`
+	// RowID is the record that stated the leg, absent in plans of earlier versions.
+	RowID     string `json:"row_id,omitempty"`
 	AgentType string `json:"agent_type"`
 	// Subject names the area the leg covers for a reader who never saw the
 	// plan, such as "Desktop app".
@@ -75,6 +80,19 @@ func FanoutPlanForExecution(vars map[string]any, phase string) (FanoutPlan, bool
 		return FanoutPlan{}, false
 	}
 	return decodeFanoutPlan(raw)
+}
+
+// FanoutPlans returns the run's plans in the order of their phases' names.
+func FanoutPlans(vars map[string]any) []FanoutPlan {
+	plans, _ := vars["fanout_plans"].(map[string]any)
+	var out []FanoutPlan
+	for _, phase := range slices.Sorted(maps.Keys(plans)) {
+		if plan, ok := decodeFanoutPlan(plans[phase]); ok {
+			plan.Phase = phase
+			out = append(out, plan)
+		}
+	}
+	return out
 }
 
 func FormatFanoutPlan(plan FanoutPlan) string {

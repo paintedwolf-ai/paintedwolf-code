@@ -20,22 +20,32 @@ func (*Queries) InsertWorkerJob() error { return nil }
 type Store struct{}
 func (*Store) StartWorkerRound() error { return nil }
 func (*Store) AdmitRound() error { return nil }
-func (*Store) StartRound() error { return nil }
+func (*Store) AdmitRoundTx() error { return nil }
 `,
 		"lycaon/internal/worker/queue.go": `package worker
-import "github.com/lycaon/lycaon/internal/db"
+import (
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+)
 type WorkerQueue interface {
 	Enqueue() error
 	EnqueueWithTx() error
+	InsertTaskTx() error
 }
-type SQLStore struct{ q *db.Queries }
+type SQLStore struct {
+	q       *db.Queries
+	records *workerrecords.Store
+}
 func (s *SQLStore) InsertTask() error { return insertTask(s.q) }
 func insertTask(q *db.Queries) error { return q.InsertWorkerJob() }
+func (s *SQLStore) admitContinuationRoundTx() error { _ = insertTask(s.q); return s.records.AdmitRoundTx() }
 type SQLQueue struct{ store *SQLStore }
 func (q *SQLQueue) Enqueue() error { return q.EnqueueWithProjectID() }
 func (q *SQLQueue) EnqueueWithProjectID() error { _ = q.EnqueueWithTx(); return q.store.InsertTask() }
-func (q *SQLQueue) EnqueueWithTx() error { return nil }
-func startAtomicTask(q WorkerQueue) error { return q.EnqueueWithTx() }
+func (q *SQLQueue) EnqueueWithTx() error { return q.InsertTaskTx() }
+func (q *SQLQueue) InsertTaskTx() error { return insertTask(q.store.q) }
+type WorkerStarts struct{ queue WorkerQueue }
+func (s *WorkerStarts) StartTx() error { return s.queue.InsertTaskTx() }
 func roundEnqueuer(q WorkerQueue) error { return q.EnqueueWithTx() }
 `,
 		"lycaon/internal/workertopology/dispatch.go": `package workertopology
@@ -50,21 +60,23 @@ func (r *Runtime) DispatchUnit() error { return r.Queue.EnqueueWithTx() }
 		invariantstest.Expect(t, result, invariantstest.Passes, 0)
 	})
 
-	t.Run("rejects production Enqueue outside the start doors", func(t *testing.T) {
-		files := make(map[string]string, len(baseFiles)+1)
-		for k, v := range baseFiles {
-			files[k] = v
-		}
-		files["lycaon/internal/other/start.go"] = `package other
+	for _, method := range []string{"Enqueue", "EnqueueWithTx", "InsertTaskTx"} {
+		t.Run("rejects production "+method+" outside the start doors", func(t *testing.T) {
+			files := make(map[string]string, len(baseFiles)+1)
+			for k, v := range baseFiles {
+				files[k] = v
+			}
+			files["lycaon/internal/other/start.go"] = `package other
 import "github.com/lycaon/lycaon/internal/worker"
-func rogue(q worker.WorkerQueue) error { return q.Enqueue() }
+func rogue(q worker.WorkerQueue) error { return q.` + method + `() }
 `
-		result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-		invariantstest.Expect(t, result, invariantstest.Violates, 0)
-		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/other/start.go", 3, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/other/start.go:rogue"})
-	})
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, result, invariantstest.Violates, 0)
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/other/start.go", 3, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/other/start.go:rogue"})
+		})
+	}
 
-	for _, method := range []string{"AdmitRound", "StartRound"} {
+	for _, method := range []string{"AdmitRound", "AdmitRoundTx"} {
 		t.Run("rejects production "+method+" outside fixtures", func(t *testing.T) {
 			files := make(map[string]string, len(baseFiles)+1)
 			for k, v := range baseFiles {

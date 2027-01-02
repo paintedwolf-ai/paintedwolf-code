@@ -50,11 +50,13 @@ const (
 
 // PlannedChange describes one validated mutation in a PromotionPreview.
 type PlannedChange struct {
-	Path              layeredfs.QualifiedPath  `json:"path"`
-	Action            PlannedActionKind        `json:"action"`
-	Mode              fs.FileMode              `json:"mode,omitempty"`
-	MergedBytes       []byte                   `json:"merged_bytes,omitempty"`
-	MergedSHA256      string                   `json:"merged_sha256,omitempty"`
+	Path         layeredfs.QualifiedPath `json:"path"`
+	Action       PlannedActionKind       `json:"action"`
+	Mode         fs.FileMode             `json:"mode,omitempty"`
+	MergedBytes  []byte                  `json:"merged_bytes,omitempty"`
+	MergedSHA256 string                  `json:"merged_sha256,omitempty"`
+	// Source holds the content when it is neither in memory nor in the checkpoint's store.
+	Source            ContentSource            `json:"-"`
 	LinkTarget        string                   `json:"link_target,omitempty"`
 	HardLinkGroup     string                   `json:"hard_link_group,omitempty"`
 	HardLinkSource    *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`

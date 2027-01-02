@@ -141,18 +141,16 @@ func TestElidedNestedEllipses(t *testing.T) {
 	}
 }
 
-// Captured source retains its separators during substitution.
-func TestElidedPatternRewrites(t *testing.T) {
+// Captured source keeps its separators.
+func TestElidedPatternCaptures(t *testing.T) {
 	res := run(t, Request{LangName: "java",
 		Pattern: `void $NAME($$$ARGS) { $$$BODY }`,
-		Fix:     `void $NAME($$$ARGS) { log(); $$$BODY }`,
 		Source:  []byte("class C { void m(int a) { x(); } }")})
-	if !res.Changed {
-		t.Fatal("expected the rewrite to change the source")
+	if len(res.Matches) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
 	}
-	want := "class C { void m(int a) { log(); x(); } }"
-	if string(res.Rewritten) != want {
-		t.Fatalf("rewrite mismatch:\n got: %q\nwant: %q", res.Rewritten, want)
+	if b := res.Matches[0].Bindings; b["NAME"] != "m" || b["ARGS"] != "int a" || b["BODY"] != "x();" {
+		t.Fatalf("bindings = %+v", b)
 	}
 }
 

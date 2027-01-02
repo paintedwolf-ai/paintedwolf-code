@@ -33,7 +33,6 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   list_dir: { path: "internal" },
   command: { command: "./task check-fast" },
   command_output: { handle: "handle-1" },
-  command_stop: { handle: "handle-1" },
   verify: { command: "./task check-fast" },
   git_diff: { paths: ["README.md"] },
   git_log: { path: "cmd/main.go" },

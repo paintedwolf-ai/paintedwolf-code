@@ -2,28 +2,42 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,7 +166,7 @@ func TestObserveTaskDispatchParallelCap(t *testing.T) {
 		})
 		testutil.FailErr(t, "Enqueue job", err)
 
-		gc := oartest.ToolCallContext("task", nil)
+		gc := oartest.ToolCallContext("workers.insert", nil)
 		testutil.FailErr(t, "Observe after enqueue", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, readScoutArgs), gc))
 		blocked := evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String())
 		if i < cap-1 {
@@ -185,7 +199,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 		Workers: qReads,
 	}
 
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe empty", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 		"brief":      testTaskBrief("scout"),
@@ -205,7 +219,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 		testutil.FailErr(t, "Enqueue", err)
 	}
 
-	gc = oartest.ToolCallContext("task", nil)
+	gc = oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "implementer",
 		"brief":      testTaskBrief("write leg at cap"),
@@ -217,7 +231,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 	if !evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected COORDINATOR_WORKER_IN_FLIGHT")
 	}
-	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
+	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(t.Context(), policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
 	testutil.FailErr(t, "Format", err)
 	if !strings.Contains(formatted, "Rejected:") {
 		t.Fatalf("expected formatted reject block: %v", formatted)
@@ -246,7 +260,7 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe under cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 	}), gc))
@@ -255,36 +269,7 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	}
 }
 
-func TestShouldNudgeCoordinatorLoopAfterWorkerTask(t *testing.T) {
-	ctx := context.Background()
-	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
-	dir := t.TempDir()
-	parent := "parent-1"
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(qReads, q, q.Branches)
-
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, "") {
-		t.Fatal("expected true when worker cycle is idle")
-	}
-
-	jobID, err := q.Enqueue(ctx, api.WorkerTask{
-		ParentSessionID: parent,
-		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "implementer",
-		Prompt:    "work",
-		Brief:     "fixture",
-	})
-	testutil.FailErr(t, "Enqueue", err)
-
-	if mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, "") {
-		t.Fatal("expected false while jobs pending without completing job id")
-	}
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, jobID) {
-		t.Fatal("expected true when excluding completing job before queue.Complete")
-	}
-}
-
-func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteDefersUntilIdle(t *testing.T) {
+func TestFinishedWriterLeavesCycleBusyWhileSiblingPending(t *testing.T) {
 	ctx := context.Background()
 	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
@@ -311,38 +296,8 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteDefersUntilIdle(t *testin
 	})
 	testutil.FailErr(t, "Enqueue write B", err)
 
-	if mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, writeA) {
-		t.Fatal("expected false for write worker wake while sibling write still pending")
-	}
-}
-
-func TestShouldNudgeCoordinatorLoopAfterWorkerTaskPerJobWakeWhileSiblingsInFlight(t *testing.T) {
-	ctx := context.Background()
-	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
-	dir := t.TempDir()
-	parent := "parent-1"
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(qReads, q, q.Branches)
-
-	jobA, err := q.Enqueue(ctx, api.WorkerTask{
-		ParentSessionID: parent,
-		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "path-explorer",
-		Prompt:    "a",
-		Brief:     "fixture",
-	})
-	testutil.FailErr(t, "Enqueue A", err)
-	_, err = q.Enqueue(ctx, api.WorkerTask{
-		ParentSessionID: parent,
-		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "repo-researcher",
-		Prompt:    "b",
-		Brief:     "fixture",
-	})
-	testutil.FailErr(t, "Enqueue B", err)
-
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, jobA) {
-		t.Fatal("expected true for per-job wake while sibling job still pending")
+	if idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, writeA); err != nil || idle {
+		t.Fatalf("ParentSessionWorkerCycleIdle = (%v, %v), want (false, nil)", idle, err)
 	}
 }
 
@@ -393,5 +348,138 @@ func TestBuildImplementSessionStateLedgerOverridesStaleEnvelope(t *testing.T) {
 	)
 	if profile.SurfaceID == surface.SurfaceImplementOverlayPromote {
 		t.Fatalf("surface = %q want dispatch or synthesis when ledger overrides stale envelope", profile.SurfaceID)
+	}
+}
+
+func TestWorktreeReach_workerInheritance(t *testing.T) {
+	sessionStore := storetest.New(t)
+	repoDir := t.TempDir()
+	testutil.FailErr(t, "write README", os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hello\n"), 0o644))
+	gittest.InitCommit(t, repoDir, "init")
+	if resolved, err := filepath.EvalSymlinks(repoDir); err == nil {
+		repoDir = resolved
+	}
+
+	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}})
+	mgr := session.NewHost(sessionStore, session.Models{Client: mock, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	reg := project.NewSQLRegistry(sessionStore.DB())
+	proj, err := projecttest.CreateWithRoot(t.Context(), reg, repoDir)
+	testutil.FailErr(t, "CreateWithRoot", err)
+	mgr.SetProjectRegistry(reg)
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
+		Posture:   api.SessionPostureBuild,
+		ProjectID: proj.ID,
+	}, proj.ID)
+	testutil.FailErr(t, "create session", err)
+
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), repoDir)
+	testutil.FailErr(t, "base branch", err)
+	wtParent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval wt parent", err)
+	wtPath := filepath.Join(wtParent, "wt-"+sess.ID)
+	branch := "session/" + sess.ID
+	testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), repoDir, wtPath, branch, base))
+	testutil.FailErr(t, "PutWorktreeBinding", sessionStore.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    sess.ID,
+		ProjectID:    proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     repoDir,
+		WorktreePath: wtPath,
+		Branch:       branch,
+		BaseBranch:   base,
+	}))
+
+	marker := "worker-src-only.txt"
+	testutil.FailErr(t, "wt-only file", os.WriteFile(filepath.Join(wtPath, marker), []byte("from-wt\n"), 0o644))
+
+	tctx, err := mgr.ToolContext.Build(t.Context(), sess, "", inject.Machine{})
+	testutil.FailErr(t, "buildToolContext", err)
+	if filepath.Clean(tctx.Source.Roots[0].Path) != filepath.Clean(wtPath) {
+		t.Fatalf("substituted root = %q want %q", tctx.Source.Roots[0].Path, wtPath)
+	}
+	child, err := sessionStore.Sessions.CreateChild(t.Context(), sess, api.SpawnChildRequest{AgentType: "implementer", Prompt: "edit"})
+	testutil.FailErr(t, "CreateChild", err)
+	childCtx, err := mgr.ToolContext.Build(t.Context(), child, "", inject.Machine{})
+	testutil.FailErr(t, "build child ToolContext", err)
+	if filepath.Clean(childCtx.Source.Roots[0].Path) != filepath.Clean(wtPath) {
+		t.Fatalf("child root = %q want inherited worktree %q", childCtx.Source.Roots[0].Path, wtPath)
+	}
+
+	// Go through the real worker queue, branch claim, completion, and landing path.
+	services := worker.NewSQLServices(sessionStore.DB(), 2)
+	q := services.Queue
+	dataDir := testbaseline.DataDir(t, sessionStore.DB())
+	q.Branches.SetProjectStore(reg)
+	q.Branches.SetBaselineStore(sourceledger.New(sessionStore.DB(), filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	ws := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(ws)
+
+	projScope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
+	task := api.WorkerTask{
+		ID:              "job-reach",
+		ParentSessionID: sess.ID,
+		ChildSessionID:  child.ID,
+		AgentType:       "implementer",
+		Prompt:          "edit",
+		Brief:           "edit",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		ProjectID:       projScope.ProjectID,
+		WorkspaceRootID: projScope.WorkspaceRootID,
+		WorkspacePath:   projScope.WorkspacePath,
+		ExecutionTarget: api.ExecutionTargetLocal,
+	}
+	testutil.FailErr(t, "ApplyEnqueueDefaults", worker.ApplyEnqueueDefaults(&task, projScope, worker.DefaultWorkersConfig()))
+	_, err = q.Enqueue(t.Context(), task)
+	testutil.FailErr(t, "Enqueue", err)
+
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID:       proj.ID,
+		ClaimedBy:       "test",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "ClaimNext", err)
+	branched, err := q.Branches.ClaimWorkerBranch(t.Context(), claimed.ID)
+	testutil.FailErr(t, "ClaimWorkerBranch", err)
+	branched.ClaimToken = claimed.ClaimToken
+
+	data, err := os.ReadFile(filepath.Join(branched.WorkspaceRoot, marker))
+	testutil.FailErr(t, "read worktree-only marker in worker branch", err)
+	if string(data) != "from-wt\n" {
+		t.Fatalf("overlay content = %q want from-wt", data)
+	}
+	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(branched.WorkspaceRoot, "worker-landed.txt"), []byte("landed\n"), 0o644))
+	won, err := q.Complete(t.Context(), branched, api.WorkerResult{Status: "complete"})
+	testutil.FailErr(t, "Complete", err)
+	if !won {
+		t.Fatal("Complete did not win")
+	}
+
+	mergeSvc := &worker.MergeService{
+		Queue:     services.Tasks,
+		Branches:  q.Branches,
+		Store:     services.Promotions,
+		Workspace: ws,
+		Projects:  reg,
+		SessionRoots: func(ctx context.Context, id string) ([]projectroot.RootRef, error) {
+			chat, err := sessionStore.Sessions.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return mgr.Workspace.Roots(ctx, chat)
+		},
+		DataDir: dataDir,
+	}
+	_, err = mergeSvc.PromoteOverlay(t.Context(), sess.ID, branched.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "PromoteOverlay", err)
+
+	if _, err := os.Stat(filepath.Join(wtPath, "worker-landed.txt")); err != nil {
+		t.Fatalf("worker edit did not land in chat worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, "worker-landed.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worker edit must not land in project folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, marker)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("marker must not exist in user folder")
 	}
 }

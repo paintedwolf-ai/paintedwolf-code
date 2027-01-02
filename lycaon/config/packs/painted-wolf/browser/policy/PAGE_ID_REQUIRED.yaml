@@ -15,7 +15,7 @@ what: id was missing or empty.
 cause: page_act / page_snapshot / page_close address a held page by id.
 why: Without an id the host cannot select which live page to drive.
 fix: Pass id from a prior page_open result.
-instead: Branch on Code PAGE_ID_REQUIRED; pass id from page_open
+instead: Pass id from page_open
 x-paintedwolf-scenarios:
   - id: default
     vars:

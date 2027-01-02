@@ -106,6 +106,9 @@ func (RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		lexer.SetResultSymbol(rescriptSymTemplateChars)
 		hasContent := false
 		for {
+			if lexer.AdvanceUntilAny("`$\\\x00", false) {
+				hasContent = true
+			}
 			lexer.MarkEnd()
 			switch lexer.Lookahead() {
 			case '`':
@@ -426,6 +429,7 @@ func rescriptScanComment(lexer *gotreesitter.ExternalLexer) bool {
 
 // rescriptScanWhitespace consumes all whitespace characters (Unicode-aware).
 func rescriptScanWhitespace(lexer *gotreesitter.ExternalLexer, skip bool) {
+	lexer.SkipBlanks(skip)
 	for unicode.IsSpace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
 		lexer.Advance(skip)
 	}

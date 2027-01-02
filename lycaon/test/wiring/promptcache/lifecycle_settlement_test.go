@@ -50,8 +50,8 @@ type registryPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 type sequentialClient struct {
@@ -282,7 +282,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 			ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
 			},
-			HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" },
+			HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) { return "", nil },
 			RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
 				if err := delivery.Admitted(); err != nil {
 					return nil, err
@@ -314,11 +314,13 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 				Tools:                reg,
 				Policy:               registryPolicy{metas: reg.List()},
 				ResolveEffectiveMode: storage.ResolveEffectiveMode,
-				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
 				BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					return history, nil
 				},
-				HostFacts: func(_ context.Context, s *api.Session) (prompts.HostFacts, error) {
+				HostFacts: func(_ context.Context, s *api.Session, _ string) (prompts.HostFacts, error) {
 					profs, pErr := sandbox.LoadToolProfiles()
 					if pErr != nil {
 						return prompts.HostFacts{}, pErr
@@ -333,13 +335,13 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 					m, _ := prev.(api.SessionMode)
 					return m, m != ""
 				},
-				ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+				ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			},
 			Model: promptloop.ModelDeps{LLM: client},
 			Projection: promptloop.ProjectionDeps{
 				AppendMessages: storage.Transcript.AppendMessages,
 				UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-					_, uErr := storage.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+					_, uErr := storetest.ReplaceMessage(ctx, storage.Transcript, sessionID, messageID, msg)
 					return uErr
 				},
 				AppendDraftVersion:          storage.Transcript.AppendDraftVersion,
@@ -439,7 +441,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 						Tool:           "command",
 						Outcome:        api.ToolResultOutcomeCompleted,
 						Content:        fmt.Sprintf("Episode %d file %d body: %s", ep, i, strings.Repeat("package detail ", 240)),
-						Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("ep%d-rcpt-%d", ep, i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+						Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("ep%d-rcpt-%d", ep, i), ToolCallID: callID, Tool: "command", Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
 						CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("ep%d-prog-%d", ep, i), ParentReceiptID: fmt.Sprintf("ep%d-rcpt-%d", ep, i), State: "completed", StatusCode: &exitZero},
 					},
 				},
@@ -447,7 +449,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 		}
 		testutil.FailErr(t, fmt.Sprintf("append episode %d transcript", ep), h.Sessions.Store.Transcript.AppendMessages(ctx, sess.ID, msgs...))
 
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		report, cErr := histSvc.ForceCompact(ctx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("ForceCompact episode %d", ep), cErr)
 		if !report.SessionCompacted || report.CompactionGeneration <= prevViewGen {
@@ -456,7 +458,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 		}
 		completedReductions++
 
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		testutil.FailErr(t, fmt.Sprintf("wait synthesis episode %d", ep), histSvc.Runner.WaitContext(ctx))
 		view, ok, vErr := h.Sessions.Store.Compaction.GetCompactionView(ctx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("GetCompactionView episode %d", ep), vErr)

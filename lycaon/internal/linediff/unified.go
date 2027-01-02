@@ -3,14 +3,9 @@ package linediff
 import (
 	"fmt"
 	"strings"
-)
 
-func SplitLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-}
+	"github.com/lycaon/lycaon/internal/textfile"
+)
 
 // Hunk spans ops[StartOp:EndOp]; starts are one-based line numbers.
 type Hunk struct {
@@ -83,10 +78,7 @@ func UnifiedWithin(fromName, toName, oldText, newText string, context int, maxCe
 	if needed := tables + lines*lineScriptCells; needed > maxCells {
 		return "", &LimitError{maxCells, needed}
 	}
-	if strings.TrimSuffix(oldText, "\n") == strings.TrimSuffix(newText, "\n") {
-		return "", nil
-	}
-	oldLines, newLines := SplitLines(oldText), SplitLines(newText)
+	oldLines, newLines := textfile.SplitLines(oldText), textfile.SplitLines(newText)
 	if len(oldLines) == 0 && len(newLines) == 0 {
 		return "", nil
 	}

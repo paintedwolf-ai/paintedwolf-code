@@ -91,20 +91,11 @@ type LifecycleTransitionRecord struct {
 	RecordedAt   time.Time                 `json:"recorded_at"`
 }
 
-// LandingReceipt records explicit, verified ancestry/landing facts when a checkpoint promotes to trunk.
-type LandingReceipt struct {
-	FormatVersion         int                       `json:"format_version"`
-	CheckpointID          string                    `json:"checkpoint_id"`
-	TransactionID         string                    `json:"transaction_id"`
-	WorkerID              string                    `json:"worker_id"`
-	TaskID                string                    `json:"task_id,omitempty"`
-	ProjectID             string                    `json:"project_id"`
-	ParentCheckpoints     []string                  `json:"parent_checkpoints,omitempty"`
-	ImportedRefs          map[string]string         `json:"imported_refs,omitempty"`
-	DroppedPaths          []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
-	IncludesDirectLanding bool                      `json:"includes_direct_landing,omitempty"`
-	LandedAt              time.Time                 `json:"landed_at"`
-}
+// WorkspaceID identifies a worker workspace (lane directory) in recovery storage.
+type WorkspaceID string
+
+// RoundID identifies one worker round (job ID) within a workspace.
+type RoundID string
 
 // WorkerLifecycleJournal persists durable state across preparation, publication, promotion, and release.
 type WorkerLifecycleJournal struct {
@@ -112,6 +103,7 @@ type WorkerLifecycleJournal struct {
 	WorkerID                  string                         `json:"worker_id"`
 	ViewID                    string                         `json:"view_id"`
 	TaskID                    string                         `json:"task_id"`
+	ActiveRoundID             RoundID                        `json:"active_round_id,omitempty"`
 	ProjectID                 string                         `json:"project_id"`
 	AdapterID                 adapter.AdapterID              `json:"adapter_id"`
 	BootID                    string                         `json:"boot_id"`
@@ -128,40 +120,12 @@ type WorkerLifecycleJournal struct {
 	UpdatedAt                 time.Time                      `json:"updated_at"`
 }
 
-// InventoryBucket classifies local storage entries by durability and retention role.
-type InventoryBucket string
-
-const (
-	BucketRetainedWorkerResults  InventoryBucket = "retained_worker_results"
-	BucketInterruptedWorkingData InventoryBucket = "interrupted_working_data"
-	BucketDisposableRuntimeCache InventoryBucket = "disposable_runtime_cache"
-)
-
-// InventoryEntry represents one tracked entry in the local-data inventory.
-type InventoryEntry struct {
-	ID           string          `json:"id"`
-	Bucket       InventoryBucket `json:"bucket"`
-	WorkerID     string          `json:"worker_id"`
-	ViewID       string          `json:"view_id,omitempty"`
-	CheckpointID string          `json:"checkpoint_id,omitempty"`
-	Path         string          `json:"path"`
-	Bytes        int64           `json:"bytes"`
-	PinnedBy     []string        `json:"pinned_by,omitempty"`
-	UpdatedAt    time.Time       `json:"updated_at"`
-}
-
-// LocalDataInventory persists the categorized local-data buckets.
-type LocalDataInventory struct {
-	FormatVersion int              `json:"format_version"`
-	Entries       []InventoryEntry `json:"entries"`
-	UpdatedAt     time.Time        `json:"updated_at"`
-}
-
 // InterruptedWorkingRecord describes preserved incomplete working storage salvaged during recovery/cancel.
 type InterruptedWorkingRecord struct {
 	FormatVersion    int                       `json:"format_version"`
 	ID               string                    `json:"id"`
 	WorkerID         string                    `json:"worker_id"`
+	RoundID          RoundID                   `json:"round_id,omitempty"`
 	ViewID           string                    `json:"view_id"`
 	BaseCheckpointID string                    `json:"base_checkpoint_id,omitempty"`
 	QuarantineDir    string                    `json:"quarantine_dir"`

@@ -93,16 +93,16 @@ func TestRestoringAFileOverAFolderShowsWhatTheFolderHolds(t *testing.T) {
 // Git would delete a repository inside the folder and any number of files.
 func TestRestoringAFileKeepsAFolderTheReviewCannotCover(t *testing.T) {
 	t.Parallel()
-	for reason, fill := range map[string]func(*harness){
-		git.ReasonFolderHoldsRepository: func(h *harness) { h.git("init", "-q", "place/inner") },
-		git.ReasonFolderHoldsManyFiles: func(h *harness) {
+	for reason, fill := range map[git.RefusalReason]func(*harness){
+		git.RefusedFolderHoldsRepository: func(h *harness) { h.git("init", "-q", "place/inner") },
+		git.RefusedFolderHoldsManyFiles: func(h *harness) {
 			for i := range git.DefaultGitRestoreMaxPaths {
 				h.write(fmt.Sprintf("place/%02d.txt", i), "typed\n")
 			}
 		},
 	} {
 		for _, args := range placeForms {
-			t.Run(reason+"|"+strings.Join(args, " "), func(t *testing.T) {
+			t.Run(string(reason)+"|"+strings.Join(args, " "), func(t *testing.T) {
 				t.Parallel()
 				h := placeHarness(t)
 				h.write("place/inner/own.txt", "typed\n")
@@ -110,7 +110,7 @@ func TestRestoringAFileKeepsAFolderTheReviewCannotCover(t *testing.T) {
 				reviewed := h.reviewed()
 				r := h.exec(append([]string{"git"}, args...)...)
 				reject := toolrejection.AsToolReject(r.err)
-				if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != reason || reject.Data["git_replaced_folder"] != "place" {
+				if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != string(reason) || reject.Data["git_replaced_folder"] != "place" {
 					t.Fatalf("result = %+v, %v, want %s", r.result, r.err, reason)
 				}
 				if len(*reviewed) != 0 || h.read("place/inner/own.txt") != "typed\n" {

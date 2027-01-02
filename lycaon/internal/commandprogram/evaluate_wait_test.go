@@ -91,7 +91,7 @@ func TestExecutionWaitsHandleOverlappingBlocksAndOldUnblocks(t *testing.T) {
 }
 func TestExecutionWaitDeadlineScopesTheActualBlockingOperation(t *testing.T) {
 	_, root, observed := newWaitActivities(t)
-	restore := root.Deadline(root.Now().Add(60*time.Second), "timeout 60 cmd")
+	restore := root.Deadline(endsAt(root.Now().Add(60*time.Second)), "timeout 60 cmd")
 	unblock := blockActivity(t, root, WaitState{})
 	if got := observed.states[0]; got.Statement != "timeout 60 cmd" || !got.Until.Equal(root.Now().Add(60*time.Second)) {
 		t.Fatalf("deadline %+v", got)
@@ -115,6 +115,8 @@ func TestExecutionWaitCompletionPropagatesARefusedAggregate(t *testing.T) {
 		t.Fatalf("aggregate error %v", w.err)
 	}
 }
+
+func endsAt(at time.Time) func() time.Time { return func() time.Time { return at } }
 
 type firedOnRegistrationClock struct{ now time.Time }
 
@@ -149,7 +151,7 @@ func TestRendezvousPublicationMakesReaderRunnableBeforeWriterBlocks(t *testing.T
 	w, reader, observed := newWaitActivities(t)
 	writer := w.start()
 	defer writer.finish()
-	restore := writer.Deadline(writer.Now().Add(time.Minute), "timeout 60 producer")
+	restore := writer.Deadline(endsAt(writer.Now().Add(time.Minute)), "timeout 60 producer")
 	defer restore()
 	p := newPipeRendezvous(t.Context())
 	got := make(chan string, 1)
@@ -267,7 +269,7 @@ func TestZeroTimeReadinessIncludesEOFAndDoesNotConsumeBytes(t *testing.T) {
 
 func TestExecutionWaitForkInheritsDeadlinesAndKeepsTheParentRunnable(t *testing.T) {
 	_, root, observed := newWaitActivities(t)
-	restore := root.Deadline(root.Now().Add(time.Minute), "timeout 60 xargs")
+	restore := root.Deadline(endsAt(root.Now().Add(time.Minute)), "timeout 60 xargs")
 	defer restore()
 	child, finish := root.Fork()
 	defer finish()
@@ -317,5 +319,16 @@ func TestExecutionWaitProcessNeedsAnExplicitDeadlineOrAwaitedJob(t *testing.T) {
 	w.mu.Unlock()
 	if job != "exact-job" {
 		t.Fatalf("nested activity job=%q", job)
+	}
+}
+
+// A change of the records wakes a program that has no timer and no job.
+func TestExecutionWaitOnRecordsIsReported(t *testing.T) {
+	_, foreground, observed := newWaitActivities(t)
+	unblock := blockActivity(t, foreground, WaitState{Statement: "wait QUERY", Records: true, Workers: true})
+	defer unblock()
+	last := observed.states[len(observed.states)-1]
+	if last.Statement != "wait QUERY" || !last.Records || !last.Workers || !last.Until.IsZero() || len(last.Jobs) != 0 {
+		t.Fatalf("reported %+v", last)
 	}
 }

@@ -55,7 +55,7 @@ func applyFilesystem(fs Filesystem) ([]uint64, error) {
 	seen := map[string]bool{}
 	for _, paths := range [][]string{fs.WriteRoots, fs.WriteFiles, {"/dev"}, fs.Restored, fs.PinnedAncestors} {
 		for _, p := range paths {
-			if seen[p] || !exists(p) {
+			if seen[p] || !exists(p) || sharesWritableMount(fs, p) {
 				continue
 			}
 			fd, err := cloneTree(p)
@@ -155,6 +155,29 @@ func applyFilesystem(fs Filesystem) ([]uint64, error) {
 		return nil, err
 	}
 	return maskDevs, nil
+}
+
+// sharesWritableMount reports a write root that lies in the mount of another
+// write root, with no mask between them. A mount of its own would keep the
+// process from moving or removing a folder it may change.
+func sharesWritableMount(fs Filesystem, path string) bool {
+	if !slices.Contains(fs.WriteRoots, path) {
+		return false
+	}
+	for _, own := range [][]string{fs.Restored, fs.PinnedAncestors, fs.Hidden, fs.ReadOnly} {
+		if slices.Contains(own, path) {
+			return false
+		}
+	}
+	for dir := filepath.Dir(path); dir != path; path, dir = dir, filepath.Dir(dir) {
+		switch {
+		case slices.Contains(fs.Hidden, dir), slices.Contains(fs.ReadOnly, dir), slices.Contains(fs.Restored, dir):
+			return false
+		case slices.Contains(fs.WriteRoots, dir):
+			return exists(dir)
+		}
+	}
+	return false
 }
 
 func restoreWorkingDirectory(held int) error {

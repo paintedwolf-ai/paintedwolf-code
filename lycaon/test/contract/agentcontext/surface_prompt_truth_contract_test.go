@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
@@ -71,7 +72,9 @@ func TestCoordinatorPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 	engine := bundledPromptEngine()
 	catalog, err := prompts.UnitCatalogForEngine(engine)
 	contractcheck.FailErr(t, "unit catalog", err)
-	for _, posture := range postures.List() {
+	for _, id := range api.AllSessionPostureValues() {
+		posture, err := postures.Get(id)
+		contractcheck.FailErr(t, "read posture", err)
 		profiles := postureProfiles(shipped, posture.CommandEffects)
 		exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, profiles)), bootReg, toolprofiles.DefaultToolProfileID)
 		coordinator := profileByID(t, profiles, prompts.CoordinatorProfileID)
@@ -133,7 +136,7 @@ func TestCoordinatorPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 					t.Errorf("mints[tui] = %v, want %v", got, vars["profile_has_terminal_capture"] == true)
 				}
 				if vars["profile_command_mutation"] == false && !slices.Contains(offered, "apply_patch") {
-					if mints["edit"] || mints["replace"] || mints["rewrite"] || mints["delete"] {
+					if mints["delete"] {
 						t.Errorf("read-only command surface claims mutating mints: %v", mints)
 					}
 				}
@@ -153,7 +156,9 @@ func TestWorkerPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 	bootReg := toolfixture.ContractServeBootRegistry(t)
 	catalog, err := prompts.UnitCatalogForEngine(bundledPromptEngine())
 	contractcheck.FailErr(t, "unit catalog", err)
-	for _, posture := range postures.List() {
+	for _, id := range api.AllSessionPostureValues() {
+		posture, err := postures.Get(id)
+		contractcheck.FailErr(t, "read posture", err)
 		profiles := postureProfiles(shipped, posture.CommandEffects)
 		exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, profiles)), bootReg, toolprofiles.DefaultToolProfileID)
 		for _, profile := range profiles {
@@ -270,7 +275,7 @@ func assertCommandMetaMatchesReader(t *testing.T, exec *toolexecution.Executor, 
 		}
 	}
 	props, _ := cmd.ArgsSchema["properties"].(map[string]any)
-	for _, arg := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+	for _, arg := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture"} {
 		_, present := props[arg]
 		if present != wantArgs {
 			t.Errorf("command arg %q present = %v, want %v", arg, present, wantArgs)

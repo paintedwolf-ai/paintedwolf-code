@@ -9,242 +9,199 @@ type goFunction struct{ dir, pkg, name string }
 
 type namespace struct{ lang, name string }
 
-// Only JavaScript and TypeScript share a source-module namespace.
+// JavaScript, TypeScript, TSX and Vue share a source-module namespace.
 func moduleKey(lang, module string) namespace {
-	if lang == "typescript" {
+	if has("typescript tsx vue", lang) {
 		lang = "javascript"
 	}
 	return namespace{lang, module}
 }
 
-// Index declared packages and static containers independently of file names.
-// The index is scoped to this immutable inventory and cannot outlive a lease.
-func (a *analysis) namespaces() {
-	a.goFunctions = map[goFunction][]binding{}
-	a.packages = map[namespace][]binding{}
-	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
-		pkg := ""
-		for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
-			switch d.unit.nodes[i].Kind {
-			case "package_declaration", "package_header", "package_clause":
-				pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(i), "package"), ";"))
-			case "package_statement":
-				if d.packageName == "" {
-					d.packageName = d.unit.name(d.unit.field(i, "name"))
-				} else {
-					d.packageName = "?"
-				}
-			case "list_lit":
-				if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
-					pkg = d.unit.name(d.unit.next[d.unit.first[i]])
-				}
-			case "namespace_definition":
-				pkg = d.unit.name(d.unit.field(i, "name"))
+type goFuncSlot struct {
+	name  string
+	index int
+}
+
+// A single-file lookup needs its own package even before any exports are indexed.
+func documentPackage(u *unit) string {
+	pkg := ""
+	for i := u.first[0]; i != 0; i = u.next[i] {
+		switch u.nodes[i].Kind {
+		case "package_declaration", "package_header":
+			if name, ok := declaredPackageName(u.nodes, u.text, i); ok {
+				pkg = name
+			}
+		case "package_clause":
+			pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(u.raw(i), "package"), ";"))
+		case "groovy_package":
+			pkg = u.name(u.first[i])
+		case "package_statement":
+			if pkg == "" {
+				pkg = u.name(u.field(i, "name"))
+			} else {
+				pkg = "?"
+			}
+		case "list":
+			if u.file.Lang == "scheme" && u.first[i] > 0 && u.raw(u.first[i]) == "define-library" {
+				pkg = schemeLibraryName(u, u.next[u.first[i]])
+			}
+		case "list_lit":
+			if u.file.Lang == "clojure" && u.raw(u.first[i]) == "ns" {
+				pkg = u.name(u.next[u.first[i]])
+			} else if u.file.Lang == "commonlisp" && u.first[i] > 0 && has("defpackage in-package", forms(u).head(i)) {
+				pkg, _ = lispDesignator(u, u.next[u.first[i]])
+			}
+		case "namespace_definition":
+			pkg = u.name(u.field(i, "name"))
+		case "namespace_declaration":
+			if u.file.Lang == "hack" {
+				pkg = u.name(u.field(i, "name"))
 			}
 		}
-		add := func(name string, index int) {
-			if name == "" {
-				return
-			}
-			k := namespace{d.unit.file.Lang, name}
-			a.packages[k] = append(a.packages[k], d.definitions[index])
+	}
+	return pkg
+}
+
+func extractDocNamespaces(d *document) ([]packageExport, []goFuncSlot) {
+	pkg := d.packageName
+	var pkgs []packageExport
+	add := func(name string, index int) {
+		if name == "" {
+			return
 		}
-		if d.unit.file.Lang == "go" && pkg != "" {
-			d.packageName = pkg
-			for i := d.unit.first[0]; i > 0; i = d.unit.next[i] {
-				b, ok := d.definitions[i]
-				if !ok || d.unit.nodes[i].Kind != "function_declaration" || b.name == "init" {
-					continue
-				}
-				key := goFunction{path.Dir(d.unit.file.Path), pkg, b.name}
-				a.goFunctions[key] = append(a.goFunctions[key], b)
-			}
-		}
-		if has("kotlin scala php clojure", d.unit.file.Lang) {
-			add(pkg, 0)
-		}
-		for i := 1; i < len(d.unit.nodes); i++ {
+		pkgs = append(pkgs, packageExport{name: name, index: index})
+	}
+	var goFns []goFuncSlot
+	if d.unit.file.Lang == "go" && pkg != "" {
+		for i := d.unit.first[0]; i > 0; i = d.unit.next[i] {
 			b, ok := d.definitions[i]
-			if !ok || b.kind != "class" || d.enclosing[i] != 0 {
+			if !ok || d.unit.nodes[i].Kind != "function_declaration" || b.name == "init" {
 				continue
 			}
-			switch d.unit.file.Lang {
-			case "java", "scala", "c_sharp", "kotlin":
-				add(strings.TrimPrefix(pkg+"."+b.name, "."), i)
-			case "elixir":
+			goFns = append(goFns, goFuncSlot{name: b.name, index: i})
+		}
+	}
+	if d.unit.file.Lang == "swift" {
+		add(d.analysis.layout.swiftTarget(d.unit.file.Path), 0)
+	}
+	if d.unit.file.Lang == "perl" && pkg != "" && pkg != "?" {
+		add(pkg, 0)
+	}
+	if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
+		add(pkg, 0)
+	}
+	namedExports(d, add)
+	for i := 1; i < len(d.unit.nodes); i++ {
+		b, ok := d.definitions[i]
+		if !ok || !b.container() || d.scope[i] != 0 {
+			continue
+		}
+		switch d.unit.file.Lang {
+		case "java", "groovy", "scala", "c_sharp", "kotlin":
+			add(strings.TrimPrefix(pkg+"."+b.name, "."), i)
+		case "elixir", "julia", "move":
+			add(b.name, i)
+		case "cpp":
+			if d.unit.nodes[i].Kind == "namespace_definition" {
 				add(b.name, i)
 			}
 		}
 	}
+	return pkgs, goFns
 }
 
-type pathState uint8
-
-const (
-	pathAbsent pathState = iota
-	pathUnusable
-	pathUsable
-)
-
-// resolvePathOrigins selects candidate origins across paths using a single
-// three-state path lookup. Any pathUnusable candidate marks the result
-// incomplete so a malformed, recovered, or omitted file never looks absent.
-func resolvePathOrigins[T any](paths []string, incomplete bool, lookup func(string) (T, pathState)) ([]T, bool) {
-	if len(paths) == 0 {
-		return nil, !incomplete
-	}
-	var matched []T
-	complete := !incomplete
-	for _, p := range paths {
-		v, state := lookup(p)
-		switch state {
-		case pathAbsent:
-		case pathUnusable:
-			complete = false
-		case pathUsable:
-			matched = append(matched, v)
-		}
-	}
-	return matched, complete
-}
-
-func (a *analysis) lookupPath(p string) (*document, pathState) {
-	if a.missingPaths[p] {
-		return nil, pathUnusable
-	}
-	d, ok := a.byPath[p]
-	if !ok {
-		return nil, pathAbsent
-	}
-	if d == nil || d.unit.malformed {
-		return nil, pathUnusable
-	}
-	return d, pathUsable
-}
-
-// moduleOrigins returns the read documents defining module for lang and
-// whether those documents are all that could define it.
-func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
-	k := moduleKey(lang, module)
-	var origins []binding
-	for _, candidate := range a.modules[k] {
-		if candidate.unit.malformed {
-			continue
-		}
-		origins = append(origins, candidate.definitions[0])
-		if len(origins) > MaxCandidates {
-			break
-		}
-	}
-	return origins, !a.incomplete && !a.missingModules[k]
-}
-
-func isGoTestFile(p string) bool {
-	return strings.HasSuffix(p, "_test.go")
-}
-
-// goPackageEligible is the single Go package-membership decision for external
-// imports (caller == nil) and same-package local lookups (caller != nil).
-// External imports see only non-test files; production files see only non-test
-// files of the same declared package; test files see all files of their own
-// declared package.
-func goPackageEligible(caller, candidate *document) bool {
-	if candidate == nil || candidate.unit.malformed || candidate.unit.file.Lang != "go" {
-		return false
-	}
-	if caller == nil {
-		return !isGoTestFile(candidate.unit.file.Path)
-	}
-	if caller.packageName == "" || candidate.packageName != caller.packageName {
-		return false
-	}
-	return isGoTestFile(caller.unit.file.Path) || !isGoTestFile(candidate.unit.file.Path)
-}
-
-func (a *analysis) goDirComplete(dir string, includeTests bool) bool {
-	if a.incomplete || a.missingGoDirs[dir] {
-		return false
-	}
-	return !includeTests || !a.missingGoTestDirs[dir]
-}
-
-// goPackageOrigins returns the import-eligible Go documents in dir
-// (slash-separated, or "." for the repo root) and whether no omitted or
-// malformed non-test Go file could also belong to dir.
-func (a *analysis) goPackageOrigins(dir string) ([]binding, bool) {
-	var origins []binding
-	for _, candidate := range a.goDirs[dir] {
-		if !goPackageEligible(nil, candidate) {
-			continue
-		}
-		origins = append(origins, candidate.definitions[0])
-		if len(origins) > MaxCandidates {
-			break
-		}
-	}
-	return origins, a.goDirComplete(dir, false)
-}
-
-// goLocalFunctions returns same-package Go function bindings visible to caller
-// and whether the directory is complete for caller's membership scope.
-func (a *analysis) goLocalFunctions(caller *document, name string) ([]binding, bool) {
-	dir := path.Dir(caller.unit.file.Path)
-	if !a.goDirComplete(dir, isGoTestFile(caller.unit.file.Path)) {
-		return nil, false
-	}
-	var out []binding
-	for _, b := range a.goFunctions[goFunction{dir, caller.packageName, name}] {
-		if goPackageEligible(caller, b.doc) {
-			out = append(out, b)
-		}
-	}
-	return out, true
-}
-
-// pathOrigins resolves an import strictly by its candidate repo paths through
-// the shared three-state path lookup.
-func (a *analysis) pathOrigins(paths []string) ([]binding, bool) {
-	docs, complete := resolvePathOrigins(paths, a.incomplete, a.lookupPath)
-	var origins []binding
-	for _, doc := range docs {
-		origins = append(origins, doc.definitions[0])
-	}
-	return origins, complete
-}
-
-// importOrigins is the single place answering which files define an imported
-// module and whether that set is complete. When paths is non-nil, lookup is
-// strictly path-based (for Go, paths[0] is the slash-separated directory; for
-// other languages, paths are exact candidate file paths, with an empty non-nil
-// slice representing an unresolvable bare specifier).
-func (d *document) importOrigins(module string, paths []string) ([]binding, bool) {
-	if paths != nil {
-		if d.unit.file.Lang == "go" {
-			if len(paths) != 1 || paths[0] == "" {
-				return nil, !d.analysis.incomplete
+// Index declared packages and static containers independently of file names.
+// The index is scoped to this immutable inventory and cannot outlive a lease.
+func (a *analysis) namespaces() {
+	a.goFunctions = map[goFunction][]decl{}
+	a.goFiles = map[string][]goFile{}
+	a.packages = map[namespace][]decl{}
+	for _, d := range a.docs {
+		pkg := d.packageName
+		pkgs, goFns := extractDocNamespaces(d)
+		if d.unit.file.Lang == "go" && pkg != "" {
+			dir := path.Dir(d.unit.file.Path)
+			a.goFiles[dir] = append(a.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
+			for _, g := range goFns {
+				key := goFunction{dir, pkg, g.name}
+				a.goFunctions[key] = append(a.goFunctions[key], d.decls[g.index])
 			}
-			return d.analysis.goPackageOrigins(paths[0])
 		}
-		return d.analysis.pathOrigins(paths)
-	}
-	if module == "" {
-		return nil, true
-	}
-	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
-		return d.analysis.packages[namespace{d.unit.file.Lang, module}], !d.analysis.incomplete && !d.analysis.missingLangs[d.unit.file.Lang]
-	}
-	if d.unit.file.Lang == "rust" {
-		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
-			return mods, true
+		for _, p := range pkgs {
+			k := namespace{d.unit.file.Lang, p.name}
+			a.packages[k] = append(a.packages[k], d.decls[p.index])
 		}
 	}
-	return d.analysis.moduleOrigins(d.unit.file.Lang, module)
 }
 
-func (d *document) languageImport(i int) bool {
+// importOrigins finds what an import of module refers to, and the requirement
+// that decides it. The module is named as its package names it.
+func importOrigins(d *document, module string) ([]decl, certainty, importTarget) {
+	if module == "" {
+		return nil, certain, importTarget{}
+	}
+	if local := localModule(d, module); local != nil {
+		return local, certain, importTarget{}
+	}
+	if d.analysis.alone {
+		return nil, certain, importTarget{}
+	}
+	return locateImport(d.analysis.origins, d.unit.file, module)
+}
+
+func locateImport(o origins, file File, module string) ([]decl, certainty, importTarget) {
+	if module == "" {
+		return nil, certain, importTarget{}
+	}
+	lang := importLang(file)
+	to := o.locate(lang, file.Path, module)
+	if to.place != placeHere {
+		return nil, certain, to
+	}
+	lookup := o.moduleOrigins
+	if moduleIdentityOf(lang).declared() {
+		lookup = o.packageOrigins
+	}
+	matched, cert, _ := lookup(lang, to.name, "")
+	return matched, cert, to
+}
+
+// importLang is the language whose modules this file's imports name.
+func importLang(file File) string {
+	if file.Lang == "vue" {
+		return "javascript"
+	}
+	return file.Lang
+}
+
+func namesModuleAt(o origins, f File, written string) bool {
+	to := o.locate(f.Lang, f.Path, written)
+	return to.place == placeHere && namesModule(o.moduleOrigins(f.Lang, to.name, ""))
+}
+
+// namesModule reports whether a lookup found that a path names a module, even
+// when it cannot tell which file that is. The set that a lookup left out is "*"
+// when nothing is known of the module.
+func namesModule(matched []decl, cert certainty, leftOut string) bool {
+	return len(matched) > 0 || cert == uncertainAmbiguous || cert == uncertainLeftOut && leftOut != "*"
+}
+
+// localModule is the module of that name written inline in this file.
+func localModule(d *document, module string) []decl {
+	if !d.usesModulePaths() {
+		return nil
+	}
+	if d.analysis.layout.startsCrate(d.unit.file) {
+		module = strings.TrimPrefix(module, "crate.")
+	}
+	mods := d.symbols[symbol{0, module}]
+	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {
+		return nil
+	}
+	return []decl{d.decls[mods[0].index]}
+}
+
+func loadLanguageImport(d *document, i int) bool {
 	switch d.unit.nodes[i].Kind {
 	case "using_directive":
 		if d.unit.file.Lang != "c_sharp" {
@@ -252,7 +209,7 @@ func (d *document) languageImport(i int) bool {
 		}
 		key := d.unit.field(i, "name")
 		if key > 0 && d.unit.next[key] > 0 {
-			d.bind(i, d.unit.name(d.unit.next[key]), "", d.unit.name(key))
+			bindNamed(d, i, -1, d.unit.name(d.unit.next[key]), "", d.unit.name(key))
 		}
 	case "import_specification":
 		if d.unit.file.Lang != "dart" {
@@ -263,33 +220,59 @@ func (d *document) languageImport(i int) bool {
 			d.gap(i, "imports", "unsupported_import")
 			return true
 		}
-		candidates, module := resolveDartImportPaths(d.unit.file.Path, d.unit.name(children[0]))
+		module := dartModule(d.unit.file.Path, d.unit.name(children[0]))
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
-			d.bindWithPaths(i, module, candidates, "", false, "", d.unit.name(c))
+			bindNamed(d, i, -1, module, "", d.unit.name(c))
 		case d.unit.nodes[c].Kind == "combinator" && strings.HasPrefix(d.unit.raw(c), "show"):
 			// show names the only members the import binds.
 			for _, n := range d.unit.children(c) {
-				d.bindWithPaths(n, module, candidates, "", false, d.unit.name(n), d.unit.name(n))
+				bindNamed(d, n, n, module, d.unit.name(n), d.unit.name(n))
 			}
 		default:
 			d.gap(i, "imports", "unsupported_import")
 		}
+	case "library_export":
+		if d.unit.file.Lang != "dart" {
+			return false
+		}
+		dartExport(d, i)
 	case "arrow_renamed_identifier":
 		if d.unit.file.Lang != "scala" {
 			return false
 		}
-		root := d.unit.ancestor(i, "import_declaration")
-		if root < 0 {
-			return true
+		mod := scalaImportPath(d, i)
+		if mod != "" {
+			nameNode := d.unit.field(i, "name")
+			bindNamed(d, i, nameNode, mod, d.unit.name(nameNode), d.unit.name(d.unit.field(i, "alias")))
 		}
-		var segments []string
-		for j := d.unit.first[root]; j > 0; j = d.unit.next[j] {
-			if d.unit.nodes[j].Field == "path" {
-				segments = append(segments, d.unit.name(j))
+	case "namespace_selectors":
+		if d.unit.file.Lang != "scala" {
+			return false
+		}
+		mod := scalaImportPath(d, i)
+		for c := d.unit.first[i]; mod != "" && c != 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "identifier" {
+				name := d.unit.name(c)
+				bindNamed(d, c, c, mod, name, name)
 			}
 		}
-		d.bind(i, strings.Join(segments, "."), d.unit.name(d.unit.field(i, "name")), d.unit.name(d.unit.field(i, "alias")))
+	case "groovy_import":
+		return groovyImport(d, i)
+	case "use_clause":
+		return hackImport(d, i)
+	case "using_declaration":
+		return cppImport(d, i)
+	case "import_directive":
+		return solidityImport(d, i)
+	case "import_declaration":
+		return swiftImport(d, i)
+	case "selected_import":
+		return juliaImport(d, i)
+	case "use_statement":
+		return perlImport(d, i)
+	case "use_module_member", "use_module_members":
+		return moveImport(d, i)
 	case "namespace_use_clause":
 		if d.unit.file.Lang != "php" || !strings.HasPrefix(d.unit.raw(d.unit.nodes[i].Parent), "use function ") {
 			return false
@@ -303,40 +286,289 @@ func (d *document) languageImport(i int) bool {
 		if alias == "" {
 			alias = full[split+1:]
 		}
-		d.bind(i, full[:split], full[split+1:], alias)
+		bindNamed(d, i, lastNamedLeaf(d.unit, i, full[split+1:]), full[:split], full[split+1:], alias)
 	default:
 		return false
 	}
 	return true
 }
 
-func resolveDartImportPaths(filePath, target string) (candidates []string, displayModule string) {
-	if strings.Contains(target, ":") {
-		return []string{}, target
+func scalaImportPath(d *document, i int) string {
+	root := d.unit.ancestor(i, "import_declaration")
+	if root < 0 {
+		return ""
 	}
-	cleaned := path.Clean(path.Join(path.Dir(filePath), target))
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return []string{}, ""
+	var segments []string
+	for j := d.unit.first[root]; j > 0; j = d.unit.next[j] {
+		if d.unit.nodes[j].Field == "path" {
+			segments = append(segments, d.unit.name(j))
+		}
 	}
-	if strings.HasSuffix(cleaned, ".dart") {
-		candidates = []string{cleaned}
-	} else {
-		candidates = []string{cleaned + ".dart"}
-	}
-	return candidates, strings.ReplaceAll(strings.TrimSuffix(cleaned, ".dart"), "/", ".")
+	return strings.Join(segments, ".")
 }
 
-func (d *document) static(b binding) bool {
-	switch d.unit.file.Lang {
+func groovyImport(d *document, i int) bool {
+	if d.unit.file.Lang != "groovy" {
+		return false
+	}
+	isStatic := false
+	for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+		if d.unit.nodes[c].Kind == "modifier" && d.unit.raw(c) == "static" {
+			isStatic = true
+		}
+	}
+	if !isStatic || strings.Contains(d.unit.raw(i), "*") {
+		return true
+	}
+	imp := d.unit.field(i, "import")
+	if imp < 0 {
+		return true
+	}
+	full := d.unit.name(imp)
+	k := strings.LastIndex(full, ".")
+	if k <= 0 {
+		return true
+	}
+	parts := d.unit.children(imp)
+	nameNode := -1
+	if len(parts) > 0 {
+		nameNode = parts[len(parts)-1]
+	}
+	alias := full[k+1:]
+	if a := d.unit.field(i, "alias"); a >= 0 {
+		alias = d.unit.name(a)
+	}
+	bindNamed(d, i, nameNode, full[:k], full[k+1:], alias)
+	return true
+}
+
+func hackImport(d *document, i int) bool {
+	if d.unit.file.Lang != "hack" {
+		return false
+	}
+	isFunc := false
+	q := -1
+	for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+		switch d.unit.nodes[c].Kind {
+		case "use_type":
+			isFunc = d.unit.raw(c) == "function"
+		case "qualified_identifier":
+			q = c
+		}
+	}
+	if !isFunc && d.unit.nodes[i].Parent >= 0 {
+		for c := d.unit.first[d.unit.nodes[i].Parent]; c != 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "use_type" && d.unit.raw(c) == "function" {
+				isFunc = true
+			}
+		}
+	}
+	if !isFunc || q < 0 {
+		return true
+	}
+	full := strings.TrimPrefix(d.unit.name(q), "\\")
+	split := strings.LastIndex(full, "\\")
+	if split <= 0 {
+		return true
+	}
+	parts := d.unit.children(q)
+	nameNode := -1
+	if len(parts) > 0 {
+		nameNode = parts[len(parts)-1]
+	}
+	alias := d.unit.name(d.unit.field(i, "alias"))
+	if alias == "" {
+		alias = full[split+1:]
+	}
+	bindNamed(d, i, nameNode, full[:split], full[split+1:], alias)
+	return true
+}
+
+func cppImport(d *document, i int) bool {
+	if d.unit.file.Lang != "cpp" {
+		return false
+	}
+	q := d.unit.first[i]
+	if q == 0 || d.unit.nodes[q].Kind != "qualified_identifier" {
+		return true
+	}
+	scope, nameNode := d.unit.field(q, "scope"), d.unit.field(q, "name")
+	if scope < 0 || nameNode < 0 {
+		return true
+	}
+	mod := strings.TrimPrefix(d.unit.name(scope), "::")
+	name := d.unit.name(nameNode)
+	bindNamed(d, i, nameNode, mod, name, name)
+	return true
+}
+
+func solidityImport(d *document, i int) bool {
+	if d.unit.file.Lang != "solidity" {
+		return false
+	}
+	source := d.unit.field(i, "source")
+	if source < 0 {
+		return true
+	}
+	src := d.unit.name(source)
+	if strings.HasPrefix(src, ".") {
+		src = path.Clean(path.Join(path.Dir(d.unit.file.Path), src))
+	}
+	mod := strings.ReplaceAll(strings.TrimSuffix(src, ".sol"), "/", ".")
+	for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+		if d.unit.nodes[c].Field != "import_name" {
+			continue
+		}
+		name := d.unit.name(c)
+		alias := name
+		if next := d.unit.next[c]; next != 0 && d.unit.nodes[next].Field == "alias" {
+			alias = d.unit.name(next)
+		}
+		bindNamed(d, c, c, mod, name, alias)
+	}
+	return true
+}
+
+func swiftImport(d *document, i int) bool {
+	if d.unit.file.Lang != "swift" {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(d.unit.raw(i)))
+	if len(fields) < 3 || !has("func class struct enum protocol typealias var let", fields[1]) {
+		return true
+	}
+	ident := d.unit.first[i]
+	if ident == 0 || d.unit.nodes[ident].Kind != "identifier" {
+		return true
+	}
+	parts := d.unit.children(ident)
+	if len(parts) < 2 {
+		return true
+	}
+	var modParts []string
+	for _, p := range parts[:len(parts)-1] {
+		modParts = append(modParts, d.unit.name(p))
+	}
+	nameNode := parts[len(parts)-1]
+	name := d.unit.name(nameNode)
+	bindNamed(d, i, nameNode, strings.Join(modParts, "."), name, name)
+	return true
+}
+
+func juliaImport(d *document, i int) bool {
+	if d.unit.file.Lang != "julia" {
+		return false
+	}
+	p := d.unit.first[i]
+	if p == 0 || d.unit.nodes[p].Kind != "import_path" {
+		return true
+	}
+	mod := strings.TrimLeft(d.unit.name(p), ".")
+	for c := d.unit.next[p]; c != 0; c = d.unit.next[c] {
+		switch d.unit.nodes[c].Kind {
+		case "identifier":
+			name := d.unit.name(c)
+			bindNamed(d, c, c, mod, name, name)
+		case "import_alias":
+			orig := d.unit.first[c]
+			if orig == 0 || d.unit.next[orig] == 0 {
+				continue
+			}
+			bindNamed(d, c, orig, mod, d.unit.name(orig), d.unit.name(d.unit.next[orig]))
+		}
+	}
+	return true
+}
+
+func perlImport(d *document, i int) bool {
+	if d.unit.file.Lang != "perl" {
+		return false
+	}
+	mod := d.unit.name(d.unit.field(i, "module"))
+	for c := d.unit.first[i]; mod != "" && c != 0; c = d.unit.next[c] {
+		if d.unit.nodes[c].Kind != "quoted_word_list" {
+			continue
+		}
+		content := d.unit.field(c, "content")
+		if content < 0 {
+			continue
+		}
+		words := strings.Fields(d.unit.raw(content))
+		for _, w := range words {
+			nameNode := -1
+			if len(words) == 1 && d.unit.raw(content) == w {
+				nameNode = content
+			}
+			bindNamed(d, i, nameNode, mod, w, w)
+		}
+	}
+	return true
+}
+
+func moveImport(d *document, i int) bool {
+	if d.unit.file.Lang != "move" {
+		return false
+	}
+	m := d.unit.first[i]
+	if m == 0 || d.unit.nodes[m].Kind != "module_identity" {
+		return true
+	}
+	mod := d.unit.name(m)
+	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
+		if d.unit.nodes[j].Kind != "use_member" {
+			continue
+		}
+		memberNode := d.unit.field(j, "member")
+		if memberNode < 0 {
+			continue
+		}
+		name := d.unit.name(memberNode)
+		alias := d.unit.name(d.unit.field(j, "alias"))
+		for c := d.unit.first[j]; alias == "" && c != 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "use_alias" {
+				alias = d.unit.name(d.unit.field(c, "alias"))
+			}
+		}
+		if alias == "" {
+			alias = name
+		}
+		bindNamed(d, j, memberNode, mod, name, alias)
+	}
+	return true
+}
+
+func schemeLibraryName(u *unit, listNode int) string {
+	if listNode <= 0 || u.nodes[listNode].Kind != "list" {
+		return ""
+	}
+	var parts []string
+	for c := u.first[listNode]; c != 0; c = u.next[c] {
+		parts = append(parts, u.name(c))
+	}
+	return strings.Join(parts, ".")
+}
+
+func lispDesignator(u *unit, i int) (string, int) {
+	if i <= 0 {
+		return "", -1
+	}
+	if u.nodes[i].Kind == "kwd_lit" && u.first[i] > 0 {
+		return strings.ToLower(u.name(u.first[i])), u.first[i]
+	}
+	return strings.ToLower(strings.TrimLeft(u.name(i), ":#'")), i
+}
+
+func isStatic(u *unit, i int) bool {
+	switch u.file.Lang {
 	case "java", "groovy", "c_sharp", "hack", "apex":
-		for j := b.doc.unit.first[b.index]; j > 0; j = b.doc.unit.next[j] {
-			if has("modifiers modifier static_modifier", b.doc.unit.nodes[j].Kind) && has(b.doc.unit.raw(j), "static") {
+		for j := u.first[i]; j > 0; j = u.next[j] {
+			if has("modifiers modifier static_modifier", u.nodes[j].Kind) && has(u.raw(j), "static") {
 				return true
 			}
 		}
 		return false
 	case "ruby":
-		return b.doc.unit.nodes[b.index].Kind == "singleton_method"
+		return u.nodes[i].Kind == "singleton_method"
 	}
 	return true
 }

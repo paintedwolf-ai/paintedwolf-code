@@ -14,6 +14,11 @@ refusals:
       - /private/var/run/mDNSResponder
       - /run/nscd/socket
       - /var/run/nscd/socket
+  - reason: Programs probe the macOS system log socket and continue without it.
+    operation: network-outbound
+    targets:
+      - /var/run/syslog
+      - /private/var/run/syslog
   - reason: Git asks its file watcher for changes and reads the files itself without an answer.
     operation: network-outbound
     targets:

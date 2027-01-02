@@ -34,6 +34,22 @@ func (r *Registry) BeginPersonWait(sessionID, handle string) func() {
 	}
 }
 
+// RunTime is how long a job has run, less the time it waited on a person, as its
+// end will report it.
+func (r *Registry) RunTime(sessionID, handle string) time.Duration {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return 0
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	now := time.Now().UTC()
+	if proc.hasExit {
+		now = proc.finishedAt
+	}
+	return Completion{StartedAt: proc.startedAt, FinishedAt: now, PersonWait: proc.personWaitedLocked(now)}.RunTime()
+}
+
 // personWaitedLocked is the job's time waiting on a person up to at.
 func (p *Process) personWaitedLocked(at time.Time) time.Duration {
 	if p.completedPersonWait != nil {

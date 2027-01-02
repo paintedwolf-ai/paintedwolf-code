@@ -2,8 +2,10 @@ components:
   schemas:
     WorkerWorkspaceState:
       type: string
-      enum: [preparing, recovering, volume_unavailable, ready, cleared, gone]
-      description: Lifecycle state of a worker's own copy of the project in a session family.
+      enum: [preparing, recovering, volume_unavailable, ready, cleared, gone, none]
+      description: >
+        Lifecycle state of a worker's own copy of the project in a session family.
+        A worker in state none has no copy; its row holds only its scratch folder.
     WorkerWorkspaceChangeKind:
       type: string
       enum: [added, changed, renamed]
@@ -45,7 +47,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [workspace_key, binding_job_id, label, state, roots]
+      required: [workspace_key, preparation, label, state, roots]
       description: Summary of one worker's own copy of the project in a session family.
       properties:
         workspace_key:
@@ -58,7 +60,13 @@ components:
         worker_record_id:
           type: string
           format: uuid
+        preparation:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
         binding_job_id:
+          description: Job bound to this preparation. Absent when no job has used it.
           type: string
           format: uuid
         worker_name:

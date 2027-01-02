@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestDiscoveryGuidanceFollowsAvailableContinuation(t *testing.T) {
@@ -54,7 +53,6 @@ func TestDiscoveryRenderingPreservesCancellation(t *testing.T) {
 func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *testing.T) {
 	allFactRefs := []string{
 		"paintedwolf.command_loader_call",
-		"paintedwolf.uncompressed_reader_call",
 		"paintedwolf.admitted_process_capability_fields",
 		"paintedwolf.command_loadable_without_schema",
 		"paintedwolf.admitted_stream_edit_forms",
@@ -67,15 +65,9 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.admitted_mutation_forms",
 		"paintedwolf.mutation_forms_loadable_without_schema",
 		"paintedwolf.admitted_secret_config_forms",
-		"paintedwolf.secret_jq_edit_call",
+		"paintedwolf.secret_yq_edit_call",
 		"paintedwolf.secret_external_command_admitted",
 		"paintedwolf.secret_forms_loadable_without_schema",
-		"paintedwolf.admitted_source_read_forms",
-		"paintedwolf.source_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_range_read_forms",
-		"paintedwolf.range_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_text_search_forms",
-		"paintedwolf.text_search_forms_loadable_without_schema",
 		"paintedwolf.admitted_file_read_forms",
 		"paintedwolf.file_read_forms_loadable_without_schema",
 		"paintedwolf.admitted_raw_read_forms",
@@ -87,14 +79,11 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.read_range_call",
 		"paintedwolf.read_window_calls",
 		"paintedwolf.read_addressing_forms_loadable_without_schema",
-		"paintedwolf.command_jq_edit_reachable",
+		"paintedwolf.command_yq_edit_reachable",
+		"paintedwolf.command_text_file_reachable",
 		"paintedwolf.command_git_config_reachable",
-		"paintedwolf.command_wc_reachable",
-		"paintedwolf.command_tee_reachable",
 		"paintedwolf.command_sed_reachable",
-		"paintedwolf.command_find_reachable",
 		"paintedwolf.command_grep_reachable",
-		"paintedwolf.command_repo_map_reachable",
 	}
 
 	assemble := func(req toolreach.Request) map[string]any {
@@ -113,8 +102,8 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	callableReq := toolreach.Offered([]string{"command"}).
 		WithPrograms(func(name string) bool {
 			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
-				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
-				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "repo-map" || name == "cat"
+				name == "rg" || name == "head" || name == "git config" ||
+				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "cat"
 		}).
 		WithSchemas(map[string]map[string]any{
 			"command": {
@@ -127,8 +116,8 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 			},
 		})
 	gotCallable := assemble(callableReq)
-	if gotCallable["command_loader_call"] != "" || gotCallable["uncompressed_reader_call"] != "" {
-		t.Fatalf("callable loader/reader = %v / %v", gotCallable["command_loader_call"], gotCallable["uncompressed_reader_call"])
+	if gotCallable["command_loader_call"] != "" {
+		t.Fatalf("callable loader = %v", gotCallable["command_loader_call"])
 	}
 	if !slices.Equal(gotCallable["admitted_process_capability_fields"].([]string), []string{"capability_request.process_control"}) {
 		t.Fatalf("admitted_process_capability_fields = %v", gotCallable["admitted_process_capability_fields"])
@@ -136,9 +125,17 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"edit --path FILE --old-string OLD --new-string 'KEY=<reference>'"}) ||
-		gotCallable["secret_external_command_admitted"] != true {
-		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
+	// A program known only by name is not known to write in place.
+	if len(gotCallable["admitted_secret_config_forms"].([]string)) != 0 || gotCallable["secret_yq_edit_call"] != "" ||
+		gotCallable["command_yq_edit_reachable"] != false || gotCallable["secret_external_command_admitted"] != true {
+		t.Fatalf("secret facts without write modes = %+v", gotCallable)
+	}
+	gotWriting := assemble(callableReq.WithProgramTable(toolreach.NewProgramTable(
+		map[string]bool{"sed": true, "yq": true}, map[string]map[string]bool{"sed": {"-i": true}, "yq": {"-i": true}})))
+	if !slices.Equal(gotWriting["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
+		gotWriting["secret_yq_edit_call"] != "yq -i --arg value '<reference>' '.key = $value' FILE" ||
+		gotWriting["command_yq_edit_reachable"] != true || gotWriting["secret_external_command_admitted"] != false {
+		t.Fatalf("secret facts with write modes = %+v", gotWriting)
 	}
 	if gotCallable["archive_unzip_stream_call"] != "unzip -p ARCHIVE.zip MEMBER" ||
 		gotCallable["archive_tar_list_call"] != "tar -t -f ARCHIVE.tar" ||
@@ -160,31 +157,29 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		t.Fatalf("loader-only facts leaked concrete argv or dropped loader: %+v", gotLoaderOnly)
 	}
 
-	loadableOmittedFieldReq := toolreach.Freeze([]string{"request_tools", "read"}, toolsurface.Compile([]string{"request_tools", "read"}, []string{"command"})).
+	loadableOmittedFieldReq := toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"command"})).
 		WithPrograms(func(name string) bool { return name == "unzip" || name == "rg" }).
 		WithSchemas(map[string]map[string]any{
 			"command": {"properties": map[string]any{"cwd": map[string]any{"type": "string"}}},
-			"read":    {"properties": map[string]any{"path": map[string]any{"type": "string"}}},
 		})
 	gotOmitted := assemble(loadableOmittedFieldReq)
 	if gotOmitted["command_loader_call"] != "`request_tools(need=\"command\")`" ||
 		gotOmitted["archive_forms_loadable_without_schema"] != false ||
 		len(gotOmitted["admitted_archive_forms"].([]string)) != 0 ||
-		gotOmitted["archive_unzip_stream_call"] != "" ||
-		gotOmitted["uncompressed_reader_call"] != "`read(…)`" {
+		gotOmitted["archive_unzip_stream_call"] != "" {
 		t.Fatalf("omitted-command-field facts = %+v", gotOmitted)
 	}
 
-	absentReq := toolreach.Freeze([]string{"read"}, toolsurface.Compile([]string{"read"}, []string{"command"})).
+	absentReq := toolreach.Freeze([]string{"skills_read"}, toolsurface.Compile([]string{"skills_read"}, []string{"command"})).
 		WithPrograms(func(string) bool { return true })
 	gotAbsent := assemble(absentReq)
-	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_read_addressing_forms"].([]string)) != 0 || gotAbsent["read_symbol_call"] != "" || gotAbsent["uncompressed_reader_call"] != "" {
+	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_read_addressing_forms"].([]string)) != 0 || gotAbsent["read_symbol_call"] != "" {
 		t.Fatalf("absent-loader facts = %+v", gotAbsent)
 	}
 }
 
-func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
-	refs := []string{"paintedwolf.task_callable", "paintedwolf.surface_snapshot_handles"}
+func TestRegisterRecoveryFactsSurfaceSnapshotHandles(t *testing.T) {
+	refs := []string{"paintedwolf.surface_snapshot_handles"}
 	eval := func(req toolreach.Request, turnTools []string) map[string]any {
 		gc := oar.NewGuardContext()
 		gc.Session.TurnTools = turnTools
@@ -193,7 +188,6 @@ func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
 		act, err := oar.ProjectActivation(gc)
 		testutil.FailErr(t, "ProjectActivation", err)
 		return map[string]any{
-			"task_callable":            act["paintedwolf.task_callable"],
 			"surface_snapshot_handles": act["paintedwolf.surface_snapshot_handles"],
 		}
 	}
@@ -201,50 +195,17 @@ func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
 		name      string
 		req       toolreach.Request
 		turnTools []string
-		task      bool
 		handles   []string
 	}{
-		{"none", toolreach.Offered([]string{"recall"}), nil, false, []string{}},
-		{"page and task", toolreach.Offered([]string{"capture_page", "task"}), nil, true, []string{"page#"}},
-		{"turn tools are not reach", toolreach.Offered([]string{"capture_page", "terminal_open"}), []string{"task"}, false, []string{"page#", "terminal_session#"}},
+		{"none", toolreach.Offered([]string{"read"}), nil, []string{}},
+		{"page", toolreach.Offered([]string{"capture_page", "read"}), nil, []string{"page#"}},
+		{"turn tools are not reach", toolreach.Offered([]string{"capture_page", "terminal_open"}), []string{"render_view"}, []string{"page#", "terminal_session#"}},
 		{"all kinds", toolreach.Offered([]string{"capture_page", "command", "terminal_open"}).
-			WithPrograms(func(name string) bool { return name == "external" }), nil, false, []string{"page#", "tui#", "terminal_session#"}},
+			WithPrograms(func(name string) bool { return name == "external" }), nil, []string{"page#", "tui#", "terminal_session#"}},
 	} {
 		got := eval(tc.req, tc.turnTools)
-		if got["task_callable"] != tc.task || !slices.Equal(got["surface_snapshot_handles"].([]string), tc.handles) {
-			t.Errorf("%s: facts = %+v, want task_callable=%t handles=%v", tc.name, got, tc.task, tc.handles)
-		}
-	}
-}
-
-func TestRegisterRecoveryFactsAskUserSecretFollowsModeAndSchema(t *testing.T) {
-	secretSchema := map[string]any{"type": "object", "properties": map[string]any{
-		"response_type": map[string]any{"type": "string", "enum": []any{"text", "secret"}},
-		"secret":        map[string]any{"type": "object"},
-	}}
-	textOnly := map[string]any{"type": "object", "properties": map[string]any{
-		"response_type": map[string]any{"type": "string"},
-		"secret":        map[string]any{"type": "object"},
-	}}
-	for _, tc := range []struct {
-		name   string
-		mode   string
-		schema map[string]any
-		want   bool
-	}{
-		{"agent mode secret enum", string(api.SessionModeAgent), secretSchema, true},
-		{"ask mode", string(api.SessionModeAsk), secretSchema, false},
-		{"unconstrained response type", string(api.SessionModeAgent), textOnly, false},
-	} {
-		gc := oar.NewGuardContext()
-		gc.Session.SessionMode = tc.mode
-		req := toolreach.Offered([]string{"ask_user"}).WithSchemas(map[string]map[string]any{"ask_user": tc.schema})
-		RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), req), gc)
-		testutil.FailErr(t, "AssembleFacts", oar.AssembleFacts(gc, []string{"paintedwolf.ask_user_secret_allowed"}))
-		act, err := oar.ProjectActivation(gc)
-		testutil.FailErr(t, "ProjectActivation", err)
-		if got := act["paintedwolf.ask_user_secret_allowed"]; got != tc.want {
-			t.Errorf("%s: ask_user_secret_allowed = %v, want %t", tc.name, got, tc.want)
+		if !slices.Equal(got["surface_snapshot_handles"].([]string), tc.handles) {
+			t.Errorf("%s: facts = %+v, want handles=%v", tc.name, got, tc.handles)
 		}
 	}
 }

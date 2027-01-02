@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
@@ -31,28 +32,31 @@ func (m *Ambient) StartAmbient(ctx context.Context, sessionID, workflowID, versi
 }
 
 // EnsureSessionWorkflow binds an active workflow before a new user request. A
-// run whose stored definition is unusable can only end, so it makes way.
+// run whose stored definition is unusable can only end, so it makes way. So does
+// an ambient run in a missing phase; a chosen workflow is left by its person.
 // Worker sessions retain their parent's execution scope.
 func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
-	authority, err := m.Sessions.ResolveEffectiveMode(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	run, err := m.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if authority.Mode == api.SessionModeAsk && (run == nil || runstate.IsAmbientRun(run)) {
-		return nil, nil
-	}
-	if run != nil {
-		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
+	for {
+		authority, err := m.Sessions.ResolveEffectiveMode(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		run, err := m.Runs.ActiveBySession(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if authority.Mode == api.SessionModeAsk && (run == nil || runstate.IsAmbientRun(run)) {
+			return nil, nil
+		}
+		if run == nil {
+			break
+		}
+		if !m.Resolver.Unusable(ctx, run) {
 			return run, nil
 		}
 		if err := m.Controls.EndUnusable(ctx, run.ID); err != nil {
 			return nil, err
 		}
-		return m.EnsureSessionWorkflow(ctx, sessionID)
 	}
 	sess, err := m.Sessions.Get(ctx, sessionID)
 	if err != nil {
@@ -68,7 +72,7 @@ func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (
 	if err != nil {
 		return nil, err
 	}
-	run, err = m.StartAmbient(ctx, sessionID, ref.ID, ref.Version)
+	run, err := m.StartAmbient(ctx, sessionID, ref.ID, ref.Version)
 	if errors.Is(err, runstate.ErrActiveRunExists) {
 		// Keep a concurrently started workflow.
 		return m.Runs.ActiveBySession(ctx, sessionID)
@@ -76,54 +80,40 @@ func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (
 	return run, err
 }
 
-// ParallelTaskMaxWorkers returns parallel_task.max_workers for the active phase, or 0 when unset.
-func (m *Ambient) ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int {
-	phase, ok := m.activePhaseDef(ctx, sessionID)
-	if !ok || phase.ParallelTask == nil {
-		return 0
+// ParallelTaskLimits returns the worker limits the active phase declares.
+func (m *Ambient) ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
+	phase, err := m.activePhaseDef(ctx, sessionID)
+	if err != nil || phase.ParallelTask == nil {
+		return workflowfacts.ParallelTaskLimits{}, err
 	}
-	return phase.ParallelTask.MaxWorkers
-}
-
-// ParallelTaskMaxReadWorkers returns the active read-worker limit.
-func (m *Ambient) ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int {
-	phase, ok := m.activePhaseDef(ctx, sessionID)
-	if !ok || phase.ParallelTask == nil {
-		return 0
-	}
-	return phase.ParallelTask.MaxReadWorkers
-}
-
-// ParallelTaskMaxWriteWorkers returns the active write-worker limit.
-func (m *Ambient) ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int {
-	phase, ok := m.activePhaseDef(ctx, sessionID)
-	if !ok || phase.ParallelTask == nil {
-		return 0
-	}
-	return phase.ParallelTask.MaxWriteWorkers
+	return workflowfacts.ParallelTaskLimits{
+		Total: phase.ParallelTask.MaxWorkers,
+		Read:  phase.ParallelTask.MaxReadWorkers,
+		Write: phase.ParallelTask.MaxWriteWorkers,
+	}, nil
 }
 
 // PhaseTouchPaths returns touch.paths for the active delegate phase.
-func (m *Ambient) PhaseTouchPaths(ctx context.Context, sessionID string) []string {
-	phase, ok := m.activePhaseDef(ctx, sessionID)
-	if !ok || len(phase.TouchPaths) == 0 {
-		return nil
-	}
-	return append([]string(nil), phase.TouchPaths...)
+func (m *Ambient) PhaseTouchPaths(ctx context.Context, sessionID string) ([]string, error) {
+	phase, err := m.activePhaseDef(ctx, sessionID)
+	return append([]string(nil), phase.TouchPaths...), err
 }
 
-func (m *Ambient) activePhaseDef(ctx context.Context, sessionID string) (workflowdef.PhaseDef, bool) {
+// activePhaseDef returns the zero phase when no run is active.
+func (m *Ambient) activePhaseDef(ctx context.Context, sessionID string) (workflowdef.PhaseDef, error) {
 	if m == nil || sessionID == "" {
-		return workflowdef.PhaseDef{}, false
+		return workflowdef.PhaseDef{}, nil
 	}
 	active, err := m.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || active == nil {
-		return workflowdef.PhaseDef{}, false
+	if err != nil {
+		return workflowdef.PhaseDef{}, runstate.Unread("active workflow run", err)
+	}
+	if active == nil {
+		return workflowdef.PhaseDef{}, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return workflowdef.PhaseDef{}, false
+		return workflowdef.PhaseDef{}, runstate.Unread("workflow of run", err)
 	}
-	phase, ok := manifest.PhaseByID(active.CurrentPhase)
-	return phase, ok
+	return manifest.CurrentPhase(active)
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -100,18 +99,6 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 			args := map[string]any{"command": "pwd", "cwd": tc.cwdInput}
 			_, runErr := cmdFixture.Invoke(t, ctx, "command", args, cmdTool.Run)
 			evaluateReject(t, "command", args, runErr, tc.wantCode, tc.cwdInput)
-		})
-	}
-
-	// verify route via real VerifyTool.Run
-	verifyFixture := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
-	contractcheck.FailErr(t, "write verify README.md", os.WriteFile(filepath.Join(verifyFixture.Dir, "README.md"), []byte("ok\n"), 0o644))
-	verifyTool := &native.VerifyTool{Programs: verifyFixture.Runtime}
-	for _, tc := range cases {
-		t.Run("verify/"+tc.name, func(t *testing.T) {
-			args := map[string]any{"command": "pwd", "cwd": tc.cwdInput}
-			_, runErr := verifyFixture.Invoke(t, ctx, "verify", args, verifyTool.Run)
-			evaluateReject(t, "verify", args, runErr, tc.wantCode, tc.cwdInput)
 		})
 	}
 

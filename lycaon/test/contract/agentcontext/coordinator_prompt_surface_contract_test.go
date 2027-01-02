@@ -47,7 +47,7 @@ func TestCoordinatorSurfaceInvariants_workersExpandCapabilityBeyondCoordinatorWi
 		t.Fatal("implement_synthesis wire must not expose write — delegate to implementer via task()")
 	}
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	if !explore.Tools["command"] || !explore.ToolSticky("command") || explore.CommandEffects != readOnly {
+	if !explore.Tools["command"] || !explore.ToolSticky("command") || explore.CommandEffects&toolcontract.AllCommandEffects() != readOnly {
 		t.Fatalf("explore_readonly profile must grant eager read_only command; got allowed=%v sticky=%v effects=%v", explore.Tools["command"], explore.ToolSticky("command"), explore.CommandEffects.Classes())
 	}
 	if explore.Tools["write"] {

@@ -74,9 +74,10 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	gittestsetup.Enable()
 	toolList := []string{
 		"write", "read", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive",
-		"grep", "find", "list_dir", "stat", "wc", "jq", "jq_edit", "http_request",
+		"grep", "find", "list_dir", "stat", "wc", "jq", "http_request",
 		"git_status", "git_diff", "git_log", "git_show", "git_blame", "git_branches",
 		"git_ref", "git_compare", "git_stash_list", "git_commit", "git_checkout", "git_restore", "git_merge", "git_stash",
+		"process_signal",
 	}
 	base := programtest.New(t, programtest.Options{Tools: toolList})
 	state := t.TempDir()
@@ -86,12 +87,12 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	for _, dir := range []string{enginepaths.ProgramTempUnder(base.ScratchDir), base.OutputDir} {
 		testutil.FailErr(t, "create session directory", os.MkdirAll(dir, 0700))
 	}
-	allowedTools := map[string]bool{"command": true, "verify": true}
+	allowedTools := map[string]bool{"command": true}
 	for _, name := range toolList {
 		allowedTools[name] = true
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
-		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects(),
+		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
 	}})
 	base.Boundary, base.Runtime.Boundary = boundary, boundary
 	base.Runtime.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), base.Runtime.Registry, "fixture")
@@ -151,7 +152,11 @@ func (f *askComposedFixture) catOperation() command.NativeOperation {
 		}
 		_, numberLines := bound.Last("-n")
 		operands := bound.Operands().Values()
-		return command.NativePrepared{Mode: "read", Review: bound.Review("read"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		review := bound.Review("read")
+		for _, op := range operands {
+			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: op})
+		}
+		return command.NativePrepared{Mode: "read", Review: review, Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			var raw bytes.Buffer
 			if len(operands) == 0 {
 				if _, err := io.Copy(&raw, streams.Input); err != nil {
@@ -189,7 +194,7 @@ func (f *askComposedFixture) sedOperation() command.NativeOperation {
 		}
 		return "stream-script", true
 	}
-	return command.NativeOperation{Tool: "sed", ClosedForms: true, SelectMode: selectMode, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+	return command.NativeOperation{Tool: "sed", SelectMode: selectMode, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, req.Argv)
 		if err != nil {
 			return command.NativePrepared{}, err
@@ -254,7 +259,7 @@ func (f *askComposedFixture) rgOperation() command.NativeOperation {
 			return command.NativePrepared{}, err
 		}
 		operands := bound.Operands().Values()
-		return command.NativePrepared{Mode: "search", Review: bound.Review("grep"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return command.NativePrepared{Mode: "always", Review: bound.Review("grep"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			data, err := os.ReadFile(f.resolveOperandPath(paths, operands[1]))
 			if err != nil {
 				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
@@ -401,7 +406,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 		subArgs, cmdLine := req.Argv.Values()[1:], strings.Join(req.Argv.Values(), " ")
 		return command.NativePrepared{Command: spec.Name, Tool: tool, Mode: mode, Review: bound.Review(reviewID), LaunchesConfined: true, Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			if tc.Identity.WorkerJobID != "" && strings.TrimSpace(tc.Source.WorkerBranchRoot) != "" && f.privateGit != nil {
-				_, finish, _, viewErr := privategit.PrepareManagerViewOperation(ctx, f.privateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+				_, finish, _, viewErr := privategit.PrepareManagerViewOperation(ctx, f.privateGit, tools.HostWriteRoot(tc), tc.Source.WorkerBranchID)
 				if viewErr != nil && !errors.Is(viewErr, fs.ErrNotExist) && !errors.Is(viewErr, privategit.ErrNoSourceRepository) {
 					return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, viewErr
 				}

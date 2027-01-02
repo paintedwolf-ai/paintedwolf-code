@@ -394,12 +394,12 @@ describe("semantic-driver core", () => {
     select.addEventListener("change", () => changes.push(select.value));
 
     const api = installLycaonDriver();
-    expect(await api.select({ testid: "plan", value: "Pro plan" })).toMatchObject({
+    expect(api.select({ testid: "plan", value: "Pro plan" })).toMatchObject({
       ok: true,
       selected: { value: "pro", label: "Pro plan" },
     });
-    expect(await api.select({ testid: "plan", value: "free" })).toMatchObject({ ok: true });
-    expect(await api.select({ testid: "plan", value: "Enterprise" })).toMatchObject({
+    expect(api.select({ testid: "plan", value: "free" })).toMatchObject({ ok: true });
+    expect(api.select({ testid: "plan", value: "Enterprise" })).toMatchObject({
       ok: false,
       error: "no matching option",
       options: [{ value: "free", label: "Free" }, { value: "pro", label: "Pro plan" }],

@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -12,11 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Verify uses the ordinary confined verifier and evidence recorder
+// Verify runs an ordinary confined check and records its evidence
 // while the deterministic runner owns the worker's claim.
 func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.WorkerTask, command string) (_ *tools.SourceRunCapture, retErr error) {
 	if !configdir.IsHarnessChannel() {
@@ -39,9 +42,13 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 	tctx.Identity.ToolCallID = uuid.NewString()
 	tctx.Identity.MessageID = uuid.NewString()
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
-	args := map[string]any{"command": command}
+	source := commandprogram.CheckCommand
+	if !commandsurface.SameCommandLine(command, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot)) {
+		source = "{ " + command + "\n} | " + commandprogram.CheckCommand
+	}
+	args := map[string]any{"command": source}
 	if m.invocations != nil {
-		contract, _ := toolcontract.Lookup("verify")
+		contract, _ := toolcontract.Lookup(toolcontract.ToolCommand)
 		argsDigest, digestErr := invocation.ArgsDigest(args)
 		if digestErr != nil {
 			return nil, digestErr
@@ -50,27 +57,24 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 			ProjectID:  child.ProjectID,
 			SessionID:  child.ID,
 			ToolCallID: tctx.Identity.ToolCallID,
-			ToolName:   "verify",
+			ToolName:   toolcontract.ToolCommand,
 			Args:       args,
 			Contract:   contract,
 		})
 		if beginErr != nil {
 			return nil, beginErr
 		}
-		tctx.Invocation = tools.Invocation{
-			ID:             receipt.ID,
-			ProjectID:      child.ProjectID,
-			SessionID:      child.ID,
-			MessageID:      tctx.Identity.MessageID,
-			ToolCallID:     tctx.Identity.ToolCallID,
-			ToolName:       "verify",
-			ArgsDigest:     argsDigest,
-			ContractDigest: contract.Digest(),
-			Contract:       contract,
-		}
+		tctx.Invocation = tools.RecordedInvocation(
+			receipt, m.invocations,
+			child.ProjectID, child.ID, tctx.Identity.MessageID, tctx.Identity.ToolCallID,
+			toolcontract.ToolCommand, argsDigest, contract,
+		)
 		defer func() {
+			ownerInvoked := tctx.Effects.Out != nil && tctx.Effects.Out.OwnerInvoked
 			status := api.InvocationStatusCompleted
 			evidenceKind := "source_run"
+			invoked := ownerInvoked
+			invokedUnknown := false
 			var evidenceRef string
 			var failure *api.InvocationFailure
 			var rev, rootDigest, verdict string
@@ -81,10 +85,16 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 				evidenceRef = tctx.Effects.Out.SourceRun.CheckID
 			}
 			if retErr != nil {
-				if ctx.Err() != nil {
+				if toolrejection.CallInterrupted(ctx, retErr) {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted"}
+					ran := invocation.InterruptedRun(ctx, m.invocations, receipt, ownerInvoked)
+					invoked, invokedUnknown = ran != nil && *ran, ran == nil
+					failure = &api.InvocationFailure{
+						Code:      policycode.ToolOwnerInterrupted.String(),
+						Class:     "interrupted",
+						Retryable: ran != nil && !*ran,
+					}
 				} else {
 					status = api.InvocationStatusError
 					evidenceKind = "error"
@@ -93,7 +103,8 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 			}
 			if _, settleErr := m.invocations.Settle(context.WithoutCancel(ctx), receipt.ID, invocation.Settlement{
 				Status:           status,
-				Invoked:          true,
+				Invoked:          invoked,
+				InvokedUnknown:   invokedUnknown,
 				EvidenceKind:     evidenceKind,
 				EvidenceRef:      evidenceRef,
 				Failure:          failure,
@@ -105,7 +116,7 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 			}
 		}()
 	}
-	_, err = m.tools.Run(ctx, "verify", args, tctx)
+	_, err = m.tools.Run(ctx, toolcontract.ToolCommand, args, tctx)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +124,7 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 	if run == nil || run.CheckID == "" || !run.IsCheck || run.SourceRevision == "" || run.SourceRootDigest == "" || run.Verdict == "" {
 		return nil, fmt.Errorf("worker verification did not produce a source-bound terminal receipt")
 	}
-	m.Verification.RecordSourceRunEvidence(ctx, child.ID, child, "verify", *run)
+	m.Verification.RecordSourceRunEvidence(ctx, child.ID, child, toolcontract.ToolCommand, *run)
 	if err := m.verifyPreparedWorkerEvidence(ctx, child, job, run); err != nil {
 		return nil, err
 	}
@@ -135,7 +146,7 @@ func (m *Service) verifyPreparedWorkerEvidence(ctx context.Context, child *api.S
 		if receipt.CheckID != run.CheckID {
 			continue
 		}
-		if receipt.Tool != "verify" || !receipt.IsCheck || receipt.Status != api.InvocationStatusCompleted ||
+		if receipt.Tool != toolcontract.ToolCommand || !receipt.IsCheck || receipt.Status != api.InvocationStatusCompleted ||
 			receipt.Verdict != run.Verdict || receipt.SourceRevision != run.SourceRevision ||
 			receipt.SourceRootDigest != run.SourceRootDigest || receipt.SourceRevision != proof.SourceRevision ||
 			receipt.SourceRootDigest != proof.SourceRootDigest {

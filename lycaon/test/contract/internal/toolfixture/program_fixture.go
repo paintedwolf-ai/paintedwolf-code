@@ -91,7 +91,7 @@ func (f *ProgramFixture) InvokeToolContext(t testing.TB, ctx context.Context, to
 	if tc.Identity.Agent == "" {
 		tc.Identity.Agent = "implement"
 	}
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, f.Seed.Recorder, testdbseed.DefaultProjectID, f.Seed.Session, tc.Identity.MessageID, callID, tool, parent.ArgsDigest, contract)
 	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = f.Seed.ScratchDir, f.Seed.OutputDir
 	if f.Configure != nil {

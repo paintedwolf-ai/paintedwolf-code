@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -16,11 +15,11 @@ func TestApprovedVerificationProgramIsTheExecutedPlan(t *testing.T) {
 	f, gate := verificationProgramFixture(t)
 	f.Runtime.Clock = programtest.NewManualClock()
 	for _, source := range []string{
-		`value='two words'; external -- /usr/bin/printf '<%s>\n' "$value"`,
-		`external -- /usr/bin/printf '<%s>\n' "$(printf substituted)"`,
+		`value='two words'; external -- /usr/bin/printf '<%s>\n' "$value" | verify`,
+		`external -- /usr/bin/printf '<%s>\n' "$(printf substituted)" | verify`,
 	} {
 		gate.reset()
-		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": source}, (&native.VerifyTool{Programs: f.Runtime}).Run)
+		raw, err := f.Call(t, t.Context(), source)
 		contractcheck.FailErr(t, "run verification program", err)
 		var outcome command.ProgramOutcome
 		contractcheck.FailErr(t, "decode verification program", json.Unmarshal([]byte(raw), &outcome))

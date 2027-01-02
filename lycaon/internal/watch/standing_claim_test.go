@@ -94,7 +94,7 @@ func TestStandingApprovalMustAcquireExecutingSlot(t *testing.T) {
 	if len(h.dispatched) != MaxConcurrentProjectRuns+1 {
 		t.Fatalf("waiting slot was not released: %v", h.dispatched)
 	}
-	if err := h.engine.MarkResumed(ctx, held.SessionID); !errors.Is(err, ErrStandingBusy) {
+	if err := h.engine.resumeRun(ctx, "", held.SessionID); !errors.Is(err, ErrStandingBusy) {
 		t.Fatalf("resumed into full project: %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)

@@ -28,7 +28,7 @@ var rejectTemplates = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolrejection", "CompleteFailureMetadata"), invariants.Func("internal/oarcopy", "FactsFromData")},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "TOOL_OUTPUT_SPILL_UNAVAILABLE:internal/coordinator/promptloop/git_output.go", Reason: "output delivery refuses with this code and adds the execution outcome"},
-		{Call: "check", Finding: "violation", Key: "SUBMIT_VERDICT_INVALID:internal/workflow/review/review_questions.go", Reason: "submit_verdict relays this repair with review facts and the expected call"},
+		{Call: "check", Finding: "violation", Key: "SUBMIT_VERDICT_INVALID:internal/workflow/review/review_questions.go", Reason: "the verdict row relays this repair with review facts and the expected call"},
 	},
 	Check: func(r *invariants.Run) {
 		type site struct {

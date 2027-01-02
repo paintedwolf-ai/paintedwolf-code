@@ -74,13 +74,15 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	var presenceDuringRender bool
 	eng := &assembly.AssemblyEngine{}
 	eng.SetDeps(assembly.AssemblyDeps{
-		Prompts:    pe,
-		Injects:    inj,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: inj,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Deliveries: assembly.Deliveries{Watches: adapter},
 		AgentsMD: assembly.AgentsMD{Policies: func(ctx context.Context, sess *api.Session, _ []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 			var hErr error
-			presenceDuringRender, hErr = adapter.HasActionableWatches(ctx, sess)
+			presenceDuringRender, hErr = HasActionableWatches(ctx, store, owner)
 			if hErr != nil {
 				return assembly.AgentsMDPolicyDelivery{}, hErr
 			}
@@ -94,7 +96,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	// Preview renders never reserve or consume matches.
 	_, err = eng.BuildCompletionMessages(t.Context(), coordSess, history, nil)
 	testutil.FailErr(t, "preview render", err)
-	actionableAfterPreview, err := adapter.HasActionableWatches(t.Context(), coordSess)
+	actionableAfterPreview, err := HasActionableWatches(t.Context(), store, owner)
 	testutil.FailErr(t, "actionable after preview", err)
 	if !actionableAfterPreview {
 		t.Fatal("preview render consumed pending one-shot match")
@@ -109,7 +111,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	if presenceDuringRender {
 		t.Fatal("expected one-shot covered by reservation to be excluded from actionable presence during render")
 	}
-	restored, err := adapter.HasActionableWatches(t.Context(), coordSess)
+	restored, err := HasActionableWatches(t.Context(), store, owner)
 	testutil.FailErr(t, "actionable after failed render", err)
 	if !restored {
 		t.Fatal("failed render did not release reservation and restore visibility")
@@ -128,7 +130,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	if block1 == "" || block1 != blockRetry {
 		t.Fatalf("expected identical replayed watch block:\nfirst=%q\nretry=%q", block1, blockRetry)
 	}
-	testutil.FailErr(t, "commit turn context", eng.CommitTurnContext(t.Context(), coordSess.ID, "resp-1"))
+	testutil.FailErr(t, "commit turn context", eng.CommitTurnContext(t.Context(), coordSess.ID, "resp-1", nil))
 	eng.EndPromptTurn(coordSess.ID)
 
 	view, err := store.Inspect(t.Context(), owner, rec.Handle)
@@ -160,7 +162,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	if got := findWatchBlock(wMsgs); !strings.Contains(got, wRec.Handle) {
 		t.Fatalf("worker prompt missing collected watch block: %q", got)
 	}
-	testutil.FailErr(t, "commit worker turn context", eng.CommitTurnContext(t.Context(), workerSess.ID, "w-resp-1"))
+	testutil.FailErr(t, "commit worker turn context", eng.CommitTurnContext(t.Context(), workerSess.ID, "w-resp-1", nil))
 	eng.EndPromptTurn(workerSess.ID)
 }
 

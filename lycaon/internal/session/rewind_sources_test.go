@@ -6,18 +6,22 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -210,8 +214,8 @@ type stubProjectWorkerLister struct {
 	tasks []api.WorkerTask
 }
 
-func (*stubProjectWorkerLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
+func (s *stubProjectWorkerLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return s.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
 }
 
 func (s *stubProjectWorkerLister) ListBySession(_ context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -372,7 +376,7 @@ func TestLoopbackRuntimeIsIndependentFromListenRuntime(t *testing.T) {
 		Title:     hitl.TitleAllowForThisChat, Coverage: "listening on local port 8123",
 	})
 	testutil.FailErr(t, "ApplyGrant listen", err)
-	if granted, _ := connect.SessionPorts("chat"); granted {
+	if granted, _ := connect.SessionPortsForProject("chat", ""); granted {
 		t.Fatal("listener authority leaked into local client authority")
 	}
 	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
@@ -381,18 +385,20 @@ func TestLoopbackRuntimeIsIndependentFromListenRuntime(t *testing.T) {
 		Title:     hitl.TitleAllowForThisChat, Coverage: "connecting to local port 8123",
 	})
 	testutil.FailErr(t, "ApplyGrant connect", err)
-	granted, ports := connect.SessionPorts("chat")
+	granted, ports := connect.SessionPortsForProject("chat", "")
 	if !granted || len(ports) != 1 || ports[0] != 8123 {
 		t.Fatalf("loopback lease: granted=%v ports=%v", granted, ports)
 	}
 	if ok, err := gateStore.RevokeGrant("grant_connect"); err != nil || !ok {
 		t.Fatalf("loopback revoke failed: ok=%v err=%v", ok, err)
 	}
-	if granted, _ := listen.SessionPorts("chat"); !granted {
+	if granted, _ := listen.SessionPortsForProject("chat", ""); !granted {
 		t.Fatal("connection revocation removed listener authority")
 	}
 
-	if begin, _ := listen.Begin("chat", "8123", "listen-call"); begin != approvalstate.SandboxAskMint {
+	portKey, err := approvalstate.PortAskKey("8123")
+	testutil.FailErr(t, "PortAskKey", err)
+	if begin, _ := listen.Begin("chat", portKey, "listen-call"); begin != approvalstate.SandboxAskMint {
 		t.Fatalf("connection denial blocked listener review: %v", begin)
 	}
 }
@@ -426,6 +432,7 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 		Complete: func(cctx context.Context, c bgprocess.Completion) {
 			mgr.Processes.HandleCommandCompletion(cctx, c)
 		},
+		Runs: mgr.Processes.Runs,
 	})
 	t.Cleanup(func() { _ = bgReg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bgReg)
@@ -462,7 +469,7 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 
 	dependents, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
 	testutil.FailErr(t, "RootDependents(rootA)", err)
-	if len(dependents.BackgroundProcesses) != 1 || dependents.BackgroundProcesses[0].Handle != handleA {
+	if len(dependents.BackgroundProcesses) != 1 || dependents.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != handleA {
 		t.Fatalf("BackgroundProcesses = %+v, want only [%s]", dependents.BackgroundProcesses, handleA)
 	}
 	if len(dependents.Sessions) != 1 || dependents.Sessions[0].SessionID != sess.ID {
@@ -482,8 +489,8 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 	testutil.FailErr(t, "start promotedA", err)
 	testutil.FailErr(t, "promote promotedA", bgReg.Output.Promote(ctx, sess.ID, promotedA))
 
-	testutil.FailErr(t, "ForceCancelForRootDetach",
-		mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, rootA.Path))
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, projectcontrol.ForceCancelHooks{})
+	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 	change, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, rootA.ID)
 	testutil.FailErr(t, "DetachRoot", err)
 	afterRoots := change.After.SourceRoots()
@@ -504,10 +511,15 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 		t.Fatal("expected handleB under rootB to keep running after detaching rootA")
 	}
 
-	// Because StopUnderRoot runs after Stops.Abort, the completion notice for the
-	// stopped rootA command must remain queued for the next turn.
-	if kickID, ok := mgr.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); !ok || kickID != "coordinator-process-finished" {
-		t.Fatalf("pending kick after root detach = (%q, %v), want coordinator-process-finished", kickID, ok)
+	owed, err := owedresults.Open(ctx, sessionFixture.DB(), sess.ID)
+	testutil.FailErr(t, "read owed results", err)
+	var ends []string
+	for _, row := range owed {
+		ends = append(ends, row.SourceID)
+	}
+	slices.Sort(ends)
+	if want := slices.Sorted(slices.Values([]string{handleA, promotedA})); !slices.Equal(ends, want) {
+		t.Fatalf("owed after root detach = %+v, want the ends of %v", owed, want)
 	}
 }
 
@@ -563,7 +575,7 @@ func TestReassignAfterRemovingLastRootLeavesOutsideFolderCommandRunning(t *testi
 
 	deps, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
 	testutil.FailErr(t, "RootDependents", err)
-	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].Handle != handleUnderRoot {
+	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != handleUnderRoot {
 		t.Fatalf("RootDependents = %+v, want only %s", deps.BackgroundProcesses, handleUnderRoot)
 	}
 
@@ -667,8 +679,8 @@ func TestRootDetachIdleAndArchivedChatsInventoryAndStopBackgroundCommands(t *tes
 		t.Fatalf("expected 2 background processes in RootDependents, got %+v", dependents.BackgroundProcesses)
 	}
 
-	testutil.FailErr(t, "ForceCancelForRootDetach",
-		mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, rootA.Path))
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, projectcontrol.ForceCancelHooks{})
+	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 
 	for _, item := range []struct {
 		sess   string

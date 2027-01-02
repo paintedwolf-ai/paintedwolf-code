@@ -6,6 +6,8 @@ import (
 	"io"
 	"strings"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -20,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // feedback renders the first native owner rejection through the program
@@ -32,6 +33,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		}
 	}()
 	rejection := dispatcher.firstRejection()
+	if rejection != nil && evalErrEarlierThan(evalErr, rejection.operation.Invocation().Span.StartByte) {
+		rejection = nil
+	}
 
 	if rejection == nil {
 		var rejection *toolrejection.ToolReject
@@ -43,6 +47,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			if evaluationRefusal.Code == policycode.CommandOperandInvalid {
 				data["operand_reason"] = string(projectpaths.OperandExpected)
 				delete(data, "expected_form")
+			}
+			if evaluationRefusal.PipeStarted {
+				data["pipe_started"] = true
 			}
 			if evaluationRefusal.SourceUnitID != "" {
 				data["source_unit_id"] = evaluationRefusal.SourceUnitID
@@ -102,20 +109,18 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				rejection = &copy
 			}
 			rejection = normalizeOrchestrateProgramReject(run.tc, rejection)
-			enrichProgramReject(rejection, evaluationRefusal.Command, span)
-			annotateOtherResolvingReferences(rejection, run.source, span, run.commands)
-			annotateLiveSecretVariables(ctx, rejection, run)
+			rejection = enrichProgramReject(rejection, evaluationRefusal.Command, span)
+			rejection = annotateOtherResolvingReferences(ctx, rejection, run.source, span, run.commands, dispatcher.natives)
+			rejection = annotateLiveSecretVariables(ctx, rejection, run)
 			if rejection.Code == policycode.CommandLimitExceeded && dispatcher.claimStopLine() {
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
 		} else if rejection = toolrejection.AsToolReject(evalErr); rejection != nil {
-			rejection = rejection.Clone()
-			rejection = normalizeOrchestrateProgramReject(run.tc, rejection)
-			enrichProgramReject(rejection, "", run.root.Span)
+			rejection = enrichProgramReject(normalizeOrchestrateProgramReject(run.tc, rejection), "", run.root.Span)
 		} else {
 			return nil, nil, evalErr
 		}
-		annotateUnstarted(rejection, unstarted)
+		rejection = annotateUnstarted(rejection, unstarted)
 		delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, errors.Join(rejection, evalErr), nil, run.recorder)
 		if err != nil {
 			return nil, nil, errors.Join(evalErr, err)
@@ -128,12 +133,11 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	}
 
 	reject, cause := normalizeOrchestrateProgramCause(run.tc, rejection.cause)
-	reject = reject.Clone()
-	cause = restate(cause, reject)
-	annotateAskModeReject(ctx, run, reject)
-	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
-	annotateLiveSecretVariables(ctx, reject, run)
-	annotateUnstarted(reject, unstarted)
+	reject = annotateAskModeReject(ctx, run, reject)
+	reject = annotateOtherResolvingReferences(ctx, reject, run.source, rejection.operation.Invocation().Span, run.commands, dispatcher.natives)
+	reject = annotateLiveSecretVariables(ctx, reject, run)
+	reject = annotateUnstarted(reject, unstarted)
+	cause = toolrejection.Restate(cause, reject)
 	failedDelivery := func(deliveryErr error) (*ProgramRefusal, func(), error) {
 		var capacity *toolcontract.ProgramMemoryLimitError
 		if !errors.As(deliveryErr, &capacity) && !errors.Is(deliveryErr, context.Canceled) && !errors.Is(deliveryErr, context.DeadlineExceeded) {
@@ -159,8 +163,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		return failedDelivery(rendered)
 	}
 	if rendered == nil {
-		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
+		rendered = toolrejection.RenderReject(ctx, prepared.Rejection, nil)
 	}
+	recordShownSource(ctx, run, r.SourceObserver, rejection.operation.Invocation().Identity.ExecutionID, reject.Shown, rendered.Error())
 	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
 }
 
@@ -172,7 +177,7 @@ func (e *programEvaluation) unrecordedRefusal(ctx context.Context, original *too
 	reject.BeforeEffect = false
 	reject.Data["command_refusal_unrecorded"] = true
 	run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{Code: reject.Code.String()}
-	delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, restate(cause, reject), nil, run.recorder)
+	delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, toolrejection.Restate(cause, reject), nil, run.recorder)
 	if delivery != nil {
 		defer delivery.Close()
 	}
@@ -215,28 +220,28 @@ func (r *programRun) unstartedStatements(left []commandprogram.UnstartedStatemen
 	return bgprocess.UnstartedStatements{First: first, Count: len(left)}
 }
 
-func annotateUnstarted(reject *toolrejection.ToolReject, rest bgprocess.UnstartedStatements) {
+func annotateUnstarted(reject *toolrejection.ToolReject, rest bgprocess.UnstartedStatements) *toolrejection.ToolReject {
 	if reject == nil || rest.Count == 0 {
-		return
+		return reject
 	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+	reject = reject.Clone()
 	reject.Data["program_unstarted"], reject.Data["program_unstarted_first"] = rest.Count, rest.First
+	return reject
 }
 
-func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) {
+func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if run != nil && run.tc.Turn.Closing && reject != nil && reject.Code == policycode.SessionAskModeActive {
+		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
+	}
 	if !run.tc.Source.AskMode || reject == nil {
-		return
+		return reject
 	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+	reject = reject.Clone()
 	if _, ok := reject.Data[commandsurface.RejectSessionMode]; !ok {
 		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
 	}
 	if run.sessions == nil {
-		return
+		return reject
 	}
 	sessionID := run.tc.ChatSessionID()
 	if sessionID == "" {
@@ -246,43 +251,43 @@ func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrej
 		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
 		reject.Data[commandsurface.RejectModeDenied] = true
 	}
+	return reject
 }
 
-func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.ToolReject, run *programRun) {
+func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.ToolReject, run *programRun) *toolrejection.ToolReject {
 	if reject == nil || run == nil || run.executor == nil || run.executor.Secrets == nil {
-		return
+		return reject
 	}
 	switch reject.Code {
 	case policycode.SecretVariableUnset, policycode.SecretReferenceNotFound, policycode.SecretReferenceRevoked, policycode.SecretReferenceOutOfScope, policycode.SecretReferenceAgentUseExpired:
 	default:
-		return
+		return reject
 	}
 	names, omitted, err := run.executor.Secrets.LiveSecretVariables(ctx, run.tc.Identity.ProjectID, run.tc.ChatSessionID())
 	if err != nil {
-		return
+		return reject
 	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+	reject = reject.Clone()
 	reject.Data["secret_variables"] = names
 	if omitted > 0 {
 		reject.Data["secret_variables_omitted"] = omitted
 	}
+	return reject
 }
 
 // annotateOtherResolvingReferences marks secret_other_references_resolve when
 // another command in the same program outside the refused span places a secret
 // reference in a statically proven bound sink.
-func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan, catalog map[string]toolcontract.CommandSpecification) {
+func annotateOtherResolvingReferences(ctx context.Context, reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan, catalog map[string]toolcontract.CommandSpecification, natives map[string]NativeOperation) *toolrejection.ToolReject {
 	if reject == nil || reject.Code != policycode.SecretReferenceOutsideSink || strings.TrimSpace(source) == "" {
-		return
+		return reject
 	}
 	if already, _ := reject.Data["secret_other_references_resolve"].(bool); already {
-		return
+		return reject
 	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
 	if err != nil {
-		return
+		return reject
 	}
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
@@ -298,18 +303,17 @@ func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source s
 		if refusedSpan.EndByte > refusedSpan.StartByte && start < refusedSpan.EndByte && end > refusedSpan.StartByte {
 			return true
 		}
-		if callHasResolvingSecretReference(call, source, catalog) {
+		if callHasResolvingSecretReference(ctx, call, source, catalog, natives) {
 			found = true
 			return false
 		}
 		return true
 	})
 	if found {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
+		reject = reject.Clone()
 		reject.Data["secret_other_references_resolve"] = true
 	}
+	return reject
 }
 
 func staticFeedbackWord(word *syntax.Word) (string, bool) {
@@ -338,7 +342,7 @@ func staticFeedbackWord(word *syntax.Word) (string, bool) {
 	return b.String(), true
 }
 
-func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catalog map[string]toolcontract.CommandSpecification) bool {
+func callHasResolvingSecretReference(ctx context.Context, call *syntax.CallExpr, source string, catalog map[string]toolcontract.CommandSpecification, natives map[string]NativeOperation) bool {
 	if len(call.Args) == 0 {
 		return false
 	}
@@ -370,6 +374,9 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 	if err != nil {
 		return false
 	}
+	if writes := natives[cmd].WritesReference; writes != nil && writes(ctx, bound, fields) {
+		return true
+	}
 	sinkOptions := map[string]bool{}
 	for _, form := range spec.Forms {
 		if toolcontract.CommandValueRole(form.ValueRole).SecretSink {
@@ -378,14 +385,6 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 			}
 		}
 	}
-	switch cmd {
-	case "edit":
-		sinkOptions["--new-string"] = true
-	case "replace-lines", "write":
-		sinkOptions["--content"] = true
-	case "jq-edit":
-		sinkOptions["--arg"] = true
-	}
 	for key := range sinkOptions {
 		for _, opt := range bound.Options(key) {
 			for _, v := range opt.Values {
@@ -393,6 +392,26 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// evalErrEarlierThan reports whether evalErr carries a refusal whose source
+// position strictly precedes startByte, so concurrent pipeline refusals always
+// report the leftmost stage's rejection.
+func evalErrEarlierThan(evalErr error, startByte int) bool {
+	var evaluationRefusal *commandprogram.EvaluationRefusal
+	if errors.As(evalErr, &evaluationRefusal) {
+		return evaluationRefusal.Node.Span.StartByte < startByte
+	}
+	reject := toolrejection.AsToolReject(evalErr)
+	if reject == nil {
+		return false
+	}
+	for _, key := range []string{"source_start_byte", "operation_source_start_byte"} {
+		if pos, ok := reject.Data[key].(int); ok {
+			return pos < startByte
 		}
 	}
 	return false

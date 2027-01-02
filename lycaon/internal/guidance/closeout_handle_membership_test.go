@@ -139,9 +139,8 @@ func TestCloseoutHandleMembership(t *testing.T) {
 			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
-			name:     "bare path is unverifiable, unlike a bare handle",
-			cite:     guidance.CoordinatorCitedEvidence{Path: "src/a.go"},
-			wantCode: policycode.SynthCitationUnverifiable.String(),
+			name: "observed path grounds bare",
+			cite: guidance.CoordinatorCitedEvidence{Path: "src/a.go"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

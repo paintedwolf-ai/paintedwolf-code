@@ -54,7 +54,7 @@ func (s *Service) VisibleDocuments(ctx context.Context, projectID string, branch
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, VisibleDocument{FileID: d.FileID, RootID: d.RootID, Path: d.Path, Unsaved: d.Dirty, Selection: selection})
+		out = append(out, VisibleDocument{FileID: d.FileID, RootID: d.RootID, Path: d.Path, Unsaved: d.holdsUnsavedText(), Selection: selection})
 	}
 	return out, nil
 }

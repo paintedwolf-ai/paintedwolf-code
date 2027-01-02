@@ -18,6 +18,7 @@ import {
   workersForSession,
   summaryRowStatus,
   workerRowStatus,
+  workerDependencyCounts,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerStoreFingerprint,
@@ -45,7 +46,16 @@ describe("workers-model", () => {
   it("summarizes waiting dependencies and makes readiness part of row identity", () => {
     const pending = { ...worker("consumer", "pending"), dependencies: [{ worker_id: "p", state: "waiting" as const }] };
     const blocked = { ...pending, dependencies: [{ worker_id: "p", state: "blocked" as const }] };
-    expect(workerStoreFingerprint(pending)).not.toBe(workerStoreFingerprint(blocked));
+    const damaged = { ...pending, dependencies: [{ worker_id: "d", state: "unreadable" as const }] };
+    const mixed = { ...pending, dependencies: [
+      ...damaged.dependencies, ...pending.dependencies, { worker_id: "b", state: "blocked" as const },
+      { worker_id: "r", state: "ready" as const }, { worker_id: "e", state: "unreadable" as const },
+    ] };
+    expect(new Set([pending, blocked, damaged].map(workerStoreFingerprint)).size).toBe(3);
+    expect(workerDependencyLabel(damaged)).toBeDefined();
+    expect(workerDependencyCounts(mixed)).toEqual({ unreadable: 2, blocked: 1, waiting: 1, ready: 1 });
+    expect(workerDependencyLabel(mixed)).not.toBe(workerDependencyLabel(damaged));
+    expect(workerDependencyLabel({ ...pending, dependencies: [{ worker_id: "p", state: "ready" }] })).toBeUndefined();
     expect(workerDependencyLabel({ ...pending, status: "canceled" })).toBeUndefined();
   });
   it.each([
@@ -401,7 +411,7 @@ describe("workers-model", () => {
     ]);
   });
 
-  it("resolves worker detail rows for active task and historical delegate_dispatch while excluding instruct_worker", () => {
+  it("resolves worker detail rows from stored start calls and not from a command that started a round", () => {
     const makeDispatchToolMessage = (opts: {
       tool: string;
       workerId: string;
@@ -456,14 +466,23 @@ describe("workers-model", () => {
         agentType: "reviewer",
         file: "src/legacy.ts",
       }),
-      makeDispatchToolMessage({
-        tool: "instruct_worker",
-        workerId: "job-unrelated",
-        childSessionId: "child-unrelated",
-        name: "msg-worker",
-        agentType: "implementer",
-        file: "src/unrelated.ts",
-      }),
+      {
+        id: "msg-rows",
+        role: "tool" as const,
+        origin: "tool" as const,
+        authority: "none" as const,
+        trust_tier: "untrusted" as const,
+        content: "ok",
+        tool_result: {
+          content: "ok",
+          tool: "command",
+          tool_call_id: "tc-rows",
+          assistant_message_id: "a-rows",
+          tool_args: { command: 'sqlite3 "$db/records.db" "INSERT INTO …"' },
+          worker_starts: [{ worker_id: "job-unrelated", child_session_id: "child-unrelated", agent_type: "implementer" }],
+        },
+        created_at: "t",
+      },
       makeDispatchToolMessage({
         tool: "delegate_dispatch",
         workerId: "job-missing-id",
@@ -510,7 +529,7 @@ describe("workers-model", () => {
       .toBeNull();
   });
 
-  it("keeps the initial task or legacy alias when a later instruct_worker dispatches a new job on the same child", () => {
+  it("keeps the stored start call when a later command gives the same child another round", () => {
     const makeResult = (opts: {
       id: string;
       tool: string;
@@ -554,16 +573,23 @@ describe("workers-model", () => {
             scope: { mode: "write", paths: ["src/initial.ts"] },
           },
         }),
-        makeResult({
-          id: `${initialTool}-instruct-2`,
-          tool: "instruct_worker",
-          workerId: "job-followup",
-          childSessionId: "child-shared",
-          args: {
-            worker: "builder",
-            instructions: "Follow up on the same child session",
+        {
+          id: `${initialTool}-rows-2`,
+          role: "tool" as const,
+          origin: "tool" as const,
+          authority: "none" as const,
+          trust_tier: "untrusted" as const,
+          content: "ok",
+          tool_result: {
+            content: "ok",
+            tool: "command",
+            tool_call_id: "tc-rows-2",
+            assistant_message_id: "a-rows-2",
+            tool_args: { command: 'sqlite3 "$db/records.db" "INSERT INTO …"' },
+            worker_starts: [{ worker_id: "job-followup", child_session_id: "child-shared", agent_type: "implementer" }],
           },
-        }),
+          created_at: "t",
+        },
       ];
 
       const followupWorker = {
@@ -571,7 +597,7 @@ describe("workers-model", () => {
         child_session_id: "child-shared",
       };
       // Lookup for the later job_id must fall back via child_session_id to the initial task,
-      // not match the later instruct_worker via exact worker_id.
+      // not match the command that started the later round.
       expect(taskDispatchCallForWorker(messages, followupWorker.id, followupWorker)?.tool).toBe(initialTool);
       expect(workerDispatchParamRows(followupWorker, messages)).toEqual([
         { label: "Name", value: "builder" },

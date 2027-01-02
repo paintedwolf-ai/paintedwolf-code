@@ -4,9 +4,11 @@ description: >-
   classifying what blocks it.
 slot: procedures
 order: 40
-attaches: [request_decision]
+attaches: [decision_requests.insert]
 hosts: [worker]
 ---
 #### Questions to the coordinator
 
-Blocked? Call `request_decision`, then stop. Options are optional; omit them for open questions. Set **blocker_class** from the structured constraint: confinement/write-boundary → sandbox; missing path or bad cwd → decision (or fix args and continue); user HITL → checkpoint.
+Ask the coordinator only when you cannot go on without the answer. The question ends your turn; you resume with the answer. Set **blocker_class** from the structured constraint: confinement/write-boundary → sandbox; missing path or bad cwd → decision (or fix args and continue); user approval or decision → checkpoint.
+
+{% include "partials/act-ask-lead.md" %}

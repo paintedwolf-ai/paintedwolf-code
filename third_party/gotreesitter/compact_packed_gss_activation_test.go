@@ -3,8 +3,8 @@ package gotreesitter
 import "testing"
 
 func TestCompactPackedGSSVersionOrderActiveOnlyForFreshFullParse(t *testing.T) {
-	certified := &Language{CompactPackedGSSVersionOrderCertified: true}
-	uncertified := &Language{}
+	original := &Language{}
+	generated := &Language{GeneratedByGrammargen: true}
 	reuse := &reuseCursor{}
 	oldTree := &Tree{}
 	tests := []struct {
@@ -15,12 +15,12 @@ func TestCompactPackedGSSVersionOrderActiveOnlyForFreshFullParse(t *testing.T) {
 		noTreeBenchmarkOnly bool
 		want                bool
 	}{
-		{name: "fresh certified", language: certified, want: true},
-		{name: "fresh uncertified", language: uncertified},
-		{name: "reuse cursor", language: certified, reuse: reuse},
-		{name: "old tree", language: certified, oldTree: oldTree},
-		{name: "incremental", language: certified, reuse: reuse, oldTree: oldTree},
-		{name: "no-tree benchmark", language: certified, noTreeBenchmarkOnly: true},
+		{name: "fresh original table", language: original, want: true},
+		{name: "fresh generated table", language: generated},
+		{name: "reuse cursor", language: original, reuse: reuse},
+		{name: "old tree", language: original, oldTree: oldTree},
+		{name: "incremental", language: original, reuse: reuse, oldTree: oldTree},
+		{name: "no-tree benchmark", language: original, noTreeBenchmarkOnly: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestGLRMergeScratchResetClearsPackedGSSVersionOrder(t *testing.T) {
 }
 
 func TestCompactPackedGSSZeroChildReceiptStampsOnlyActiveClassicParse(t *testing.T) {
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	parser := &Parser{
 		language: language,
 		mergeScratch: &glrMergeScratch{
@@ -83,7 +83,7 @@ func TestGenericLeafConstructorsDoNotStampParserReceipts(t *testing.T) {
 
 func TestCompactPackedGSSExpandedLeafInvalidatesZeroChildReceipt(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	scratch := &glrMergeScratch{
 		language:                    language,
 		packedGSSVersionOrderActive: true,

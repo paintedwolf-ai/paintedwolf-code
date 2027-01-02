@@ -7,14 +7,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/fzfprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -55,9 +58,6 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {
 			return "", err
-		}
-		if _, hasPipeline := args["pipeline"]; hasPipeline {
-			return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "pipeline_not_supported", "field": "pipeline"})
 		}
 		plan, err := tctx.CommandPlan(map[string]any{"command": in.Command})
 		if err != nil {
@@ -128,7 +128,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		profile := tctx.ProfileID()
 		hostRunner := hostcmd.NewRunner()
-		launch := tools.AgentCommandLaunch(tctx, "terminal_open", confinement, egressLease, egress)
+		launch := projectpaths.WithFolderVariables(tctx, tools.AgentCommandLaunch(tctx, "terminal_open", confinement, egressLease, egress))
 		req := hostcmd.Request{
 			Launch:     launch,
 			ProjectDir: cwd,
@@ -150,6 +150,16 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			var err error
 			drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
 			return hostcmd.SourceIdentity{}, err
+		}
+		if stages[0].Name == "fzf" {
+			if err := validateFzfTerminalArgs(stages[0].Args); err != nil {
+				egressLease.Close(ctx)
+				return "", err
+			}
+			if req.Stages[0].Name, req.Stages[0].Args, err = fzfprogram.Command(stages[0].Args); err != nil {
+				egressLease.Close(ctx)
+				return "", err
+			}
 		}
 		handle, err := bg.Terminal.StartPTY(
 			ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
@@ -194,6 +204,32 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}
+}
+
+func validateFzfTerminalArgs(args []string) error {
+	catalog, err := toolcontract.LanguageV1()
+	if err != nil {
+		return err
+	}
+	var spec toolcontract.CommandSpecification
+	for _, cmd := range catalog.Commands {
+		if cmd.Name == "fzf" {
+			spec = cmd
+			break
+		}
+	}
+	if spec.Name == "" {
+		return nil
+	}
+	fields := make(commandprogram.Fields, 0, len(args)+1)
+	fields = append(fields, commandprogram.Field{Value: "fzf"})
+	for _, a := range args {
+		fields = append(fields, commandprogram.Field{Value: a})
+	}
+	if _, err := (commandprogram.CatalogBinder{}).Bind(spec, fields); err != nil {
+		return nativeutility.ArgvRejection(err, spec)
+	}
+	return nil
 }
 
 // canonicalCommandEcho returns the reference-bearing command line.
@@ -254,7 +290,7 @@ func parseTerminalOpenArgs(args map[string]any) (terminalOpenArgs, error) {
 			env[k] = s
 		}
 		if err := lycexec.ValidateInlineEnv(env); err != nil {
-			return terminalOpenArgs{}, err
+			return terminalOpenArgs{}, toolrejection.RejectInvalidArguments(policycode.EnvKeyInvalid, map[string]any{"reason": err.Error()})
 		}
 		out.Env = env
 	}

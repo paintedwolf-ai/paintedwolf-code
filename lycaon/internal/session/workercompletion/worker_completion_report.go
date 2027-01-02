@@ -3,26 +3,14 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	maxReportListItems        = 12
-	maxReportBriefChars       = 1200
-	maxReportListItemChars    = 200
-	maxFindingExcerptChars    = 320
-	maxFindingNoteChars       = 200
-	maxSuggestedNextTaskChars = 200
 )
 
 // WorkerCompletionReport is structured worker finish metadata.
@@ -74,7 +62,7 @@ const (
 
 // WorkerFinding is one path-keyed citation in the completion report.
 type WorkerFinding struct {
-	Path         string `json:"path"`
+	Path         string `json:"path,omitempty"`
 	Evidence     string `json:"evidence,omitempty"` // observed leg-scoped handle
 	Line         int    `json:"line,omitempty"`
 	Excerpt      string `json:"excerpt,omitempty"`
@@ -87,36 +75,8 @@ type WorkerFinding struct {
 	Cite string `json:"cite,omitempty"`
 }
 
-// LastCompleteLegReport reads the latest host-accepted report.
-func LastCompleteLegReport(msgs []api.Message) (WorkerCompletionReport, string, bool) {
-	accepted, id, ok := AcceptedWorkerReport(msgs, "")
-	if !ok {
-		return WorkerCompletionReport{}, "", false
-	}
-	return ReportFromWire(accepted.Report), id, true
-}
-
-// AcceptedWorkerReport excludes rejected calls and other worker jobs.
-func AcceptedWorkerReport(msgs []api.Message, jobID string) (*api.WorkerReportAcceptance, string, bool) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		tr := msgs[i].ToolResult
-		if msgs[i].Role != api.MessageRoleTool || tr == nil || tr.Tool != workertools.CompleteLegTool || tr.Outcome != api.ToolResultOutcomeCompleted {
-			continue
-		}
-		accepted := tr.WorkerReport
-		if accepted == nil || accepted.WorkerID == "" || accepted.Report == nil || accepted.Grounding == nil {
-			continue
-		}
-		if jobID != "" && accepted.WorkerID != jobID {
-			continue
-		}
-		return accepted, msgs[i].ID, true
-	}
-	return nil, "", false
-}
-
-// ReportFromCompleteLegArgs decodes a complete_leg argument snapshot.
-func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, bool) {
+// ReportFromArgs decodes the arguments of a report.
+func ReportFromArgs(args map[string]any) (WorkerCompletionReport, bool) {
 	if len(args) == 0 {
 		return WorkerCompletionReport{}, false
 	}
@@ -127,25 +87,20 @@ func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, boo
 	return decodeWorkerCompletionReport(string(raw))
 }
 
-// DecodeCompleteLegArgs validates the submission shape.
-func DecodeCompleteLegArgs(args map[string]any) (WorkerCompletionReport, error) {
-	report, ok := ReportFromCompleteLegArgs(args)
+// DecodeReport validates the submission shape.
+func DecodeReport(args map[string]any) (WorkerCompletionReport, error) {
+	report, ok := ReportFromArgs(args)
 	if !ok {
-		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.CompleteLegStatusRequired, Data: map[string]any{"tool": workertools.CompleteLegTool}}
+		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.CompleteLegStatusRequired, Data: map[string]any{}}
 	}
 	seen := map[string]bool{}
 	for i, gap := range report.CoverageGaps {
 		if strings.TrimSpace(gap.ID) == "" || strings.TrimSpace(gap.Subject) == "" || strings.TrimSpace(gap.Reason) == "" || seen[gap.ID] {
-			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": workertools.CompleteLegTool, "field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
+			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
 		}
 		seen[gap.ID] = true
 	}
 	return report, nil
-}
-
-// ParseWorkerCompletionReport extracts envelope-only completion JSON from assistant content.
-func ParseWorkerCompletionReport(content string) (WorkerCompletionReport, bool) {
-	return jsonfence.ParseStrict(content, decodeWorkerCompletionReport)
 }
 
 func decodeWorkerCompletionReport(candidate string) (WorkerCompletionReport, bool) {
@@ -190,14 +145,14 @@ func (r *WorkerCompletionReport) Normalize() {
 func (r *WorkerCompletionReport) normalizeListsAndLeg() {
 	r.LegStatus = NormalizeReportLegStatus(r.LegStatus)
 	r.DeclaredLegStatus = NormalizeReportLegStatus(r.DeclaredLegStatus)
-	r.FilesModified = normalizeReportPathList(r.FilesModified, 0)
-	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet, 0)
-	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk, 0)
+	r.FilesModified = normalizeReportPathList(r.FilesModified)
+	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet)
+	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk)
 	if r.FindingDispositions == nil {
 		r.Findings, r.FindingDispositions = normalizeFindings(r.Findings)
 	}
-	r.CitedURLs = normalizeReportStringList(r.CitedURLs, 0)
-	r.CitedResults = normalizeReportStringList(r.CitedResults, 0)
+	r.CitedURLs = normalizeReportStringList(r.CitedURLs)
+	r.CitedResults = normalizeReportStringList(r.CitedResults)
 	r.EvidenceObligations = normalizeEvidenceObligations(r.EvidenceObligations)
 	r.SuggestedNextTask = strings.TrimSpace(r.SuggestedNextTask)
 }
@@ -212,7 +167,7 @@ func normalizeEvidenceObligations(in []EvidenceObligation) []EvidenceObligation 
 		obligation.Kind = strings.TrimSpace(obligation.Kind)
 		obligation.Status = strings.TrimSpace(obligation.Status)
 		obligation.Reason = strings.TrimSpace(obligation.Reason)
-		obligation.EvidenceRefs = normalizeReportStringList(obligation.EvidenceRefs, 0)
+		obligation.EvidenceRefs = normalizeReportStringList(obligation.EvidenceRefs)
 		if obligation.Kind == "" || obligation.Status == "" {
 			continue
 		}
@@ -312,7 +267,7 @@ func NormalizeReportLegStatus(status string) string {
 	return ""
 }
 
-func normalizeReportPathList(in []string, max int) []string {
+func normalizeReportPathList(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}
@@ -327,15 +282,12 @@ func normalizeReportPathList(in []string, max int) []string {
 		}
 		seen[item] = struct{}{}
 		out = append(out, item)
-		if max > 0 && len(out) >= max {
-			break
-		}
 	}
 	sort.Strings(out)
 	return out
 }
 
-func normalizeReportStringList(in []string, max int) []string {
+func normalizeReportStringList(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}
@@ -351,9 +303,6 @@ func normalizeReportStringList(in []string, max int) []string {
 		}
 		seen[item] = struct{}{}
 		out = append(out, item)
-		if max > 0 && len(out) >= max {
-			break
-		}
 	}
 	sort.Strings(out)
 	return out
@@ -388,7 +337,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 	}
 	failed := false
 	for _, receipt := range proof.currentReceipts(proof.supportsValidation) {
-		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
+		if !receipt.Delivery && receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue
 		}
@@ -415,34 +364,27 @@ func SourceEvidenceView(proof WorkerCompletionProof) (status, reason string, ref
 	return obligations[0].Status, obligations[0].Reason, append([]string(nil), obligations[0].EvidenceRefs...)
 }
 
-// ParentReport bounds presentation after the original report has been evaluated and retained.
-func (r WorkerCompletionReport) ParentReport() WorkerCompletionReport {
+// ParentReport is the report as the coordinator reads it. Its text is whole: the
+// worker's brief is checked against the live context budget when it reports, and
+// compaction keeps a long block readable on disk. Left out is only what the block
+// says elsewhere: the brief its summary shows, and rows that were taken as sent.
+func (r WorkerCompletionReport) ParentReport(summary string) WorkerCompletionReport {
 	r.Normalize()
-	r.Brief = runeclamp.Fit(r.Brief, maxReportBriefChars)
-	r.SuggestedNextTask = runeclamp.Fit(r.SuggestedNextTask, maxSuggestedNextTaskChars)
+	if r.Brief == strings.TrimSpace(summary) {
+		r.Brief = ""
+	}
+	if r.DeclaredLegStatus == r.LegStatus {
+		r.DeclaredLegStatus = ""
+	}
 	r.FilesModified, r.FilesModifiedOmitted = BoundReportFilesModified(r.FilesModified, r.FilesModifiedOmitted)
-	r.ObjectivesMet = parentReportNarrativeList(r.ObjectivesMet)
-	r.RemainingRisk = parentReportNarrativeList(r.RemainingRisk)
-	r.CitedURLs = normalizeReportStringList(r.CitedURLs, maxReportListItems)
-	r.CitedResults = normalizeReportStringList(r.CitedResults, maxReportListItems)
-	r.Findings = append([]WorkerFinding(nil), r.Findings[:min(len(r.Findings), maxReportListItems)]...)
+	r.FindingDispositions = slices.DeleteFunc(slices.Clone(r.FindingDispositions), func(row api.WorkerFindingDisposition) bool {
+		return row.Disposition == "accepted"
+	})
+	r.Findings = slices.Clone(r.Findings)
 	for i := range r.Findings {
-		r.Findings[i].Note = runeclamp.Fit(r.Findings[i].Note, maxFindingNoteChars)
 		if r.Findings[i].Cite != "" {
 			r.Findings[i].Evidence = ""
 		}
-		// A truncated quotation is no longer the observed excerpt. The path and line remain addressable.
-		if len([]rune(r.Findings[i].Excerpt)) > maxFindingExcerptChars {
-			r.Findings[i].Excerpt = ""
-		}
 	}
 	return r
-}
-
-func parentReportNarrativeList(items []string) []string {
-	result := normalizeReportStringList(items, maxReportListItems)
-	for i := range result {
-		result[i] = runeclamp.Fit(result[i], maxReportListItemChars)
-	}
-	return result
 }

@@ -64,14 +64,12 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	const workerID = "worker-mounted-e2e"
 
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
-		ViewID:          viewID,
-		WorkerID:        workerID,
-		BackingDir:      backingDir,
-		RuntimeDir:      runtimeDir,
-		GitInterceptor:  gitMgr,
-		QuiesceHook:     adaptertest.NoHook,
-		FlushClientHook: adaptertest.NoHook,
-		Grants:          []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
+		ViewID:         viewID,
+		WorkerID:       workerID,
+		BackingDir:     backingDir,
+		RuntimeDir:     runtimeDir,
+		GitInterceptor: gitMgr,
+		Grants:         []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
 		t.Fatalf("adp.Prepare: %v", err)
@@ -162,9 +160,9 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	assertTreesIdentical(t, "trunk untouched during mounted worker edits and private git commit", trunkBefore, trunkDuring)
 
 	// 5. Execute CheckpointBarrier, capture private Git state, and publish an immutable checkpoint.
-	barrierReceipt, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !barrierReceipt.DirtyDataFlushed || !barrierReceipt.WritersQuiesced {
-		t.Fatalf("CheckpointBarrier failed: receipt=%+v err=%v", barrierReceipt, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier failed: %v", err)
 	}
 	if err := releaseBarrier(); err != nil {
 		t.Fatalf("releaseBarrier: %v", err)

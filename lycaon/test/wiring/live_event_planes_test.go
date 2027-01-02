@@ -3,7 +3,6 @@ package wiring
 import (
 	"context"
 	"encoding/json"
-	"strconv"
 	"testing"
 	"time"
 
@@ -20,10 +19,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Project hub subscribers never observe a worker child's live bodies. Live
-// tokens ride the session stream; durable append and settle stay on
+// Project hub subscribers never observe a worker child's live progress. It
+// rides the session stream; durable append and settle stay on
 // GET /v1/events.
-func TestParentOnlyProjectSubscriberCannotSeeWorkerLiveBodies(t *testing.T) {
+func TestParentOnlyProjectSubscriberCannotSeeWorkerLiveProgress(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "live-planes.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 
@@ -81,13 +80,10 @@ func TestParentOnlyProjectSubscriberCannotSeeWorkerLiveBodies(t *testing.T) {
 
 	liveCh, liveUnsub := mgr.Runner.Transcript.Streams.Subscribe(liveID)
 	t.Cleanup(liveUnsub)
-	const frames = 30
-	for i := range frames {
-		testutil.FailErr(t, "child live", mgr.Runner.Transcript.Streams.Project(ctx, child.ID, api.Message{
-			ID: liveID, Role: api.MessageRoleAssistant, Content: "worker-scratch-" + strconv.Itoa(i),
-		}))
+	const composing = 480
+	for tokens := 16; tokens <= composing; tokens += 16 {
+		mgr.Runner.Transcript.Streams.CacheComposing(child.ID, liveID, tokens)
 	}
-	mgr.Runner.Transcript.Streams.Flush(ctx, child.ID)
 
 	// A durable sentinel appended after the live frames bounds the window in
 	// which a leaked live patch would reach the project stream.
@@ -95,16 +91,16 @@ func TestParentOnlyProjectSubscriberCannotSeeWorkerLiveBodies(t *testing.T) {
 	appendInternal(sentinelID)
 	for _, ev := range awaitAppend(sentinelID) {
 		if ev.SessionID == child.ID && ev.Op == api.MessageChangePatch {
-			t.Fatalf("project stream saw a child live patch: content=%q", ev.Message.Content)
+			t.Fatalf("project stream saw a child live patch: %+v", ev.Message)
 		}
 	}
 
 	select {
 	case frame := <-liveCh:
-		if frame.Content == "" {
-			t.Fatalf("session stream frame = %+v, want child live content", frame)
+		if frame.ComposingTokens == 0 {
+			t.Fatalf("session stream frame = %+v, want the child's live progress", frame)
 		}
 	case <-t.Context().Done():
-		t.Fatal("session stream did not receive child live content")
+		t.Fatal("session stream did not receive the child's live progress")
 	}
 }

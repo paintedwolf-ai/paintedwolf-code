@@ -43,7 +43,6 @@ func TestOtherUsersReachAViewOnlyAsItsFactSays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			view, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 				ViewID: "view-other-" + name, BackingDir: filepath.Join(tmp, name, "backing"), RuntimeDir: filepath.Join(tmp, name, "runtime"),
-				QuiesceHook: func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
 				Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 			})
 			testutil.FailErr(t, "Prepare", err)

@@ -16,18 +16,15 @@ func TestWireEnumInputs(t *testing.T) {
 	const types = "lycaon-den/src/api/types.ts"
 	const preamble = "openapi: 3.1.0\npaths: {}\ncomponents:\n  schemas:\n"
 	const slots = "docs/openapi/vocab/ScanCategory.yaml"
-	const schema = "lycaon/config/packs/painted-wolf/platform/tools/schemas/"
 	const labels = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	const groups = "lycaon-den/src/api/vocab-groups.generated.ts"
 	const groupsHeader = "export function isTaskStateTerminal(state: string) { return TASK_STATE_GROUPS[state].length > 0; }\n"
-	assessment := func(field, dispType, dispositions string) string {
-		prefix := "description: Review\ntags: [review]\nschema:\n  type: object\n"
-		defsExtra := ""
-		if field == "$defs" {
-			prefix += "  properties:\n    verdict: {type: object}\n"
-			defsExtra = "    decision: {type: string}\n"
-		}
-		return prefix + "  " + field + ":\n" + defsExtra + "    coverage_review:\n" +
+	const verdictMembers = "lycaon/config/packs/painted-wolf/platform/host/verdict-members.yaml"
+	const legHead = "description: Review\ntags: [review]\nschema:\n  type: object\n  properties:\n"
+	const delivery = "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/deliveries_insert.yaml"
+	const verdictHead = "citations: {type: array}\nmembers:\n    decision: {type: string}\n"
+	assessment := func(head, dispType, dispositions string) string {
+		return head + "    coverage_review:\n" +
 			"      type: object\n      additionalProperties: false\n      required: [assessments]\n      properties:\n        assessments:\n          type: array\n          items:\n" +
 			"            type: object\n            additionalProperties: false\n            required: [disposition]\n            properties:\n              disposition: {type: " + dispType + ", enum: " + dispositions + "}\n"
 	}
@@ -135,7 +132,6 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 		{
 			name: "wait-triggers-agree",
 			files: map[string]string{
-				schema + "wait.yaml":                              "schema: {properties: {conditions: {items: {properties: {kind: {enum: [wake]}}}}}}\n",
 				"lycaon/internal/coordinator/loopwake/trigger.go": "package loopwake\ntype WaitTrigger string\nconst Wake WaitTrigger = \"wake\"\n",
 			},
 			input:   labels,
@@ -149,12 +145,12 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 				spec: preamble + "    CoverageReview: {type: object, required: [assessments], properties: {assessments: {type: array, items: {$ref: '#/components/schemas/CoverageAssessment'}}}}\n" +
 					"    CoverageAssessment: {type: object, required: [disposition], properties: {disposition: {$ref: '#/components/schemas/CoverageDisposition'}}}\n" +
 					"    CoverageDisposition: {type: string, enum: [done]}\n",
-				schema + "complete_leg.yaml": assessment("properties", "string", "[done]"),
+				delivery: assessment(legHead, "string", "[done]"),
 			},
-			input:   schema + "submit_verdict.yaml",
-			valid:   assessment("$defs", "string", "[done]"),
-			invalid: assessment("$defs", "integer", "[done]"),
-			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 10, Key: "submit_verdict.coverage_review"}},
+			input:   verdictMembers,
+			valid:   assessment(verdictHead, "string", "[done]"),
+			invalid: assessment(verdictHead, "integer", "[done]"),
+			sites:   []invariants.Finding{{File: verdictMembers, Line: 5, Key: "verdicts.verdict.coverage_review"}},
 		},
 		{
 			name:  "worker-state-reasons-match-the-wire",

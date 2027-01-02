@@ -35,9 +35,16 @@ FROM worker_decisions
 WHERE child_session_id = ?
 `
 
-func (q *Queries) GetWorkerDecision(ctx context.Context, childSessionID string) (WorkerDecisions, error) {
+type GetWorkerDecisionRow struct {
+	ChildSessionID string `json:"child_session_id"`
+	JobID          string `json:"job_id"`
+	DecisionJson   string `json:"decision_json"`
+	CreatedAt      string `json:"created_at"`
+}
+
+func (q *Queries) GetWorkerDecision(ctx context.Context, childSessionID string) (GetWorkerDecisionRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerDecision, childSessionID)
-	var i WorkerDecisions
+	var i GetWorkerDecisionRow
 	err := row.Scan(
 		&i.ChildSessionID,
 		&i.JobID,
@@ -53,9 +60,16 @@ FROM worker_decisions
 WHERE job_id = ?
 `
 
-func (q *Queries) GetWorkerDecisionByJob(ctx context.Context, jobID string) (WorkerDecisions, error) {
+type GetWorkerDecisionByJobRow struct {
+	ChildSessionID string `json:"child_session_id"`
+	JobID          string `json:"job_id"`
+	DecisionJson   string `json:"decision_json"`
+	CreatedAt      string `json:"created_at"`
+}
+
+func (q *Queries) GetWorkerDecisionByJob(ctx context.Context, jobID string) (GetWorkerDecisionByJobRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerDecisionByJob, jobID)
-	var i WorkerDecisions
+	var i GetWorkerDecisionByJobRow
 	err := row.Scan(
 		&i.ChildSessionID,
 		&i.JobID,
@@ -66,12 +80,14 @@ func (q *Queries) GetWorkerDecisionByJob(ctx context.Context, jobID string) (Wor
 }
 
 const upsertWorkerDecision = `-- name: UpsertWorkerDecision :exec
-INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
-VALUES (?, ?, ?, ?)
+INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at, id, delivered_at)
+VALUES (?, ?, ?, ?, ?, NULL)
 ON CONFLICT(child_session_id) DO UPDATE SET
     job_id = excluded.job_id,
     decision_json = excluded.decision_json,
-    created_at = excluded.created_at
+    created_at = excluded.created_at,
+    id = excluded.id,
+    delivered_at = NULL
 `
 
 type UpsertWorkerDecisionParams struct {
@@ -79,6 +95,7 @@ type UpsertWorkerDecisionParams struct {
 	JobID          string `json:"job_id"`
 	DecisionJson   string `json:"decision_json"`
 	CreatedAt      string `json:"created_at"`
+	ID             string `json:"id"`
 }
 
 func (q *Queries) UpsertWorkerDecision(ctx context.Context, arg UpsertWorkerDecisionParams) error {
@@ -87,6 +104,7 @@ func (q *Queries) UpsertWorkerDecision(ctx context.Context, arg UpsertWorkerDeci
 		arg.JobID,
 		arg.DecisionJson,
 		arg.CreatedAt,
+		arg.ID,
 	)
 	return err
 }

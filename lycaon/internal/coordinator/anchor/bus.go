@@ -5,10 +5,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,12 +14,12 @@ import (
 type Bus struct {
 	kicks    *kick.KickEngine
 	registry *Registry
-	inject   *prompts.InjectRenderer
+	sessions SessionLookup
 }
 
 // NewBus creates an inform bus.
 func NewBus(kicks *kick.KickEngine) *Bus {
-	b := &Bus{kicks: kicks, registry: DefaultRegistry()}
+	b := &Bus{kicks: kicks, registry: DefaultRegistry(), sessions: noSessions}
 	b.bindKickHintLookup()
 	return b
 }
@@ -66,37 +64,66 @@ func (b *Bus) Kicks() *kick.KickEngine {
 	return b.kicks
 }
 
-// Emit queues an inform with its catalog surface.
+// Emit queues an inform for the surface its session reads on.
 func (b *Bus) Emit(ctx context.Context, sessionID string, id ID, partial Envelope) {
-	b.EmitMatch(ctx, sessionID, id, partial, MatchContext{Surface: anchorcatalog.SurfaceFor(string(id))})
+	sessionID = strings.TrimSpace(sessionID)
+	if b == nil || sessionID == "" {
+		return
+	}
+	b.EmitMatch(ctx, sessionID, id, partial, MatchContext{Surface: b.surfaceFor(ctx, sessionID, id)})
 }
 
 // EmitMatch queues an inform with selector facts.
 func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial Envelope, match MatchContext) {
-	if b == nil || b.kicks == nil {
+	binding, opts := b.resolve(ctx, sessionID, id, partial, match)
+	if binding == nil {
 		return
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || id == "" {
+	if id == PhaseEntered || id == ProjectRootsChanged || id == ProjectPostureChanged {
+		b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
 		return
 	}
+	b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
+}
+
+// Render renders an inform for the turn opening being written, without queueing
+// it. An inform no binding renders reads as its host marker, so its fact still
+// reaches the turn.
+func (b *Bus) Render(ctx context.Context, sessionID string, id ID, partial Envelope, live kick.CoordinatorKickRenderContext) (kick.RenderedKick, error) {
+	binding, opts := b.resolve(ctx, sessionID, id, partial, MatchContext{Surface: b.surfaceFor(ctx, sessionID, id)})
+	if binding == nil {
+		return kick.HostMarker(id.String()), nil
+	}
+	return b.kicks.RenderNow(ctx, strings.TrimSpace(sessionID), binding.Render, live, opts...)
+}
+
+// resolve finds the binding an inform renders through; nil when none applies.
+func (b *Bus) resolve(ctx context.Context, sessionID string, id ID, partial Envelope, match MatchContext) (*Binding, []kick.KickOption) {
+	if b == nil || b.kicks == nil {
+		return nil, nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || id == "" {
+		return nil, nil
+	}
 	if _, ok := ParseID(string(id)); !ok {
-		return
+		return nil, nil
 	}
 	match.SessionID = sessionID
 	reg := b.registryFor(ctx, sessionID)
 	if reg == nil {
-		return
+		return nil, nil
 	}
 	binding, err := reg.ResolveInform(id, match)
 	if err != nil {
 		// A run context without its workflow version is a host defect, not
 		// something the model can repair.
 		slog.ErrorContext(ctx, "anchor inform unresolved", "anchor", string(id), "session_id", sessionID, "error", err)
-		return
+		return nil, nil
 	}
 	if binding == nil || binding.Render == "" {
-		return
+		return nil, nil
 	}
 	gc := oar.NewGuardContext()
 	gc.Session.Phase = match.Phase
@@ -104,14 +131,9 @@ func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial En
 	gc.Session.PermissionProfile = match.Profile
 	gc.Session.SessionPosture = match.SessionPosture
 	if !reg.WhenMatches(binding, gc) {
-		return
+		return nil, nil
 	}
-	opts := append(partial.KickOptions(), bindingKickOptions(binding, reg)...)
-	if id == PhaseEntered || id == ProjectRootsChanged || id == ProjectPostureChanged {
-		b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
-		return
-	}
-	b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
+	return binding, append(partial.KickOptions(), bindingKickOptions(binding, reg)...)
 }
 
 func bindingKickOptions(binding *Binding, reg *Registry) []kick.KickOption {
@@ -154,7 +176,7 @@ func (b *Bus) EmitEager(ctx context.Context, sessionID string, id ID, data map[s
 	if reg == nil {
 		return
 	}
-	binding, err := reg.ResolveInform(id, MatchContext{SessionID: sessionID, Surface: anchorcatalog.SurfaceFor(string(id))})
+	binding, err := reg.ResolveInform(id, MatchContext{SessionID: sessionID, Surface: b.surfaceFor(ctx, sessionID, id)})
 	if err != nil || binding == nil || strings.TrimSpace(binding.Render) == "" {
 		return
 	}

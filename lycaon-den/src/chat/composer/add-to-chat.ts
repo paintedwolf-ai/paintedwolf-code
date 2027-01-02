@@ -725,9 +725,10 @@ export type ResolvedProjectAttachmentPath = {
 export function resolveProjectAttachmentPath(
   rawPath: string,
   roots: readonly ResolveProjectRoot[],
+  activeRootId?: string,
 ): ResolvedProjectAttachmentPath | undefined {
   if (roots.length === 0) return undefined;
-  const resolved = resolveProjectFile({ roots }, rawPath);
+  const resolved = resolveProjectFile({ roots, activeRootId }, rawPath);
   if ("error" in resolved) return undefined;
   const root = longestMatchingRoot(resolved.absolutePath, roots);
   const rel = root ? relativeUnderRoot(resolved.absolutePath, root.path) : null;

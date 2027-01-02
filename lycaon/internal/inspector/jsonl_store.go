@@ -130,7 +130,26 @@ func (s *JSONLStore) ReadAll(ctx context.Context, projectDir, runID, slot string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(projectDir, EvidencePath(s.Root, runID, slot, gateType))
+	var out []evidence.Record
+	if legacyRel, ok := legacyEvidencePath(s.Root, runID, slot, gateType); ok {
+		legacyPath := filepath.Join(projectDir, legacyRel)
+		if info, statErr := os.Stat(legacyPath); statErr == nil && !info.IsDir() {
+			legacyRecords, err := readJSONLFile(legacyPath)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, legacyRecords...)
+		}
+	}
+	records, err := readJSONLFile(filepath.Join(projectDir, EvidencePath(s.Root, runID, slot, gateType)))
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, records...)
+	return out, nil
+}
+
+func readJSONLFile(path string) ([]evidence.Record, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -152,7 +171,6 @@ func (s *JSONLStore) ReadAll(ctx context.Context, projectDir, runID, slot string
 		}
 		out = append(out, fromJSONLRecord(raw))
 	}
-
 }
 
 // Latest returns the last record or nil.

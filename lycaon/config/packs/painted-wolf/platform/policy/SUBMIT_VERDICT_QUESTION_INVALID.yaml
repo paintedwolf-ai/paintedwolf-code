@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_QUESTION_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.offenders_sample, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.offenders_sample, paintedwolf.open_verdict, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_QUESTION_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
@@ -11,14 +11,42 @@ x-paintedwolf-emit: guard:workflow
 x-paintedwolf-families: [verdict_repairable]
 message: The follow-up question needs a valid transition.
 what: 'The follow-up question cannot make this transition{% if paintedwolf.offenders_sample %}: {{ paintedwolf.offenders_sample }}{% endif %}.'
-cause: '{{ paintedwolf.rejection_reason }}.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}{{ paintedwolf.rejection_reason }}.{% endif %}'
 why: Question identity, completed investigations, and current review evidence determine which transitions are available.
 fix: >-
   Register open claims with question: {missing_fact, obligations}, using current obligation ids; retain each registered scope and include every claim's outcome. Wait for active work. Dispatch any required investigation with the question id as workflow_work_id, then the declared reviewer with the returned review_work_id. A terminal verdict needs current review evidence and a coverage assessment for every question. After the investigation allowance is exhausted, keep unanswered claims unresolved and assess their impact as immaterial, material_open, or essential_open; do not request another follow-up or mark an open question covered.
+
+
+  {{ paintedwolf.verdict_kept_open }}
 instead: Keep completed investigations and their evidence. Do not rename a question, drop its scope, or mark it covered to make the transition pass.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [assessment_required, claim_outcome_required, coverage_required, investigations_exhausted, open_question_covered, open_question_required, question_fields_required, registration_required, scope_changed, unknown_obligation]
+  words:
+    assessment_required:
+      cause: An unanswered question needs an impact assessment (immaterial, material_open, or essential_open).
+    claim_outcome_required:
+      cause: Every registered question needs an outcome in the verdict's claims.
+    coverage_required:
+      cause: A terminal verdict needs a coverage assessment for every question.
+    investigations_exhausted:
+      cause: The investigation allowance for follow-up questions is exhausted.
+    open_question_covered:
+      cause: An unanswered question cannot be marked covered.
+    open_question_required:
+      cause: A follow-up transition requires at least one open question.
+    question_fields_required:
+      cause: Each new question must include missing_fact and obligations.
+    registration_required:
+      cause: The open claim must be registered as a follow-up question first.
+    scope_changed:
+      cause: A registered question's scope cannot be changed.
+    unknown_obligation:
+      cause: The question names an obligation id that does not exist in the current set.
 x-paintedwolf-scenarios:
   - id: review_required
     vars:
+      open_verdict: 1c9e6679-7425-40de-944b-e07fc1f90ae7
       rejection_reason: claim_outcome_required
       offenders_sample: question/c1
   - id: exhausted

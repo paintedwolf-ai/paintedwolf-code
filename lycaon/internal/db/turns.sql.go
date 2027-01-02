@@ -49,94 +49,6 @@ func (q *Queries) ClearSessionHeadContinuationHandoff(ctx context.Context, sessi
 	return err
 }
 
-const closeSubmissionsOfEndedTurns = `-- name: CloseSubmissionsOfEndedTurns :exec
-UPDATE prompt_submissions
-SET status = (
-        SELECT turns.status
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    error = (
-        SELECT turns.error
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status NOT IN (
-          -- codegen:TurnStatus.unpublished:start
-          'running', 'recovering'
-          -- codegen:TurnStatus.unpublished:end
-      )
-)
-`
-
-func (q *Queries) CloseSubmissionsOfEndedTurns(ctx context.Context, completedAt sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, closeSubmissionsOfEndedTurns, completedAt)
-	return err
-}
-
-const completeFinalizingTurnAttempts = `-- name: CompleteFinalizingTurnAttempts :exec
-UPDATE turn_attempts
-SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
-WHERE status = 'running' AND phase = 'finalizing'
-  AND EXISTS (
-      SELECT 1 FROM turns
-      WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
-  )
-`
-
-type CompleteFinalizingTurnAttemptsParams struct {
-	UpdatedAt   string         `json:"updated_at"`
-	CompletedAt sql.NullString `json:"completed_at"`
-}
-
-func (q *Queries) CompleteFinalizingTurnAttempts(ctx context.Context, arg CompleteFinalizingTurnAttemptsParams) error {
-	_, err := q.db.ExecContext(ctx, completeFinalizingTurnAttempts, arg.UpdatedAt, arg.CompletedAt)
-	return err
-}
-
-const completeFinalizingTurns = `-- name: CompleteFinalizingTurns :exec
-UPDATE turns
-SET status = 'complete', revision = revision + 1,
-    final_output_id = NULLIF(json_extract((
-        SELECT checkpoint_json FROM turn_attempts
-        WHERE turn_attempts.id = turns.active_attempt_id
-    ), '$.final_output_id'), ''),
-    result_json = json_extract((
-        SELECT checkpoint_json FROM turn_attempts
-        WHERE turn_attempts.id = turns.active_attempt_id
-    ), '$.result'),
-    error = '', updated_at = ?, completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1 FROM turn_attempts
-    WHERE turn_attempts.id = turns.active_attempt_id
-      AND turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing'
-)
-`
-
-type CompleteFinalizingTurnsParams struct {
-	UpdatedAt   string         `json:"updated_at"`
-	CompletedAt sql.NullString `json:"completed_at"`
-}
-
-func (q *Queries) CompleteFinalizingTurns(ctx context.Context, arg CompleteFinalizingTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, completeFinalizingTurns, arg.UpdatedAt, arg.CompletedAt)
-	return err
-}
-
 const deleteTurnsFromSessionOrd = `-- name: DeleteTurnsFromSessionOrd :exec
 DELETE FROM turns
 WHERE turns.session_id = ?1 AND turns.id IN (
@@ -249,8 +161,9 @@ SET status = ?1,
     final_output_id = NULLIF(?3, ''),
     result_json = NULLIF(?4, ''), error = ?5,
     updated_at = ?6, completed_at = ?7,
+    stopped_by = ?8,
     progressed_at = ?6
-WHERE id = ?8 AND active_attempt_id = ?9 AND status = 'running'
+WHERE id = ?9 AND active_attempt_id = ?10 AND status = 'running'
 `
 
 type FinishTurnHeadParams struct {
@@ -261,6 +174,7 @@ type FinishTurnHeadParams struct {
 	Error               string         `json:"error"`
 	UpdatedAt           string         `json:"updated_at"`
 	CompletedAt         sql.NullString `json:"completed_at"`
+	StoppedBy           string         `json:"stopped_by"`
 	ID                  string         `json:"id"`
 	ActiveAttemptID     sql.NullString `json:"active_attempt_id"`
 }
@@ -274,6 +188,7 @@ func (q *Queries) FinishTurnHead(ctx context.Context, arg FinishTurnHeadParams) 
 		arg.Error,
 		arg.UpdatedAt,
 		arg.CompletedAt,
+		arg.StoppedBy,
 		arg.ID,
 		arg.ActiveAttemptID,
 	)
@@ -303,20 +218,27 @@ func (q *Queries) GetLatestCompletedTurnOutcome(ctx context.Context, sessionID s
 }
 
 const getLatestTurnHeadState = `-- name: GetLatestTurnHeadState :one
-SELECT turn.status, turn.continuation_handoff FROM session_turn_heads head
+SELECT turn.status, turn.origin, turn.stopped_by, turn.continuation_handoff FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?
 `
 
 type GetLatestTurnHeadStateRow struct {
 	Status              string `json:"status"`
+	Origin              string `json:"origin"`
+	StoppedBy           string `json:"stopped_by"`
 	ContinuationHandoff int64  `json:"continuation_handoff"`
 }
 
 func (q *Queries) GetLatestTurnHeadState(ctx context.Context, sessionID string) (GetLatestTurnHeadStateRow, error) {
 	row := q.db.QueryRowContext(ctx, getLatestTurnHeadState, sessionID)
 	var i GetLatestTurnHeadStateRow
-	err := row.Scan(&i.Status, &i.ContinuationHandoff)
+	err := row.Scan(
+		&i.Status,
+		&i.Origin,
+		&i.StoppedBy,
+		&i.ContinuationHandoff,
+	)
 	return i, err
 }
 
@@ -349,7 +271,7 @@ func (q *Queries) GetModelOutput(ctx context.Context, id string) (ModelOutputs, 
 const getTurn = `-- name: GetTurn :one
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at, continuation_handoff
+       created_at, updated_at, completed_at, progressed_at, continuation_handoff, stopped_by, loss_recovered
 FROM turns
 WHERE id = ?
 `
@@ -374,6 +296,8 @@ func (q *Queries) GetTurn(ctx context.Context, id string) (Turns, error) {
 		&i.CompletedAt,
 		&i.ProgressedAt,
 		&i.ContinuationHandoff,
+		&i.StoppedBy,
+		&i.LossRecovered,
 	)
 	return i, err
 }
@@ -494,23 +418,6 @@ func (q *Queries) InsertTurnAttempt(ctx context.Context, arg InsertTurnAttemptPa
 	return err
 }
 
-const interruptRunningTurnAttempts = `-- name: InterruptRunningTurnAttempts :exec
-UPDATE turn_attempts
-SET status = 'interrupted', error = 'host stopped during turn execution',
-    updated_at = ?, completed_at = ?
-WHERE status = 'running'
-`
-
-type InterruptRunningTurnAttemptsParams struct {
-	UpdatedAt   string         `json:"updated_at"`
-	CompletedAt sql.NullString `json:"completed_at"`
-}
-
-func (q *Queries) InterruptRunningTurnAttempts(ctx context.Context, arg InterruptRunningTurnAttemptsParams) error {
-	_, err := q.db.ExecContext(ctx, interruptRunningTurnAttempts, arg.UpdatedAt, arg.CompletedAt)
-	return err
-}
-
 const linkTurnSubmission = `-- name: LinkTurnSubmission :exec
 INSERT INTO turn_submissions (turn_id, submission_id, position)
 VALUES (?, ?, ?)
@@ -539,52 +446,6 @@ type LinkWorkerTurnParams struct {
 func (q *Queries) LinkWorkerTurn(ctx context.Context, arg LinkWorkerTurnParams) error {
 	_, err := q.db.ExecContext(ctx, linkWorkerTurn, arg.WorkerJobID, arg.TurnID)
 	return err
-}
-
-const listPendingModelOutputs = `-- name: ListPendingModelOutputs :many
-SELECT output.id, output.turn_attempt_id, output.session_id, output.project_id, output.iteration, output.scripted, output.message_id, output.provider_id, output.model, output.content_blob_sha256, output.finish_reason, output.created_at, output.settled_at
-FROM model_outputs output
-LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
-WHERE projection.model_output_id IS NULL
-ORDER BY output.settled_at, output.id
-LIMIT 256
-`
-
-func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingModelOutputs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ModelOutputs
-	for rows.Next() {
-		var i ModelOutputs
-		if err := rows.Scan(
-			&i.ID,
-			&i.TurnAttemptID,
-			&i.SessionID,
-			&i.ProjectID,
-			&i.Iteration,
-			&i.Scripted,
-			&i.MessageID,
-			&i.ProviderID,
-			&i.Model,
-			&i.ContentBlobSha256,
-			&i.FinishReason,
-			&i.CreatedAt,
-			&i.SettledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listPendingModelOutputsForSession = `-- name: ListPendingModelOutputsForSession :many
@@ -634,7 +495,7 @@ func (q *Queries) ListPendingModelOutputsForSession(ctx context.Context, session
 }
 
 const listPendingPromptOpenings = `-- name: ListPendingPromptOpenings :many
-SELECT receipt.id, receipt.status,
+SELECT receipt.id, receipt.project_id, receipt.status, receipt.input_json,
        CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
        CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
 FROM prompt_submissions receipt
@@ -651,7 +512,9 @@ ORDER BY member.position, receipt.admission_seq
 
 type ListPendingPromptOpeningsRow struct {
 	ID         string `json:"id"`
+	ProjectID  string `json:"project_id"`
 	Status     string `json:"status"`
+	InputJson  string `json:"input_json"`
 	Opening    string `json:"opening"`
 	TurnStatus string `json:"turn_status"`
 }
@@ -670,59 +533,11 @@ func (q *Queries) ListPendingPromptOpenings(ctx context.Context, sessionID strin
 		var i ListPendingPromptOpeningsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.ProjectID,
 			&i.Status,
+			&i.InputJson,
 			&i.Opening,
 			&i.TurnStatus,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRecoveringTurns = `-- name: ListRecoveringTurns :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
-       active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at, continuation_handoff
-FROM turns
-WHERE status = 'recovering'
-ORDER BY created_at, id
-LIMIT 256
-`
-
-func (q *Queries) ListRecoveringTurns(ctx context.Context) ([]Turns, error) {
-	rows, err := q.db.QueryContext(ctx, listRecoveringTurns)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Turns
-	for rows.Next() {
-		var i Turns
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.ProjectID,
-			&i.Origin,
-			&i.InputJson,
-			&i.Status,
-			&i.Revision,
-			&i.ActiveAttemptID,
-			&i.FinalOutputID,
-			&i.ResultJson,
-			&i.Error,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.CompletedAt,
-			&i.ProgressedAt,
-			&i.ContinuationHandoff,
 		); err != nil {
 			return nil, err
 		}
@@ -782,18 +597,51 @@ func (q *Queries) ListSessionModelOutputs(ctx context.Context, sessionID string)
 	return items, nil
 }
 
+const listSessionsWithPendingModelOutputs = `-- name: ListSessionsWithPendingModelOutputs :many
+SELECT DISTINCT output.session_id
+FROM model_outputs output
+LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
+WHERE output.session_id > ?1 AND projection.model_output_id IS NULL
+ORDER BY output.session_id
+LIMIT ?2
+`
+
+type ListSessionsWithPendingModelOutputsParams struct {
+	After    string `json:"after"`
+	PageSize int64  `json:"page_size"`
+}
+
+func (q *Queries) ListSessionsWithPendingModelOutputs(ctx context.Context, arg ListSessionsWithPendingModelOutputsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsWithPendingModelOutputs, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnsettledLiveDrafts = `-- name: ListUnsettledLiveDrafts :many
 SELECT message.id
 FROM messages message
 WHERE message.session_id = ? AND message.draft_status = 'live'
-  AND NOT EXISTS (
-    SELECT 1 FROM model_outputs output
-    WHERE output.session_id = message.session_id AND output.message_id = message.id
-  )
 ORDER BY message.ord
 `
 
-// A live draft without a settled model output holds no response.
+// A draft is live until the host shows, keeps or refuses it, and no call starts before that.
 func (q *Queries) ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listUnsettledLiveDrafts, sessionID)
 	if err != nil {
@@ -865,38 +713,11 @@ func (q *Queries) NextTurnAttempt(ctx context.Context, turnID string) (int64, er
 	return column_1, err
 }
 
-const recoverRunningTurns = `-- name: RecoverRunningTurns :exec
-UPDATE turns
-SET status = CASE WHEN continuation_handoff >= 0 AND origin IN (
-    -- codegen:TurnOrigin.resumable:start
-    'user', 'worker'
-    -- codegen:TurnOrigin.resumable:end
-) THEN 'recovering' ELSE 'interrupted' END,
-    continuation_handoff = 0,
-    revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN continuation_handoff >= 0 AND origin IN (
-        -- codegen:TurnOrigin.resumable:start
-        'user', 'worker'
-        -- codegen:TurnOrigin.resumable:end
-    ) THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
-WHERE status = 'running'
-`
-
-type RecoverRunningTurnsParams struct {
-	UpdatedAt   string         `json:"updated_at"`
-	CompletedAt sql.NullString `json:"completed_at"`
-}
-
-func (q *Queries) RecoverRunningTurns(ctx context.Context, arg RecoverRunningTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, recoverRunningTurns, arg.UpdatedAt, arg.CompletedAt)
-	return err
-}
-
 const resumeTurn = `-- name: ResumeTurn :execrows
 UPDATE turns
 SET status = 'running', continuation_handoff = 0, revision = revision + 1, active_attempt_id = ?,
-    error = '', updated_at = ?, completed_at = NULL
+    error = '', updated_at = ?, completed_at = NULL, stopped_by = '',
+    loss_recovered = CASE WHEN status = 'recovering' THEN loss_recovered ELSE 0 END
 WHERE id = ? AND status IN (
     -- codegen:TurnStatus.resumable:start
     'recovering', 'failed', 'interrupted'
@@ -958,4 +779,20 @@ func (q *Queries) TouchTurnProgress(ctx context.Context, arg TouchTurnProgressPa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const workerJobTurnLostAgain = `-- name: WorkerJobTurnLostAgain :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_turns link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.worker_job_id = ? AND turn.origin = 'worker'
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+)
+`
+
+// A job whose turn the app lost twice is not claimed again.
+func (q *Queries) WorkerJobTurnLostAgain(ctx context.Context, workerJobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workerJobTurnLostAgain, workerJobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

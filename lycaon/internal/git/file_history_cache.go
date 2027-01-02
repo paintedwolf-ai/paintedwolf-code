@@ -9,8 +9,16 @@ import (
 )
 
 func fileHistoryCacheKey(dir string, opts GitFileHistoryOpts) (string, bool) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
+	root, ok := historyCacheRoot(dir)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", root, opts.Revision, opts.Path, opts.Skip, opts.Limit), true
+}
+
+func historyCacheRoot(dir string) (string, bool) {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
 		return "", false
 	}
 	// Shallow boundaries and grafts change ancestry without changing object IDs.
@@ -21,8 +29,7 @@ func fileHistoryCacheKey(dir string, opts GitFileHistoryOpts) (string, bool) {
 			}
 		}
 	}
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%d", dir,
-		repo.GitDir, repo.CommonDir, opts.Revision, opts.Path, opts.Skip, opts.Limit), true
+	return dir + "\x00" + repo.GitDir + "\x00" + repo.CommonDir, true
 }
 
 func fileHistoryBytes(key string, rows []GitFileCommit) int {

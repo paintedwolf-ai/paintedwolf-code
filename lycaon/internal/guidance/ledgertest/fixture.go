@@ -42,7 +42,7 @@ func BuildFromMessages(projectDir string, messages []api.Message) evidence.Ledge
 				continue
 			}
 			content := toolMessageContent(msg)
-			record := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: projectDir}, call.name, call.args, content)
+			record := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: projectDir}, call.name, call.args, evidence.ToolOutput{Body: content})
 			if record.Kind == "" {
 				continue
 			}

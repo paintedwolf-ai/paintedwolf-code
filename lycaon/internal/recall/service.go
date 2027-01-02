@@ -1,46 +1,44 @@
+// Package recall reads what a chat and its workers recorded as rows of the
+// session records.
 package recall
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"sort"
+	"encoding/json"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
-	// DefaultLimit is the answer size when the caller states none.
-	DefaultLimit = 20
-	// MaxLimit bounds one answer. Paging is by narrowing, not by cursor: a
-	// search generation expires in minutes, an agent turn need not.
-	MaxLimit = 50
-	// BodyInlineMaxHits is the widest answer that still carries bodies. Above
-	// it the answer is snippets and facets.
-	BodyInlineMaxHits = 8
-	// BodyMaxLines bounds one inlined body.
-	BodyMaxLines = 80
-	// SnippetMaxChars bounds one snippet.
-	SnippetMaxChars = 400
-)
+// SnippetMaxChars bounds one snippet.
+const SnippetMaxChars = 400
 
-// ToolName is the agent-facing name.
-const ToolName = "recall"
+const historyText = `COALESCE(NULLIF(content,''),json_extract(NULLIF(tool_result_json,''),'$.content'),'')`
 
-// Service answers recall requests over the store projection.
+// historyReadable selects what this session showed its reader: the chat itself
+// and the workers' reports delivered into it, which the chat shows as cards.
+// The host's card of a worker is drawn for the person; its agent made no such
+// call and has the report beside it.
+const historyReadable = `(search_visible OR NULLIF(worker_summary_json,'') IS NOT NULL) AND kind != '` + string(api.MessageKindWorkerCard) + `'`
+
+const historyCalls = `(SELECT json_group_array(json(json_remove(value,'$.extra_content','$.wire_id')))
+  FROM json_each(COALESCE(NULLIF(tool_calls_json,''),'[]')))`
+
+// Service reads the recorded messages and results.
 type Service struct {
-	db      db.Handle
+	db      db.ReadHandle
 	router  *search.Router
 	dataDir string
 }
 
-// NewService builds a store-only recall service. The nil code and symbol
+// NewService builds a store-only service. The nil code and symbol
 // executors make a stray live-source leg a failure rather than an unrequested
 // tree walk.
-func NewService(database db.Handle, dataDir string) *Service {
+func NewService(database db.ReadHandle, dataDir string) *Service {
 	return &Service{
 		db:      database,
 		router:  search.NewRouter(search.NewStoreExecutor(database), nil, nil),
@@ -48,184 +46,16 @@ func NewService(database db.Handle, dataDir string) *Service {
 	}
 }
 
-// Request is one recall call.
-type Request struct {
-	History *HistoryRequest
-	Query   string
-	Widen   Widen
-	Limit   int
-	Caller  Caller
-}
-
-// Answer runs one recall and states a total resolution.
-func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
-	if s == nil || s.db == nil {
-		return nil, fmt.Errorf("recall: service unavailable")
-	}
-	if req.History != nil {
-		return s.history(ctx, req)
-	}
-	if err := validateQuery(req.Query); err != nil {
-		return nil, err
-	}
-	scope, err := resolveScope(req.Caller, req.Widen)
-	if err != nil {
-		return nil, err
-	}
-
-	limit := req.Limit
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
-	if limit > MaxLimit {
-		limit = MaxLimit
-	}
-
-	plan, err := search.CompileQuery(strings.TrimSpace(req.Query), s.compileContext(scope))
-	if err != nil {
-		return nil, err
-	}
-	// The cap is a probe: one row past the answer proves there is more. The
-	// router trims it and records the limit, so truncation is read from the
-	// result rather than re-derived from the count.
-	if plan.Store != nil {
-		plan.Store.Cap = limit + 1
-		if !queryTargetsRecall(plan.Interpretation) {
-			plan.Store.ExcludeHit = isSelfReferentialRecallHit
-		}
-	}
-	result, err := s.router.Execute(ctx, plan, limit)
-	if err != nil {
-		return nil, err
-	}
-
-	live, removed := partitionTombstones(result.Hits)
-	if !queryTargetsRecall(result.Interpretation) {
-		live = filterSelfReferentialRecallHits(live)
-	}
-	live = coalesceToolCallHits(live)
-	truncated := !result.Exhaustive
-
-	out := &Result{
-		ScopeStated: scope.Stated,
-		QueryStated: statedQuery(result.Interpretation),
-		Removed:     removed,
-		Truncated:   truncated,
-		Issues:      issueStrings(result.Issues),
-	}
-	if len(out.Issues) > 0 {
-		// Partial rows are kept; only the completeness claim is withdrawn.
-		out.Resolution = ResolutionExecutorDegraded
-		out.NextAction = "The index did not fully answer. Do not read this as absence — retry, or ask the leg that would know."
-		var bodyIssues []string
-		out.Hits, bodyIssues = s.decorate(ctx, req.Caller, scope, live)
-		out.Issues = append(out.Issues, bodyIssues...)
-		out.Count = Count{Value: len(out.Hits), Relation: RelationAtLeast}
-		out.Receipt = receiptFor(req, scope, len(out.Hits), bodyBytes(out.Hits), true)
-		return out, nil
-	}
-
-	if len(live) == 0 {
-		if ledgerHits, ledgerTruncated, ledgerErr := s.ledgerHandleHits(ctx, scope, result.Interpretation, limit); ledgerErr != nil {
-			return nil, ledgerErr
-		} else if len(ledgerHits) > 0 {
-			live = ledgerHits
-			truncated = truncated || ledgerTruncated
-			out.Truncated = truncated
-		}
-	}
-	if len(live) == 0 {
-		return s.emptyResult(ctx, req, scope, out, removed)
-	}
-
-	hits, bodyIssues := s.decorate(ctx, req.Caller, scope, live)
-	out.Resolution = ResolutionMatched
-	out.Hits = hits
-	out.Count = Count{Value: len(hits), Relation: relationFor(truncated)}
-	out.Facets = facetsFor(hits, truncated)
-	if truncated {
-		out.NextAction = "More rows matched than were returned. Narrow with worker:, agent:, leg:, tool:, or after: rather than repeating this query."
-	}
-	if removed > 0 {
-		out.NextAction = strings.TrimSpace(out.NextAction + " Some matching rows belong to deleted sessions and carry no content.")
-	}
-	if len(bodyIssues) > 0 {
-		out.Resolution = ResolutionExecutorDegraded
-		out.Issues = append(out.Issues, bodyIssues...)
-		out.NextAction = "Some recorded bodies could not be loaded. Returned excerpts are partial evidence, not proof that a detail was never observed."
-	}
-	out.Receipt = receiptFor(req, scope, len(hits), bodyBytes(hits), truncated)
-	return out, nil
-}
-
-// emptyResult separates an unmatched query from an unpopulated scope.
-func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out *Result, removed int) (*Result, error) {
-	out.Count = Count{Value: 0, Relation: RelationExact}
-	out.Receipt = receiptFor(req, scope, 0, 0, false)
-
-	if removed > 0 {
-		out.Resolution = ResolutionRecordDeleted
-		out.NextAction = "That record existed and its session was deleted; the content is gone. Re-observe it directly, or proceed without it."
-		return out, nil
-	}
-	populated, err := s.scopePopulated(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-	if !populated {
-		out.Resolution = ResolutionScopeEmpty
-		out.NextAction = "Nothing in this scope is indexed yet — no leg here has observed anything. Dispatch the work rather than searching for it again."
-		return out, nil
-	}
-	out.Resolution = ResolutionNoMatchInScope
-	out.NextAction = "This scope holds records; none matched. Try different terms once, then dispatch a leg or state the gap — repeating this query will not change the answer."
-	return out, nil
-}
-
-func (s *Service) compileContext(scope Scope) search.CompileContext {
+func compileContext(scope Scope) search.CompileContext {
 	return search.CompileContext{
 		OriginProjectID:  scope.ProjectID,
 		ProjectScope:     scope.ProjectID,
 		SessionScope:     scope.Sessions,
 		RootSessionScope: scope.RootSession,
 		StoreOnly:        true,
-		// Tombstones are partitioned out below rather than filtered in SQL, so a
-		// deleted record stays distinguishable from one that never existed.
-		IncludeTombstoned: true,
-		Budget:            search.BudgetInteractive,
+		WithoutKind:      api.MessageKindWorkerCard,
+		Budget:           search.BudgetInteractive,
 	}
-}
-
-// scopePopulated runs only when a query matched nothing.
-func (s *Service) scopePopulated(ctx context.Context, scope Scope) (bool, error) {
-	where := []string{"tombstoned = 0"}
-	scopeWhere, args := scope.ScopeSQL("project_id", "session_id", "root_session_id")
-	where = append(where, scopeWhere...)
-	query := "SELECT EXISTS(SELECT 1 FROM evidence_index WHERE " + strings.Join(where, " AND ") + ")"
-	var exists int
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&exists); err != nil {
-		return false, fmt.Errorf("recall: probe scope: %w", err)
-	}
-	return exists != 0, nil
-}
-
-func partitionTombstones(hits []search.Hit) (live []search.Hit, removed int) {
-	live = make([]search.Hit, 0, len(hits))
-	for _, h := range hits {
-		if h.Tombstoned {
-			removed++
-			continue
-		}
-		live = append(live, h)
-	}
-	return live, removed
-}
-
-func relationFor(truncated bool) string {
-	if truncated {
-		return RelationAtLeast
-	}
-	return RelationExact
 }
 
 func issueStrings(issues []search.Issue) []string {
@@ -238,72 +68,51 @@ func issueStrings(issues []search.Issue) []string {
 	return out
 }
 
-func statedQuery(in search.SearchInterpretation) string {
-	parts := make([]string, 0, len(in.Filters)+len(in.FTSTerms))
-	for _, f := range in.Filters {
-		part := f.Field + ":" + f.Value
-		if f.Negated {
-			part = "NOT " + part
+// isEarlierRecall matches the answers of the recall tool in older chats, which
+// repeat what they found.
+func isEarlierRecall(h search.Hit) bool {
+	return strings.EqualFold(strings.TrimSpace(h.Tool), toolcontract.RecordedRecall) ||
+		strings.EqualFold(strings.TrimSpace(h.Kind), toolcontract.RecordedRecall) ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(h.Handle)), toolcontract.RecordedRecall+"#")
+}
+
+func parseEvidenceRecordSpan(raw string) (start, end int) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, 0
+	}
+	var payload struct {
+		Ranges []evidence.LineRange `json:"ranges"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || len(payload.Ranges) == 0 {
+		return 0, 0
+	}
+	start = payload.Ranges[0].Start
+	end = payload.Ranges[len(payload.Ranges)-1].End
+	return start, end
+}
+
+func cleanPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	for strings.HasPrefix(p, "./") {
+		p = strings.TrimSpace(strings.TrimPrefix(p, "./"))
+	}
+	return p
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
 		}
-		parts = append(parts, part)
 	}
-	for _, term := range in.FTSTerms {
-		parts = append(parts, `"`+term+`"`)
-	}
-	return strings.Join(parts, " AND ")
+	return ""
 }
 
-func facetsFor(hits []Hit, truncated bool) *Facets {
-	f := &Facets{
-		ByWorker:   map[string]int{},
-		ByAgent:    map[string]int{},
-		ByLeg:      map[string]int{},
-		ByKind:     map[string]int{},
-		ByTool:     map[string]int{},
-		Exhaustive: !truncated,
+func clampChars(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len([]rune(s)) <= max {
+		return s
 	}
-	for _, h := range hits {
-		countInto(f.ByWorker, h.Worker)
-		countInto(f.ByAgent, h.AgentType)
-		countInto(f.ByLeg, h.LegID)
-		countInto(f.ByKind, h.Kind)
-		countInto(f.ByTool, h.Tool)
-	}
-	return f
-}
-
-func countInto(m map[string]int, key string) {
-	if key = strings.TrimSpace(key); key != "" {
-		m[key]++
-	}
-}
-
-func bodyBytes(hits []Hit) int {
-	total := 0
-	for _, h := range hits {
-		for _, line := range h.Body {
-			total += len(line)
-		}
-		total += len(h.Snippet)
-	}
-	return total
-}
-
-func receiptFor(req Request, scope Scope, paths, bytes int, truncated bool) Receipt {
-	return Receipt{
-		Tool:          ToolName,
-		PathsTouched:  paths,
-		BytesReturned: bytes,
-		Truncated:     truncated,
-		ScopeHash:     scopeHash(req.Query, scope),
-	}
-}
-
-func scopeHash(query string, scope Scope) string {
-	sessions := append([]string(nil), scope.Sessions...)
-	sort.Strings(sessions)
-	sum := sha256.Sum256([]byte(strings.Join(append([]string{
-		strings.TrimSpace(query), string(scope.Widen), scope.ProjectID, scope.RootSession,
-	}, sessions...), "\x00")))
-	return hex.EncodeToString(sum[:8])
+	return runeclamp.Clamp(s, max)
 }

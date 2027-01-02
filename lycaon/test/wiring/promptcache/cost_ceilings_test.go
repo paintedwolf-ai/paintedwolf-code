@@ -1033,7 +1033,6 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 			lim.SpendCeilingEnabled = true
 			lim.SpendSoftStop = &softStopOff
 			lim.SessionSpendCeilingUSD = ceilingUSD
-			h.Sessions.Manager.Limits.SetDefaults(lim)
 			h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: lim})
 
 			ctx := h.OwnerCtx(t, context.Background())

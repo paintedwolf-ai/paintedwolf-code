@@ -25,6 +25,10 @@ type WorkCounters struct {
 	MetadataReads             int64 `json:"metadata_reads"`
 	PublishedBatches          int64 `json:"published_batches"`
 	RowsRead                  int64 `json:"rows_read"`
+	QueryRowsExamined         int64 `json:"query_rows_examined"`
+	QueryRowsProbed           int64 `json:"query_rows_probed"`
+	QueryRowsReturned         int64 `json:"query_rows_returned"`
+	FrontierVisits            int64 `json:"frontier_visits"`
 }
 
 type atomicWorkCounters struct {
@@ -33,6 +37,10 @@ type atomicWorkCounters struct {
 	metadataReads             atomic.Int64
 	publishedBatches          atomic.Int64
 	rowsRead                  atomic.Int64
+	queryRowsExamined         atomic.Int64
+	queryRowsProbed           atomic.Int64
+	queryRowsReturned         atomic.Int64
+	frontierVisits            atomic.Int64
 }
 
 func (c *atomicWorkCounters) snapshot() WorkCounters {
@@ -45,6 +53,10 @@ func (c *atomicWorkCounters) snapshot() WorkCounters {
 		MetadataReads:             c.metadataReads.Load(),
 		PublishedBatches:          c.publishedBatches.Load(),
 		RowsRead:                  c.rowsRead.Load(),
+		QueryRowsExamined:         c.queryRowsExamined.Load(),
+		QueryRowsProbed:           c.queryRowsProbed.Load(),
+		QueryRowsReturned:         c.queryRowsReturned.Load(),
+		FrontierVisits:            c.frontierVisits.Load(),
 	}
 }
 
@@ -341,38 +353,32 @@ func (s *DiagnosticSampler) retainAndWrite(
 	return nil
 }
 
-func (c *TreeStores) diagnosticSampler() *DiagnosticSampler {
-	c.diagMu.Lock()
-	defer c.diagMu.Unlock()
-	if c.diagSampler == nil {
-		c.diagSampler = NewDiagnosticSampler()
+// One diagnostic may run across all roots. Acquire after the index lock.
+type diagnosticSlot struct {
+	mu      sync.Mutex
+	sampler *DiagnosticSampler
+	active  bool
+}
+
+func (s *diagnosticSlot) acquire() *DiagnosticSampler {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active {
+		return nil
 	}
-	return c.diagSampler
-}
-
-// tryAcquireDiagnosticSlot enforces a global single-slot diagnostic admission
-// across all roots in TreeStores so simultaneous publications cannot multiply
-// filesystem and SQLite work. Lock order: c.mu -> s.mu -> c.diagMu.
-func (c *TreeStores) tryAcquireDiagnosticSlot() bool {
-	c.diagMu.Lock()
-	defer c.diagMu.Unlock()
-	if c.diagActive {
-		return false
+	if s.sampler == nil {
+		s.sampler = NewDiagnosticSampler()
 	}
-	c.diagActive = true
-	return true
+	s.active = true
+	return s.sampler
 }
 
-func (c *TreeStores) releaseDiagnosticSlot() {
-	c.diagMu.Lock()
-	c.diagActive = false
-	c.diagMu.Unlock()
+func (s *diagnosticSlot) release() {
+	s.mu.Lock()
+	s.active = false
+	s.mu.Unlock()
 }
 
-// scheduleDiagnostic dispatches an opt-in dev diagnostic sample bound directly
-// to this already-published indexStore and generation, admitted under both the
-// store's owner/drain boundary (s.retired || s.pins.drained) and TreeStores'
-// global single-slot admission.
 func (s *indexStore) scheduleDiagnostic(ctx context.Context, published TreeStatus) {
 	if s == nil || s.stores == nil || !devCatalogDiagnosticEnabled() {
 		return
@@ -386,7 +392,8 @@ func (s *indexStore) scheduleDiagnostic(ctx context.Context, published TreeStatu
 		s.mu.Unlock()
 		return
 	}
-	if !s.stores.tryAcquireDiagnosticSlot() {
+	sampler := s.stores.diagnostic.acquire()
+	if sampler == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -397,7 +404,6 @@ func (s *indexStore) scheduleDiagnostic(ctx context.Context, published TreeStatu
 	hook := s.diagHook
 	s.mu.Unlock()
 
-	sampler := s.stores.diagnosticSampler()
 	go func() {
 		defer func() {
 			cancel()
@@ -407,7 +413,7 @@ func (s *indexStore) scheduleDiagnostic(ctx context.Context, published TreeStatu
 				s.diagDone = nil
 			}
 			s.mu.Unlock()
-			s.stores.releaseDiagnosticSlot()
+			s.stores.diagnostic.release()
 			close(done)
 		}()
 		_, _ = sampleStoreDiagnosticWithHook(diagCtx, s, published, cfg, sampler, hook)
@@ -427,53 +433,6 @@ type diskNodeRecord struct {
 	path  string
 	kind  string
 	isDir bool
-}
-
-// ProductWorkCounters returns a snapshot of ordinary product work counters for
-// a root's index store without performing any I/O or modifying state.
-func (c *TreeStores) ProductWorkCounters(ctx context.Context, projectID string, root Root) (WorkCounters, error) {
-	s, err := c.indexStore(ctx, projectID, root)
-	if err != nil {
-		return WorkCounters{}, err
-	}
-	return s.work.snapshot(), nil
-}
-
-// SampleCatalogDiagnostic compares a bounded subtree of the published catalog
-// against an independent direct filesystem listing, reporting only disagreements
-// not accounted for by any declared coverage gap and only when the direct sample
-// is generation-consistent with the pinned catalog generation.
-//
-// When cfg.Enabled is false, it returns immediately with zero work.
-func (c *TreeStores) SampleCatalogDiagnostic(
-	ctx context.Context,
-	projectID string,
-	root Root,
-	cfg DiagnosticConfig,
-	sampler *DiagnosticSampler,
-) (*DiagnosticReport, error) {
-	if !cfg.Enabled {
-		return nil, nil
-	}
-	return c.sampleCatalogDiagnosticWithHook(ctx, projectID, root, cfg, sampler, nil)
-}
-
-func (c *TreeStores) sampleCatalogDiagnosticWithHook(
-	ctx context.Context,
-	projectID string,
-	root Root,
-	cfg DiagnosticConfig,
-	sampler *DiagnosticSampler,
-	afterWalk func(),
-) (*DiagnosticReport, error) {
-	s, err := c.indexStore(ctx, projectID, root)
-	if err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	status := s.status
-	s.mu.Unlock()
-	return sampleStoreDiagnosticWithHook(ctx, s, status, cfg, sampler, afterWalk)
 }
 
 func sampleStoreDiagnosticWithHook(
@@ -681,7 +640,7 @@ func verifyGenerationConsistency(
 		return false
 	}
 
-	afterEpoch := repochange.CurrentEpoch(s.root.Path)
+	afterEpoch := s.currentEpoch()
 	if afterStatus.Instance != pinnedStatus.Instance || afterStatus.Revision != pinnedStatus.Revision {
 		return false
 	}

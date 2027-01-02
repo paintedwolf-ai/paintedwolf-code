@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,10 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type dispatchedHookBudgets struct {
@@ -319,7 +321,7 @@ func runBreakLedgerPropertySeed(t *testing.T, cfg compaction.CompactionConfig, p
 			if len(h.canonical) > 0 {
 				ed := h.canonical[0]
 				ed.Content = fmt.Sprintf("edited-%d-%d", seed, step)
-				_, err := st.Transcript.UpdateMessage(ctx, sess.ID, ed.ID, ed)
+				_, err := storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, ed.ID, ed)
 				testutil.FailErr(t, "edit covered row", err)
 				h.canonical, err = st.Transcript.GetMessages(ctx, sess.ID)
 				testutil.FailErr(t, "reload canonical", err)
@@ -410,7 +412,7 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 	// Edit covered row m2 -> view becomes non-current -> req2 drops back to gen 0.
 	edited := canonical[1]
 	edited.Content = "a1 edited"
-	_, err = st.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+	_, err = storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit covered row", err)
 	hist2, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "load 2", err)
@@ -428,11 +430,11 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 		t.Fatalf("req2 missing summary removal receipt for history:summary:sum-inv: %+v", receipts2)
 	}
 
-	// 2. Rendering authority change (recall flipped via offered tools) emits ReceiptRecoveryChanged.
+	// 2. Rendering authority change (recordsReadable flipped) emits ReceiptRecoveryChanged.
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	req3, err := svc.FitRequest(ctx, sess, hist2, modelcall.CompletionRequest{
 		Model:      sess.Model,
 		Messages:   hist2,
-		Tools:      []tools.ToolMeta{{Name: "recall"}},
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator"},
 	}, &dispatchedHookBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit 3", err)
@@ -807,7 +809,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				Generation: 1, CoveredThroughOrd: 1, CoveredThroughID: "u1",
 				Messages: []api.Message{makeCompactionSummaryMsg("sum-tbl", "Earlier summary.")},
 			}
-			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2, true)
+			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2)
 			testutil.FailErr(t, "splice send 1", err)
 			state1 := buildHistoryCutState(requestBuild{
 				view: view, key: key, work: markRow(canonical1[1]), workDim: cutoffLimitRows,
@@ -820,7 +822,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				canonical2[1].Content = "Canonical content mutated in same step."
 				canonical2[1].Seq = 99
 			}
-			out2, short2, err := spliceView(ctx, canonical2, view, "", 4, true)
+			out2, short2, err := spliceView(ctx, canonical2, view, "", 4)
 			testutil.FailErr(t, "splice send 2", err)
 			if tc.mutateUnshortened {
 				for i := range out2 {
@@ -866,5 +868,64 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An answer settles after the feedback on its drafts, so its row joins behind
+// rows with a higher ord. Nothing already sent changed, and nothing is recorded
+// as changed; the same row in front of them is a change.
+func TestAnswerSettledAfterItsFeedbackIsAnAppend(t *testing.T) {
+	row := func(ord int64) api.Message {
+		return api.Message{ID: fmt.Sprintf("row-%d", ord), Ord: ord, Role: api.MessageRoleAssistant, Content: "text"}
+	}
+	build := func(rows ...api.Message) modelcall.HistoryCutState {
+		return buildHistoryCutState(requestBuild{key: cutoffKey{provider: "mock", model: "mock", window: 131072}, canonicalSource: rows}, rows, rows, false)
+	}
+	before := build(row(1), row(3), row(4))
+	for name, tc := range map[string]struct {
+		sent    []api.Message
+		changed bool
+	}{
+		"behind them":      {sent: []api.Message{row(1), row(3), row(4), row(2), row(5)}},
+		"in front of them": {sent: []api.Message{row(1), row(2), row(3), row(4), row(5)}, changed: true},
+	} {
+		_, receipts := build(tc.sent...).Transition(before, true)
+		if got := slices.ContainsFunc(receipts, func(r modelcall.PromptChangeReceipt) bool { return r.Kind == modelcall.ReceiptLineageChanged }); got != tc.changed {
+			t.Errorf("%s: recorded as changed = %v, want %v: %+v", name, got, tc.changed, receipts)
+		}
+	}
+}
+
+// A skill's text stands after the tool results that loaded it. When a cut takes
+// those away it moves, and the record names the cut; without one it does not.
+func TestSkillTextMovedByACutIsRecorded(t *testing.T) {
+	skill := func(text string) api.Message {
+		return api.Message{ID: "host-skill-procedure", Role: api.MessageRoleSystem, Content: text,
+			RequestAssembly: requestframe.State{Role: requestframe.SkillProcedure}}
+	}
+	row := func(ord int64) api.Message {
+		return api.Message{ID: fmt.Sprintf("row-%d", ord), Ord: ord, Role: api.MessageRoleAssistant, Content: "text"}
+	}
+	key := cutoffKey{provider: "mock", model: "mock", window: 131072}
+	all := []api.Message{row(1), row(2), row(3), row(4)}
+	before := buildHistoryCutState(requestBuild{key: key, canonicalSource: all},
+		all, []api.Message{all[0], all[1], skill("steps"), all[2], all[3]}, false)
+	for name, tc := range map[string]struct {
+		work int64
+		sent []api.Message
+		want bool
+	}{
+		"cut away its results": {work: 2, sent: []api.Message{all[2], skill("steps"), all[3]}, want: true},
+		"taken out by the cut": {work: 2, sent: []api.Message{all[2], all[3]}, want: true},
+		"other text":           {work: 2, sent: []api.Message{all[2], skill("other steps"), all[3]}},
+		"moved without a cut":  {sent: []api.Message{all[0], all[1], all[2], skill("steps"), all[3]}},
+	} {
+		after := buildHistoryCutState(requestBuild{key: key, work: cutoffMark{ord: tc.work}, canonicalSource: all}, all, tc.sent, false)
+		entry := modelcall.PromptSourceEntry{SourceID: "history:host-skill-procedure", Tier: modelcall.PromptSourceTierHistory, RowKind: "system", Revision: "gen:0"}
+		_, receipts := after.Transition(before, true)
+		got := slices.ContainsFunc(receipts, func(r modelcall.PromptChangeReceipt) bool { return r.CoversReorder(entry) })
+		if got != tc.want {
+			t.Errorf("%s: recorded = %v, want %v: %+v", name, got, tc.want, receipts)
+		}
 	}
 }

@@ -27,6 +27,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -161,7 +162,7 @@ func (h *ReportTestHarness) CreateCompletedRun(t *testing.T, runID, workflowID, 
 		Status: wire.WorkflowRunStatusComplete, CurrentPhase: phase,
 		CompletedAt: &at, CreatedAt: at, UpdatedAt: at,
 	}
-	testutil.FailErr(t, "create run", h.RunStore.State.CreateState(t.Context(), run, h.WorkDir, nil))
+	testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), h.RunStore, run, h.WorkDir, nil))
 	return run
 }
 

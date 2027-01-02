@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -34,7 +35,7 @@ func TestSharedFindingsReadsAllPagesAndPointLookupsThroughRealSQLStore(t *testin
 	sqlDB := testdbfixture.Open(t, "shared_findings.db")
 	const sessionID = "sess-findings-paged"
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
-	realStore := findings.NewSQLStore(sqlDB)
+	realStore := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 
 	const total = 250
 	for i := 1; i <= total; i++ {

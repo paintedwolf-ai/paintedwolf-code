@@ -51,7 +51,7 @@ func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
 
 // A guidance document breaking any declared rule is refused at load.
 func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
-	const helpPages = "pages: {inventory: a, summary: a, no_match: a, packages: a, example: a}\n"
+	const helpPages = "pages: {inventory: a, summary: a, no_match: a, closest: a, packages: a, example: a}\n"
 	pages := helpPages + "diagnostics: {format: a, alternatives: a"
 	for _, name := range []string{"distribution_name", "import_alias", "import_casing", "missing", "mutation"} {
 		pages += ", " + name + ": {message: a, suggestion: a}"

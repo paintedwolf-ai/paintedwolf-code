@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -77,7 +78,9 @@ func prepareRecoveryArea(rootPath string) error {
 	if err := root.MkdirAll(rel, 0o700); err != nil {
 		return err
 	}
-	_ = gitrepo.EnsureRecoveryExcluded(rootPath)
+	if err := gitrepo.EnsureRecoveryExcluded(rootPath); err != nil {
+		slog.Warn("the recovery folder could not be excluded from Git", "error", err)
+	}
 	return nil
 }
 
@@ -371,7 +374,10 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	plan.NativeTrash.Receipt = receipt
 	// Persist the recovery location even if the native service lost its final acknowledgement.
 	if err := s.Journal.update(ctx, row); err != nil {
-		return err
+		if moveErr == nil {
+			return fseffect.WithOutcome(fseffect.Made, err)
+		}
+		return fseffect.WithOutcome(fseffect.PerhapsMade, errors.Join(err, moveErr))
 	}
 	current, statErr := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(identity, current)) {

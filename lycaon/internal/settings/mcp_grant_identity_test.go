@@ -40,7 +40,9 @@ func TestRegisteredMCPGrantScopeBoundaries(t *testing.T) {
 				t.Fatalf("unapproved MCP action must ask: %+v", first)
 			}
 			var selected *hitl.ApprovalGrantOffer
-			for _, offer := range approvals.GrantOffers(action, first) {
+			offers, offerErr := approvals.GrantOffers(action, first)
+			testutil.FailErr(t, "build approval offers", offerErr)
+			for _, offer := range offers {
 				if offer.Scope == scope && offer.Grant.Predicate.Category == "mcp" {
 					copy := offer
 					selected = &copy

@@ -107,11 +107,11 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 		RequestConsented: egressgate.RequestConsented(ctx, ep.Host, ep.Port),
 	}
 	if cmd.UserRule != nil {
-		facts.UserRule = &gate.UserRule{
+		facts.UserRules = []gate.UserRule{{
 			Category: cmd.UserRule.Category,
 			Pattern:  cmd.UserRule.Pattern,
 			Subject:  cmd.UserRule.Subject,
-		}
+		}}
 	}
 	var approvalMatches []hitl.ApprovalRuleMatch
 	if cmd.UserRule != nil {
@@ -148,11 +148,11 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 			CorrelationID: detection.CorrelationID,
 		}
 		// Authority-misuse rules apply to both local and external effects.
-		facts.Detection = &gate.Match{
+		facts.Detections = []gate.Match{{
 			PackID: det.PackID, RuleID: det.RuleID, RuleTitle: det.RuleTitle, Level: det.Level,
 			External: det.External || !det.Tagged, Local: det.Local,
 			Unrecoverable: det.Unrecoverable || !det.Tagged,
-		}
+		}}
 	}
 
 	// Whether a retrieval contract covers the dial depends on exposure, and
@@ -309,7 +309,11 @@ func preparePreRunEgress(
 		if !needsAsk {
 			continue
 		}
-		_, err := e.Approvals.raiseAndWaitToolApproval(prepCtx, e.Network.egressToolApprovalRaise(raise))
+		in, err := e.Network.egressToolApprovalRaise(raise)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, err = e.Approvals.raiseAndWaitToolApproval(prepCtx, in)
 		if err == nil {
 			continue
 		}

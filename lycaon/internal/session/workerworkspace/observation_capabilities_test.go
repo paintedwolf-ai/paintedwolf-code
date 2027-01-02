@@ -94,7 +94,7 @@ func TestOrdinaryWorkspacePreparationSuppliesEagerCopyFactsWithoutTestInjection(
 		"job-prod-eager",
 	)
 	testutil.FailErr(t, "CreateWorkerBranch", err)
-	t.Cleanup(func() { _ = wsMgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = wsMgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 
 	// The service finds the prepared view's facts itself; nothing binds capabilities by hand.
 	svc := workerworkspace.New(nil, nil, nil)
@@ -192,7 +192,7 @@ func TestOrdinaryWorkspacePreparationSuppliesMountedPartialAttributionFactsWitho
 		"job-prod-nfs",
 	)
 	testutil.FailErr(t, "CreateWorkerBranch mounted", err)
-	t.Cleanup(func() { _ = wsMgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = wsMgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 
 	// Construct production workerworkspace.Service and record observations WITHOUT any test-only capability injection.
 	svc := workerworkspace.New(nil, nil, nil)
@@ -229,7 +229,6 @@ func TestOrdinaryWorkspacePreparationSuppliesMountedPartialAttributionFactsWitho
 		t.Fatalf("expected CompletenessPartialKernelCached on tracker facts, got %+v", facts)
 	}
 
-	tr.RecordNegativeLookup(layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/newfile.go"})
 	receipt, ok := svc.BindVerificationReceipt("job-prod-nfs", "sess-nfs", trunkDir, binding.Root, "chk-nfs-1", "ckpt-nfs", []string{"primary"})
 	if !ok || receipt.ReadAttributionCompleteness != observation.CompletenessPartialKernelCached {
 		t.Fatalf("expected binding to preserve CompletenessPartialKernelCached, got %+v (ok=%v)", receipt, ok)

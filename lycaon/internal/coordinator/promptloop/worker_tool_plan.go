@@ -18,31 +18,29 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// compileWorkerToolPlan starts from profile-filtered capabilities, never the coordinator roster.
-// It also returns the floor, the plan before loaded and resource-implied tools join it.
-func (l *promptContext) compileWorkerToolPlan(ctx context.Context, selection offerSelection, sess *api.Session, metas []tools.ToolMeta, activated map[string]bool) (plan, floor toolsurface.Plan) {
-	floor = l.workerToolFloor(metas)
-	plan = floor
+// compileWorkerToolPlan joins loaded and resource-implied tools to the worker's floor.
+func (l *promptContext) compileWorkerToolPlan(ctx context.Context, selection offerSelection, sess *api.Session, floor toolsurface.Plan, activated map[string]bool) toolsurface.Plan {
+	plan := floor
 	for name := range activated {
 		if plan.Addressable(name) {
 			plan = selection.promote(plan, modelcall.ToolActivation, name)
 		}
 	}
-	for _, name := range toolcontract.Implied(l.liveResources(ctx, sess)) {
+	for _, name := range l.joinedControls(sess, toolcontract.Implied(l.liveResources(ctx, sess))) {
 		if plan.Addressable(name) {
 			plan = selection.promote(plan, modelcall.ToolResource, name)
 		}
 	}
-	return plan, floor
+	return plan
 }
 
+// workerToolFloor starts from profile-filtered capabilities, never the coordinator roster.
 func (l *promptContext) workerToolFloor(metas []tools.ToolMeta) toolsurface.Plan {
 	mcp := tools.PlanMCPTools(metas, nil)
 	var immediate, deferred []string
@@ -145,16 +143,31 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	if surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
-	all := l.resolveMCPMetas(ctx, sess, l.Deps.Policy.ListForPrompt(listCtx, sess, profileID))
-	// Presentation filters cannot revoke a standing grant.
-	if l.Deps.ReconcileStandingTools != nil {
-		l.Deps.ReconcileStandingTools(ctx, sess, all)
+	if sess.IsWorkerChild() && l.Deps.HostFacts != nil {
+		host, err := l.Deps.HostFacts(ctx, sess, profileID)
+		if err != nil {
+			return out, fmt.Errorf("worker host facts: %w", err)
+		}
+		out.workerHost = &host
+		listCtx = toolpolicy.WithPythonSource(listCtx, host.PythonSession.Source)
 	}
-	var activated map[string]bool
-	if loadStanding != nil {
-		activated = loadStanding(sess)
+	listed, err := l.Deps.Policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		return TurnTools{}, err
 	}
-	out.loadedTools = activated
+	all := l.resolveMCPMetas(ctx, sess, listed)
+	permitted := all
+	// standing tells the loaded tools what this request could offer before it
+	// reads them. Presentation filters cannot revoke a standing grant.
+	standing := func(plan toolsurface.Plan) map[string]bool {
+		if l.Deps.ReconcileStandingTools != nil {
+			l.Deps.ReconcileStandingTools(ctx, sess, permitted, filterToolPlanForPermitted(plan, all, make(modelcall.ToolSelection)))
+		}
+		if loadStanding != nil {
+			out.loadedTools = loadStanding(sess)
+		}
+		return out.loadedTools
+	}
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}
@@ -166,10 +179,11 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		}
 	}
 	if !isCoordinator || profileID != prompts.CoordinatorProfileID {
-		plan, floor := l.compileWorkerToolPlan(ctx, selection, sess, all, activated)
+		floor := l.workerToolFloor(all)
 		if sess != nil && sess.Mode == api.SessionModeAsk {
-			plan = clampAskMode(plan, all)
+			floor = clampAskMode(floor, all)
 		}
+		plan := l.compileWorkerToolPlan(ctx, selection, sess, floor, standing(floor))
 		selection.withhold(plan, all)
 		filtered := make([]tools.ToolMeta, 0, len(all))
 		for _, meta := range all {
@@ -193,39 +207,37 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		for i, meta := range filtered {
 			selection.offer(meta, out.Metas[i], "", nil, unprojected)
 		}
-		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false, nil)
+		out.DeferredSchemas = deferredToolSchemas(plan, "", all, false)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
-	rootCount := l.projectRootCount(ctx, sess)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return out, err
+	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
 		return out, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
 	}
-	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	ask := sess != nil && sess.Mode == api.SessionModeAsk
 	if ask {
-		taskAllowlist = readOnlySpawnAllowlist(taskAllowlist)
 		plan = addAskWorkflowTools(plan, frame.RunContext, rootCount)
 	}
 	floor := plan
-	openWorld := plan.Immediate("request_tools")
-	mcpPlan := tools.PlanMCPTools(all, activated)
-	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
-	plan = l.compileRuntimeToolPlanForSurface(ctx, selection, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
-	plan = filterToolPlanForRootCount(plan, rootCount)
-	if ask {
-		plan = clampAskMode(plan, all)
-		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
+	workerAff := l.derivedWorkerAffordances(ctx, sess)
+	narrow := func(plan toolsurface.Plan) toolsurface.Plan {
+		plan = filterToolPlanForRootCount(plan, rootCount)
+		if ask {
+			plan = clampAskMode(plan, all)
 		}
-		all = ProjectAskToolMetas(all)
+		return plan
 	}
+	plan = l.openWorldPlan(selection, plan, all, tools.PlanMCPTools(all, nil))
+	plan = narrow(l.compileRuntimeToolPlan(ctx, selection, plan, all, standing(narrow(plan)), sess))
 	selection.withhold(plan, all)
-	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
-	verdict := phaseVerdictSchema(frame)
-	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist, verdict), floor), plan
-	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true, verdict)
+	plan = filterToolPlanForPermitted(plan, all, selection.decisions)
+	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected), floor), plan
+	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, true)
 	out.WorkerRoster = tools.TurnWorkerRoster{
 		Known:      workerAff.Roster.Known,
 		Unreadable: workerAff.Roster.Unreadable,
@@ -236,7 +248,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 
 // deferredToolSchemas projects the provider schemas of the plan's deferred
 // tools as a load would offer them.
-func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
+func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, coordinator bool) map[string]map[string]any {
 	if len(plan.DeferredNames()) == 0 {
 		return nil
 	}
@@ -247,7 +259,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(surfaceID, meta)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}
@@ -271,9 +283,9 @@ func filterToolPlanForRootCount(plan toolsurface.Plan, rootCount int) toolsurfac
 }
 
 // filterToolPlanForPermitted reconciles the compiled plan with the policy-filtered
-// metas and spawn allowlist so provider schemas, procedure flags, discovery,
+// metas so provider schemas, procedure flags, discovery,
 // and execution admission all read one final plan.
-func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowlist []string, decisions modelcall.ToolSelection) toolsurface.Plan {
+func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, decisions modelcall.ToolSelection) toolsurface.Plan {
 	permitted := make(map[string]bool, len(all))
 	for _, meta := range all {
 		permitted[meta.Name] = true
@@ -284,20 +296,7 @@ func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, tas
 			plan = plan.Without(name)
 		}
 	}
-	if taskAllowlist != nil && len(taskAllowlist) == 0 {
-		decisions.Withhold("task", modelcall.ToolSpawnScope)
-		plan = plan.Without("task")
-	}
 	return plan
-}
-
-// phaseVerdictSchema is the submit_verdict call the active review phase
-// accepts, or nil outside one.
-func phaseVerdictSchema(frame inject.CoordinatorTurnFrame) map[string]any {
-	if exit := frame.Runtime.PhaseExit; exit != nil {
-		return exit.SubmitVerdictArgsSchema
-	}
-	return nil
 }
 
 // orderOffered orders a request's tools for the provider's cached tools
@@ -329,48 +328,12 @@ func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, 
 	return out
 }
 
-func (l *promptContext) compileRuntimeToolPlanForSurface(
-	ctx context.Context,
-	selection offerSelection,
-	plan toolsurface.Plan,
-	surfaceID string,
-	runCtx api.CoordinatorRunContext,
-	metas []tools.ToolMeta,
-	activated map[string]bool,
-	mcpPlan tools.MCPToolPlan,
-	openWorld bool,
-	sess *api.Session,
-	derivedWorkerTools ...string,
-) toolsurface.Plan {
-	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == string(api.AdvanceWhenGateMetCoordinator) {
-		plan = selection.promote(plan, modelcall.ToolWorkflow, "workflow_advance")
-	}
+// openWorldPlan applies the web setting to a step's plan and, where the step
+// can request tools, adds the connected tools.
+func (l *promptContext) openWorldPlan(selection offerSelection, plan toolsurface.Plan, metas []tools.ToolMeta, mcpPlan tools.MCPToolPlan) toolsurface.Plan {
+	openWorld := plan.Immediate("request_tools")
 	if !l.webSearchEnabled() {
 		plan = plan.Without(webresearch.SearchToolName, webresearch.FetchURLToolName)
-	}
-	resources := l.liveResources(ctx, sess)
-	nonWatchResources := resources
-	nonWatchResources.Watches = false
-	plan = selection.promote(plan, modelcall.ToolResource, toolcontract.Implied(nonWatchResources)...)
-	if resources.Watches && surface.AllowsWatchManagement(surfaceID) {
-		plan = selection.promote(plan, modelcall.ToolResource, "watch_control")
-		if plan.Addressable("wait") {
-			plan = selection.promote(plan, modelcall.ToolResource, "wait")
-		}
-	}
-	permitted := make(map[string]bool, len(metas))
-	for _, meta := range metas {
-		permitted[meta.Name] = true
-	}
-	for _, name := range derivedWorkerTools {
-		if plan.Addressable(name) && permitted[name] {
-			plan = selection.promote(plan, modelcall.ToolWorkers, name)
-		}
-	}
-	for name := range activated {
-		if (plan.Addressable(name) || !toolcontract.IsCatalog(name)) && permitted[name] {
-			plan = selection.promote(plan, modelcall.ToolActivation, name)
-		}
 	}
 	if !openWorld {
 		return plan
@@ -383,6 +346,34 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 			plan = selection.promote(plan, modelcall.ToolBinding, meta.Name)
 		} else {
 			plan = plan.Defer(meta.Name)
+		}
+	}
+	return plan
+}
+
+// compileRuntimeToolPlan joins resource-implied and loaded tools to a step's plan.
+func (l *promptContext) compileRuntimeToolPlan(
+	ctx context.Context,
+	selection offerSelection,
+	plan toolsurface.Plan,
+	metas []tools.ToolMeta,
+	activated map[string]bool,
+	sess *api.Session,
+) toolsurface.Plan {
+	permitted := make(map[string]bool, len(metas))
+	for _, meta := range metas {
+		permitted[meta.Name] = true
+	}
+	// A resource may come from a step whose tools could start it, or from a
+	// workflow: a step without the launcher still gets the controls.
+	for _, name := range l.joinedControls(sess, toolcontract.Implied(l.liveResources(ctx, sess))) {
+		if permitted[name] && (plan.Addressable(name) || toolcontract.ResourceControl(name)) {
+			plan = selection.promote(plan, modelcall.ToolResource, name)
+		}
+	}
+	for name := range activated {
+		if (plan.Addressable(name) || !toolcontract.IsCatalog(name)) && permitted[name] {
+			plan = selection.promote(plan, modelcall.ToolActivation, name)
 		}
 	}
 	return plan
@@ -421,6 +412,16 @@ func trimPromptToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
 	return out
 }
 
+// joinedControls adds the controls and worker tools that earlier requests of
+// the chat were offered, so the end of a resource or a worker withdraws no tool
+// from the cached prefix.
+func (l *promptContext) joinedControls(sess *api.Session, live []string) []string {
+	if l == nil || l.Deps.JoinControls == nil || sess == nil {
+		return live
+	}
+	return l.Deps.JoinControls(sess.ID, live)
+}
+
 func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) toolcontract.ResourcePresence {
 	if l == nil || l.Deps.LiveResources == nil || sess == nil {
 		return toolcontract.ResourcePresence{}
@@ -428,32 +429,21 @@ func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) to
 	return l.Deps.LiveResources(ctx, sess.ID)
 }
 
-func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances {
+func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session) WorkerToolAffordances {
 	if l == nil || l.Deps.WorkerAffordances == nil || sess == nil || sess.IsWorkerChild() {
 		return WorkerToolAffordances{}
 	}
-	return l.Deps.WorkerAffordances(ctx, sess, history)
+	return l.Deps.WorkerAffordances(ctx, sess)
 }
 
-// taskSpawnAllowlistForTurn returns nil for no roster and empty for no agents.
-func taskSpawnAllowlistForTurn(frame inject.CoordinatorTurnFrame) []string {
-	if frame.Roster == nil {
-		return nil
-	}
-	if frame.Roster.Effective == nil {
-		return []string{}
-	}
-	return frame.Roster.Effective
-}
-
-func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) int {
+func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) (int, error) {
 	if l != nil && l.Deps.ProjectRootCount != nil && sess != nil {
 		return l.Deps.ProjectRootCount(ctx, sess)
 	}
 	if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
-		return 1
+		return 1, nil
 	}
-	return 0
+	return 0, nil
 }
 
 func (l *promptContext) activeDeferredTools(sess *api.Session) map[string]bool {
@@ -500,13 +490,4 @@ func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.S
 		return l.Deps.OrchestrateCounts(ctx, sess)
 	}
 	return l.implementSessionState(ctx, sess)
-}
-
-func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
-	if !plan.Immediate(toolcontract.ToolUpdateProgress) {
-		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandHideProgress: true,
-		})
-	}
-	return meta
 }

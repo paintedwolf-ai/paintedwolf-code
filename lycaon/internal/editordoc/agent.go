@@ -22,11 +22,15 @@ type AgentEdit struct {
 	ExpectedRevision int64
 	ReviewedRevision int64
 	Content          string
-	OperationID      string
-	SessionID        string
-	Turn             int
-	ToolCallID       string
-	ToolName         string
+	// Encoding makes Content the finished text of the file: it lands in this
+	// encoding with its own line endings, and the document takes over both.
+	// Empty keeps the document's.
+	Encoding    string `json:",omitempty"`
+	OperationID string
+	SessionID   string
+	Turn        int
+	ToolCallID  string
+	ToolName    string
 	// Pin anchors the edit and checks for external changes.
 	Pin *ExecutionPin `json:",omitempty"`
 }
@@ -38,6 +42,14 @@ type AgentEditResult struct {
 	Saved            bool
 	// HeldVersionID addresses the retained state holding an unsaved edit.
 	HeldVersionID string
+	// Replayed reports that OperationID matched an existing durable receipt
+	// and did not apply a new edit.
+	Replayed bool
+	// CommittedRevision is the document revision produced by OperationID itself,
+	// even when Document reflects later intervening edits on replay.
+	CommittedRevision int64
+	// CommittedSHA256 identifies the file saved by this operation when known.
+	CommittedSHA256 string
 }
 
 // OpenText opens editable source into the shared document, including unsaved
@@ -63,10 +75,28 @@ func (s *Service) OpenProjectText(ctx context.Context, p *project.Project, rootI
 		return nil, false, err
 	}
 	d := snapshot.Document
-	if d == nil || (d.Absent && !d.HoldsDraft()) {
+	if d == nil || (d.Absent && !d.holdsUnsavedText()) {
 		return nil, false, nil
 	}
 	return d, true, nil
+}
+
+// UnsavedText returns the document at path while its draft differs from the
+// file. It only reads, inside ctx's statement snapshot when one is active, so
+// a document without unsaved edits is left to the file itself.
+func (s *Service) UnsavedText(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (*Document, bool, error) {
+	if s == nil || s.store == nil {
+		return nil, false, nil
+	}
+	p, err := s.projectBranch(ctx, projectID, branch)
+	if err != nil {
+		return nil, false, err
+	}
+	d, err := s.store.getUnsaved(ctx, p.ID, p.BranchForRoot(rootID), rootID, path)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	return d, err == nil, err
 }
 
 // DirtyRootDraft is a bounded root-scoped projection of one dirty editor buffer.
@@ -113,7 +143,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	defer func() { _ = tx.Rollback() }()
 
 	metaRows, err := tx.QueryContext(ctx,
-		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND dirty = 1 ORDER BY path, id`,
+		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND `+storedb.UnsavedEditorText+` ORDER BY path, id`, // #nosec G202 -- a fixed condition
 		p.ID, targetBranch, rootID,
 	)
 	if err != nil {
@@ -188,7 +218,8 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	return out, nil
 }
 
-// DirtyDocuments lists documents holding unsaved edits, including deleted files.
+// DirtyDocuments lists the unsaved texts an agent reads instead of a file,
+// including deleted ones. A diverged document's file is read as it is.
 func (s *Service) DirtyDocuments(ctx context.Context, projectID string, branch sourcebranch.ID) ([]*Document, error) {
 	if s == nil || s.store == nil {
 		return nil, nil
@@ -197,13 +228,13 @@ func (s *Service) DirtyDocuments(ctx context.Context, projectID string, branch s
 	if err != nil {
 		return nil, err
 	}
-	documents, err := s.store.queryDocuments(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id=? AND dirty=1 ORDER BY path,id`, p.ID)
+	documents, err := s.store.queryDocuments(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id=? AND diverged=0 AND `+storedb.UnsavedEditorText+` ORDER BY path,id`, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	result := make([]*Document, 0)
 	for _, d := range documents {
-		if d.Dirty && d.BranchID == p.BranchForRoot(d.RootID) {
+		if d.BranchID == p.BranchForRoot(d.RootID) {
 			result = append(result, d)
 		}
 	}
@@ -222,15 +253,11 @@ func (a *AgentService) ApplyAgentEdit(ctx context.Context, in AgentEdit) (*Agent
 
 // prepareRetainedAgentEdit publishes accepted bytes before document commit.
 func (b agentBatchPlanner) prepareRetainedAgentEdit(ctx context.Context, d *Document, in AgentEdit) (sourceledger.PreparedHeldEdit, error) {
-	content, err := b.s.serializeDocumentContent(ctx, d, d.Draft, nil)
+	file, err := b.s.draftFileText(ctx, d)
 	if err != nil {
-		if d.Diverged {
-			content = textfile.SerializeEOL(d.Draft, d.EOL)
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
-	encoded, err := textfile.EncodeBounded(content, d.Encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
+	encoded, err := file.bytes()
 	if err != nil {
 		return nil, err
 	}

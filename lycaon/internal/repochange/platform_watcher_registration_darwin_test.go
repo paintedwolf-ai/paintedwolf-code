@@ -18,7 +18,7 @@ import (
 func TestFSEventsRegistrationPreservesFullCallbackBuffer(t *testing.T) {
 	const root = "/project"
 	var queued int
-	stream, err := startFSEventStream(root, func(stream *fsevents.EventStream) error {
+	stream, err := startFSEventStreamPaths([]string{root}, func(stream *fsevents.EventStream) error {
 		if len(stream.Paths) != 1 || stream.Paths[0] != root || stream.Resume || stream.EventID != 0 {
 			t.Fatalf("unexpected live since-now registration config: paths=%v resume=%v eventID=%d", stream.Paths, stream.Resume, stream.EventID)
 		}
@@ -44,7 +44,7 @@ func TestFSEventsRegistrationPreservesFullCallbackBuffer(t *testing.T) {
 
 func TestFSEventsRegistrationReturnsStartFailure(t *testing.T) {
 	want := errors.New("native registration refused")
-	stream, err := startFSEventStream("/project", func(*fsevents.EventStream) error { return want })
+	stream, err := startFSEventStreamPaths([]string{"/project"}, func(*fsevents.EventStream) error { return want })
 	if stream != nil || !errors.Is(err, want) {
 		t.Fatalf("stream=%v error=%v, want registration failure", stream, err)
 	}
@@ -72,24 +72,24 @@ func TestFSEventsAdmissionCapacityFailureAndCloseRelease(t *testing.T) {
 			t.Fatal("no watch capacity to use up")
 		}
 		started := false
-		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+		pump, err := admitFSEventStream("/project", func(*fsevents.EventStream) error {
 			started = true
 			return nil
 		})
-		if !errors.Is(err, descriptors.ErrCapacity) || stream != nil || lease != nil || started {
-			t.Fatalf("stream=%v lease=%v started=%v error=%v, want ErrCapacity before the start", stream, lease, started, err)
+		if !errors.Is(err, descriptors.ErrCapacity) || pump != nil || started {
+			t.Fatalf("pump=%v started=%v error=%v, want ErrCapacity before the start", pump, started, err)
 		}
 	})
 
 	t.Run("a failed start returns its capacity", func(t *testing.T) {
 		before, refused := watching(), errors.New("start refused")
 		during := before
-		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+		pump, err := admitFSEventStream("/project", func(*fsevents.EventStream) error {
 			during = watching()
 			return refused
 		})
-		if !errors.Is(err, refused) || stream != nil || lease != nil {
-			t.Fatalf("stream=%v lease=%v error=%v, want the start failure", stream, lease, err)
+		if !errors.Is(err, refused) || pump != nil {
+			t.Fatalf("pump=%v error=%v, want the start failure", pump, err)
 		}
 		if after := watching(); during <= before || after != before {
 			t.Fatalf("watch capacity in use: before=%d during=%d after=%d", before, during, after)

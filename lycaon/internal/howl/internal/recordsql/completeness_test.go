@@ -26,6 +26,7 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.LedgerWindow:      recordrelations.ReasonSettling,
 		recordrelations.GitHistory:        recordrelations.ReasonShallowHistory,
 		recordrelations.InventoryRevision: recordrelations.ReasonInventoryRevisionMoved,
+		recordrelations.HostSnapshot:      recordrelations.ReasonUnobserved,
 	}
 	disallowedReason := map[recordrelations.Completeness]recordrelations.IncompleteReason{
 		recordrelations.DeliveryOnly:      recordrelations.ReasonShallowHistory,
@@ -33,6 +34,7 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.LedgerWindow:      recordrelations.ReasonInventoryRevisionMoved,
 		recordrelations.GitHistory:        recordrelations.ReasonSettling,
 		recordrelations.InventoryRevision: recordrelations.ReasonShallowHistory,
+		recordrelations.HostSnapshot:      recordrelations.ReasonShallowHistory,
 	}
 	seenRules := map[recordrelations.Completeness]bool{}
 	testedRelations := 0
@@ -55,13 +57,14 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			v := reflect.ValueOf(readers).Elem()
 			field := v.FieldByName(goName(string(rel.Name)))
 			rowType := field.Type().Out(0).Elem()
+			fieldStr := fakeFieldString(t)
 			currentInc := []recordrelations.Incomplete{{Reason: reason, Subject: "sub-1", Count: 2}}
 			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
 				row := reflect.New(rowType).Elem()
 				for i := range row.NumField() {
 					f := row.Field(i)
 					if f.Kind() == reflect.String {
-						f.SetString("x")
+						f.SetString(fieldStr(rel.Name, rowType.Field(i).Name))
 					} else if f.Kind() == reflect.Int64 {
 						f.SetInt(1)
 					}

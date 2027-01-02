@@ -10,15 +10,15 @@ when: paintedwolf.rejection_code == "CWD_SCRATCH_NOT_VERIFICATION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: '`verify` cwd cannot be session scratch'
-what: Verification commands cannot run with scratch working directory {{ paintedwolf.cwd }}.
+message: A check cannot run in session scratch
+what: A check cannot run in the scratch folder {{ paintedwolf.cwd }}.
 cause: Verification checks validate workspace or repository state and must run in an attached folder.
-why: Session scratch (@scratch) is ephemeral and outside the version-controlled project tree.
-fix: Run verification commands within the session folder or another attached folder (@label/path), not in @scratch.
-instead: Branch on Code; run verification targets against session-folder or @label paths
+why: The scratch folder is temporary and lies outside the project.
+fix: Run the check in the session folder or in another folder of the chat.
+instead: Run the check in a folder of the project
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      cwd: '@scratch'
+      cwd: '$scratch'
       profile: implement
-      tool: verify
+      tool: command

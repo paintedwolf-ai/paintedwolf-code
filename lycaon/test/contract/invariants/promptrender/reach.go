@@ -9,8 +9,10 @@ import (
 
 	"crypto/sha256"
 	"encoding/hex"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -135,6 +137,9 @@ func checkClaimBlock(
 		Subject: subject,
 		Text:    text,
 	})
+	if subject.Kind == toolvocabtest.SubjectKindSelfNow && auth.Reader.Valid() && !isAuthoringMetaDoc(label) {
+		viols = append(viols, offeredStatementViolations(text, auth.Reader)...)
+	}
 	var diags []toolvocabtest.BacktickSpan
 	if checkBackticks && s.Vocab != nil && !isAuthoringMetaDoc(label) {
 		diags = s.Vocab.CheckProse(label, text)
@@ -197,6 +202,19 @@ func informKickIDs(reg *anchor.Registry, prefix string, extra ...string) []strin
 	return ids
 }
 
+// workerKickIDs lists the notices a worker reads: its own, and each session
+// notice whose binding limits it to no surface.
+func workerKickIDs(reg *anchor.Registry) []string {
+	ids := informKickIDs(reg, "worker-")
+	for _, b := range reg.AllInform() {
+		if b != nil && b.IsInform() && strings.HasPrefix(b.Render, "coordinator-") && b.Selector.Surface == "" && !slices.Contains(ids, b.Render) {
+			ids = append(ids, b.Render)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // canonicalKickEnvelope is the one fixture the reach invariants render for
 // every recipient; the host-state matrix renders the anchor and occurrence
 // variants.
@@ -241,15 +259,16 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 	}
 	visible := []string{}
 	if worker {
-		visible = []string{"complete_leg"}
+		visible = []string{"command"}
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:           string(st.SessionMode),
-		Profiles:              narrowed,
+		Profiles:              sandbox.ProfilesFor(narrowed, st.RootCount > 0),
 		Schemas:               st.Overlay.Schemas,
 		RootCount:             st.RootCount,
 		HasGit:                st.HasGit,
 		HasAnyGitRoot:         st.HasAnyGitRoot,
+		WorkerLeg:             worker,
 		WebSearch:             st.WebSearch,
 		CommandExternalHidden: st.CommandExternalHidden,
 		SessionScratchDir:     st.SessionScratchDir,
@@ -268,17 +287,18 @@ func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:           string(ws.ParentSessionMode),
-		Profiles:              narrowed,
+		Profiles:              sandbox.ProfilesFor(narrowed, ws.RootCount > 0),
 		Schemas:               ws.Overlay.Schemas,
 		RootCount:             ws.RootCount,
 		HasGit:                ws.HasGit,
 		HasAnyGitRoot:         ws.HasAnyGitRoot,
 		OnWorkerBranch:        ws.OnWorkerBranch,
+		WorkerLeg:             true,
 		WebSearch:             ws.WebSearch,
 		CommandExternalHidden: ws.CommandExternalHidden,
 	}, prompts.TurnProjection{
 		ProfileID: ws.ToolProfile,
-		Offered:   []string{"complete_leg"},
+		Offered:   []string{"command"},
 		Declared:  true,
 	})
 }

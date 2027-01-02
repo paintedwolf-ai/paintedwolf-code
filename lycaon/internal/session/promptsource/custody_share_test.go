@@ -4,18 +4,29 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/project"
-	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type attachedFolders evidence.CitationRoots
+
+func (f attachedFolders) CitationRoots(_ context.Context, sess *api.Session) (evidence.CitationRoots, error) {
+	roots := evidence.CitationRoots(f)
+	for _, root := range f.Roots {
+		if root.ID == sess.WorkspaceRootID {
+			roots.ActiveRootID, roots.ProjectDir = root.ID, root.Path
+		}
+	}
+	return roots, nil
+}
 
 type custodyRepo struct {
 	Sessions
@@ -40,12 +51,12 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	repo := &custodyRepo{
 		sessions: map[string]*api.Session{
 			"chat":   {ID: "chat"},
-			"worker": {ID: "worker", ParentSessionID: "chat"},
+			"worker": {ID: "worker", ParentSessionID: "chat", RootSessionID: "chat"},
 		},
 		committed: map[string][]evidence.ProgramHTTPProvenance{},
 	}
-	m := &Tools{SessionStore: repo, EvidenceStore: repo}
 	dir := t.TempDir()
+	m := &Tools{SessionStore: repo, EvidenceStore: repo, Folders: attachedFolders{ProjectDir: dir}}
 	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
 		testutil.FailErr(t, "create directory", err)
 	}
@@ -55,18 +66,19 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	args := map[string]any{"url": "https://api.example.test/data", "response_path": "out/data.json"}
 	result := `{"status":200,"response_path":"out/data.json","written":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "http_request", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
-	if len(got) != 1 || got[0].UntrustedContent || !slices.Contains(got[0].CustodyPaths, "out/data.json") || !slices.Contains(got[0].ObservedURLs, "https://api.example.test/data") {
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot("", "out/data.json"), External: true, URLs: []string{"https://api.example.test/data"}}}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("chat custody = %+v", got)
 	}
 
-	if err := m.shareCustodyWithChat(t.Context(), "chat", dir, "http_request", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "chat", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "read", map[string]any{"path": "a.go"}, "package a"); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: "package a"}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	if len(repo.committed["chat"]) != 1 {
@@ -74,64 +86,84 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	}
 }
 
-// A worker in another folder of the project than its chat saves pages with a tool
-// and with a command, and so does the chat. Each finds the other's pages where they
-// are, and does not take its own files of the same names for them.
-func TestSavedPagesStayInTheirFolder(t *testing.T) {
-	base := t.TempDir()
-	database := testdbfixture.OpenPath(t, filepath.Join(base, "folders.db"))
-	dirs := map[string]string{}
-	for _, folder := range []string{"app", "vendor"} {
-		dirs[folder] = filepath.Join(base, folder)
-		testutil.FailErr(t, "create folder", os.MkdirAll(dirs[folder], 0o755))
-		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, folder, dirs[folder])
+func TestWorkerCustodyWithoutAddressIsSharedAsExternal(t *testing.T) {
+	repo := &custodyRepo{
+		sessions: map[string]*api.Session{
+			"chat":   {ID: "chat"},
+			"worker": {ID: "worker", ParentSessionID: "chat", RootSessionID: "chat"},
+		},
+		committed: map[string][]evidence.ProgramHTTPProvenance{},
 	}
-	sessions := sessionstore.NewSQL(database)
-	sessions.SetDataDir(base)
-	chat, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create chat", err)
-	worker, err := sessions.Sessions.CreateChild(t.Context(), chat, api.SpawnChildRequest{AgentType: "implementer"})
-	testutil.FailErr(t, "create worker", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE sessions SET workspace_root_id = 'vendor' WHERE id = ?`, worker.ID)
-	testutil.FailErr(t, "move the worker to its folder", err)
+	dir := t.TempDir()
+	m := &Tools{SessionStore: repo, EvidenceStore: repo, Folders: attachedFolders{ProjectDir: dir}}
+	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
+		testutil.FailErr(t, "create directory", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "out", "anon.json"), []byte("{}"), 0o600); err != nil {
+		testutil.FailErr(t, "write file", err)
+	}
+	args := map[string]any{"dest": "out/anon.json"}
+	result := `{"saved":true}`
 
-	scope := sessionscope.New(sessions.Sessions)
-	scope.SetProjects(project.NewSQLRegistry(database))
-	m := &Tools{SessionStore: sessions.Sessions, EvidenceStore: sessions.Evidence, Workspace: scope}
-	const url = "https://downloads.example/page"
-	outside := filepath.Join(dirs["app"], "absolute.txt")
-	for _, path := range []string{"tool.txt", outside} {
-		testutil.FailErr(t, "save a page with a tool", m.shareCustodyWithChat(t.Context(), worker.ID, dirs["vendor"], "http_request",
-			map[string]any{"url": url, "response_path": path}, `{"status":200,"written":true}`))
+	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "fetch_url", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
+		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
-	save := func(target evidence.ProgramProvenanceTarget, path string) {
-		t.Helper()
-		_, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), target,
-			evidence.ProgramHTTPProvenance{ProgramID: "program-" + path, ObservedURLs: []string{url}, CustodyPaths: []string{path}})
-		testutil.FailErr(t, "save a page with a command", err)
+	got := repo.committed["chat"]
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot("", "out/anon.json"), External: true, URLs: []string{}}}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("chat custody without URL = %+v, want %+v", got, want)
 	}
-	fromChat := evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: dirs["app"]}
-	fromWorker := evidence.ProgramProvenanceTarget{SessionID: worker.ID, ChatSessionID: chat.ID, ProjectDir: dirs["vendor"]}
-	save(fromWorker, "command.txt")
-	save(fromChat, "chat.txt")
+}
 
-	for name, lookup := range map[string]struct {
-		from evidence.ProgramProvenanceTarget
-		want map[string]bool
-	}{
-		"chat": {fromChat, map[string]bool{
-			"@vendor/tool.txt": true, "@vendor/command.txt": true, "tool.txt": false, "command.txt": false, "absolute.txt": true, "chat.txt": true,
-		}},
-		"worker": {fromWorker, map[string]bool{
-			"tool.txt": true, "command.txt": true, "@app/chat.txt": true, "chat.txt": false, outside: true, "absolute.txt": false,
-		}},
-	} {
-		for path, want := range lookup.want {
-			got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), lookup.from, []string{path})
-			testutil.FailErr(t, "look up "+path, err)
-			if got.Held != want {
-				t.Errorf("the %s finds %s external: %v, want %v", name, path, got.Held, want)
+// A worker's download is external for the chat in whichever attached folder it was
+// saved and however its path was written, also in a linked checkout. The file of
+// the same name in the other folder is not.
+func TestWorkerDownloadIsExternalInEveryAttachedFolder(t *testing.T) {
+	for _, checkout := range []string{"project", "linked"} {
+		t.Run(checkout, func(t *testing.T) {
+			base := t.TempDir()
+			database := testdbfixture.OpenPath(t, filepath.Join(base, "downloads.db"))
+			var folders attachedFolders
+			dirs := map[string]string{}
+			for _, name := range []string{"app", "vendor"} {
+				attached := filepath.Join(base, "project", name)
+				dirs[name] = filepath.Join(base, checkout, name)
+				testutil.FailErr(t, "create attached folder", os.MkdirAll(attached, 0o755))
+				testutil.FailErr(t, "create working folder", os.MkdirAll(dirs[name], 0o755))
+				id := testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, name, attached)
+				folders.Roots = append(folders.Roots, projectroot.RootRef{ID: id, Label: name, Path: dirs[name], IsPrimary: name == "app"})
 			}
-		}
+			sessions := sessionstore.NewSQL(database)
+			sessions.SetDataDir(base)
+			m := &Tools{SessionStore: sessions.Sessions, EvidenceStore: sessions.Evidence, Folders: folders}
+			for _, tc := range []struct{ worksIn, name, written, savedIn string }{
+				{"app", "bare", "bare", "app"},
+				{"app", "labeled", "@vendor/labeled", "vendor"},
+				{"app", "absolute", filepath.Join(dirs["vendor"], "absolute"), "vendor"},
+				{"vendor", "bare-there", "bare-there", "vendor"},
+				{"vendor", "labeled-back", "@app/labeled-back", "app"},
+				{"vendor", "absolute-back", filepath.Join(dirs["app"], "absolute-back"), "app"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					chat, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+					testutil.FailErr(t, "create chat", err)
+					worker, err := sessions.Sessions.CreateChild(t.Context(), chat, api.SpawnChildRequest{AgentType: "implementer"})
+					testutil.FailErr(t, "create worker", err)
+					worker.WorkspaceRootID = tc.worksIn
+					roots, err := folders.CitationRoots(t.Context(), worker)
+					testutil.FailErr(t, "worker folders", err)
+					testutil.FailErr(t, "share the download", m.shareCustodyWithChat(t.Context(), worker.ID, roots, projectroot.SessionAreas{}, "fetch_url",
+						map[string]any{"url": "https://downloads.example/data", "dest": tc.written}, evidence.ToolOutput{Body: `{"saved":true}`}, evidence.Origin{}))
+					for folder := range dirs {
+						held, err := sessions.Evidence.ExternalCustody(t.Context(), chat.ID, "")
+						testutil.FailErr(t, "look up the file", err)
+						got := held.Of(evidence.FileInRoot(folder, tc.name), nil)
+						if got.Held != (folder == tc.savedIn) {
+							t.Errorf("%s written by a worker in %s: external in %s = %v", tc.written, tc.worksIn, folder, got.Held)
+						}
+					}
+				})
+			}
+		})
 	}
 }

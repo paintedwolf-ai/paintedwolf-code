@@ -30,30 +30,14 @@ func TestSearchGoCallSingleMetaVar(t *testing.T) {
 	}
 }
 
-func TestRewriteGoCall(t *testing.T) {
-	src := []byte("package main\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n")
-	res := run(t, Request{LangName: "go", Source: src, Pattern: `fmt.Println($A)`, Fix: `log.Info($A)`})
-	if !res.Changed {
-		t.Fatal("expected Changed=true")
-	}
-	want := "package main\n\nfunc main() {\n\tlog.Info(\"hi\")\n}\n"
-	if string(res.Rewritten) != want {
-		t.Fatalf("rewrite mismatch:\n got: %q\nwant: %q", res.Rewritten, want)
-	}
-}
-
 func TestEllipsisCapturesArgs(t *testing.T) {
 	src := []byte("package main\n\nfunc main() {\n\tfoo(1, 2, 3)\n}\n")
-	res := run(t, Request{LangName: "go", Source: src, Pattern: `foo($$$ARGS)`, Fix: `bar($$$ARGS)`})
+	res := run(t, Request{LangName: "go", Source: src, Pattern: `foo($$$ARGS)`})
 	if len(res.Matches) != 1 {
 		t.Fatalf("want 1 match, got %d", len(res.Matches))
 	}
 	if got := res.Matches[0].Bindings["ARGS"]; got != "1, 2, 3" {
 		t.Fatalf("ARGS = %q, want %q", got, "1, 2, 3")
-	}
-	want := "package main\n\nfunc main() {\n\tbar(1, 2, 3)\n}\n"
-	if string(res.Rewritten) != want {
-		t.Fatalf("rewrite mismatch:\n got: %q\nwant: %q", res.Rewritten, want)
 	}
 }
 
@@ -80,24 +64,12 @@ func TestTerminalDoesNotOverMatch(t *testing.T) {
 
 func TestTypeScriptUsesDollarExpando(t *testing.T) {
 	src := []byte("const a = foo(1);\nconst b = foo(2);\n")
-	res := run(t, Request{LangName: "typescript", Source: src, Pattern: `foo($A)`, Fix: `bar($A)`})
+	res := run(t, Request{LangName: "typescript", Source: src, Pattern: `foo($A)`})
 	if len(res.Matches) != 2 {
 		t.Fatalf("want 2 matches, got %d", len(res.Matches))
 	}
-	want := "const a = bar(1);\nconst b = bar(2);\n"
-	if string(res.Rewritten) != want {
-		t.Fatalf("rewrite mismatch:\n got: %q\nwant: %q", res.Rewritten, want)
-	}
-}
-
-func TestNoMatchLeavesSourceUnchanged(t *testing.T) {
-	src := []byte("package main\n\nfunc main() {}\n")
-	res := run(t, Request{LangName: "go", Source: src, Pattern: `fmt.Println($A)`, Fix: `log.Info($A)`})
-	if res.Changed {
-		t.Fatal("expected Changed=false")
-	}
-	if string(res.Rewritten) != string(src) {
-		t.Fatalf("source should be unchanged, got %q", res.Rewritten)
+	if a, b := res.Matches[0].Bindings["A"], res.Matches[1].Bindings["A"]; a != "1" || b != "2" {
+		t.Fatalf("bindings = %q, %q", a, b)
 	}
 }
 

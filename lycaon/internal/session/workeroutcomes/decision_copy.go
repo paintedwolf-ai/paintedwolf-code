@@ -1,9 +1,11 @@
 package workeroutcomes
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,21 +14,18 @@ import (
 const workerDecisionSummaryRunes = 160
 
 // FormatWorkerDecision renders a pending coordinator decision.
-func FormatWorkerDecision(agentType string, dec api.WorkerDecisionRequest) (summary, body string) {
+func FormatWorkerDecision(ctx context.Context, agentType string, dec api.WorkerDecisionRequest) (summary, body string, err error) {
 	agent := strings.TrimSpace(agentType)
 	if agent == "" {
 		agent = "worker"
 	}
 	question := strings.TrimSpace(dec.Question)
-	summary = agent + " needs a decision: " +
-		runeclamp.Clamp(question, workerDecisionSummaryRunes)
-	var bodyBuilder strings.Builder
-	bodyBuilder.WriteString("NEEDS DECISION — ")
-	bodyBuilder.WriteString(question)
-	bodyBuilder.WriteString("\nOptions:\n")
-	for i, option := range dec.Options {
-		fmt.Fprintf(&bodyBuilder, "%d. %s\n", i+1, option)
+	summary = agent + " needs a decision: " + runeclamp.Clamp(question, workerDecisionSummaryRunes)
+	body, err = guidance.RenderGuidance(ctx, "utility/worker-decision-request", map[string]any{
+		"question": question, "options": dec.Options, "request_id": dec.DecisionID,
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("render the question of worker %s: %w", dec.WorkerID, err)
 	}
-	fmt.Fprintf(&bodyBuilder, "Resume the worker with answer_decision(job_id=%q, option=<number or exact option text>).", dec.WorkerID)
-	return summary, bodyBuilder.String()
+	return summary, body, nil
 }

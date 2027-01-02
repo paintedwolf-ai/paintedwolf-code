@@ -3,6 +3,7 @@ package scope
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -18,7 +19,7 @@ import (
 // superseded child bindings must never fall back to a coordinator scope. They
 // are workspace.ErrStale; any other error is a failure to read the queue.
 type DatabaseWorkers interface {
-	DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, error)
+	DatabaseAssignment(ctx context.Context, project, parent, child string) (job string, run int64, err error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -27,21 +28,31 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 	}
 }
 
+// errNoRound is the workspace.ErrStale of a caller that speaks for no round of
+// the worker. A frame captured in an earlier round is stale; a new one has
+// nothing to open.
+var errNoRound = fmt.Errorf("the worker runs no round: %w", workspace.ErrStale)
+
 type databaseAssignment struct {
-	id      string
-	attempt int64
+	id string
+	// run numbers the uninterrupted work on the job. See worker.TaskReads.
+	run     int64
 	session string
 	mode    api.SessionMode
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, error) {
+func (m *Service) rootAuthority(ctx context.Context, session string) (store.RootAuthority, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, workspace.ErrUnavailable
+		return store.RootAuthority{}, workspace.ErrUnavailable
 	}
-	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
+	return resolver.ResolveEffectiveMode(ctx, session)
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, error) {
+	root, err := m.rootAuthority(ctx, sess.ID)
 	if err != nil {
 		return databaseAssignment{}, err
 	}
@@ -62,7 +73,10 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, workspace.ErrUnavailable
 	}
-	id, attempt, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	id, run, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	if errors.Is(err, workspace.ErrStale) && workercontext.Job(ctx) == "" {
+		return databaseAssignment{}, errNoRound
+	}
 	if err != nil {
 		return databaseAssignment{}, err
 	}
@@ -76,7 +90,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
 		return databaseAssignment{}, workspace.ErrStale
 	}
-	assignment.id, assignment.attempt = id, attempt
+	assignment.id, assignment.run = id, run
 	return assignment, nil
 }
 
@@ -111,6 +125,9 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		}
 		return
 	}
+	if f == nil {
+		return
+	}
 	unread := map[string]bool{}
 	for _, entry := range f.Entries() {
 		unread[entry.RootID()] = entry.Unread()
@@ -131,7 +148,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Records: workspace.QuotedOperand(f.Namespace(), workspace.RecordsName), Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Records: f.RecordsOperand(), Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

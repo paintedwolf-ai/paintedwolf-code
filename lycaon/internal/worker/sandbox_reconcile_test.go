@@ -95,7 +95,7 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 
 func (f *layeredWorkerFixture) reconcileAttachedProject(t *testing.T) {
 	t.Helper()
-	removed, err := workspace.ReconcileStaleSandboxes(t.Context(), f.branches, f.source, f.manager.PrepareFolderRelease, workerrecords.New(f.db).ReferencedBranchNames)
+	removed, err := workspace.ReconcileStaleSandboxes(t.Context(), f.branches, f.source, f.manager.PrepareFolderRelease, workerrecords.New(f.db).ReleasedFolders)
 	if err != nil || removed != 0 {
 		t.Fatalf("reconcile attached project: removed=%d err=%v", removed, err)
 	}
@@ -142,7 +142,7 @@ func TestRejectClearedWorker(t *testing.T) {
 					t.Fatal("worker not placed with project")
 				}
 				if scenario == "offline after rejection" {
-					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatus(ctx, task.ID, api.WorkerMergeStatusRejected))
+					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: task.ID, Status: api.WorkerMergeStatusRejected}}))
 				}
 				volume.Eject(t)
 			}
@@ -193,7 +193,7 @@ func TestRejectClearedWorker(t *testing.T) {
 			} else if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("journal after rejection=%+v err=%v", after, err)
 			}
-			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.PrepareFolderRelease, workerrecords.New(f.db).ReferencedBranchNames)
+			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.PrepareFolderRelease, workerrecords.New(f.db).ReleasedFolders)
 			testutil.FailErr(t, "sweep", err)
 			if scenario == "replacement" {
 				body, err := os.ReadFile(filepath.Join(root, "new"))
@@ -223,9 +223,11 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 		assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package main\n")
 		return task
 	}
-	bad, good := abort(), abort()
+	bad, good, undated := abort(), abort(), abort()
 	_, err := f.db.ExecContext(ctx, "UPDATE worker_jobs SET workspace_relpath = '../' || workspace_relpath, created_at = '2000-01-01T00:00:00Z' WHERE id = ?", bad.ID)
 	testutil.FailErr(t, "damage first job", err)
+	_, err = f.db.ExecContext(ctx, "UPDATE worker_jobs SET completed_at = 'not-a-time' WHERE id = ?", undated.ID)
+	testutil.FailErr(t, "damage the date of a job", err)
 	q := NewSQLServices(f.db, 1).Queue
 	q.Branches.SetWorkerWorkspaceManager(f.manager)
 	if _, _, err := q.reads.ReadTask(ctx, bad.ID); err == nil {
@@ -239,8 +241,10 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 		t.Fatalf("remaining holders = %v, want only %s", names, bad.ID)
 	}
 	assertFileHolds(t, filepath.Join(bad.WorkspaceRoot, "main.go"), "package main\n")
-	if _, err := os.Lstat(good.WorkspaceRoot); !os.IsNotExist(err) {
-		t.Fatalf("second folder survived cleanup: %v", err)
+	for _, root := range []string{good.WorkspaceRoot, undated.WorkspaceRoot} {
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Fatalf("folder %s survived cleanup: %v", root, err)
+		}
 	}
 }
 
@@ -299,7 +303,7 @@ func TestCheckpointLeaseBlocksRebuildOfAbsentFolder(t *testing.T) {
 	testbaseline.StageCopyEviction(t, f.manager, task.WorkspaceRoot)
 	testutil.FailErr(t, "evict result", f.queue.Branches.EvictBranch(ctx, task.WorkspaceRoot))
 	svc := newMergeServiceForFixture(t, f)
-	lease, err := svc.holdBranch(ctx, task)
+	lease, err := svc.holdBranch(ctx, ChatResults{}, task)
 	testutil.FailErr(t, "hold checkpoint", err)
 	defer lease.Release()
 	if _, err := os.Lstat(task.WorkspaceRoot); !os.IsNotExist(err) {

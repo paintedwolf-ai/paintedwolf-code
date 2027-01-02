@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // prefixCommands run their COMMAND operand as a nested child through the
@@ -91,11 +93,12 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, clock commandprogram
 				_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "timeout: sending signal %s to command '%s'\n", sig.Name, inner[0].Value)
 			}
 		}
-		if plan.Duration > 0 {
-			restore := request.Wait.Deadline(clock.Now().Add(plan.Duration), strings.Join(request.Argv.Values(), " "))
-			defer restore()
-		}
 		return commandprogram.RunTimeout(ctx, clock, plan, sent, func(ctx context.Context, relay *commandprogram.SignalRelay) (toolcontract.ProducerResult, error) {
+			if plan.Duration > 0 {
+				end := func() time.Time { return commandprogram.TimeoutEnd(ctx) }
+				defer request.Wait.Deadline(end, strings.Join(request.Argv.Values(), " "))()
+				defer request.HoldDuration(operands[:1], end, "s")()
+			}
 			parent := request
 			parent.Process.Signals = relay
 			return request.Nested.RunNested(ctx, parent, inner, environmentMap(request.Environment), streams)
@@ -115,7 +118,7 @@ func nohupOperation(spec toolcontract.CommandSpecification) NativeOperation {
 				})
 			}
 		}
-		return func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			if len(inner) == 0 {
 				return usageStatus(streams, 125, "nohup: missing operand", "Try 'nohup --help' for more information.")
 			}

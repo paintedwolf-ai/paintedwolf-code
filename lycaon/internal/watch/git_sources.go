@@ -55,69 +55,34 @@ func notifyWorkspaceChange(s *Store, ctx context.Context, projectID, rootDir str
 	}
 	query += ` ORDER BY seq ASC`
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	regs, err := queryRegistrations(ctx, s, s.db, query, args...)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		regs = append(regs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-
 	cleanDir := ""
 	if strings.TrimSpace(rootDir) != "" {
 		if abs, err := filepath.Abs(rootDir); err == nil {
 			cleanDir = filepath.Clean(abs)
 		}
 	}
-	var failures []error
+	var failed []error
 	for _, reg := range regs {
 		if cleanDir != "" && !regMatchesRootDir(reg, cleanDir) {
 			continue
 		}
-		if _, err := reconcileSourceWatch(s, ctx, reg); err != nil {
-			failures = append(failures, scheduleSourceWatchRetry(s, ctx, reg, err))
-		}
+		_, err := reconcileSourceWatch(s, ctx, reg)
+		failed = append(failed, err)
 	}
-	return errors.Join(failures...)
-}
-
-func scheduleSourceWatchRetry(s *Store, ctx context.Context, reg Registration, err error) error {
-	if s == nil || err == nil {
-		return err
-	}
-	var gids []string
-	if s.sampler != nil {
-		s.sampler.mu.Lock()
-		gids = append([]string(nil), s.sampler.watchToIDs[reg.WatchID]...)
-		s.sampler.mu.Unlock()
-	}
-	if len(gids) == 0 {
-		return s.deadlines.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
-	}
-	var errs []error
-	for _, gid := range gids {
-		errs = append(errs, s.deadlines.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindSamplerProbe, ID: gid}}, err))
-	}
-	return errors.Join(errs...)
+	return errors.Join(failed...)
 }
 
 // A source watch is lost only when its grant is revoked or its root folder is
 // gone; other read failures keep it live and surface unreadable status.
-func handleSourceReadError(s *Store, ctx context.Context, reg Registration, rootPath string, readErr error) (bool, error) {
+func handleSourceReadError(s *Store, ctx context.Context, reg Registration, kind, rootPath string, readErr error) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg, kind); err != nil {
 		return false, err
 	} else if !ok {
 		return true, nil
@@ -193,45 +158,38 @@ func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration)
 
 func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool, error) {
 	changed := false
-	var failures []error
+	// A condition that cannot be checked keeps nothing from the others.
+	var failed []error
 	for altIdx, cond := range reg.Conditions {
-		if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
-			return true, err
+		ok, err := authorizeSourceRead(ctx, s, reg, cond.Kind)
+		if err != nil {
+			failed = append(failed, err)
+			continue
 		}
-
+		if !ok {
+			return true, errors.Join(failed...)
+		}
 		switch cond.Kind {
 		case "git_ref":
-			ok, err := reconcileGitRefAlternative(s, ctx, reg, altIdx, cond)
-			if err != nil {
-				failures = append(failures, err)
-				continue
-			}
-			if ok {
-				changed = true
-				if !reg.Lifecycle.Repeat {
-					return true, nil
-				}
-			}
+			ok, err = reconcileGitRefAlternative(s, ctx, reg, altIdx, cond)
 		case "file_change":
-			ok, err := reconcileFileChangeAlternative(s, ctx, reg, altIdx, cond)
-			if err != nil {
-				failures = append(failures, err)
-				continue
-			}
-			if ok {
-				changed = true
-				if !reg.Lifecycle.Repeat {
-					return true, nil
-				}
-			}
+			ok, err = reconcileFileChangeAlternative(s, ctx, reg, altIdx, cond)
+		default:
+			continue
+		}
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		changed = changed || ok
+		if ok && !reg.Lifecycle.Repeat {
+			return true, errors.Join(failed...)
 		}
 	}
-	if len(failures) == 0 && reg.Cursors[sourceStatusCursorKey] != "" {
-		if err := updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, ""); err != nil {
-			failures = append(failures, err)
-		}
+	if len(failed) == 0 && reg.Cursors[sourceStatusCursorKey] != "" {
+		failed = append(failed, updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, ""))
 	}
-	return changed, errors.Join(failures...)
+	return changed, errors.Join(failed...)
 }
 
 func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition) (bool, error) {
@@ -239,11 +197,11 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	if !ok || grant.Path == "" {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
-	oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
+	oid, exists, err := git.ResolveFullRef(ctx, grant.Path, cond.Ref)
 	if err != nil {
-		return handleSourceReadError(s, ctx, reg, grant.Path, err)
+		return handleSourceReadError(s, ctx, reg, cond.Kind, grant.Path, err)
 	}
-	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg, cond.Kind); !ok || err != nil {
 		return true, err
 	}
 	curState := formatGitRefState(oid, exists)

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,7 +150,7 @@ func TestEnsureWorkflowPhaseActiveHoldsUnreadyRequestAndReturnsReadError(t *test
 				SessionID: sessID, WorkflowID: "plan", WorkflowVersion: "1.0.0",
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 			}
-			testutil.FailErr(t, "create run", st.State.CreateState(t.Context(), run, "", tc.vars))
+			testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), st, run, "", tc.vars))
 			outcome, err := r.EnsureWorkflowPhaseActive(t.Context(), run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
 			testutil.FailErr(t, "EnsureWorkflowPhaseActive", err)
 			if outcome != workflow.WakeOutcomeHeld {

@@ -2,9 +2,11 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -34,24 +36,20 @@ func (r *Output) ReadCommandOutput(ctx context.Context, sessionID, handle string
 	snapshot.Output.Next = projection.Next
 	snapshot.Output.Truncated = projection.Truncated
 	snapshot.Output.Chunks = projection.Chunks
-	if projection.Limit != nil && cursor < projection.Next {
-		return snapshot, projection.Limit
-	}
 	if !projection.Screened && cursor < projection.Next {
 		snapshot.Output.Chunks = []OutputChunk{{Cursor: max(cursor, projection.Head), Stream: "combined", Text: captureUnavailableText}}
 	}
 	return snapshot, nil
 }
 
-func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (string, []secretmatch.StreamSpan, func(), error) {
+func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (text string, spans []secretmatch.StreamSpan, longest int64, release func(), err error) {
 	memory, err := r.screenMemory()
 	if err != nil {
-		return "", nil, func() {}, err
+		return "", nil, 0, func() {}, err
 	}
 	out := projectionText{ctx: ctx, memory: memory, limit: 32 << 20}
-	var spans []secretmatch.StreamSpan
 	charged := int64(0)
-	release := func() { out.data = nil; memory.ReleaseBytes(charged + out.charged) }
+	release = func() { out.data = nil; memory.ReleaseBytes(charged + out.charged) }
 	options := captureprojection.StreamOptions{
 		WorkingMemory: memory,
 		Policy:        secretmatch.StreamPolicy{ManagedEchoes: toolcontract.IsClass(proc.originTool, toolcontract.ClassProgramExecution) || proc.kind == processKindProgram},
@@ -65,15 +63,53 @@ func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *cap
 			return nil
 		},
 	}
-	_, err = projector.ScreenStream(ctx, processCaptureScope(proc), "capture.process", strings.NewReader(raw), &out, options)
-	if err != nil {
-		return "", spans, release, err
+	metadata, screenErr := projector.ScreenStream(ctx, processCaptureScope(proc), "capture.process", strings.NewReader(raw), &out, options)
+	if screenErr != nil {
+		if screeningLimit(screenErr) == nil {
+			return "", nil, metadata.LongestMatch, release, screenErr
+		}
+		out.data, spans = wholePrefix(out.data, spans)
 	}
 	if err := memory.ReserveBytes(ctx, int64(len(out.data))); err != nil {
-		return "", spans, release, err
+		return "", nil, metadata.LongestMatch, release, err
 	}
 	charged += int64(len(out.data))
-	return string(out.data), spans, release, nil
+	return string(out.data), spans, metadata.LongestMatch, release, screenErr
+}
+
+// screeningLimit returns the limit that ended a screening, or nil when it failed
+// for another reason.
+func screeningLimit(err error) *captureprojection.LimitError {
+	if limit := captureprojection.ScreeningLimit(err); limit != nil {
+		return limit
+	}
+	var memory *toolcontract.ProgramMemoryLimitError
+	if errors.As(err, &memory) {
+		return &captureprojection.LimitError{Resource: memory.LimitID, Maximum: memory.Maximum, Observed: memory.Observed}
+	}
+	return nil
+}
+
+// wholePrefix cuts what a stopped screening released so that it ends inside no
+// replacement and no character, and drops the spans after it.
+func wholePrefix(safe []byte, spans []secretmatch.StreamSpan) ([]byte, []secretmatch.StreamSpan) {
+	safe = safe[:len(safe)-incompleteRune(string(safe[max(0, len(safe)-utf8.UTFMax):]))]
+	for i, span := range spans {
+		if span.OutputEnd > int64(len(safe)) {
+			return safe[:min(int64(len(safe)), span.OutputStart)], spans[:i]
+		}
+	}
+	return safe, spans
+}
+
+// sourceLength is the number of source bytes that screened text stands for.
+// Outside the spans both are the same.
+func sourceLength(text string, spans []secretmatch.StreamSpan) int {
+	if len(spans) == 0 {
+		return len(text)
+	}
+	last := spans[len(spans)-1]
+	return int(last.InputEnd) + len(text) - int(last.OutputEnd)
 }
 
 // projectedChunks assigns each replacement once while keeping source offsets.
@@ -82,7 +118,7 @@ func projectedChunks(chunks []OutputChunk, head, cursor int64, raw, safe string,
 	index, last := 0, -1
 	for _, chunk := range chunks {
 		start := max(chunk.Cursor, head, cursor)
-		end := chunk.Cursor + int64(len(chunk.Text))
+		end := min(chunk.Cursor+int64(len(chunk.Text)), head+int64(len(raw)))
 		if start >= end {
 			continue
 		}

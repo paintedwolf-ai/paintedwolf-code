@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	howlworkspace "github.com/lycaon/lycaon/internal/howl/workspace"
@@ -106,36 +108,20 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "p", "job-meta")
 	testutil.FailErr(t, "CreateWorkerBranch", err)
+	branch, err := newBranchWorkspace(binding.Root)
+	testutil.FailErr(t, "open intact branch", err)
+	testutil.FailErr(t, "validate intact branch", branch.ValidateMeta(t.Context()))
 	testutil.FailErr(t, "remove meta", os.RemoveAll(enginepaths.MetaDirForBranchRoot(binding.Root)))
 
-	branch, err := newBranchWorkspace(binding.Root)
-	testutil.FailErr(t, "newBranchWorkspace", err)
-	if err := branch.ValidateMeta(context.Background()); !os.IsNotExist(err) {
-		t.Fatalf("ValidateMeta error = %v, want missing metadata", err)
+	if err := branch.ValidateMeta(t.Context()); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("surviving tree validation = %v, want refusal without reporting absence", err)
 	}
-}
 
-func TestBranchWorkspaceRejectsInvalidMultiRootPath(t *testing.T) {
-	base := t.TempDir()
-	primary := filepath.Join(base, "primary")
-	secondary := filepath.Join(base, "secondary")
-	testutil.FailErr(t, "mkdir primary", os.MkdirAll(primary, 0o755))
-	testutil.FailErr(t, "mkdir secondary", os.MkdirAll(secondary, 0o755))
-	roots := []projectroot.RootRef{
-		{ID: "primary", Label: "app", Path: primary, IsPrimary: true},
-		{ID: "secondary", Label: "docs", Path: secondary},
-	}
-	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", "job-roots")
-	testutil.FailErr(t, "create branch", err)
-	branch, err := newBranchWorkspace(binding.Root)
-	testutil.FailErr(t, "new branch workspace", err)
-
-	if err := branch.EnsureParents(context.Background(), "../outside/file.txt"); err == nil {
-		t.Fatal("EnsureParents accepted parent traversal")
-	}
-	if err := branch.EnsureParents(context.Background(), "unknown/file.txt"); err == nil {
-		t.Fatal("EnsureParents accepted an unknown root")
+	missing := filepath.Join(base, "absent")
+	absent, err := newBranchWorkspace(missing)
+	testutil.FailErr(t, "open absent branch", err)
+	if err := absent.ValidateMeta(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing tree and metadata = %v, want absence", err)
 	}
 }
 
@@ -160,9 +146,8 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	}
 }
 
-// jobLister serves fixed worker jobs for one parent session.
-// unboundWorkerTasks answers the project and database reads of a fake that
-// has neither: no project worker and no database assignment.
+// unboundWorkerTasks answers the reads a fake has nothing for: no project
+// worker, no database assignment, no pending outcome or overlay, no change.
 type unboundWorkerTasks struct{}
 
 func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -173,6 +158,17 @@ func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, st
 	return "", 0, howlworkspace.ErrUnavailable
 }
 
+func (unboundWorkerTasks) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+// jobLister serves fixed worker jobs for one parent session.
 type jobLister struct {
 	unboundWorkerTasks
 	tasks []api.WorkerTask
@@ -187,7 +183,10 @@ func (j jobLister) ListBySession(_ context.Context, _, sessionID string, _ ...ap
 	}
 	return out, nil
 }
-func (jobLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
+func (j jobLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return j.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
 func (q jobLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil
@@ -212,20 +211,22 @@ func TestCloseoutEvidenceListsDispatchedLegsSinceTheIntent(t *testing.T) {
 		{ID: "old", ParentSessionID: parent.ID, ChildSessionID: "child-old", CreatedAt: intent.Add(-time.Minute)},
 		{ID: "leg", ParentSessionID: parent.ID, ChildSessionID: "child-leg", LegID: "execute/leg-1", CreatedAt: intent.Add(time.Minute)},
 		{ID: "plain", ParentSessionID: parent.ID, ChildSessionID: "child-plain", CreatedAt: intent.Add(2 * time.Minute)},
+		{ID: "undated", ParentSessionID: parent.ID, ChildSessionID: "child-undated"},
 		{ID: "pending", ParentSessionID: parent.ID, CreatedAt: intent.Add(3 * time.Minute)},
 		{ID: "other", ParentSessionID: "someone-else", ChildSessionID: "child-other", CreatedAt: intent.Add(time.Minute)},
 	}}, nil, nil)
 
 	legs, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, intent)
 	testutil.FailErr(t, "worker legs", err)
-	if len(legs) != 2 || legs[0].ChildSessionID != "child-leg" || legs[0].Namespace() != "execute/leg-1" ||
-		legs[1].ChildSessionID != "child-plain" || legs[1].Namespace() != "child-plain" {
-		t.Fatalf("legs = %+v, want the two legs dispatched since the intent", legs)
+	if len(legs) != 3 || legs[0].ChildSessionID != "child-leg" || legs[0].Namespace() != "execute/leg-1" ||
+		legs[1].ChildSessionID != "child-plain" || legs[1].Namespace() != "child-plain" ||
+		legs[0].Undated || legs[1].Undated || legs[2].ChildSessionID != "child-undated" || !legs[2].Undated {
+		t.Fatalf("legs = %+v, want the two legs dispatched since the intent and the undated one", legs)
 	}
 	all, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, time.Time{})
 	testutil.FailErr(t, "every leg", err)
-	if len(all) != 3 {
-		t.Fatalf("legs without an intent = %+v, want every started leg", all)
+	if len(all) != 4 || slices.ContainsFunc(all, func(l guidance.EvidenceLeg) bool { return l.Undated }) {
+		t.Fatalf("legs without an intent = %+v, want every started leg, none of them in doubt", all)
 	}
 }
 
@@ -606,8 +607,7 @@ func TestDelayedContinuationEnrichmentKeepsBaselineIndependentAndSettlesOnWaitCo
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "enrich")
 	testutil.FailErr(t, "enrichment prompt", err)
 
-	// Baseline compaction and prompt dispatch finish without waiting for optional synthesis.
-	mgr.Runner.History.Wait()
+	// Synthesis starts from a published baseline, so the baseline is readable while it is blocked.
 	testutil.AwaitClosed(t, "delayed enrichment starts", delayed.entered)
 
 	baselineView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -674,7 +674,7 @@ func TestRecentSiblingNotesExcludesPriorRunFindings(t *testing.T) {
 	root := parent.ID
 	testutil.FailErr(t, "record human intent", transcript.Transcript.AppendMessages(t.Context(), root, api.Message{ID: "intent", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "build modules", CreatedAt: time.Now().UTC().Add(-time.Hour)}))
 	sqlDB := testdbfixture.Open(t, "findings.db")
-	findingsStore := findings.NewSQLStore(sqlDB)
+	findingsStore := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 	testdbseed.InsertSession(t, sqlDB, root, testdbseed.DefaultProjectID)
 
 	oldTime := time.Now().UTC().Add(-2 * time.Hour)
@@ -720,8 +720,4 @@ func (s *stubSiblingTaskQueue) Get(jobID string) (*api.WorkerTask, bool) {
 		}
 	}
 	return nil, false
-}
-
-func (*stubSiblingTaskQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }

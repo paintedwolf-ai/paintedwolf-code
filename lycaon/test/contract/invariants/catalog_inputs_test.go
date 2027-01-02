@@ -1,13 +1,10 @@
 package invariants_test
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 const (
@@ -32,20 +29,11 @@ func TestCatalogInputs(t *testing.T) {
 	const scanner = "scanners:\n  - {id: lint, categories: [lint], driver: internal"
 	const tool = "description: Scan\nschema: {type: object}\n"
 	const chrome = "binaries:\n  - {name: opengrep, artifact: opengrep}\n  - {name: chrome-headless-shell, version: '1', license: BSD"
-	levels := []string{}
-	for _, v := range api.AllFindingLevelValues() {
-		levels = append(levels, string(v))
-	}
-	categories := []string{"all"}
-	for _, v := range api.AllScanCategoryValues() {
-		categories = append(categories, string(v))
-	}
-	pack := "schema: {properties: {categories: {items: {enum: [" + strings.Join(categories, ", ")
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("config-yaml-is-syntactically-valid", scopes, 1, "yaml", "scopes: [", "scopes: {}", nil),
 		catalogPair("config-yaml-parses-strictly-against-its-type", scopes, 1, "path-scopes", "scopse: {}", "scopes: {}", map[string]string{
-			toolConfig + "profiles/basic.yaml": "id: basic", toolConfig + "lycaon-tools.yaml": "{}",
-			toolConfig + "native-tools.yaml": "{}", platformPack + "agents/prompts/_persona-contract.yaml": "{}",
+			toolConfig + "profiles/basic.yaml": "id: basic",
+			toolConfig + "native-tools.yaml":   "{}", platformPack + "agents/prompts/_persona-contract.yaml": "{}",
 			platformPack + "policy/start.yaml": "{}", hostConfig + "user-notices/test.yaml": "{}",
 			hostConfig + "compose-policy.yaml": "{}", hostConfig + "prompt-budgets.yaml": "{}",
 		}),
@@ -54,20 +42,6 @@ func TestCatalogInputs(t *testing.T) {
 		}),
 		catalogPair("bundled-binaries-are-attributed", binaries, 3, "binary:chrome-headless-shell", chrome+"}", chrome+", source_path: chrome}", nil),
 		catalogPair("tool-schemas-describe-their-tool", toolSchemas+"added.yaml", 1, "added", "description: Scan", tool, nil),
-		{
-			name: "scan-tool-catalog-enums-match-the-wire", input: toolSchemas + "scan_pack.yaml",
-			valid: pack + "]}}}}", invalid: pack + ", unknown]}}}}",
-			files: map[string]string{
-				"lycaon/internal/scan/categories.go": "package scan\nconst CategoryAll = \"all\"\n",
-				"lycaon/pkg/api/scan.go": "package api\ntype ScanCategory string\ntype FindingLevel string\n" +
-					"var allScanCategoryValues = []ScanCategory{\"" + strings.Join(categories[1:], `", "`) + "\"}\n" +
-					"var allFindingLevelValues = []FindingLevel{\"" + strings.Join(levels, `", "`) + "\"}\n" +
-					"func AllScanCategoryValues() []ScanCategory { return append([]ScanCategory(nil), allScanCategoryValues...) }\n" +
-					"func AllFindingLevelValues() []FindingLevel { return append([]FindingLevel(nil), allFindingLevelValues...) }\n",
-				toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [" + strings.Join(levels, ", ") + "]}}}",
-			},
-			sites: []invariants.Finding{{Call: "agree_1", Name: "only_in_registered", File: toolSchemas + "scan_pack.yaml", Line: 1, Key: "unknown"}},
-		},
 	})
 }
 
@@ -86,27 +60,20 @@ func TestProviderInputs(t *testing.T) {
 	})
 }
 
-func TestScanToolCatalogEnumsReadSelectedCorpus(t *testing.T) {
-	t.Parallel()
-	rule := invariantstest.Rule(t, catalogload.Family, "scan-tool-catalog-enums-match-the-wire")
-	corpus := invariantstest.Fixture(t, map[string]string{
-		"lycaon/internal/scan/categories.go": `package scan
-const CategoryAll = "everything"
-`,
-		"lycaon/pkg/api/scan.go": `package api
-type ScanCategory string
-type FindingLevel string
-const (
-	ScanCategoryAlpha ScanCategory = "alpha"
-	FindingLevelSevere FindingLevel = "severe"
-)
-var allScanCategoryValues = []ScanCategory{ScanCategoryAlpha}
-var allFindingLevelValues = []FindingLevel{FindingLevelSevere}
-func AllScanCategoryValues() []ScanCategory { return append([]ScanCategory(nil), allScanCategoryValues...) }
-func AllFindingLevelValues() []FindingLevel { return append([]FindingLevel(nil), allFindingLevelValues...) }
-`,
-		toolSchemas + "scan_pack.yaml":  "schema: {properties: {categories: {items: {enum: [everything, alpha]}}}}\n",
-		toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [severe]}}}\n",
+func TestShownRowInputs(t *testing.T) {
+	const module = "github.com/lycaon/lycaon/"
+	const relations = toolConfig + "record-relations.yaml"
+	wire := map[string]string{
+		"lycaon/pkg/api/result.go":       "package api\ntype ToolResult struct {\n\tNotes []string `json:\"notes,omitempty\"`\n\tDrafts []string `json:\"drafts\"`\n}\ntype Message struct { Kind string }\nconst KindCard = \"card\"\n",
+		"lycaon/internal/prompt/tool.go": "package prompt\nimport \"" + module + "pkg/api\"\nfunc result(notes []string) *api.ToolResult { tr := &api.ToolResult{}; tr.Notes = notes; return tr }\nfunc card() api.Message { return api.Message{Kind: api.KindCard} }\n",
+	}
+	relation := func(chat string) string {
+		return "relations:\n  notes:\n    write:\n      operations:\n        - id: notes.insert\n          chat: {" + chat + "}\n        - id: notes.drop\n          chat: {step: true}\n"
+	}
+	const rule = "chat-shows-record-rows-from-facts-the-host-states"
+	checkInputs(t, catalogload.Family, []inputPair{
+		catalogPair(rule, relations, 6, "notes.insert", relation("result: drafts"), relation("result: notes"), wire),
+		catalogPair(rule, relations, 6, "notes.insert", relation("result: absent"), relation("result: notes"), wire),
+		catalogPair(rule, relations, 6, "notes.insert", relation("message: letter"), relation("message: card"), wire),
 	})
-	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 }

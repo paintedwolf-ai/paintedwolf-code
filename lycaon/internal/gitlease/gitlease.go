@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 type lease struct {
@@ -169,5 +170,10 @@ func repositoryKey(ctx context.Context, dir string) (string, error) {
 	if resolved, resolveErr := filepath.EvalSymlinks(common); resolveErr == nil {
 		common = resolved
 	}
-	return filepath.Clean(common), nil
+	// Checkouts whose storage is linked write to the same references.
+	shared, err := gitrepo.SharedGitDir(common)
+	if err != nil {
+		return "", fmt.Errorf("resolve git common directory: %w", err)
+	}
+	return filepath.Clean(shared), nil
 }

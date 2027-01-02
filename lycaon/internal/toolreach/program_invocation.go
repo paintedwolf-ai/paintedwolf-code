@@ -3,6 +3,7 @@ package toolreach
 import (
 	"context"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -14,7 +15,11 @@ type ProgramTable struct {
 	programs            Programs
 	modes               ProgramModes
 	recordRelations     RecordRelations
+	databaseCommands    DatabaseCommands
 	redirectPublication bool
+	recordsDatabase     string
+	recordWrites        map[string]bool
+	rootDatabases       map[string]string
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -47,6 +52,39 @@ func (t *ProgramTable) RedirectPublication() bool {
 	return t != nil && t.redirectPublication
 }
 
+// WithRecordsDatabase returns a copy of t whose turn addresses the session
+// records by this quoted command word.
+func (t *ProgramTable) WithRecordsDatabase(operand string) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordsDatabase = operand
+	return &cp
+}
+
+// WithRecordWrites returns a copy of t with the record operations that the
+// turn's profile grants.
+func (t *ProgramTable) WithRecordWrites(operations map[string]bool) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordWrites = maps.Clone(operations)
+	return &cp
+}
+
+// WithRootDatabases returns a copy of t whose turn addresses the database of each
+// folder, by root id, with these quoted command words.
+func (t *ProgramTable) WithRootDatabases(operands map[string]string) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.rootDatabases = operands
+	return &cp
+}
+
 // WithRecordRelations returns a copy of t with per-relation record read
 // authority attached (used by narrowed readers and relation-reach policies).
 func (t *ProgramTable) WithRecordRelations(relations RecordRelations) *ProgramTable {
@@ -64,6 +102,16 @@ func (t *ProgramTable) RecordRelations() RecordRelations {
 		return nil
 	}
 	return t.recordRelations
+}
+
+// WithDatabaseCommands returns a copy of t that answers whole database commands.
+func (t *ProgramTable) WithDatabaseCommands(commands DatabaseCommands) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.databaseCommands = commands
+	return &cp
 }
 
 // TableFromPrograms wraps a program predicate without assuming mutating modes.
@@ -97,7 +145,7 @@ var loadGuaranteedModes = sync.OnceValue(func() map[string]map[string]bool {
 		return guaranteed
 	}
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	allEffects := toolcontract.AllCommandEffects()
+	allEffects := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 	for _, spec := range catalog.Commands {
 		modes := make(map[string]bool, len(spec.Effects))
 		if len(spec.Effects) == 1 {
@@ -144,6 +192,32 @@ func (r Request) ProgramMode(name, mode string) bool {
 	return loadGuaranteedModes()[name][mode]
 }
 
+// ProgramChangesFiles reports whether the request admits name for changing
+// files: in a mode that writes them, or by redirecting what it prints.
+func (r Request) ProgramChangesFiles(name string) bool {
+	return r.RedirectPublication() && r.Program(name) ||
+		slices.ContainsFunc(writingModes()[name], func(mode string) bool { return r.ProgramMode(name, mode) })
+}
+
+// writingModes lists each program's effect modes that change files themselves.
+var writingModes = sync.OnceValue(func() map[string][]string {
+	writing := map[string][]string{}
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return writing
+	}
+	child, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	for _, spec := range catalog.Commands {
+		for _, requirement := range spec.Effects {
+			if effects, err := requirement.CommandEffects(&child); err == nil && effects.Allows(mutation) {
+				writing[spec.Name] = append(writing[spec.Name], requirement.Mode)
+			}
+		}
+	}
+	return writing
+})
+
 // ProgramInvocation reports whether concrete command words are admitted on this request.
 func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {
 	if r.Status(ProgramTool) == Absent || len(words) == 0 {
@@ -153,8 +227,12 @@ func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {
 	if !ok {
 		return false
 	}
-	return r.ProgramMode(bound.Command, bound.Mode) ||
-		(bound.ReadOnlyMode != "" && r.ProgramMode(bound.Command, bound.ReadOnlyMode))
+	if !r.ProgramMode(bound.Command, bound.Mode) &&
+		(bound.ReadOnlyMode == "" || !r.ProgramMode(bound.Command, bound.ReadOnlyMode)) {
+		return false
+	}
+	// The program may run while the records its statement reads are withheld.
+	return bound.Command != "sqlite3" || r.databaseCommands != nil && r.databaseCommands(ctx, words)
 }
 
 func probeWords(call Call) []string {

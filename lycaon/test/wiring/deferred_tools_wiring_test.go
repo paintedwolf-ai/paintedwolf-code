@@ -19,7 +19,8 @@ func TestListForPromptMarksDeferredMetas(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
-	metas := policy.ListForPrompt(ctx, sess, "implement")
+	metas, err := policy.ListForPrompt(ctx, sess, "implement")
+	testutil.FailErr(t, "list tools", err)
 	deferred := map[string]bool{}
 	var hasRequestTools bool
 	for _, meta := range metas {
@@ -33,7 +34,7 @@ func TestListForPromptMarksDeferredMetas(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"scan_query", "page_open", "page_close", "fetch_url", "secret_generate", "handoff_reserve"} {
+	for _, name := range []string{"page_open", "page_close", "fetch_url", "secret_generate"} {
 		if !deferred[name] {
 			t.Fatalf("%s must be marked deferred for implement; deferred set = %v", name, deferred)
 		}

@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -107,16 +106,11 @@ func TestQuietRoundsWiring(t *testing.T) {
 	ctx := t.Context()
 	store := testdbfixture.Open(t, "quiet-rounds.db")
 	cfg := worker.DefaultWorkersConfig()
-	b := &serveBuilder{
-		storage:       persistence.Runtime{Database: store},
-		workerRuntime: workerruntime.New(store, nil, cfg),
-		sessions: &sessions.Runtime{
-			Manager:     &session.Host{Coordinator: &coordinatorcontrol.Service{Workers: &coordinatorcontrol.Workers{}}},
-			Checkpoints: &hitl.Checkpoints{Store: hitl.NewSQLStore(store)},
-		},
-		worker: workerCoordination{cfg: cfg},
+	host := &sessions.Runtime{
+		Manager:     &session.Host{Coordinator: &coordinatorcontrol.Service{Workers: &coordinatorcontrol.Workers{}}},
+		Checkpoints: &hitl.Checkpoints{Store: hitl.NewSQLStore(store)},
 	}
-	quiet := b.quietRounds()
+	quiet := newQuietRounds(store, workerruntime.New(store, nil, cfg).Tasks, host, cfg)
 	jobs, err := quiet.Jobs(ctx)
 	testutil.FailErr(t, "quiet.Jobs", err)
 	if len(jobs) != 0 {

@@ -17,7 +17,9 @@ const (
 	RepairWrongKind       RepairDefectReason = "wrong_kind"
 	RepairOutsideCycle    RepairDefectReason = "outside_repair"
 	RepairCitationBag     RepairDefectReason = "citations_without_targets"
-	RepairNarrativeChange RepairDefectReason = "narrative_changed"
+	// A whole answer stands in for the retained one only if that loses nothing.
+	RepairNothingObserved RepairDefectReason = "nothing_observed"
+	RepairMoreOpen        RepairDefectReason = "more_open_citations"
 	RepairMalformed       RepairDefectReason = "malformed_repair"
 )
 
@@ -84,7 +86,7 @@ func repairValue(repair citationmd.Repair) string {
 
 // applyRetainedRepair decides what one retry changes in the retained draft. A
 // refused retry leaves the retained draft exactly as it was.
-func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument, retained RetainedCloseout, opts citationmd.Options) CloseoutRead {
+func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument, retained RetainedCloseout, opts citationmd.Options, judge *CloseoutJudge) CloseoutRead {
 	base := retained.Draft
 	refused := func(defects ...RepairDefect) CloseoutRead {
 		return CloseoutRead{Draft: base, RepairDefects: defects}
@@ -121,15 +123,19 @@ func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument
 		if len(next.Issues) > 0 && document == nil && len(next.ArtifactIDs) == 0 {
 			return refused(malformedRepairDefects(next.Issues, true)...)
 		}
-	case narrative == citationmd.Narrative(base.Parsed):
+	case document != nil && documentRepair && !citationmd.SameNarrative(ParseCloseoutDraft(base.Synthesis, opts).Parsed, next.Parsed):
+		// A document repair keeps the pinned narrative whatever text surrounds it.
+	default:
+		// What counts as a citation depends on what was observed, and that may have
+		// grown since the draft was kept, so both texts are read by the same facts.
+		current := ParseCloseoutDraft(base.Synthesis, opts)
+		if reason := judge.refusesAnswer(current, next, opts); reason != "" {
+			return refused(RepairDefect{Reason: reason})
+		}
 		kept := base.Document
 		base = withRetainedDirectives(next, base, opts)
 		base.Document = kept
 		corrected = true
-	case document != nil && documentRepair:
-		// A document repair keeps the pinned narrative whatever text surrounds it.
-	default:
-		return refused(RepairDefect{Reason: RepairNarrativeChange})
 	}
 	if !corrected {
 		base = withDirectives(base, next, opts)
@@ -235,7 +241,7 @@ func repairText(doc citationmd.Document, occurrence DraftOccurrence, repair cita
 			return citationmd.LabelWithCitation(doc, occurrence.Occurrence, *repair.Citation), true
 		}
 		return citationmd.RetargetWorkspaceLink(doc, occurrence.Occurrence, *repair.Citation), true
-	case citationmd.KindArtifact, citationmd.KindRepair:
+	case citationmd.KindArtifact, citationmd.KindRepair, citationmd.KindReaderAddress:
 	}
 	return "", false
 }

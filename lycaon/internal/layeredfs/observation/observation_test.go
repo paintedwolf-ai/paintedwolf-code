@@ -179,12 +179,11 @@ func TestNegativeLookupsSameSizeChangesAndDirectoryListingsCoherence(t *testing.
 		return layeredfs.QualifiedPath{RootID: "root-a", Rel: rel}
 	}
 
-	// 1. Negative lookup followed by create invalidates negative name cache and parent dir.
-	attr, err := fx.core.Lstat(qp("missing.txt"))
+	// 1. A create invalidates the cached absence of the name and its parent dir.
+	_, err := fx.core.Lstat(qp("missing.txt"))
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected ENOENT for missing.txt, got %v", err)
 	}
-	fx.tracker.ObserveLookupResult(qp("missing.txt"), attr, err)
 
 	writeTrunkInPlace(t, fx.trunkA, "missing.txt", []byte("now-present"))
 	invs := fx.tracker.RecordTrunkChange(TrunkChangeEvent{Path: qp("missing.txt"), Kind: TrunkCreate})

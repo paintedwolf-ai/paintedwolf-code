@@ -27,8 +27,8 @@ type editDiagRef struct {
 }
 
 // observeAcceptedAgentEditsWEA emits a bounded WEA edit observation after
-// ApplyAgentEdits commits. It reads actual owning read-basis records from
-// a.agentReads and, when sourceledger.History is configured, performs a bounded
+// ApplyAgentEdits commits. It takes the read basis from its owner (editReadBasis)
+// and, when sourceledger.History is configured, performs a bounded
 // deferred read (via cmddiag.ObserveTask) of the retained sourceledger.Version
 // attribution on the async worker goroutine. Where an independent owner witness
 // is unavailable, it marks the observation incomplete instead of fabricating
@@ -70,18 +70,9 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 		prevRev := strconv.FormatInt(item.previous, 10)
 		rebased := in.ExpectedRevision != item.previous
 
-		// Read the actual owning agent read-basis record from a.agentReads.
-		if basis, ok := a.lookupOwnedReadBasis(in.ProjectID, sess, d.ID); ok {
-			readBases = append(readBases, cmddiag.WEAReadBasisFact{
-				ReadID:       "read:" + d.ID + ":" + strconv.FormatInt(basis.revision, 10),
-				SessionID:    sess,
-				InvocationID: inv,
-				Path:         d.Path,
-				Revision:     strconv.FormatInt(basis.revision, 10),
-				Qualifying:   basis.whole,
-				Active:       true,
-				SourceRef:    cmddiag.DigestReference("agent_read_cache", d.ID),
-			})
+		if basis, ok := a.editReadBasis(in, d.ID); ok {
+			basis.SessionID, basis.InvocationID, basis.Path, basis.Active = sess, inv, d.Path, true
+			readBases = append(readBases, basis)
 		} else {
 			missingReadWitness = true
 		}
@@ -213,6 +204,33 @@ func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History
 		}
 	}
 	return versions
+}
+
+// editReadBasis is what the edit was made from: a program's edit carries the
+// version the program opened, any other edit rests on the chat's read. Such an
+// edit replaces the whole text, so having read a part of it does not qualify.
+func (a *AgentService) editReadBasis(in AgentEdit, documentID string) (cmddiag.WEAReadBasisFact, bool) {
+	var revision int64
+	owner, qualifying := "execution_pin", true
+	if in.Pin != nil {
+		revision = in.Pin.Revision
+	} else {
+		basis, ok := a.lookupOwnedReadBasis(in.ProjectID, strings.TrimSpace(in.SessionID), documentID)
+		if ok && basis.revision <= 0 && basis.pending.revision == in.ExpectedRevision {
+			basis.revision, qualifying = basis.pending.revision, false
+		}
+		if !ok || basis.revision <= 0 {
+			return cmddiag.WEAReadBasisFact{}, false
+		}
+		owner, revision = "agent_read_cache", basis.revision
+	}
+	rev := strconv.FormatInt(revision, 10)
+	return cmddiag.WEAReadBasisFact{
+		ReadID:     "read:" + documentID + ":" + rev,
+		Revision:   rev,
+		Qualifying: qualifying,
+		SourceRef:  cmddiag.DigestReference(owner, documentID),
+	}, true
 }
 
 func (a *AgentService) lookupOwnedReadBasis(projectID, sessionID, documentID string) (agentReadBasis, bool) {

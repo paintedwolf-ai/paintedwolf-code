@@ -2,7 +2,6 @@ package commandmode
 
 import (
 	"context"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -10,16 +9,14 @@ import (
 )
 
 type catalogLookup struct {
-	specs           map[string]toolcontract.CommandSpecification
-	twoWordByFamily map[string][]toolcontract.CommandSpecification
-	declaredModes   map[string]map[string]bool
+	specs         map[string]toolcontract.CommandSpecification
+	declaredModes map[string]map[string]bool
 }
 
 var loadCatalogLookup = sync.OnceValue(func() catalogLookup {
 	out := catalogLookup{
-		specs:           map[string]toolcontract.CommandSpecification{},
-		twoWordByFamily: map[string][]toolcontract.CommandSpecification{},
-		declaredModes:   map[string]map[string]bool{},
+		specs:         map[string]toolcontract.CommandSpecification{},
+		declaredModes: map[string]map[string]bool{},
 	}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
@@ -27,14 +24,6 @@ var loadCatalogLookup = sync.OnceValue(func() catalogLookup {
 	}
 	for _, spec := range catalog.Commands {
 		out.specs[spec.Name] = spec
-		for _, alias := range spec.Aliases {
-			if _, taken := out.specs[alias]; !taken {
-				out.specs[alias] = spec
-			}
-		}
-		if parts := strings.Fields(spec.Name); len(parts) > 1 {
-			out.twoWordByFamily[parts[0]] = append(out.twoWordByFamily[parts[0]], spec)
-		}
 		modes := make(map[string]bool, len(spec.Effects))
 		for _, eff := range spec.Effects {
 			if eff.Mode != "" {
@@ -54,34 +43,19 @@ func KnownMode(command, mode string) bool {
 	return loadCatalogLookup().declaredModes[command][mode]
 }
 
-// Resolve binds words through the catalog grammar and selects the invocation's effect mode.
+// Resolve binds words to the command that the program runner runs for them and
+// selects the invocation's effect mode.
 func Resolve(ctx context.Context, words []string) (BoundInvocation, bool) {
-	if len(words) == 0 || strings.TrimSpace(words[0]) == "" {
-		return BoundInvocation{}, false
-	}
-	idx := loadCatalogLookup()
 	fields := make(commandprogram.Fields, len(words))
 	for i, w := range words {
 		fields[i] = commandprogram.Field{Value: w}
 	}
-	if candidates := idx.twoWordByFamily[words[0]]; len(candidates) > 0 && len(words) > 1 {
-		if direct, ok := idx.specs[words[0]+" "+words[1]]; ok {
-			if inv, valid := resolveSpec(ctx, direct, fields); valid {
-				return inv, true
-			}
-		}
-		for _, candidate := range candidates {
-			if inv, valid := resolveSpec(ctx, candidate, fields); valid {
-				return inv, true
-			}
-		}
-		// An umbrella's subcommand words select its mode, never the umbrella.
-		if umbrella := idx.specs[words[0]]; umbrella.Child != nil && umbrella.Child.Source == toolcontract.ChildFromSubcommand {
-			return BoundInvocation{}, false
-		}
+	spec, ok, err := commandprogram.ResolveCommand(fields)
+	if err != nil || !ok {
+		return BoundInvocation{}, false
 	}
-	spec, ok := idx.specs[words[0]]
-	if !ok {
+	// An umbrella's subcommand words select its mode, never the umbrella.
+	if len(words) > 1 && spec.Child != nil && spec.Child.Source == toolcontract.ChildFromSubcommand {
 		return BoundInvocation{}, false
 	}
 	return resolveSpec(ctx, spec, fields)

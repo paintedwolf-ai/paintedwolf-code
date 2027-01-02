@@ -42,7 +42,6 @@ type ResolveInput struct {
 	// Catalog and ToolProfiles scope the turn's roster.
 	Catalog      *extpacks.EffectiveCatalog
 	ToolProfiles []sandbox.ToolProfile
-	Resources    toolcontract.ResourcePresence
 }
 
 // Resolve builds the single per-turn capability surface after all gating.
@@ -62,7 +61,6 @@ func Resolve(input ResolveInput) (CapabilitySurface, error) {
 		resolvedTools = webresearch.FilterSearchTool(resolvedTools)
 		deferredTools = webresearch.FilterSearchTool(deferredTools)
 	}
-	resolvedTools = toolcontract.AppendImplied(resolvedTools, input.Resources)
 	spawnAllowlist := append([]string(nil), input.SpawnAllowlist...)
 
 	profiles := input.ToolProfiles
@@ -80,7 +78,7 @@ func Resolve(input ResolveInput) (CapabilitySurface, error) {
 		profiles = loaded
 	}
 
-	surfaceToolOverride := coordinatorSurfaceToolOverride(spawnAllowlist, resolvedTools, surfaceCommandMutates(surfaceID, profiles))
+	surfaceToolOverride := coordinatorSurfaceToolOverride(spawnAllowlist, resolvedTools, surfaceCommandEffects(surfaceID, profiles))
 	maxInFlight := input.MaxInFlight
 	if maxInFlight <= 0 {
 		maxInFlight = spawn.MaxInFlightTaskWorkers
@@ -120,20 +118,21 @@ func (s CapabilitySurface) MergeSpawnInjectVars() map[string]any {
 	return vars
 }
 
-func surfaceCommandMutates(surfaceID string, profiles []sandbox.ToolProfile) bool {
+// surfaceCommandEffects are the command effects a surface admits; an unknown
+// surface admits none.
+func surfaceCommandEffects(surfaceID string, profiles []sandbox.ToolProfile) toolcontract.CommandEffects {
 	effects, err := surfacecatalog.AdmittedCommandEffects(profiles, coordinatorAgentID, surfaceID)
 	if err != nil {
-		return false
+		return 0
 	}
-	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	return err == nil && effects.Allows(mutation)
+	return effects
 }
 
-func coordinatorSurfaceToolOverride(allowedAgents []string, resolvedTools []string, commandMutates bool) map[string]prompts.SpawnToolSurface {
+func coordinatorSurfaceToolOverride(allowedAgents []string, resolvedTools []string, effects toolcontract.CommandEffects) map[string]prompts.SpawnToolSurface {
 	if !containsAgentID(allowedAgents, coordinatorAgentID) {
 		return nil
 	}
-	return map[string]prompts.SpawnToolSurface{coordinatorAgentID: {Tools: append([]string(nil), resolvedTools...), CommandMutates: commandMutates}}
+	return map[string]prompts.SpawnToolSurface{coordinatorAgentID: {Tools: append([]string(nil), resolvedTools...), CommandEffects: effects}}
 }
 
 func containsAgentID(ids []string, want string) bool {

@@ -11,7 +11,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// writtenRuns lets another write to a run come right after each of the first reads.
+// writtenRuns lets another write to a run come right after each of the first
+// reads. Not every writer takes the lock of the run's variables: moving a
+// blueprint advances the run without it. So a write also comes between while the
+// end of the run holds that lock.
 type writtenRuns struct {
 	lifecycle.RunReader
 	t     *testing.T
@@ -37,7 +40,7 @@ func (r *writtenRuns) write(read *api.WorkflowRun) {
 		return
 	}
 	r.reads--
-	written, err := r.vars.Stamp(r.t.Context(), read.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	written, err := r.vars.StampLocked(r.t.Context(), read.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		return runstate.SetHostVar(vars, "written_between", r.reads), true, nil
 	})
 	testutil.FailErr(r.t, "write between", err)

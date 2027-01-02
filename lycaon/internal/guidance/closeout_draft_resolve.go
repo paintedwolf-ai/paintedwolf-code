@@ -24,8 +24,8 @@ const (
 	// ArtifactPresentable and ArtifactNotPresentable decide an artifact directive.
 	ArtifactPresentable    CitationOutcome = "artifact_presentable"
 	ArtifactNotPresentable CitationOutcome = "artifact_not_presentable"
-	// DirectiveParsed marks a directive with nothing to resolve here. A repair
-	// directive's validity depends on the retained draft.
+	// DirectiveParsed marks a directive or a reader address, with nothing to resolve
+	// here. A repair directive's validity depends on the retained draft.
 	DirectiveParsed CitationOutcome = "directive"
 )
 
@@ -112,7 +112,7 @@ func ResolveDraftCitations(
 					break
 				}
 			}
-		case citationmd.KindRepair:
+		case citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 		out.Occurrences = append(out.Occurrences, result)
 	}
@@ -204,8 +204,8 @@ func classifyDraftCoordinate(roots evidence.CitationRoots, finding WorkerFinding
 	return outcome
 }
 
-// classifyDraftFinding binds a bare path to an eligible observed record, preferring
-// content over survey. A Markdown path citation names a file and needs no line.
+// classifyDraftFinding also takes a path written by its final segments, when one
+// observed file ends that way.
 func classifyDraftFinding(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) closeoutFindingOutcome {
 	if finding.Evidence == "" && finding.Path != "" {
 		resolved, candidates := resolveWrittenPath(roots, ev, finding.Path)
@@ -223,24 +223,5 @@ func classifyDraftExactPath(roots evidence.CitationRoots, finding WorkerFindingI
 	if finding.Line > 0 {
 		return classifyDraftCoordinate(roots, finding, ev)
 	}
-	if finding.Evidence != "" || finding.Path == "" || finding.Excerpt != "" {
-		return classifyCloseoutFinding(roots, finding, ev)
-	}
-	key := evidence.LedgerPathKey(roots, finding.Path, ev.ByPath)
-	handles := ev.ByPath[key]
-	for i := len(handles) - 1; i >= 0; i-- {
-		if rec, ok := evidence.ResolveHandle(ev, handles[i]); ok && rec.SupersededBy == "" && !rec.IsGate() && !rec.Survey {
-			return closeoutFindingOutcome{class: closeoutCitationGrounded, resolved: true,
-				resolution: evidence.Resolution{Handle: handles[i], Path: key, Verdict: evidence.VerdictTraced}}
-		}
-	}
-	if citationResolvesToSurveyRecord(roots, finding, ev) {
-		return closeoutFindingOutcome{class: closeoutCitationSurvey, offender: finding.Path, resolved: true,
-			resolution: evidence.Resolution{Path: key, Verdict: evidence.VerdictTraced}}
-	}
-	class := closeoutCitationNotObserved
-	if len(handles) > 0 {
-		class = closeoutCitationUnverifiable
-	}
-	return closeoutFindingOutcome{class: class, offender: finding.Path}
+	return classifyCloseoutFinding(roots, finding, ev)
 }

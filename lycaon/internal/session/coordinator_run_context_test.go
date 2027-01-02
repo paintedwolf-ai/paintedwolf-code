@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session"
@@ -63,7 +64,7 @@ func TestImplementModeWorkerSummaryUsesCompletionEnvelope(t *testing.T) {
 
 	wfStore := workflowpersistence.New(sqlDB)
 	wfMgr := workflow.NewManager(wfStore, store, nil, nil)
-	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -88,7 +89,7 @@ func TestImplementModeWorkerSummaryUsesCompletionEnvelope(t *testing.T) {
 		},
 		{Role: wire.MessageRoleTool, WorkerID: jobID, Content: "Wrote game.py", ToolResult: &wire.ToolResult{ToolCallID: "tc1", Outcome: wire.ToolResultOutcomeCompleted}},
 	}
-	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, child.ID, sess.WorkspacePath, "write", map[string]any{"path": "game.py"}, "Wrote game.py")
+	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, sess.WorkspacePath, "write", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: "Wrote game.py"}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	childMsgs[1].EvidenceHandles = []string{handle}
 	for i, msg := range childMsgs {

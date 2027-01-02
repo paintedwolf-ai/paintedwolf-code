@@ -339,7 +339,10 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 		t.Fatalf("expected ask before chat grant: res=%+v err=%v", resBefore, err)
 	}
 
-	offers := ruleGate.GrantOffers(chatAction, resBefore)
+	offers, offerErr := ruleGate.GrantOffers(chatAction, resBefore)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	var chatOffer *hitl.ApprovalGrantOffer
 	for i := range offers {
 		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Scope == hitl.ApprovalGrantScopeChat {
@@ -645,13 +648,13 @@ rules:
 		Stage:       gate.StagePreSpawn,
 		Ran:         allProducers,
 		Containment: gate.Containment{FSJailed: true, Egress: gate.EgressProxy},
-		Detection: &gate.Match{
+		Detections: []gate.Match{{
 			PackID:        "pack-wea",
 			RuleID:        "wea-det-01",
 			Level:         "high",
 			External:      true,
 			Unrecoverable: true,
-		},
+		}},
 	}
 	if v, dec := gate.Evaluate(detHitFacts, gate.PostureLight); v != gate.Ask || dec.Primary != api.GateAuthorityMisuse {
 		t.Fatalf("detection rule hit must ask with primary=authority_misuse, got verdict=%v primary=%v", v, dec.Primary)
@@ -793,7 +796,10 @@ func TestWEATB07_A04_UnrecordableDecisionFailsClosedAndH1CapacityLimit(t *testin
 			Invocation: hitl.ActionInvocation{Tool: "list_dir", Args: args, NativeInputs: nativeInputs, ActionID: "call-h1"},
 			Scope:      hitl.ActionScope{SessionID: "sess-h1", ProjectID: testdbseed.DefaultProjectID, ProjectDir: scratch},
 		}
-		offers := settings.GrantedPathOffers(action, target, decision, nil)
+		offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+		if offerErr != nil {
+			t.Fatalf("build approval offers: %v", offerErr)
+		}
 		resp, err := mgr.RequestCheckpoint(ownerCtx, hitl.CheckpointRequest{
 			SessionID:      "sess-h1",
 			Kind:           api.CheckpointKindToolApproval,

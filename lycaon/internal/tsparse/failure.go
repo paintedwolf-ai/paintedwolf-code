@@ -2,18 +2,23 @@ package tsparse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/odvcencio/gotreesitter"
 )
 
-// Reasons the host records for a parse its caller's context stopped. Every
-// other reason is the parser's own stop reason or a host setup failure.
+// Reasons that the host records. Every other reason is the parser's own stop
+// reason or a host setup failure.
 const (
+	// The caller's context stopped the parse.
 	ReasonDeadline = "deadline"
 	ReasonCanceled = "canceled"
+	// The analysis failed on this text, or its query does not load.
+	ReasonPanic       = "panic"
+	ReasonParserError = "parser_error"
+	ReasonQuery       = "tagger_configuration"
 )
 
 // Failure records an unavailable syntax verdict, independently of source errors.
@@ -90,32 +95,23 @@ func (f *Failure) Incomplete() bool {
 	}
 }
 
-// canceled reports a parse its caller or the parser itself canceled.
-func (f *Failure) canceled() bool {
-	return f.Reason == ReasonCanceled || f.Reason == ReasonDeadline || f.Reason == string(gotreesitter.ParseStopCancelled)
-}
-
-// Facts carries diagnostics to host feedback without embedding recovery prose.
-func (f *Failure) Facts(phase string) map[string]any {
-	return map[string]any{
-		"parse_timed_out": f.Reason == string(gotreesitter.ParseStopTimeout), "parse_canceled": f.canceled(),
-		"parse_reason": f.Reason, "parse_language": f.Language,
-		"parse_timeout_ms": f.TimeoutMS, "parse_elapsed_ms": f.ElapsedMS,
-		"parse_source_bytes": f.SourceBytes, "parse_reached_bytes": f.ParsedBytes,
-		"parse_phase": phase, "parse_failure": f.Error(),
-		"parse_config": "config/" + string(config.SourceParsing),
+// Final reports a stop that the bytes decide, so that unchanged bytes meet it
+// again. Time, a caller's end and the memory of the whole program can differ the
+// next time; what the parser itself holds for the text cannot.
+func (f *Failure) Final() bool {
+	if errors.Is(f.Cause, context.Canceled) || errors.Is(f.Cause, context.DeadlineExceeded) {
+		return false
+	}
+	switch gotreesitter.ParseStopReason(f.Reason) {
+	case gotreesitter.ParseStopIterationLimit, gotreesitter.ParseStopStackDepthLimit, gotreesitter.ParseStopNodeLimit,
+		gotreesitter.ParseStopNoStacksAlive, gotreesitter.ParseStopInvariantViolation, ReasonPanic, ReasonParserError, ReasonQuery:
+		return true
+	case gotreesitter.ParseStopMemoryBudget:
+		return f.ResourceSource == "arena" || f.ResourceSource == "scratch"
+	default:
+		return false
 	}
 }
-
-// FileFailure associates parser diagnostics with their source snapshot.
-type FileFailure struct {
-	Path    string   `json:"path"`
-	Phase   string   `json:"phase"`
-	Failure *Failure `json:"failure"`
-}
-
-// MaxFailureExamples bounds diagnostic lists without hiding the total count.
-const MaxFailureExamples = 20
 
 // CancellationFailure represents a canceled analysis before a grammar is loaded.
 // It returns nil while the request is active.
@@ -127,5 +123,9 @@ func CancellationFailure(ctx context.Context, language string, sourceBytes int) 
 		language = "unknown"
 	}
 	reason, cause := contextStop(ctx)
-	return &Failure{Reason: reason, Language: language, SourceBytes: sourceBytes, Detail: cause.Error(), Cause: cause}
+	failure := &Failure{Reason: reason, Language: language, SourceBytes: sourceBytes, Detail: cause.Error(), Cause: cause}
+	if own := budgetOf(ctx); own.limit > 0 {
+		failure.TimeoutMS, failure.ElapsedMS = own.limit.Milliseconds(), time.Since(own.start).Milliseconds()
+	}
+	return failure
 }

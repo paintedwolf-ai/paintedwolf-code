@@ -8,15 +8,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type fileMutation struct {
@@ -38,6 +39,9 @@ type fileMutation struct {
 	effects      bool
 	indexUnknown bool
 	indexChanged bool
+	// followed holds the files whose change on disk was reviewed already, while
+	// the index takes over that same change.
+	followed map[string]bool
 }
 
 func readBoundedGitFile(root, rel string, maxBytes int64) ([]byte, error) {
@@ -85,9 +89,6 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 	var err error
 	operands, err := fileOperands(ctx, p, dir, repo.Root)
 	if err == nil {
-		err = p.prepareWorktree(ctx)
-	}
-	if err == nil {
 		r.indexHash = currentIndexHash(repo)
 		r.index, err = trackedEntries(ctx, p, repo.Root, operands, p.command.spec.Name == "git mv")
 	}
@@ -108,6 +109,9 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 			err = r.move()
 		}
 	}
+	if err == nil && r.status == 0 {
+		err = p.prepareWorktree(ctx)
+	}
 	certainty := toolcontract.EffectNone
 	if r.effects || r.indexChanged {
 		certainty = toolcontract.EffectCompleted
@@ -122,6 +126,19 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 		return settleGitError(err, stderr, certainty)
 	}
 	return toolcontract.ProducerResult{Status: r.status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: r.status == 0, EffectCertainty: certainty}, nil
+}
+
+// reviewRuled settles the path rules for all changes of the command before the
+// first of them, and opens what was approved for its steps.
+func (r *fileMutation) reviewRuled(changes []native.RuledChange) error {
+	tc, err := native.ReviewRuledChanges(r.ctx, r.tc, r.p.filesystem.Revisions.Memory, changes)
+	r.tc = tc
+	return err
+}
+
+// entry is a path of the repository as a place of the change.
+func (r *fileMutation) entry(rel string) projectpaths.Resolved {
+	return projectpaths.Resolved{Abs: native.GitEntryAbs(r.repo.Root, rel), ScopeRel: rel, Root: projectroot.RootRef{Path: r.repo.Root}}
 }
 
 func (r *fileMutation) fail(code int, format string, args ...any) {
@@ -151,7 +168,7 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 				for path, entry := range expected {
 					got := byPath[path]
 					if got.mode != entry.mode || got.oid != entry.oid || got.unmerged != entry.unmerged {
-						return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": path}}
+						return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, path))
 					}
 				}
 			}
@@ -163,8 +180,16 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 		if err := verify(); err != nil {
 			return err
 		}
-		if err := r.tc.ReviewFileChanges(ctx, changes...); err != nil {
-			return err
+		// The index follows a file the operation has just had reviewed, so only
+		// the other changes raise a question here.
+		changes = slices.DeleteFunc(slices.Clone(changes), func(change tools.FileChange) bool {
+			rel, err := filepath.Rel(r.repo.Root, change.Path)
+			return err == nil && r.followed[filepath.ToSlash(rel)]
+		})
+		if len(changes) > 0 {
+			if err := r.tc.ReviewFileChanges(ctx, changes...); err != nil {
+				return err
+			}
 		}
 		return verify()
 	}
@@ -179,7 +204,7 @@ func (r *fileMutation) stage(entries []git.IndexEntry, expected map[string]track
 	for i, entry := range entries {
 		paths[i] = entry.Path
 	}
-	result, err := (native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}).Operate(r.ctx, r.reviewContext(expected, check), git.OperationRequest{
+	result, err := r.p.mutations().Operate(r.ctx, r.reviewContext(expected, check), git.OperationRequest{
 		Kind:            "stage",
 		Entries:         entries,
 		Paths:           paths,

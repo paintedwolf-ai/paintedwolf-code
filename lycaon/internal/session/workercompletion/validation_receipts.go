@@ -15,7 +15,10 @@ func (proof WorkerCompletionProof) matchesProject(r WorkerInvocationReceipt) boo
 	if proof.DeclaredCommand == nil || strings.TrimSpace(*proof.DeclaredCommand) == "" {
 		return false
 	}
-	return r.Cwd == "." && commandsurface.SameCommandLine(r.Command, *proof.DeclaredCommand)
+	if r.Cwd != "." {
+		return false
+	}
+	return r.IsCheck && r.Command == "" || commandsurface.SameCommandLine(r.Command, *proof.DeclaredCommand)
 }
 
 // Pin the job's checks before choosing which obligation each one answers.
@@ -23,24 +26,24 @@ func (proof WorkerCompletionProof) recordedCheck(r WorkerInvocationReceipt) bool
 	if r.Status != api.InvocationStatusCompleted {
 		return false
 	}
-	if r.Tool == toolcontract.ToolCompleteLeg {
+	if r.Delivery {
 		return proof.Verification.Valid() && proof.Verification.Method == verification.Inspection
 	}
 	return r.Verdict != "" && toolcontract.IsClass(r.Tool, toolcontract.ClassProgramExecution) &&
-		(r.IsCheck || r.Tool == toolcontract.ToolVerify || proof.matchesProject(r))
+		(r.IsCheck || proof.matchesProject(r))
 }
 
 func (proof WorkerCompletionProof) supportsValidation(r WorkerInvocationReceipt) bool {
 	if proof.Verification.Valid() {
 		switch proof.Verification.Method {
 		case verification.Inspection:
-			return r.Tool == toolcontract.ToolCompleteLeg
+			return r.Delivery
 		case verification.Targeted:
 			return r.IsCheck
 		}
 	}
 	if proof.DeclaredCommand == nil {
-		return r.Tool == toolcontract.ToolVerify
+		return r.IsCheck
 	}
 	return strings.TrimSpace(*proof.DeclaredCommand) == "" || proof.matchesProject(r)
 }
@@ -53,6 +56,9 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 	for i, r := range receipts {
 		if proof.recordedCheck(r) {
 			key := commandsurface.CheckKey(r.Command, r.Cwd)
+			if r.Delivery {
+				key = "delivery"
+			}
 			latest[key] = i
 			if r.CheckID != "" {
 				byCall[r.CheckID] = key
@@ -66,7 +72,7 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 // Each plan criterion names its own command independently of project validation.
 func (proof WorkerCompletionProof) CurrentChecks() []WorkerInvocationReceipt {
 	return proof.currentReceipts(func(r WorkerInvocationReceipt) bool {
-		return r.Tool != toolcontract.ToolCompleteLeg
+		return !r.Delivery
 	})
 }
 

@@ -1,28 +1,20 @@
 package inject
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/spawn"
 )
 
-// Roster exclusion codes match dispatch rejection codes.
-const (
-	RosterExcludeNotAWorker  = "NOT_A_WORKER"
-	RosterExcludeLane        = "AGENT_LANE_MISMATCH"
-	RosterExcludeNoWorkspace = "NO_WORKSPACE_ROOTS"
-)
-
-// ExcludedAgent records one unavailable declared agent and why. The roster
-// renders the reason beside the code.
+// ExcludedAgent records one unavailable declared agent and the structured
+// facts explaining why it cannot be dispatched this turn.
 type ExcludedAgent struct {
-	Name   string
-	Code   string
-	Reason string
+	Name string
+	// Code is the code that refuses a start of the agent.
+	Code policycode.Code
 }
 
 // AgentRoster is one turn's agent availability.
@@ -31,6 +23,30 @@ type AgentRoster struct {
 	Declared  []string
 	Effective []string
 	Excluded  []ExcludedAgent
+}
+
+// Unavailable returns why a start of the agent is refused. An empty project and
+// Ask mode are left to the start itself, which measures them when it runs and
+// refuses with the same code.
+func (r *AgentRoster) Unavailable(agent string) (ExcludedAgent, bool) {
+	for _, excluded := range r.Excluded {
+		if strings.EqualFold(excluded.Name, strings.TrimSpace(agent)) {
+			measured := excluded.Code == policycode.RepoEmptyReadOnlyWorker || excluded.Code == policycode.SessionAskModeActive
+			return excluded, !measured
+		}
+	}
+	return ExcludedAgent{}, false
+}
+
+// ExcludeWriters leaves out the agents that can change files, as Ask mode does.
+func (r *AgentRoster) ExcludeWriters() {
+	readers := prompts.ReadOnlyAgents(r.Effective)
+	for _, name := range r.Effective {
+		if !slices.Contains(readers, name) {
+			r.Excluded = append(r.Excluded, ExcludedAgent{Name: name, Code: policycode.SessionAskModeActive})
+		}
+	}
+	r.Effective = readers
 }
 
 // RosterFacts are the measured conditions shared by availability and rendering.
@@ -42,8 +58,8 @@ type RosterFacts struct {
 }
 
 // ResolveAgentRoster applies availability filters once per turn. Every filter is
-// a predicate over facts the agent declares — topology role, dispatch lanes, and
-// the tool surface its profile grants — never over agent ids, so pack-installed
+// a predicate over facts the agent declares — topology role and the
+// tool surface its profile grants — never over agent ids, so pack-installed
 // and bundled agents are admitted on the same terms.
 func ResolveAgentRoster(surfaceID string, declared []string, rootCount int, repoKnownEmpty, webSearchEnabled bool) AgentRoster {
 	facts := RosterFacts{
@@ -69,40 +85,19 @@ func ResolveAgentRoster(surfaceID string, declared []string, rootCount int, repo
 
 // excludeAgent returns the first reason one agent is not dispatchable this turn.
 func excludeAgent(name string, facts RosterFacts) (ExcludedAgent, bool) {
-	exclude := func(code, reason string) (ExcludedAgent, bool) {
-		return ExcludedAgent{Name: name, Code: code, Reason: reason}, true
-	}
 	if !agentdef.IsWorker(name) {
-		return exclude(RosterExcludeNotAWorker,
-			"declares no `worker` topology role, so it is not a task() target")
-	}
-	if lane, gated := spawn.LaneForSurface(facts.SurfaceID); gated && !agentdef.ServesLane(name, lane) {
-		return exclude(RosterExcludeLane, fmt.Sprintf(
-			"this turn dispatches the %s lane; the agent declares %s",
-			lane, describeLanes(name)))
+		return ExcludedAgent{Name: name, Code: policycode.NotAWorker}, true
 	}
 	if facts.RootCount == 0 && !prompts.AgentRunsWithoutWorkspace(name) {
-		return exclude(RosterExcludeNoWorkspace,
-			"no workspace root is open and the agent reads or writes the project tree")
+		return ExcludedAgent{Name: name, Code: policycode.WorkerWorkspaceRequired}, true
 	}
 	if facts.RepoKnownEmpty && !prompts.KeepSpawnAgentOnEmptyRepo(name) {
-		return exclude(policycode.RepoEmptyReadOnlyWorker.String(),
-			"the workspace is measured empty and the agent only surveys the tree")
+		return ExcludedAgent{Name: name, Code: policycode.RepoEmptyReadOnlyWorker}, true
 	}
 	if !facts.WebSearchEnabled && agentdef.DeclaresAny(name, agentdef.CapabilityExternal) {
-		return exclude(policycode.WebSearchDisabled.String(),
-			"web search is off and the agent works from external sources")
+		return ExcludedAgent{Name: name, Code: policycode.WebSearchDisabled}, true
 	}
 	return ExcludedAgent{}, false
-}
-
-// describeLanes renders an agent's declared lanes for an exclusion reason.
-func describeLanes(name string) string {
-	lanes := agentdef.LanesFor(name)
-	if len(lanes) == 0 {
-		return "none"
-	}
-	return strings.Join(lanes, ", ")
 }
 
 // ExcludedAgentRows maps exclusions to template rows.
@@ -112,7 +107,10 @@ func ExcludedAgentRows(excluded []ExcludedAgent) []map[string]any {
 	}
 	rows := make([]map[string]any, len(excluded))
 	for i, ex := range excluded {
-		rows[i] = map[string]any{"name": ex.Name, "code": ex.Code, "reason": ex.Reason}
+		rows[i] = map[string]any{
+			"name": ex.Name,
+			"code": ex.Code.String(),
+		}
 	}
 	return rows
 }

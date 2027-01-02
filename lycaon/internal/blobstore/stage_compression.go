@@ -2,11 +2,12 @@ package blobstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
@@ -38,35 +39,26 @@ func createStagingTempWith(
 	return tmp, nil
 }
 
-// compressStagedFile rewrites unpublished plaintext as a zstd frame through the
-// existing staging boundary. Cancellation leaves cleanup with the caller.
-func compressStagedFile(ctx context.Context, tmp *os.File) error {
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind plaintext: %w", err)
+// writeStage compresses source into tmp as it arrives, so an upload never lies
+// on disk uncompressed. It returns the digest and size of the plain bytes.
+func writeStage(ctx context.Context, tmp *os.File, source io.Reader, stored func(int64)) (digest string, size int64, err error) {
+	hasher := sha256.New()
+	plain := &countingReader{source: io.TeeReader(contextReader{ctx: ctx, source: source}, hasher)}
+	if err := zstdcodec.CompressTo(&stageWriter{ctx: ctx, target: tmp, stored: stored}, plain); err != nil {
+		return "", 0, err
 	}
-	// Preserve the one staging/commit boundary while avoiding an encoded body
-	// proportional to stream size in memory. Both files remain unpublished.
-	compressed, err := createStagingTemp(filepath.Dir(tmp.Name()), ".compressed-*")
-	if err != nil {
-		return fmt.Errorf("create compressed stage: %w", err)
-	}
-	defer func() { _ = compressed.Close(); _ = os.Remove(compressed.Name()) }()
-	if err := zstdcodec.CompressTo(contextWriter{ctx: ctx, target: compressed}, contextReader{ctx: ctx, source: tmp}); err != nil {
-		return fmt.Errorf("compress: %w", err)
-	}
-	if _, err := compressed.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind compressed stage: %w", err)
-	}
-	if err := tmp.Truncate(0); err != nil {
-		return fmt.Errorf("truncate plaintext: %w", err)
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind for compressed write: %w", err)
-	}
-	if _, err := io.Copy(contextWriter{ctx: ctx, target: tmp}, contextReader{ctx: ctx, source: compressed}); err != nil {
-		return fmt.Errorf("write compressed body: %w", err)
-	}
-	return nil
+	return hex.EncodeToString(hasher.Sum(nil)), plain.size, nil
+}
+
+type countingReader struct {
+	source io.Reader
+	size   int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	r.size += int64(n)
+	return n, err
 }
 
 type contextReader struct {
@@ -81,14 +73,22 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.source.Read(p)
 }
 
-type contextWriter struct {
+// stageWriter reports how many bytes the staged file has after each write.
+type stageWriter struct {
 	ctx    context.Context
 	target io.Writer
+	size   int64
+	stored func(int64)
 }
 
-func (w contextWriter) Write(p []byte) (int, error) {
+func (w *stageWriter) Write(p []byte) (int, error) {
 	if err := w.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return w.target.Write(p)
+	n, err := w.target.Write(p)
+	w.size += int64(n)
+	if w.stored != nil {
+		w.stored(w.size)
+	}
+	return n, err
 }

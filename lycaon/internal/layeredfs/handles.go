@@ -159,7 +159,7 @@ func openReadOnlyTarget(c *Core, targetPath QualifiedPath, flags OpenFlags) (Han
 
 func openReadOnlyStream(c *Core, res resolvedLayerEntry) (ReadSeekCloser, error) {
 	if res.layer == LayerPrivate && res.privNode != nil {
-		f, err := openBackingFileRO(int(c.backing.workDirFile.Fd()), res.privNode.flags.backingName, res.privNode.flags.backingPath)
+		f, err := c.backing.openWorkingFile(openBackingFileRO, res.privNode.flags.backingName, res.privNode.flags.backingPath)
 		if err != nil {
 			return nil, err
 		}
@@ -246,7 +246,7 @@ func openMutableTarget(c *Core, targetPath QualifiedPath, flags OpenFlags, mode 
 	if node.kind.IsSpecial() {
 		return 0, EntryAttr{}, ErrUnsupportedOperation
 	}
-	wf, err := openBackingFileRW(int(c.backing.workDirFile.Fd()), node.flags.backingName, node.flags.backingPath)
+	wf, err := c.backing.openWorkingFile(openBackingFileRW, node.flags.backingName, node.flags.backingPath)
 	if err != nil {
 		return 0, EntryAttr{}, err
 	}

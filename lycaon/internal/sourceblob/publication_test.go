@@ -166,3 +166,43 @@ func TestPublicationCreatesAFreshPrivateStore(t *testing.T) {
 		t.Fatal("fresh object content differs")
 	}
 }
+
+func TestBodiesStoredTogetherAreAllReadable(t *testing.T) {
+	store := New(t.TempDir())
+	var bodies []Body
+	for i := range PutTogether + 3 {
+		plain := fmt.Appendf(nil, "body %d", i%(PutTogether+1))
+		bodies = append(bodies, Body{SHA256: ContentSHA(plain), Plain: plain})
+	}
+	objects, err := store.PutMany(t.Context(), bodies)
+	testutil.FailErr(t, "store bodies", err)
+	for i, object := range objects {
+		raw, err := store.Get(object.Rel)
+		testutil.FailErr(t, "read object", err)
+		if !bytes.Equal(raw, bodies[i].Plain) || !store.nameStable(object.Rel) {
+			t.Fatalf("object %d holds %q", i, raw)
+		}
+	}
+}
+
+// Another writer's object is not relied on while a power cut can still undo its name.
+func TestAnObjectInPublicationIsStoredAgain(t *testing.T) {
+	store := New(t.TempDir())
+	body := []byte("shared body")
+	sha := ContentSHA(body)
+	rel, _, _, err := store.Put(t.Context(), sha, body)
+	testutil.FailErr(t, "store object", err)
+	path := filepath.Join(store.Root(), rel)
+	for _, capture := range []string{"memory", "file"} {
+		before, err := os.Stat(path)
+		testutil.FailErr(t, "stat object", err)
+		namesInPublication.Store(path, struct{}{})
+		publishObject(t, store, capture, sha, body)
+		namesInPublication.Delete(path)
+		after, err := os.Stat(path)
+		testutil.FailErr(t, "stat stored object", err)
+		if os.SameFile(before, after) {
+			t.Fatalf("%s capture relied on a name in publication", capture)
+		}
+	}
+}

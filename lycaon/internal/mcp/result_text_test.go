@@ -13,7 +13,7 @@ func TestExtractTextBlocksJoined(t *testing.T) {
 		&sdkmcp.TextContent{Text: "first"},
 		&sdkmcp.TextContent{Text: "second"},
 	}}
-	if got := ExtractToolResultText(res); got != "first\nsecond" {
+	if got := RenderToolResult(res).Body; got != "first\nsecond" {
 		t.Fatalf("text = %q", got)
 	}
 }
@@ -24,7 +24,7 @@ func TestStructuredOnlyResultIsRendered(t *testing.T) {
 	res := &sdkmcp.CallToolResult{
 		StructuredContent: map[string]any{"rows": []any{float64(1), float64(2)}},
 	}
-	got := ExtractToolResultText(res)
+	got := RenderToolResult(res).Body
 	if got == "" {
 		t.Fatal("structured-only result rendered as empty")
 	}
@@ -40,7 +40,7 @@ func TestTextPreferredOverStructured(t *testing.T) {
 		Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "rendered"}},
 		StructuredContent: map[string]any{"rows": []any{float64(1)}},
 	}
-	if got := ExtractToolResultText(res); got != "rendered" {
+	if got := RenderToolResult(res).Body; got != "rendered" {
 		t.Fatalf("text = %q", got)
 	}
 }
@@ -54,7 +54,7 @@ func TestNonTextContentIsAccountedFor(t *testing.T) {
 		&sdkmcp.ImageContent{Data: rawImage, MIMEType: "image/png"},
 		&sdkmcp.ResourceLink{URI: "file:///tmp/report.pdf", MIMEType: "application/pdf"},
 	}}
-	got := ExtractToolResultText(res)
+	got := RenderToolResult(res).Body
 	for _, want := range []string{"image/png", "file:///tmp/report.pdf", "not inlined"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("result %q missing %q", got, want)
@@ -69,10 +69,37 @@ func TestNonTextContentIsAccountedFor(t *testing.T) {
 }
 
 func TestEmptyResultStaysEmpty(t *testing.T) {
-	if got := ExtractToolResultText(&sdkmcp.CallToolResult{}); got != "" {
+	if got := RenderToolResult(&sdkmcp.CallToolResult{}).Body; got != "" {
 		t.Fatalf("empty result = %q", got)
 	}
-	if got := ExtractToolResultText(nil); got != "" {
+	if got := RenderToolResult(nil).Body; got != "" {
 		t.Fatalf("nil result = %q", got)
+	}
+}
+
+func TestExtractToolEvidence_PreservesProtocolParts(t *testing.T) {
+	res := &sdkmcp.CallToolResult{
+		Content: []sdkmcp.Content{
+			&sdkmcp.TextContent{Text: "summary"},
+			&sdkmcp.ResourceLink{URI: "https://docs.example/a"},
+			&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+				URI:  "file:///repo/main.go",
+				Text: "package main",
+			}},
+		},
+		StructuredContent: map[string]any{"url": "https://api.example/b"},
+	}
+	out := RenderToolResult(res)
+	if strings.Contains(out.Body, "package main") || out.MCP.StructuredBytes != 0 {
+		t.Fatal("unpublished content entered the observation")
+	}
+	if len(out.MCP.Resources) != 2 {
+		t.Fatalf("resources = %v", out.MCP.Resources)
+	}
+	for i, uri := range []string{"https://docs.example/a", "file:///repo/main.go"} {
+		span := out.MCP.Resources[i]
+		if out.Body[span.Start:span.End] != uri {
+			t.Fatalf("resource %d does not identify its URI", i)
+		}
 	}
 }

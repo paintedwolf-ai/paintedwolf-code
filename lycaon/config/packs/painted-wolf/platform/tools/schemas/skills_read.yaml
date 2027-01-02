@@ -5,9 +5,9 @@ schema:
   properties:
     need:
       type: string
-      description: "Describe the procedure and target, not the whole task. Local AI selects a skill; check its relevance. An exact skill ID also works. Reuse that ID for resources."
+      description: "Describe the procedure and target, not the whole task. Local AI selects a skill; check its relevance. An exact skill ID also works. With resource, the need chooses among the skills that list that file."
     resource:
       type: string
-      description: Listed resource path from the resolved skill.
+      description: Path of a file that a skill lists, to read instead of its instructions.
   required: [need]
   additionalProperties: false

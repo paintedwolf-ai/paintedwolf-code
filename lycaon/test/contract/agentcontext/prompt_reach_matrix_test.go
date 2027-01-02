@@ -106,8 +106,8 @@ func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 			}
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] {
-				t.Fatalf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"])
+			if st.TurnProfile.SurfaceID != "implement_park" {
+				t.Fatalf("0-root WorkflowWorkersInFlight resolved to surface=%q", st.TurnProfile.SurfaceID)
 			}
 			verifiedFolderlessPark = true
 		}
@@ -268,12 +268,6 @@ func TestRenderedAskModeCoordinatorPromptsMatchOfferedTools(t *testing.T) {
 						TurnProfile:    profile,
 					})
 					contractcheck.FailErr(t, "freeze Ask turn authority", fErr)
-					if !workflowActive && auth.Plan.Addressable("ask_user") {
-						t.Fatal("ambient Ask mode must not offer ask_user")
-					}
-					if workflowActive && !auth.Plan.Immediate("ask_user") {
-						t.Fatal("active workflow Ask mode must offer ask_user")
-					}
 					reader := auth.Reader
 					vars := mergeCoordinatorSurfaceVars(t, profile.SurfaceID)
 					prompts.MergeWorkspaceRootsVars(vars, roots, "")

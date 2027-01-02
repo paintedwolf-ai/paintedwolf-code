@@ -2,20 +2,18 @@ spec_version: "1.0"
 id: ASK_USER_COMPARE_ARITY
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - ask_user
+selector: {}
 requires_facts: [paintedwolf.ask_artifact_count, paintedwolf.ask_artifact_limit, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_COMPARE_ARITY"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
 message: compare requires 2 to 4 artifacts
 what: The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}.
 cause: The cleaned artifact list is outside the decision card’s 2-to-{{ paintedwolf.ask_artifact_limit }} comparison range.
 why: Each compared variant needs a visible, selectable preview.
 fix: Adjust this comparison to between two and {{ paintedwolf.ask_artifact_limit }} distinct relevant variants. One artifact requests review; no artifacts requests clarification. Preserve alternatives material to the user’s decision.
-instead: Branch on Code ASK_USER_COMPARE_ARITY; adjust the artifact count to between 2 and the comparison limit
+instead: Adjust the artifact count to between 2 and the comparison limit
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -24,7 +22,7 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command
   - id: too_few
     vars:
       ask_artifact_count: 1
@@ -32,4 +30,4 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command

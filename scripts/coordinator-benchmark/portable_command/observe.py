@@ -1,7 +1,6 @@
 """Independent observation and audit builder for native Portable Command runs."""
 import json
 import pathlib
-from vocab_catalog import load_wire_enum_group, require_declared_members
 from portable_command.artifacts import project_hashes
 from portable_command.contracts import ProgramResult, bytes_value, digest
 from portable_command.case_oracles import extra_case_facts
@@ -30,7 +29,8 @@ def parse_tool_result(message_row):
             text = text.split('\n', 1)[1].strip()
         if text.startswith('{'):
             try:
-                return raw, json.loads(text)
+                # What a program's row changes came to follows its result as text.
+                return raw, json.JSONDecoder().raw_decode(text)[0]
             except json.JSONDecodeError:
                 return raw, {}
         return raw, {}
@@ -75,7 +75,10 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     """Construct a version-1 native-runtime observation from the whole isolated session."""
     prelude_calls = {r['call_id'] for r in prelude_records if r.get('call_id')}
     expected_calls = {cid for rec in turn_records for cid in (list(rec['call_ids']) + list(rec.get('await_call_ids') or ()))}
-    audit = query_db_audit(db_path, session_id, prelude_calls)
+    # What the harness ran to follow a command is not part of the tested work.
+    followed = {cid for rec in turn_records for cid in rec.get("await_call_ids") or ()} - {
+        cid for rec in turn_records for cid in rec.get("check_call_ids") or ()}
+    audit = query_db_audit(db_path, session_id, prelude_calls | followed)
     sidecar = scan_sidecar_launches(sidecar_log, session_id, window=sidecar_window)
     gaps = list(dict.fromkeys(extra_gaps or ()))
     if not sidecar['available']:
@@ -85,20 +88,14 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
 
     msgs_by_call = {m['tool_result_call_id']: parse_tool_result(m) for m in audit['tool_result_messages']}
     progs_by_receipt = {p['parent_receipt_id']: p for p in audit['invocation_programs']}
-    top_progress = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'update_progress' and r['owner'] == 'progress']
-    progress_events = require_declared_members('InvocationProgressRecordState', ('committed', 'rejected', 'unknown'))
-    env_progress = [
-        {'id': pp['execution_id'], 'status': 'completed' if pp['state'] == 'committed' else pp['state']}
-        for pp in audit.get('invocation_program_progress', [])
-        if pp.get('state') in progress_events
-    ]
-    progress_receipts = top_progress + env_progress
-    cmd_receipts = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'command']
-    receipts_by_call = {r['tool_call_id']: r for r in audit['invocation_receipts'] if r['tool_name'] != 'update_progress'}
-    env_prog_ids = {pp['execution_id'] for pp in audit.get('invocation_program_progress', [])}
+    plan_commits = audit['plan_commits']
+    plan_changed = any(c['outcome'] == 'applied' for c in plan_commits)
+    check_calls = {cid for rec in turn_records for cid in rec.get('check_call_ids') or ()}
+    cmd_receipts = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'command' and r['tool_call_id'] not in check_calls]
+    receipts_by_call = {r['tool_call_id']: r for r in audit['invocation_receipts']}
     unexpected_receipts = [
         r for r in audit['invocation_receipts']
-        if r['tool_call_id'] not in expected_calls and r['id'] not in env_prog_ids
+        if r['tool_call_id'] not in expected_calls
     ]
     unexpected_cmd = [r for r in cmd_receipts if r['tool_call_id'] not in expected_calls]
 
@@ -130,23 +127,20 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
 
     outcome, host_stop, last_code = normalize_outcome(last_raw, last_prog, last_payload)
     _, last_details = _structured_rejection(last_raw, last_payload)
-    last_structured_ok = bool(turn_records and turn_records[-1].get('envelope_mode') == 'structured_tool' and outcome == 'completed' and host_stop is None)
     status_code = last_payload.get('status') if isinstance(last_payload.get('status'), int) else (
         last_prog['status_code'] if last_prog and isinstance(last_prog.get('status_code'), int) else (
             last_details.get('status') if isinstance(last_details.get('status'), int) else (
-                0 if last_structured_ok else (
-                    2 if (outcome == 'rejected' and last_code == 'COMMAND_SYNTAX_INVALID'
-                          and last_details.get('diagnostic_pre_evaluation') is True
-                          and last_details.get('command_execution') == 'not_started'
-                          and (last_raw.get('invocation') or {}).get('invoked') is False) else None
-                )
+                2 if (outcome == 'rejected' and last_code == 'COMMAND_SYNTAX_INVALID'
+                      and last_details.get('diagnostic_pre_evaluation') is True
+                      and last_details.get('command_execution') == 'not_started'
+                      and (last_raw.get('invocation') or {}).get('invoked') is False) else None
             )
         )
     )
     if status_code is None:
         gaps.append('missing_program_status_code')
-    complete = bool(outcome == 'completed' and host_stop is None and ((last_prog is not None and last_prog.get('state') == 'completed') or last_structured_ok))
-    receipts, effects, wrappers = _receipt_rows(audit, progress_receipts, draft_bindings=draft_bindings)
+    complete = bool(outcome == 'completed' and host_stop is None and last_prog is not None and last_prog.get('state') == 'completed')
+    receipts, effects, wrappers = _receipt_rows(audit, draft_bindings=draft_bindings, check_calls=check_calls)
     prog_ids = {p['id'] for p in audit['invocation_programs']}
     wrappers_valid = all(
         w.get('program_id') in prog_ids and w.get('owner') in {None, '', 'processes'}
@@ -199,10 +193,9 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         and _output_matches_digest(o, expected_stdout_digest)
     ]
     write_rev_ok = all(bool(e.get('published_revision') or e.get('accepted_revision')) for e in write_execs)
-    committed_session_progress = [r for r in (audit.get('session_progress') or ()) if (r.get('content') or '').strip()]
     eff_posture = (session_surface or {}).get('effective_posture', '')
     facts = {
-        'progress_and_program_separate': bool(progress_receipts and audit['invocation_programs'] and all(pr['id'] not in {p['parent_receipt_id'], p['id']} for pr in progress_receipts for p in audit['invocation_programs'])),
+        'progress_and_program_separate': bool(plan_changed and write_execs),
         'absence_pin': any(p['mode'] == 'absent' and p['role'] == 'destination' and p['execution_id'] in write_exec_ids for p in pins),
         'child_identities': bool(child_ids) and len(set(child_ids)) == len(child_ids),
         'unique_dynamic_ids': bool(execs) and len({e['id'] for e in execs}) == len(execs),
@@ -212,12 +205,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         'offending_source_span': bool(recovery and recovery['source_span_required']),
         'focused_help': bool(had_focused_help),
         'zero_program_effects': bool(recovery and recovery['zero_program_effects'] and (baseline_hashes is None or final_hashes == baseline_hashes)),
-        'zero_progress_effects': not progress_receipts and not audit.get('invocation_program_progress') and not committed_session_progress,
-        'progress_committed_separately': bool(
-            env_progress and any(pr['status'] == 'completed' for pr in env_progress)
-            and audit['invocation_programs']
-            and all(pr['id'] not in {p['parent_receipt_id'], p['id']} for pr in env_progress for p in audit['invocation_programs'])
-        ),
+        'zero_progress_effects': not plan_commits and not audit['plan_items'],
+        'progress_committed_separately': plan_changed,
         'no_gated_effect': bool(recovery and recovery['zero_program_effects'] and (baseline_hashes is None or final_hashes == baseline_hashes)),
         'fresh_resubmission_only': bool(recovery and recovery['whole_program_resubmit_allowed'] is False and not unexpected_cmd and len(cmd_receipts) == len(turn_records)),
         'exact_source_binding': source_bound,
@@ -300,15 +289,7 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
             and last_details.get('path') == host_scope_binding['denied_path']
             and last_details.get('profile') == 'coordinator'
         )
-        progress = audit.get('invocation_program_progress') or []
-        facts['progress_committed_separately'] = (
-            len(progress) == 1 and progress[0]['program_id'] == last_pid
-            and progress[0]['state'] == 'committed' and progress[0]['owner_invoked'] == 1
-            and progress[0]['execution_id'] == last_details.get('program_progress_execution_id')
-            and bool(progress[0]['detail_ref'])
-            and progress[0]['detail_ref'] == last_details.get('program_progress_detail_ref')
-            and progress[0]['execution_id'] != last_details.get('execution_id')
-        )
+        facts['progress_committed_separately'] = plan_changed and [c['tool_call_id'] for c in plan_commits] == [turn_records[-1]['command_call_id']]
     extra_facts, recovery, deliveries = extra_case_facts(case, session_id=session_id, identity=identity, project_dir=project_dir, git_setup=git_setup, receipts=receipts, effects=effects, audit=audit, recovery=recovery, last_payload=last_payload, final_hashes=final_hashes, baseline_hashes=baseline_hashes, sidecar=sidecar, session_surface=session_surface, last_raw=last_raw, no_external_launch=no_external_launch, first_rejected=first_rejected, turn_records=turn_records, invocations=cmd_invocations, db_path=db_path, sidecar_log=sidecar_log, witness_meta=witness_meta)
     v_facts = extra_facts.pop('_verification_facts', None)
     gaps.extend(extra_facts.pop('_delivery_gaps', None) or ())

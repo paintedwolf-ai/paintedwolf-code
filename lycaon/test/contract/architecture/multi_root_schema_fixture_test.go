@@ -72,8 +72,6 @@ func multiRootPlantScalar(propName string, prop map[string]any) (any, bool) {
 			return "+x", true
 		case "owner":
 			return "current", true
-		case "bundle":
-			return "layout_overview", true
 		case "content", "new_content":
 			return "probe", true
 		default:

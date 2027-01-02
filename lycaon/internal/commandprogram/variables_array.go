@@ -19,7 +19,7 @@ func (v *Variables) assignScalar(ctx context.Context, name string, item scalarAs
 		if err := assignable(v.bounds, name, item.value); err != nil {
 			return err
 		}
-		return v.store(ctx, name, variable{value: item.value, missingFolder: item.missingFolder, set: true, exported: current.exported})
+		return v.store(ctx, name, variable{value: item.value, missingFolder: item.missingFolder, set: true, own: true, exported: current.exported})
 	}
 	if err := v.appendable(name, current.value, item.value); err != nil {
 		return err
@@ -29,7 +29,7 @@ func (v *Variables) assignScalar(ctx context.Context, name string, item scalarAs
 		if item.missingFolder == "" {
 			item.missingFolder = current.missingFolder
 		}
-		return variable{value: current.value + item.value, missingFolder: item.missingFolder, set: true, exported: current.exported}
+		return variable{value: current.value + item.value, missingFolder: item.missingFolder, set: true, own: true, exported: current.exported}
 	})
 }
 

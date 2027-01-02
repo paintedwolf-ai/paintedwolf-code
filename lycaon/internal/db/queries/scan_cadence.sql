@@ -9,37 +9,11 @@ SELECT DISTINCT canonical_path FROM scan_series ORDER BY canonical_path;
 -- name: ListScanSeriesForPath :many
 SELECT * FROM scan_series WHERE canonical_path = ? ORDER BY scanner_id;
 
--- Only the claim holder's heartbeat keeps a dispatch claim live.
--- name: ListDueScanSeries :many
+-- Scheduled rows are those with a due time or an active dispatch lease.
+-- name: ListScheduledScanSeries :many
 SELECT * FROM scan_series
-WHERE (due_at != '' AND due_at <= sqlc.arg(now_at))
-   OR (dispatch_token != '' AND claim_heartbeat_at <= sqlc.arg(recover_before_at))
-ORDER BY due_at, canonical_path, scanner_id;
-
--- A pass is due only when all members are free to start together.
--- name: NextScanSeriesDue :one
-SELECT CAST(COALESCE(MIN(due_at), '') AS TEXT) FROM scan_series AS series
-WHERE due_at != '' AND dispatch_token = ''
-  AND NOT EXISTS (
-    SELECT 1 FROM scan_series AS member
-    WHERE member.canonical_path = series.canonical_path
-      AND (member.scanner_id = series.scanner_id
-        OR (series.desired_pass_id != '' AND member.desired_pass_id = series.desired_pass_id))
-      AND (member.dispatch_token != '' OR EXISTS (
-        SELECT 1 FROM code_scans AS scan
-        WHERE scan.canonical_path = member.canonical_path
-          AND scan.scanner_id = member.scanner_id
-          AND scan.status IN (
-              -- codegen:CodeScanStatus.active:start
-              'pending', 'running'
-              -- codegen:CodeScanStatus.active:end
-          )
-      ))
-  );
-
--- name: OldestScanDispatchHeartbeat :one
-SELECT CAST(COALESCE(MIN(claim_heartbeat_at), '') AS TEXT) FROM scan_series
-WHERE dispatch_token != '';
+WHERE due_at != '' OR dispatch_token != ''
+ORDER BY canonical_path, scanner_id;
 
 -- name: ListActiveScanSeries :many
 SELECT * FROM scan_series

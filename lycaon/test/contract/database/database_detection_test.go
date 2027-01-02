@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -41,6 +42,13 @@ func (g *observedDatabaseGate) Evaluate(_ context.Context, a hitl.ProposedAction
 	g.stages = append(g.stages, toolcontract.CloneExecutionStages(a.Invocation.BoundStages)...)
 	return &hitl.ApprovalResult{}, nil
 }
+
+func (*observedDatabaseGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
+
+func (*observedDatabaseGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *observedDatabaseGate) take() []toolcontract.ExecutionStage {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -83,7 +91,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 			t.Logf("program=%s reached=%s child=%s local=%t status=%d", result.ProgramID, stage.OperationID, stage.ExecutionID, stage.SessionDatabase(), result.Status)
 			if stage.OperationID == "sqlite3" {
 				observed = true
-				if stage.CommandLine == "" || stage.SessionDatabase() != tc.local {
+				if len(stage.Argv) == 0 || stage.SessionDatabase() != tc.local {
 					t.Fatalf("%s invalid proof %+v", tc.script, stage)
 				}
 			} else if stage.SessionDatabase() {
@@ -102,7 +110,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 		t.Helper()
 		stages := gate.take()
 		for _, st := range stages {
-			if st.SessionDatabase() && st.CommandLine != "" {
+			if st.SessionDatabase() && len(st.Argv) > 0 {
 				t.Logf("DDL owner=%s child=%s local=%t", st.OperationID, st.ExecutionID, st.SessionDatabase())
 				return
 			}
@@ -159,7 +167,7 @@ func installDatabaseRecoveryPlane(t *testing.T, f *databaseFixture, catalog *ext
 func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, catalog *extpacks.EffectiveCatalog) {
 	t.Helper()
 	observations := installDatabaseRecoveryPlane(t, f, catalog)
-	reach := promptstest.StockToolReach(t, "command").WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
+	reach := promptstest.StockToolReach(t, "command").WithProgramTable(promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
 	for _, tc := range []struct {
 		script  string
 		kind    shell.ErrorKind

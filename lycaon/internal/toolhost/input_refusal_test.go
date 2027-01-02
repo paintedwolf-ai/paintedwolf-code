@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -155,4 +154,12 @@ func TestCommandProgramLimitRefusalKeepsTypedRuntimeFacts(t *testing.T) {
 		t.Fatalf("continuation ran: %v", err)
 	}
 	t.Logf("Actual program limit feedback:\n%s", result.Refusal.Feedback)
+}
+
+func assertCommandRefusalDiagnostic(t *testing.T, stderr, command, subject, code string) {
+	t.Helper()
+	prefix, suffix := command+": "+subject+": ", " ["+code+"]\n"
+	if !strings.HasPrefix(stderr, prefix) || !strings.HasSuffix(stderr, suffix) || strings.Count(stderr, "\n") != 1 || strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(stderr, prefix), suffix)) == "" {
+		t.Fatalf("missing single-line command refusal %s for %s/%s: %q", code, command, subject, stderr)
+	}
 }

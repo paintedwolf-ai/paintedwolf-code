@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
+import record_rows
 from capture_storage import ledger_path
 from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
@@ -47,6 +49,41 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                     if fault == "no attachment":
                         self.assertFalse(any(c.kwargs["method"] == "PUT" for c in http.call_args_list))
                         self.assertEqual(primary.read_bytes(), b"trunk-orig\n")
+
+    def test_the_folder_check_needs_a_removed_folder(self):
+        slot = next(s for s in tb06.TB06_SIDECAR_SLOTS if s.variant == "root_set_mutation_preserves_identity")
+        settled = {"operation_id": "op", "root_state": "removed"}
+        cases = {
+            "removed": (200, settled, None),
+            "removed later": (200, {**settled, "root_state": "unknown", "progress": {"phase": "chats"}}, None),
+            "kept": (200, {**settled, "root_state": "retained"}, "e09_folder_not_removed"),
+            "refused": (405, {"code": "method_not_allowed"}, "e09_folder_not_removed"),
+            "an unexpected answer": (500, settled, "e09_folder_not_removed"),
+            "not attached": (200, settled, "e09_folder_not_attached"),
+        }
+        for name, (status, answer, failure) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                removals = []
+
+                def api(_app, route, body=None, *, method=None):
+                    if route.endswith("/removals"):
+                        removals.append(body)
+                        return status, answer
+                    if "/removals/" in route:
+                        self.assertTrue(route.endswith("/op"), route)
+                        return 200, settled
+                    if name == "not attached":
+                        return 409, {}
+                    return 201, {"roots": [{"id": "secondary", "label": "checkout-2", "path": str(root / "checkout-2")}]}
+
+                with patch.object(tb06, "_open_session", return_value=("session", "project", "root")), \
+                        patch.object(tb06, "_run_agent_edit_turn"), \
+                        patch.object(tb06, "observe_latest_file_version", return_value={"file_id": "file"}), \
+                        patch.object(tb06, "_http_call", side_effect=api):
+                    _, _, failures = tb06._drive_e09_slot(Mock(directory=root), slot, root)
+                self.assertEqual([entry.split(":")[0] for entry in failures], [failure] if failure else [])
+                self.assertEqual([body["root_id"] for body in removals], [] if name == "not attached" else ["secondary"])
 
     def test_all_author_branches_bind_primary_and_worker_attribution(self):
         slots = [slot for slot in tb06.TB06_SIDECAR_SLOTS if slot.family == "E04"]
@@ -133,13 +170,13 @@ class TestTB06SidecarAttribution(unittest.TestCase):
 
                 def send(_app, sid, name, args, **_):
                     self.assertEqual(sid, "session")
-                    if name == "update_progress":
-                        self.assertEqual(args["replace"][0]["label"], f"Execute {slot.slot_id}" if "Execute" in args["replace"][0]["label"]
-                                         else "Update target.txt via shell command")
-                    elif name == "promote_overlay":
-                        self.assertEqual(args["overlay_id"], "result")
+                    if plan_rows.changes_plan(args):
+                        label = "Update target.txt via shell command"
+                        self.assertIn(args, (plan_rows.add(f"Execute {slot.slot_id}"), plan_rows.add(label), plan_rows.finish(label)))
+                    elif record_rows.writes(args, "landings"):
+                        self.assertEqual(args, record_rows.land("result"))
                         primary(worker_target.read_bytes(), origin="agent", job="job", cause="overlay_promote")
-                    elif name == "preview_overlay":
+                    elif args == record_rows.changes("result"):
                         return "tool", {"outcome": "completed", "content": "target.txt"}, {}
                     elif name == "command":
                         primary(b"line1-base\nline2-command\n", origin="external", cause="command_window", window_id="window")
@@ -163,7 +200,8 @@ class TestTB06SidecarAttribution(unittest.TestCase):
 
                 with patch.object(tb06, "_open_session", side_effect=open_session), \
                         patch.object(tb06, "_http_call", side_effect=http), patch.object(tb06, "_send_tool_call", side_effect=send), \
-                        patch.object(tb06, "_run_write_worker_edit", side_effect=worker), \
+                        patch.object(tb06, "call_tool", side_effect=lambda *a: (*send(*a)[:2], "")), \
+                        patch.object(tb06, "run_write_worker", side_effect=worker), \
                         patch.object(tb06, "_run_agent_edit_turn", side_effect=agent), patch.object(tb06, "_finish_session"), \
                         patch.object(tb06, "_complete_progress"), patch.object(tb06, "_finish_turn_text"), \
                         patch.object(tb06, "observe_attribution_state", return_value={}):

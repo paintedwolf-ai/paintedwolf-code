@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -42,6 +43,11 @@ func CheckOperationProgressState(definition toolcontract.OperationDefinition, in
 	if state.SessionID != invocation.SessionID || state.RootSessionID == "" {
 		return fmt.Errorf("operation progress state does not match invocation")
 	}
+	if state.Unread != nil && !state.WorkerChild {
+		if required, err := operationProgressRequired(definition.Facts()); err != nil || required {
+			return errors.Join(err, state.Unread)
+		}
+	}
 	if err := checkProgressReconciliation(definition, invocation, state); err != nil {
 		return err
 	}
@@ -62,6 +68,9 @@ func CheckReachedMutationProgress(ctx context.Context, provider ProgramProgressF
 	}
 	if state.SessionID != invocation.SessionID || state.RootSessionID == "" {
 		return fmt.Errorf("mutation progress state does not match invocation")
+	}
+	if state.Unread != nil && !state.WorkerChild {
+		return state.Unread
 	}
 	if err := checkProgressReconciliation(definition, invocation, state); err != nil {
 		return err

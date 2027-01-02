@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -45,7 +44,7 @@ func TestTerminalSendInputRedactedOnObserverPaths(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
+	h.SetAgentType(t, sess.ID, "implementer")
 	activation := h.Sessions.Manager.Coordinator.Loading.Ledger
 	activation.Activate(sess.ID, []string{"terminal_send"}, "type into the terminal")
 

@@ -14,11 +14,6 @@ func (m *Service) StopBackgroundProcess(sessionID, handle string) (*api.Backgrou
 	if m == nil || m.Background == nil {
 		return nil, fmt.Errorf("background registry unavailable")
 	}
-	if isHeldHandle(handle) {
-		if result, err := m.Held.Stop(sessionID, handle); err == nil {
-			return &api.BackgroundProcessStopResult{ProcessID: result.Handle, StopRequested: result.Running, Running: result.Running}, nil
-		}
-	}
 	return m.Background.Lifecycle.Stop(sessionID, handle, bgprocess.TerminationStoppedByUser)
 }
 
@@ -37,12 +32,6 @@ func (m *Service) ListBackgroundProcesses(ctx context.Context, sessionID string)
 		capBackgroundOutput(output, budget)
 		processes[i].Output = output
 	}
-	for _, held := range m.Held.List(sessionID) {
-		if output, ok := m.heldCallOutput(sessionID, held.ProcessID); ok {
-			held.Output = output
-		}
-		processes = append(processes, held)
-	}
 	return processes
 }
 
@@ -50,11 +39,6 @@ func (m *Service) ListBackgroundProcesses(ctx context.Context, sessionID string)
 func (m *Service) GetBackgroundProcessOutput(ctx context.Context, sessionID, handle string) (*api.BackgroundProcessOutput, error) {
 	if m == nil || m.Background == nil {
 		return nil, fmt.Errorf("background registry unavailable")
-	}
-	if isHeldHandle(handle) {
-		if output, ok := m.heldCallOutput(sessionID, handle); ok {
-			return output, nil
-		}
 	}
 	output, err := m.Background.Output.ReadOutput(ctx, sessionID, handle)
 	if err != nil {

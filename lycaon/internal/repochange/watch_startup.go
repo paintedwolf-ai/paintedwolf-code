@@ -9,6 +9,9 @@ type watchStartup struct {
 	ready          chan struct{}
 	openingPending bool
 	openingReady   chan struct{}
+	opened         Epoch
+	// openingDelivered closes once every observer has the resync at opened.
+	openingDelivered <-chan struct{}
 }
 
 func (s *watchStartup) begin() {
@@ -32,6 +35,31 @@ func (s *watchStartup) finish() chan struct{} {
 	return ch
 }
 
+// noteOpeningLocked records the watch's latest opening. Without a reservation
+// the watch cannot prove one.
+func (w *worktreeWatcher) noteOpeningLocked(delivered <-chan struct{}, reserved Epoch) {
+	if w.closed {
+		return
+	}
+	if reserved.Value == 0 {
+		w.faulted = true
+		return
+	}
+	w.startup.opened, w.startup.openingDelivered = reserved, delivered
+}
+
+func (s *watchStartup) openingDeliveredLocked() bool {
+	if s.openingDelivered == nil {
+		return true
+	}
+	select {
+	case <-s.openingDelivered:
+		return true
+	default:
+		return false
+	}
+}
+
 func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	if w == nil {
 		return
@@ -47,5 +75,22 @@ func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	case <-ready:
 	case <-w.done:
 	case <-ctx.Done():
+	}
+}
+
+// waitStarted waits until the loop has noted the end of the opening delivery.
+// Closing the watcher also ends its startup. It reports false when ctx ends first.
+func (w *worktreeWatcher) waitStarted(ctx context.Context) bool {
+	w.mu.Lock()
+	ready := w.startup.ready
+	w.mu.Unlock()
+	if ready == nil {
+		return true
+	}
+	select {
+	case <-ready:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }

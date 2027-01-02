@@ -90,6 +90,11 @@ func (r *QueryRequest) SetStringFilters(arg func(name string) string) {
 	}
 }
 
+// QueryableStatus describes execution, independently of the coverage achieved.
+func QueryableStatus(status api.CodeScanStatus) bool {
+	return status == api.CodeScanStatusComplete
+}
+
 // Query filters persisted findings and their attached guidance for a completed scan.
 func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.ScanQueryResponse, error) {
 	if c == nil || c.reads == nil {
@@ -112,7 +117,7 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 			Data: map[string]any{"scan_id": scanID},
 		}
 	}
-	if scan.Status != api.CodeScanStatusComplete {
+	if !QueryableStatus(scan.Status) {
 		return nil, &DrilldownReject{
 			Code: policycode.ScanNotComplete,
 			Data: map[string]any{

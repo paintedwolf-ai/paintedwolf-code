@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -37,6 +38,12 @@ func (e *Capabilities) awaitSocketCapabilities(
 		IfWrong:   hitl.SocketIfWrong,
 		AllowLine: hitl.SocketAllowLine,
 	}
+	replaced := ""
+	if e.socketRuntime != nil {
+		if paths := e.socketRuntime.ReplacedSockets(action.ChatSession(), grants); len(paths) > 0 {
+			replaced = " " + fmt.Sprintf(hitl.SocketReplacedFormat, strings.Join(paths, ", "))
+		}
+	}
 	if tc.Invocation.Contract.SocketArg != "" {
 		explanation.Who, explanation.IfWrong = hitl.WhoAgentAction, hitl.SocketDialIfWrong
 	}
@@ -57,7 +64,10 @@ func (e *Capabilities) awaitSocketCapabilities(
 	if approval != nil && approval.Decision != nil && approval.Decision.Reuse().Offered() {
 		axisOffers = capabilitygrants.SocketExecutionGrantOffers(action, grants)
 	}
-	absorbed := e.Approvals.absorbedGrantOffers(action, approval)
+	absorbed, err := e.Approvals.absorbedGrantOffers(action, approval)
+	if err != nil {
+		return err
+	}
 	grantOffers := append(append([]hitl.ApprovalGrantOffer(nil), axisOffers...), absorbed...)
 	permit := socketPermitDelta(action, actionDigest, tc, authorityTargets)
 	options := socketCapabilityOptions(permit, axisOffers, absorbed)
@@ -84,6 +94,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 		explanation.IfWrong = "The local services and unobserved network destinations can cause effects outside the filesystem sandbox."
 		explanation.AllowLine = "the listed local services and direct network access for this action"
 	}
+	explanation.What += replaced
 	primaryGate, cited, reasons := hitl.PresentDecision(approvalDecision(approval))
 	options = append(options, e.Approvals.quietOptionsFor(planAction, approvalDecision(approval))...)
 	plan, err := hitl.NewApprovalPlan(planAction, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{

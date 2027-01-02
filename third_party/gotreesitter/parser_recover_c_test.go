@@ -261,7 +261,7 @@ func TestCRecoveryParseRetryPoolAndSnippetResetsClearState(t *testing.T) {
 
 	parser.mergeScratch = nil
 	parser.errorCostCompetition = false
-	parser.recoveryInitialOnly = true
+	parser.SetAdmissionCandidateRoute(false)
 	parser.crecoveryCostCompetitionRelevant = true
 	parser.crecoveryCostCompetitionWalkEnabled = true
 
@@ -276,7 +276,6 @@ func TestCRecoveryParseRetryPoolAndSnippetResetsClearState(t *testing.T) {
 		t.Fatalf("parse start retained recovery state relevant=%t walk=%t", parser.crecoveryCostCompetitionRelevant, parser.crecoveryCostCompetitionWalkEnabled)
 	}
 	parser.errorCostCompetition = true
-	parser.recoveryInitialOnly = false
 
 	parser.mergeScratch = scratch
 	parser.crecoveryCostCompetitionRelevant = true
@@ -1492,7 +1491,7 @@ func activateCompactPackedGSSVersionOrderForTest(parser *Parser, arena *nodeAren
 func TestCSelectReplacementParentEntryUsesExactCOrderWhenCertified(t *testing.T) {
 	arena := acquireNodeArena(arenaClassFull)
 	defer arena.Release()
-	parser := &Parser{language: &Language{CompactPackedGSSVersionOrderCertified: true}}
+	parser := &Parser{language: &Language{}}
 	activateCompactPackedGSSVersionOrderForTest(parser, arena)
 
 	existing := cExactCompareParent(t, parser, arena, 10,
@@ -1513,7 +1512,7 @@ func TestCSelectReplacementParentEntryUsesExactCOrderWhenCertified(t *testing.T)
 }
 
 func TestCSelectReplacementParentEntryRetainsExactEqualIncumbent(t *testing.T) {
-	parser := &Parser{language: &Language{CompactPackedGSSVersionOrderCertified: true}}
+	parser := &Parser{language: &Language{}}
 	activateCompactPackedGSSVersionOrderForTest(parser, nil)
 	existing := newStackEntryNode(1, &Node{
 		symbol:    7,
@@ -1534,7 +1533,7 @@ func TestCSelectReplacementParentEntryRetainsExactEqualIncumbent(t *testing.T) {
 }
 
 func TestCSelectReplacementParentEntryUsesLaterPositiveErrorCandidate(t *testing.T) {
-	parser := &Parser{language: &Language{CompactPackedGSSVersionOrderCertified: true}}
+	parser := &Parser{language: &Language{}}
 	existingNode := &Node{symbol: 7, flags: nodeFlagNamed}
 	existingNode.setMissing(true)
 	candidateNode := &Node{symbol: 7, flags: nodeFlagNamed}
@@ -1554,7 +1553,6 @@ func TestCSelectReplacementParentEntryUsesLaterPositiveErrorCandidate(t *testing
 
 func TestCAppendActionReductionVersionsStopsOnIncompleteExactSelection(t *testing.T) {
 	parser := newCRecoverySyntheticReduceParser()
-	parser.language.CompactPackedGSSVersionOrderCertified = true
 	arena := acquireNodeArena(arenaClassFull)
 	defer arena.Release()
 	activateCompactPackedGSSVersionOrderForTest(parser, arena)
@@ -1576,11 +1574,6 @@ func TestCAppendActionReductionVersionsStopsOnIncompleteExactSelection(t *testin
 		t.Fatalf("inactive certified selection = %d, want retain-existing", got)
 	}
 	parser.mergeScratch.packedGSSVersionOrderActive = true
-	parser.language.CompactPackedGSSVersionOrderCertified = false
-	if got := parser.cSelectReplacementParentEntry(arena, leftEntry, rightEntry); got != cParentEntryRetainExisting {
-		t.Fatalf("ordinary shapeless selection = %d, want retain-existing", got)
-	}
-	parser.language.CompactPackedGSSVersionOrderCertified = true
 
 	var scratch gssScratch
 	popTo := scratch.allocNode(stackEntry{state: 1}, nil, 1)
@@ -1832,13 +1825,12 @@ func (s *cActionCellTokenSource) Next() Token {
 
 func cActionCellIntegrationLanguage(actions []ParseAction) *Language {
 	return &Language{
-		Name:                                  "c_action_cell_integration",
-		SymbolCount:                           4,
-		TokenCount:                            2,
-		StateCount:                            5,
-		InitialState:                          1,
-		CompactPackedGSSVersionOrderCertified: true,
-		SymbolNames:                           []string{"end", "x", "low_root", "high_root"},
+		Name:         "c_action_cell_integration",
+		SymbolCount:  4,
+		TokenCount:   2,
+		StateCount:   5,
+		InitialState: 1,
+		SymbolNames:  []string{"end", "x", "low_root", "high_root"},
 		SymbolMetadata: []SymbolMetadata{
 			{Name: "end", Visible: false},
 			{Name: "x", Visible: true},
@@ -1934,13 +1926,12 @@ func TestCompactPackedGSSActionTransactionRecomputesRetryFragility(t *testing.T)
 
 func TestCompactPackedGSSActionTransactionRelexesAfterNoLookaheadReduction(t *testing.T) {
 	language := &Language{
-		Name:                                  "c_action_cell_no_lookahead",
-		SymbolCount:                           3,
-		TokenCount:                            2,
-		StateCount:                            4,
-		InitialState:                          1,
-		CompactPackedGSSVersionOrderCertified: true,
-		SymbolNames:                           []string{"end", "x", "root"},
+		Name:         "c_action_cell_no_lookahead",
+		SymbolCount:  3,
+		TokenCount:   2,
+		StateCount:   4,
+		InitialState: 1,
+		SymbolNames:  []string{"end", "x", "root"},
 		SymbolMetadata: []SymbolMetadata{
 			{Name: "end", Visible: false},
 			{Name: "x", Visible: true},
@@ -3155,20 +3146,22 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 		t.Skip("amd64 layout ratchet")
 	}
 	// The internal range cursor adds one range slice and two indexes: 40 bytes.
-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2224); got != want {
+	// Counting the work adds the counter and two pointers of the probe lexer: 40
+	// bytes, in the same allocation size class.
+	if got, want := unsafe.Sizeof(Parser{}), uintptr(2208); got != want {
 		t.Fatalf("Parser size = %d, want %d", got, want)
 	}
 	// Compact incremental results add 48 bytes of route, reuse, and work telemetry.
-	if got, want := unsafe.Sizeof(ParseRuntime{}), uintptr(3088); got != want {
+	if got, want := unsafe.Sizeof(ParseRuntime{}), uintptr(3032); got != want {
 		t.Fatalf("ParseRuntime size = %d, want %d", got, want)
 	}
-	if got, want := unsafe.Sizeof(Tree{}), uintptr(3288); got != want {
+	if got, want := unsafe.Sizeof(Tree{}), uintptr(3232); got != want {
 		t.Fatalf("Tree size = %d, want %d", got, want)
 	}
 	if got, want := unsafe.Offsetof(Parser{}.cNodeMemoPeakTier), unsafe.Offsetof(Parser{}.crecoveryCostCompetitionRelevant)+2; got != want {
 		t.Fatalf("Parser memo peak offset = %d, want %d", got, want)
 	}
-	if got, want := unsafe.Offsetof(Parser{}.fullParseRetryPassesTaken), uintptr(1024); got != want {
+	if got, want := unsafe.Offsetof(Parser{}.fullParseRetryPassesTaken), uintptr(1040); got != want {
 		t.Fatalf("Parser full-parse retry offset = %d, want %d", got, want)
 	}
 	if got, want := unsafe.Offsetof(Tree{}.recoveryNodeMemoPeakTier), unsafe.Offsetof(Tree{}.released)+1; got != want {

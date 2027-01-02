@@ -12,7 +12,7 @@ import (
 func folderRead(roots evidence.CitationRoots, handle, path, line string) evidence.Record {
 	content := hostmarker.FormatNumberedLines([]string{line}, 1)
 	rec := evidence.BuildEvidenceRecord(roots, "read", map[string]any{"path": path},
-		fmt.Sprintf(`{"path":%q,"content":%q,"offset":1,"end_line":1}`, path, content))
+		evidence.ToolOutput{Body: fmt.Sprintf(`{"path":%q,"content":%q,"offset":1,"end_line":1}`, path, content)})
 	rec.Handle = handle
 	return rec
 }
@@ -23,7 +23,7 @@ func TestHandleCitationKeepsTheProjectFolder(t *testing.T) {
 	refs, _, _ := twoRoots(t)
 	roots := evidence.CitationRoots{Roots: refs, ActiveRootID: "root-p"}
 	search := evidence.BuildEvidenceRecord(roots, "grep", map[string]any{"pattern": "needle", "path": "@feature"},
-		`{"matches":[{"path":"@feature/main.go","line":7,"content":"needle in the feature folder"}]}`)
+		evidence.ToolOutput{Body: `{"matches":[{"path":"@feature/main.go","line":7,"content":"needle in the feature folder"}]}`})
 	search.Handle = "grep#1"
 	ledger := evidence.AssembleLedger([]evidence.Record{
 		folderRead(roots, "read#1", "@feature/main.go", "package feature"),
@@ -93,7 +93,7 @@ func TestHandleCitationAcceptsBothFoldersOfOneRecord(t *testing.T) {
 	refs, _, _ := twoRoots(t)
 	roots := evidence.CitationRoots{Roots: refs, ActiveRootID: "root-p"}
 	scan := evidence.BuildEvidenceRecord(roots, "scan_query", nil,
-		`{"findings":[{"root_id":"root-p","locations":[{"uri":"main.go"}]},{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`)
+		evidence.ToolOutput{Body: `{"findings":[{"root_id":"root-p","locations":[{"uri":"main.go"}]},{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`})
 	scan.Handle = "scan#1"
 	ledger := evidence.AssembleLedger([]evidence.Record{scan})
 	for _, path := range []string{"main.go", "@feature/main.go"} {

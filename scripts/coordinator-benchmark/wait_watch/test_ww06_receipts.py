@@ -15,10 +15,6 @@ def message(message_id, content):
     return {"id": message_id, "role": "assistant", "content": content}
 
 
-def watch(handle, identity):
-    return "call", {"outcome": "completed"}, {"handle": handle, "watch_id": identity}
-
-
 class SidecarFixture:
     def __init__(self, root):
         self.root = root
@@ -29,7 +25,7 @@ class SidecarFixture:
         self.driver = Mock()
         self.driver._dump_state.return_value = {"phase": "fixture"}
         self.driver.call_command.return_value = "call", {"outcome": "completed"}, "program"
-        self.driver.call_watch.return_value = watch("watch-1", "observed-watch")
+        self.driver.call_subscribe.return_value = "call", {"outcome": "completed"}, "watch-1"
         self.driver.await_pending.return_value = {"session_id": "session", "messages": []}
         self.barrier = Mock(child_pid=17)
         self.barrier.command_string.return_value = "fixture &"
@@ -60,96 +56,50 @@ def sidecar_fixture():
         storage = patches.enter_context(patch.object(suite_ww06, "StorageObserver"))
         storage.return_value.snapshot.side_effect = scene.snapshot
         scene.idle = patches.enter_context(patch.object(suite_ww06, "_wait_session_idle"))
-        scene.parked = patches.enter_context(patch.object(suite_ww06, "_confirm_parked_lease", return_value={"lease": "armed"}))
         scene.pending = patches.enter_context(patch.object(suite_ww06.smoke_workers, "pending", return_value=None))
         patches.enter_context(patch.object(suite_ww06, "time", Mock(wraps=suite_ww06.time, sleep=Mock())))
         yield scene
 
 
 class WW06ReceiptTests(unittest.TestCase):
-    def test_c19_correlates_the_exact_receipt_after_restart_and_detects_duplicates(self):
-        for duplicate in (False, True):
-            with self.subTest(duplicate=duplicate), sidecar_fixture() as scene:
-                match = {
-                    "match_id": "match", "watch_id": "observed-watch",
-                    "reservation_state": "pending", "source_occurrence_id": "occurrence",
-                }
-                scene.tables["watch_matches"] = [
-                    {"match_id": "other-match", "watch_id": "other-watch", "reservation_state": "pending"}, match,
-                ]
+    def test_c19_needs_the_fire_from_before_the_restart_to_be_told_and_read_once(self):
+        for defect in ("", "told twice", "fired again", "never read"):
+            with self.subTest(defect=defect), sidecar_fixture() as scene:
+                fire = {"handle": "watch-1", "presentation_id": "a19", "offered_at": "before", "shown_at": None, "shown_ref": None}
+                fires = scene.tables["watch_query_deliveries"] = [{**fire, "handle": "watch-9", "presentation_id": "other"}, fire]
                 before = message("before", "Arming the watch")
-                unrelated = message("other", "Watch observations (receipt f00):\n- watch-99 ready")
-                observed = message("observed", "Watch observations (receipt a19):\n- watch-1 completed")
-                final = [before, unrelated, observed]
-                if duplicate:
-                    final.append(message("duplicate", observed["content"]))
+                unrelated = message("other", "Subscription watch-9 has 1 new result.")
+                told = message("told", "Subscription watch-1 has 1 new result.")
+                again = [message("again", told["content"])] if defect == "told twice" else []
                 scene.driver.await_pending.side_effect = [
-                    {"messages": [before]}, {"messages": [before, unrelated, observed]}, {"messages": final},
+                    {"id": "first", "messages": [before]}, {"id": "resumed", "messages": [before, unrelated, told]},
+                    {"id": "answered", "messages": [before, unrelated, told]},
+                    {"id": "final", "messages": [before, unrelated, told, *again]},
                 ]
 
-                def finish(request, _reply):
-                    if request["messages"][-1] != observed:
-                        return
-                    match["reservation_state"] = "delivered"
-                    match["delivery_id"] = "a19"
-                    scene.tables["watch_deliveries"] = [{
-                        "state": "committed", "destination_kind": "model", "delivery_id": "a19",
-                        "watch_ids_json": '["observed-watch"]', "match_ids_json": '["match"]',
-                    }]
+                def read(_wait, **_options):
+                    if defect == "never read":
+                        return "call", {"outcome": "completed"}, {"status": 1}
+                    fire.update(shown_at="after", shown_ref="call")
+                    if defect == "fired again":
+                        fires.append({**fire, "presentation_id": "b20"})
+                    return "call", {"outcome": "completed"}, {"status": 0, "stdout": '[{"id": "program", "exit_code": 17}]'}
 
-                scene.driver.finish_turn.side_effect = finish
+                scene.driver.call_wait.side_effect = read
                 result = scene.run(suite_ww06._run_c19_cold_sidecar_restart)
-                self.assertEqual(result["checks"]["presented_receipt_id"], "a19")
-                self.assertTrue(result["checks"]["receipt_correlated_to_sqlite_match"])
-                self.assertTrue(result["checks"]["sqlite_delivery_contains_match"])
+                self.assertTrue(result["checks"]["unread_fire_before_restart"])
                 self.assertTrue(result["checks"]["confirmed_cold_restart"])
-                self.assertEqual(result["checks"]["zero_duplicate_presentation"], not duplicate)
-                self.assertEqual(result["verdict"], "fail" if duplicate else "pass")
+                self.assertEqual(result["verdict"], "fail" if defect else "pass", result)
                 scene.app.cold_restart.assert_called_once()
 
-    def test_c19_cannot_treat_an_unidentified_registration_as_a_pending_match(self):
+    def test_c19_needs_the_handle_of_the_subscription(self):
         with sidecar_fixture() as scene:
-            scene.driver.call_watch.return_value = watch("watch-1", "")
-            scene.tables["watch_matches"] = [
-                {"match_id": "foreign", "watch_id": "foreign", "reservation_state": "pending"},
-            ]
+            scene.driver.call_subscribe.return_value = "call", {"outcome": "rejected"}, ""
             result = scene.run(suite_ww06._run_c19_cold_sidecar_restart)
             self.assertEqual(result["verdict"], "fail")
-            self.assertTrue(any("c19.register_watch" in error for error in result["errors"]))
+            self.assertTrue(any("c19.subscribe" in error for error in result["errors"]))
             scene.app.cold_restart.assert_not_called()
             scene.collector.close.assert_called_once()
-
-    def test_c20_stop_fence_grades_durable_admissions_across_the_next_user_turn(self):
-        for unwanted in (False, True):
-            with self.subTest(unwanted=unwanted), sidecar_fixture() as scene:
-                submissions = []
-                scene.tables["prompt_submissions"] = submissions
-
-                def request(path, body=None, **_kwargs):
-                    if path.endswith("/prompts"):
-                        submissions.append({"id": body["operation_id"], "origin": "user"})
-                    if path.endswith("/abort"):
-                        scene.tables["watch_registrations"] = [{
-                            "watch_id": "observed-watch", "state": "terminal",
-                            "terminal_outcome": "canceled", "final_receipt_id": "canceled",
-                        }]
-                        scene.tables["watch_session_state"] = [{"stop_fence_seq": 1, "stopped_at": "2026-11-29T00:00:00Z"}]
-                    return {}
-
-                def release():
-                    self.assertEqual(scene.tables["watch_session_state"][0]["stop_fence_seq"], 1)
-                    if unwanted:
-                        submissions.append({"id": "unexpected", "origin": "loop_wake"})
-
-                scene.app.request.side_effect = request
-                scene.barrier.release.side_effect = release
-                result = scene.run(suite_ww06._run_c20_stop_fence_sessions)
-                self.assertTrue(result["checks"]["stop_fence_seq_recorded"])
-                self.assertTrue(result["checks"]["evidence_retained_final_receipt"])
-                self.assertEqual(result["checks"]["zero_durable_admissions_while_stopped"], not unwanted)
-                self.assertEqual(result["checks"]["zero_watch_admissions_through_next_user"], not unwanted)
-                self.assertEqual(result["verdict"], "fail" if unwanted else "pass")
-                scene.parked.assert_called_once()
 
     def test_c20_unjoined_process_remains_an_observation(self):
         with sidecar_fixture() as scene:
@@ -163,33 +113,6 @@ class WW06ReceiptTests(unittest.TestCase):
                 {"id": "program-row", "state": "interrupted", "status_code": None},
             ])
 
-    def test_c21_requires_real_restart_typed_capacity_and_exact_budget(self):
-        for defect in ("", "fake-rejection", "bad-time", "unchanged-pid", "wrong-cancel"):
-            with self.subTest(defect=defect), sidecar_fixture() as scene:
-                timestamp = "invalid" if defect == "bad-time" else "2026-11-29T00:00:00Z"
-                scene.tables["watch_session_state"] = [{"wake_admissions_json": json.dumps([timestamp])}]
-                code = "WATCH_CONDITION_INVALID" if defect == "fake-rejection" else "WATCH_CAPACITY_REACHED"
-                before = {"outcome": "rejected", "codes": [code], "content": "WATCH_CAPACITY_REACHED"}
-                after = {"outcome": "rejected", "codes": ["WATCH_CAPACITY_REACHED"]}
-                scene.driver.call_watch.side_effect = (
-                    watch("watch-wake", "wake"),
-                    *(watch(f"watch-{i}", f"id-{i}") for i in range(8)),
-                    ("full", before, {}), ("full", after, {}), watch("watch-new", "replacement"),
-                )
-                scene.driver.call_watch_control.return_value = (
-                    "cancel", {"outcome": "completed"},
-                    {"outcome": "canceled", "handle": "watch-1" if defect == "wrong-cancel" else "watch-0"},
-                )
-                if defect == "unchanged-pid":
-                    scene.app.cold_restart.return_value = {"old_pid": 10, "new_pid": 10}
-                result = scene.run(suite_ww06._run_c21_budget_sidecar_restart)
-                self.assertEqual(result["verdict"], "fail" if defect else "pass")
-                self.assertTrue(result["checks"]["filled_live_watch_slots"])
-                self.assertTrue(result["checks"]["slot_reuse_after_restart"])
-                self.assertEqual(result["checks"]["ninth_rejected_before_restart"], defect != "fake-rejection")
-                self.assertEqual(result["checks"]["wake_budget_recorded_before_restart"], defect != "bad-time")
-                self.assertEqual(result["checks"]["confirmed_cold_restart"], defect != "unchanged-pid")
-                self.assertEqual(result["checks"]["cancel_after_restart_ok"], defect != "wrong-cancel")
 
     def test_cli_preserves_d5_label_and_fails_nonzero_on_a_rejected_slot(self):
         slot = "C20-stop-command-observation"

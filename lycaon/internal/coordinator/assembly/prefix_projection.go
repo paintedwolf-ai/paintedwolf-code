@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -11,6 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// errFoldersUnread ends a turn whose prompt could not say which folders it has.
+var errFoldersUnread = errors.New("project folders could not be read")
 
 func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, vision func(context.Context, *api.Session) bool) (string, error) {
 	templateRef, err := p.resolveSystemPromptRef(ctx, sess)
@@ -26,13 +30,17 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 			roots = project(ctx, sess.ID, frame.Machine.ProfileID, roots)
 		}
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
+	} else if p.deps.WorkspaceRoots != nil {
+		return "", errFoldersUnread
 	}
 	coordinator := surface.IsCoordinatorSession(sess)
 	if coordinator {
 		vars["skills_heading"] = "##"
 	}
 	coordinatorSurface := coordinator && (!frame.Machine.Compiled() || frame.Machine.ProfileID == orchestration.ProfileCoordinator)
-	p.mergeEffectivePromptSurfaceWithTurn(ctx, sess, frame, turn, vars)
+	if err := p.mergeEffectivePromptSurfaceWithTurn(ctx, sess, frame, turn, vars); err != nil {
+		return "", err
+	}
 	pe, revision, err := p.projectPromptsSnapshot(ctx, sess)
 	if err != nil {
 		return "", err
@@ -47,6 +55,15 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 	return rendered, nil
 }
 
+// systemPrefixMessage is the first request row, with the facts it was rendered from.
+func systemPrefixMessage(rendered string, turn *TurnAssemblyScratch) api.Message {
+	msg := api.Message{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}
+	if turn != nil {
+		msg.RequestAssembly.Inputs = turn.PrefixInputs
+	}
+	return msg
+}
+
 // BuildKnownPrefix projects a supplied frame without delivering turn effects.
 func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) ([]api.Message, error) {
 	if e == nil || sess == nil {
@@ -56,7 +73,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if deps.Prompts == nil {
 		return nil, nil
 	}
-	cache := &SessionPromptCache{}
+	cache := e.cache.projection(sess.ID)
 	prompt, contextAssembler := newAssemblyDomains(deps, cache)
 	prompt.seedState(frame.SessionState)
 	turn := &TurnAssemblyScratch{projection: true}
@@ -71,7 +88,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if err != nil {
 		return nil, err
 	}
-	out := []api.Message{{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}}
+	out := []api.Message{systemPrefixMessage(rendered, turn)}
 	out, standing := contextAssembler.appendPreHistorySystemInjects(ctx, sess, turn, out, 0)
 	rootDelivery := contextAssembler.agentsMDRootInject(ctx, sess, turn)
 	preHistoryPolicies, _ := splitPreHistoryAgentsMDPolicies(rootDelivery, contextAssembler.agentsMDIndex(ctx, sess, turn))

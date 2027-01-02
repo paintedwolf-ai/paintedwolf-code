@@ -3,10 +3,7 @@ package promptloop
 import (
 	"context"
 
-	"time"
-
 	"github.com/lycaon/lycaon/internal/agentpresence"
-	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -34,27 +31,27 @@ import (
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// WorkerToolAffordances holds transient worker-control tools and the observed
-// scoped worker roster captured when one model turn is compiled.
+// WorkerToolAffordances holds the workers observed when one model turn is
+// compiled.
 type WorkerToolAffordances struct {
-	Tools  []string
 	Roster tools.TurnWorkerRoster
 }
 
 type ContextDeps struct {
-	Limits                func(context.Context, *api.Session) settings.SessionLimits
+	Limits                func(context.Context, *api.Session) (settings.SessionLimits, error)
 	Tools                 tools.ToolRegistry
-	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
-	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine
+	RefreshRoundMachine   func(context.Context, *api.Session, string) (inject.Machine, error)
 	Policy                toolpolicy.Engine
+	ChangeRules           toolpolicy.ChangeRules
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.
@@ -63,17 +60,24 @@ type ContextDeps struct {
 	LoadedTools         func(sessionID string) map[string]bool
 	RequiredLoadedTools func(sessionID string) map[string]bool
 	LiveResources       func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	// JoinControls adds live resources' controls to those the chat's requests
+	// were offered before, and returns all of them.
+	JoinControls func(sessionID string, live []string) []string
 	// OfferOrder preserves the relative order of surviving tools across
 	// membership changes and appends newly offered tools deterministically.
 	OfferOrder func(sessionID string, present []string) []string
+	// RecordOffered stores the tools of a built request as the order the next
+	// one keeps.
+	RecordOffered func(sessionID string, offered []string)
 	// StandingActivations returns the loads whose tools still stand in the session.
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
-	// WorkerAffordances derives transient worker-control tools and observed
-	// worker round ordinals from the coordinator session's current workers.
-	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
-	// HostFacts resolves the session facts every request Reader derives from.
-	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
+	// WorkerAffordances reads the latest rounds of the coordinator session's
+	// current workers.
+	WorkerAffordances func(ctx context.Context, sess *api.Session) WorkerToolAffordances
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
+	// HostFacts resolves the session facts every request Reader derives from,
+	// for a reader under profileID.
+	HostFacts func(ctx context.Context, sess *api.Session, profileID string) (prompts.HostFacts, error)
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
@@ -83,10 +87,11 @@ type ContextDeps struct {
 }
 
 type ContextSurfaceDeps struct {
-	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
+	// RequestStarts runs before each coordinator request is assembled.
+	RequestStarts func(ctx context.Context, sessionID string)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext  func(context.Context, string, string) error
+	CommitTurnContext  func(ctx context.Context, sessionID, responseID string, delivered []api.Message) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
 	ToolProcedures     func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
 	// ToolProcedureInputs lists which of tools participate in the reader's procedures.
@@ -97,13 +102,15 @@ type ContextSurfaceDeps struct {
 	WebSearchEnabled                func() bool
 	CoordinatorFrame                inject.CoordinatorTurnFrameSource
 	CoordinatorPostureRules         func(ctx context.Context, sess *api.Session) ([]string, error)
-	OverlayRootPaths                func(ctx context.Context, sess *api.Session) []string
+	OverlayRootPaths                func(ctx context.Context, sess *api.Session) ([]string, error)
 	MCPAlwaysLoad                   func(context.Context, *api.Session) map[string]bool
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
 	SwapObservedSessionMode         func(sessionID string, mode api.SessionMode) (api.SessionMode, bool)
-	ReconcileStandingTools          func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta)
-	OnModelFailover                 func(ctx context.Context, sess *api.Session, fromProvider, fromModel, toProvider, toModel string)
+	// ReconcileStandingTools withdraws loaded tools that are no longer permitted
+	// and sets what the request about to be built can offer or load.
+	ReconcileStandingTools func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan)
+	OnModelFailover        func(ctx context.Context, sess *api.Session, fromProvider, fromModel, toProvider, toModel string)
 }
 
 type ModelDeps struct {
@@ -112,32 +119,36 @@ type ModelDeps struct {
 	LLM                              modelcall.LLMClient
 	LLMService                       *llm.Service
 	Cost                             cost.CostTracker
-	CompactionConfig                 func(ctx context.Context, sess *api.Session) compaction.CompactionConfig
+	CompactionConfig                 func(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error)
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
-	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
-	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas
-	PrepClock                        observability.PhaseClock
+	// RecordRefusedSize takes the capacity a provider named when it refused a
+	// request of input estimated tokens, zero when it named none.
+	RecordRefusedSize           func(sessionID, providerID, model string, window, input int)
+	CompactAfterContextOverflow func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
+	SessionAreasFor             func(ctx context.Context, sessionID string) projectroot.SessionAreas
+	PrepClock                   observability.PhaseClock
 }
 
 type ToolsDeps struct {
 	// ProgramReach freezes which native programs and modes a model turn admits.
-	ProgramReach                func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
-	Invocations                 invocation.Recorder
-	VisualStore                 visual.Store
-	AgentPresence               *agentpresence.Tracker
-	DesignateProjectCover       func(ctx context.Context, projectID, rootSessionID, artifactID string) error
-	BlockPlane                  *toolfeedback.BlockPlane
-	BeforeToolRun               func(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (output string, skipRun bool, err error)
+	ProgramReach          func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
+	Invocations           invocation.Recorder
+	VisualStore           visual.Store
+	AgentPresence         *agentpresence.Tracker
+	DesignateProjectCover func(ctx context.Context, projectID, rootSessionID, artifactID string) error
+	BlockPlane            *toolfeedback.BlockPlane
+	BeforeToolRun         func(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (output string, skipRun bool, err error)
+	// SealWorkerReport names the workspace content that a delivered report was
+	// settled against.
+	SealWorkerReport            func(ctx context.Context, jobID, revision, rootDigest string) error
 	AfterToolRun                func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, succeeded bool, out *tools.ToolInvocationOut) string
 	EnrichToolOutput            func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, raised guidance.ToolResultFacts, completion *api.ToolCompletion, doomCompletionCountAfter int) (string, guidance.ToolResultFacts)
 	DataDir                     string
-	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error)
+	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error)
 	CompactOversizedToolResults func(ctx context.Context, sessionID string, sess *api.Session) error
 	CompactToolWire             func(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta)
-	HeldCalls                   HeldCallRunner
-	HeldCallBudget              time.Duration
-	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
@@ -157,7 +168,6 @@ type CloseoutDeps struct {
 	VerificationSummary    func(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary
 	EvidenceLedger         guidance.CloseoutEvidenceReader
 	ProgressSnapshot       func(ctx context.Context, sessionID string) (progress.Snapshot, error)
-	MidTurnNoteRepairs     store.MidTurnNoteRepairRepository
 	CloseoutStallState     func(ctx context.Context, sessionID string) guidance.RetainedCloseout
 	CloseoutTrackingDeps
 }
@@ -173,21 +183,25 @@ type CloseoutTrackingDeps struct {
 	RenderRepairKick                    func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	RenderHostKick                      func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	BeginCloseoutIntent                 func(ctx context.Context, sessionID string)
-	RecordGroundingFriction             func(ctx context.Context, sessionID string) guidance.GroundingFriction
+	RecordGroundingFriction             func(ctx context.Context, sessionID string) (guidance.GroundingFriction, error)
 	NoteCloseoutGroundingReject         func(ctx context.Context, sessionID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string)
 	ResumeCloseoutWork                  func(ctx context.Context, sessionID string)
 	ClearCloseoutStall                  func(ctx context.Context, sessionID string)
+	// AnswerCommitted runs once the answer that ends a turn is recorded.
+	AnswerCommitted func(sessionID string)
 }
 
 type ProjectionDeps struct {
-	Events                      *events.Publisher
-	RedactMessageForStorage     func(ctx context.Context, msg api.Message) (api.Message, bool)
-	AppendMessages              func(ctx context.Context, sessionID string, msgs ...api.Message) error
-	Streams                     MessageStreams
-	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
-	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
-	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
-	PromoteMessageIfCurrent     func(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error
+	Events                  *events.Publisher
+	RedactMessageForStorage func(ctx context.Context, msg api.Message) (api.Message, bool)
+	AppendMessages          func(ctx context.Context, sessionID string, msgs ...api.Message) error
+	Streams                 MessageStreams
+	OnToolReject            func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
+	AnnouncePendingToolAsk  func(ctx context.Context, sessionID string)
+	UpdateMessage           func(ctx context.Context, sessionID, messageID string, msg api.Message) error
+	// StoreAnswer publishes the answer that ends the running turn, unless guard
+	// no longer holds.
+	StoreAnswer                 func(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error
 	AdmitModelResponse          func(ctx context.Context, sessionID, attemptID string) error
 	SettledModelOutputIteration func(ctx context.Context, attemptID string) (int, error)
 	SettleModelOutput           func(ctx context.Context, out store.ModelOutput) (store.ModelOutput, error)
@@ -213,21 +227,28 @@ type NudgesDeps struct {
 	WorkerJob             func(ctx context.Context, workerJobID string) (*api.WorkerTask, bool)
 	// WorkerRounds bounds tool-less worker responses and sets round notice thresholds.
 	WorkerRounds spawn.RoundPolicy
-	// WorkerRoundConsumption tells the worker's coordinator its round crossed a
-	// consumption threshold at modelCalls.
-	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int)
+	// WorkerRoundConsumption tells the worker's coordinator, once per round and
+	// threshold, that the round reached threshold and stands at modelCalls. An
+	// error means that it was not told.
+	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int, threshold int64) error
 }
 
 type ControlDeps struct {
-	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) bool
-	HostObligationHeld          func(ctx context.Context, sessionID string) bool
+	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld          func(ctx context.Context, sessionID string) (bool, error)
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
-	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool)
-	ReconcileCoordinatorBatch   func(ctx context.Context, sessionID string)
+	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool, err error)
+	// WorkerInstructionWaiting reports an instruction to the running round of
+	// workerJobID that no request to its worker has carried.
+	WorkerInstructionWaiting  func(ctx context.Context, workerJobID string) (bool, error)
+	ReconcileCoordinatorBatch func(ctx context.Context, sessionID string)
 }
 
 type InboxDeps struct {
+	// TakeDecisions delivers what a person answered or decided about a call
+	// whose result is already recorded.
+	TakeDecisions      func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)

@@ -11,8 +11,7 @@ type programDraftsKey struct{}
 
 // ProgramDrafts tracks draft paths, pinned revisions, and launch remainders.
 type ProgramDrafts struct {
-	tool          string
-	observeLaunch func(context.Context, bool)
+	tool string
 
 	// A document lookup and its pin must precede or follow the launch save.
 	saving sync.RWMutex
@@ -23,10 +22,10 @@ type ProgramDrafts struct {
 	unsaved map[string]toolcontract.UnsavedDocument
 }
 
-// NewProgramDrafts optionally reports whether each launch published a draft.
-func NewProgramDrafts(tool string, observeLaunch func(context.Context, bool)) *ProgramDrafts {
+// NewProgramDrafts starts the draft view of one program run by tool.
+func NewProgramDrafts(tool string) *ProgramDrafts {
 	return &ProgramDrafts{
-		tool: tool, observeLaunch: observeLaunch, roots: map[string]map[string]bool{},
+		tool: tool, roots: map[string]map[string]bool{},
 		pinned: map[draftPin]int{}, unsaved: map[string]toolcontract.UnsavedDocument{},
 	}
 }

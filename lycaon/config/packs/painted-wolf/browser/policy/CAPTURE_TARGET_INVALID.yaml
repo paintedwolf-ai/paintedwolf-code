@@ -3,17 +3,43 @@ id: CAPTURE_TARGET_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.capture_actions_required, paintedwolf.capture_held_target, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.capture_actions_required, paintedwolf.capture_held_target, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "CAPTURE_TARGET_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
 message: capture_page requires exactly one of project_dir or url
-what: '{{ tool }} received invalid page arguments{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
-cause: '{% if paintedwolf.capture_actions_required %}The held-page operation has no actions to execute.{% else %}{% if paintedwolf.capture_held_target %}A held page ID was combined with a new navigation target.{% else %}The arguments did not identify one valid navigation binding and relative entry path.{% endif %}{% endif %}'
+what: '{{ tool }} received invalid page arguments.'
+cause: '{% if paintedwolf.capture_actions_required %}The held-page operation has no actions to execute.{% else %}{% if paintedwolf.capture_held_target %}A held page ID was combined with a new navigation target.{% else %}{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The arguments did not identify one valid navigation binding and relative entry path.{% endif %}{% endif %}{% endif %}'
 why: Held-page actions use the existing page; new navigation needs one supported binding mode.
 fix: '{% if paintedwolf.capture_actions_required %}Supply the required actions for the existing page ID. Resume from its current state; do not repeat previously completed steps.{% else %}{% if paintedwolf.capture_held_target %}Use the held page ID alone for its current state, or omit it when opening a new navigation target.{% else %}Prefer project_dir for a static file-tree probe; use a relative path for nested pages without traversal, query, or fragment syntax. Use url with the project’s loopback server when running fidelity matters. Never combine url with project_dir. process_handle requires url, and path requires project_dir.{% endif %}{% endif %}'
-instead: Branch on Code CAPTURE_TARGET_INVALID; correct the indicated binding or actions without restarting unrelated work
+instead: Correct the indicated binding or actions without restarting unrelated work
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [bad_url, id_with_navigation_target, missing_actions, missing_target, path_escape, path_not_relative, path_query_fragment, path_without_project_dir, process_handle_with_project_dir, process_handle_without_url, url_and_project_dir]
+  words:
+    bad_url:
+      cause: The url is not a valid HTTP or HTTPS URL.
+    id_with_navigation_target:
+      cause: A held page ID cannot be combined with a new navigation target.
+    missing_actions:
+      cause: No actions were supplied for the held page.
+    missing_target:
+      cause: Pass either url or project_dir.
+    path_escape:
+      cause: path escapes project_dir.
+    path_not_relative:
+      cause: path must be relative to project_dir.
+    path_query_fragment:
+      cause: path must not include a query string or fragment.
+    path_without_project_dir:
+      cause: path requires project_dir.
+    process_handle_with_project_dir:
+      cause: process_handle cannot be combined with project_dir.
+    process_handle_without_url:
+      cause: process_handle requires url.
+    url_and_project_dir:
+      cause: url and project_dir cannot both be set.
 x-paintedwolf-scenarios:
   - id: default
     vars:

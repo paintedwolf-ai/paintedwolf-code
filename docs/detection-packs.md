@@ -39,7 +39,7 @@ This is why evadability alone is not a reason to narrow a rule, and why a pack c
 
 ## Packs that are floor inputs
 
-`key-material` and `credential-stores` are the named exceptions. They are the single answer to "what is key material" and "what is a credential store", and the filesystem boundary reads their `TargetFile` literals directly (`detectionpack.BundledKeyMaterialPaths`, `detectionpack.BundledCredentialStorePaths`). Key-material rules tagged `lycaon.credential_store.os` declare the OS credential stores governed by a credential-store grant, and `lycaon.credential_store.os_readable` marks readable store directories (`detectionpack.BundledOSCredentialStores`). Any pack may match on `TargetFile`; only these two define those catalogs. The catalog lives in pack YAML because a protected-path list is data a person should be able to read and extend.
+`key-material` and `credential-stores` are the named exceptions. They are the single answer to "what is key material" and "what is a credential store", and the filesystem boundary reads their `WrittenFile` (and legacy `TargetFile`) literals directly (`detectionpack.BundledKeyMaterialPaths`, `detectionpack.BundledCredentialStorePaths`). Key-material rules tagged `lycaon.credential_store.os` declare the OS credential stores governed by a credential-store grant, and `lycaon.credential_store.os_readable` marks readable store directories (`detectionpack.BundledOSCredentialStores`). Any pack may match on `TargetFile`, or on `WrittenFile` for the paths the action changes; only these two define those catalogs. The catalog lives in pack YAML because a protected-path list is data a person should be able to read and extend.
 
 Their paths are a write floor, not a matcher: a path they name is refused for writing unless an approval names that exact path, and no folder grant covers it ([`hard_deny_writes.go`](../lycaon/internal/confine/hard_deny_writes.go), [`credential_subject.go`](../lycaon/internal/confine/credential_subject.go)).
 
@@ -57,13 +57,19 @@ Rules match two host-created event types: `tool_exec` (an admitted command or st
 
 **Matches are execution-plane only, never chat text.** Matching a model-authored command is valid because it is what will run; transcript prose is not an event source, because what the model says is not what the host executes. A declared destination stays labeled as declared, and a card must not present it as observed.
 
-The host emits one event per process in a composed command, derived from the same normalized plan the command runner executes, so a second parser cannot disagree with what runs. Shell expansions and recalled history the host cannot observe stay unknown; they are never fabricated as argv.
+The host emits one event per process in a composed command, from the words that process is started with, so a second parser cannot disagree with what runs. Built-in and installed programs take the same path, a stage carries the pipeline it stands in, and a script handed to a shell adds an event for each command in it. Rehearsal decodes a fixture's command into the same stages.
+
+**What an action writes is one host fact, not a list of tools.** `WrittenFile` holds every file the action writes, replaces, removes, or changes the mode of. It comes from the record the approval for a path reads (`ProposedAction.ActionFiles`): the operands a command is bound to before it runs, the changes prepared at the write, or the tool contract's `mutates_path`. A rule that protects a file selects on that field and names no tool, so the next program that writes is covered without a change to the rule. Reading, copying from the file, and changing only its Git index entry leave it empty.
+
+**A rule matches the file, not a spelling of it.** `TargetFile` and `WrittenFile` give each file two names: as the action wrote it, and where it physically is. The home folder is `~/` in both, also when it is itself behind a link, and a folder that a link at the filesystem root leads to, such as `/etc` on macOS, has that link's name as well. Removing or replacing a link changes the link, not the file behind it. A regular expression on these two fields ignores case where the file's own filesystem does. Because one file has two names, a `not` on either field excludes the action when one of the names matches it.
+
+Shell expansions and recalled history the host cannot observe stay unknown; they are never fabricated as argv.
 
 ### Effect reach
 
 Before evaluation the host derives whether an effect is `local` (every resolved destination is inside the applied boundary), `remote` (a concrete destination is outside it), or `unproven` (the host cannot establish the destination). Rules may filter proven-local actions to reduce noise.
 
-**`unproven` is not silence.** Unresolved paths, shell expansions, variables, and ambiguous destinations stay unproven and keep asking. Explicit endpoint sources (`explicit_endpoints` in bundled `detection-action-semantics.yaml`) cannot be widened by device overlays. A program's name is never a destination: a wrapper that resolves its endpoint internally leaves the host nothing to observe, so it stays unproven; one whose endpoint is declared on the command line or in the action environment is local on the strength of that endpoint. Reach is resolved per process stage, so a contained `rm` cannot lend its local fact to a neighboring process.
+**`unproven` is not silence.** Unresolved paths, shell expansions, variables, and ambiguous destinations stay unproven and keep asking. Explicit endpoint sources (`explicit_endpoints` in bundled `detection-action-semantics.yaml`) cannot be widened by device overlays. An endpoint in the environment counts only for the program and service that use it. When several settings could apply, each possible destination must be local to classify the effect as local. For example, a package can specify a publishing registry that differs from the command-line option. Reach is resolved per process stage, so a contained `rm` cannot lend its local fact to a neighboring process.
 
 ## Severity and posture
 

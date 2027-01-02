@@ -17,10 +17,20 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// emptyScratch has no recorded change.
+func emptyScratch(context.Context, string) (bool, error) { return false, nil }
+
 // stubWorkspaceChecker answers the workspace probe without shelling out to git.
 type stubWorkspaceChecker struct {
 	changed bool
+	scratch bool
 	err     error
+
+	scratchErr error
+}
+
+func (s stubWorkspaceChecker) ScratchChanged(context.Context, string) (bool, error) {
+	return s.scratch, s.scratchErr
 }
 
 func (s stubWorkspaceChecker) HasChanges(context.Context, string, string) (bool, error) {
@@ -165,22 +175,22 @@ type fakeArtifactGit struct {
 
 func (f *fakeArtifactGit) Status(ctx context.Context, _ string) (*git.GitStatus, error) {
 	if f.requireAuth {
-		dir, err := gitexec.MakeScratch(ctx, "artifact-probe-status-*")
+		_, remove, err := gitexec.MakeScratch(ctx, "artifact-probe-status-*")
 		if err != nil {
 			return nil, err
 		}
-		_ = os.RemoveAll(dir)
+		remove()
 	}
 	return f.status, f.statusErr
 }
 
 func (f *fakeArtifactGit) Compare(ctx context.Context, _, base, head string) (git.GitComparison, error) {
 	if f.requireAuth {
-		dir, err := gitexec.MakeScratch(ctx, "artifact-probe-compare-*")
+		_, remove, err := gitexec.MakeScratch(ctx, "artifact-probe-compare-*")
 		if err != nil {
 			return git.GitComparison{}, err
 		}
-		_ = os.RemoveAll(dir)
+		remove()
 	}
 	f.compareBase = base
 	f.compareHead = head
@@ -192,13 +202,13 @@ func mutationReceiptMessages() []api.Message {
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{ID: "tc-edit", Name: "edit", Args: map[string]any{"path": "main.go"}},
+				{ID: "tc-edit", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ main.go"}},
 			},
 		},
 		{
 			Role:       api.MessageRoleTool,
 			Content:    "edited main.go",
-			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted},
+			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)},
 		},
 	}
 }
@@ -322,7 +332,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			checker := &workercompletion.GitWorkspaceChangeChecker{Git: tc.gitStub}
+			checker := &workercompletion.GitWorkspaceChangeChecker{Git: tc.gitStub, Scratch: emptyScratch}
 			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 				AgentType:      orchestration.ProfileImplementer,
 				Report:         workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Completed requested change."},
@@ -353,7 +363,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.T) {
 	const baseOID = "1111111111111111111111111111111111111111"
 	agentCtx := gitexec.AgentEntry(t.Context())
-	if _, err := gitexec.MakeScratch(agentCtx, "artifact-probe-raw-*"); !errors.Is(err, gitexec.ErrLaunchAuthorityRequired) {
+	if _, _, err := gitexec.MakeScratch(agentCtx, "artifact-probe-raw-*"); !errors.Is(err, gitexec.ErrLaunchAuthorityRequired) {
 		t.Fatalf("raw AgentEntry MakeScratch err = %v, want ErrLaunchAuthorityRequired", err)
 	}
 
@@ -362,7 +372,7 @@ func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.
 		compare:     git.GitComparison{BaseOID: baseOID, HeadOID: baseOID},
 		requireAuth: true,
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: gitStub}
+	checker := &workercompletion.GitWorkspaceChangeChecker{Git: gitStub, Scratch: emptyScratch}
 	eval, err := workercompletion.EvaluateWorkerSummary(agentCtx, workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileImplementer,
 		Report:         workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Completed without edits."},
@@ -377,5 +387,31 @@ func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.
 	}
 	if check := artifactCheck(t, eval.Grounding); check.Status != api.CitationGroundingCheckStatusFailed {
 		t.Fatalf("implementer_artifact status=%q, want failed (check=%+v)", check.Status, check)
+	}
+}
+
+// A worker that changed only its own scratch did change something. A scratch
+// whose record cannot be read leaves the question open.
+func TestChangesInTheWorkersScratchCount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		checker stubWorkspaceChecker
+		want    api.CitationGroundingCheckStatus
+	}{
+		"changed": {stubWorkspaceChecker{scratch: true}, api.CitationGroundingCheckStatusPassed},
+		"unread":  {stubWorkspaceChecker{scratchErr: errors.New("store closed")}, api.CitationGroundingCheckStatusAdvisory},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+				AgentType:        orchestration.ProfileImplementer,
+				Report:           workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Wrote the list."},
+				ChildMessages:    commandRanMessages(),
+				WorkspaceCheck:   tc.checker,
+				WorkspaceChanges: &workercompletion.WorkspaceChangeObservation{},
+			}))
+			testutil.FailErr(t, "evaluate the delivery", err)
+			if check := artifactCheck(t, eval.Grounding); eval.Status != "complete" || check.Status != tc.want {
+				t.Errorf("status %s, check %+v", eval.Status, check)
+			}
+		})
 	}
 }

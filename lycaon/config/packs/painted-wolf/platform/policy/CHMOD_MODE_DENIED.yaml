@@ -13,7 +13,7 @@ what: chmod mode {{ paintedwolf.mode }} is not in the bundled allowlist.
 cause: The requested permission mode or its symbolic result is not permitted.
 why: Permission changes must stay within the host’s allowed ordinary modes.
 fix: 'Choose the intended mode from the current allowed octal set: {{ paintedwolf.chmod_allowed_modes }}. Symbolic changes must also resolve to an allowed mode. Preserve the task’s intended access; do not select a broader mode merely to clear this refusal.'
-instead: Branch on Code CHMOD_MODE_DENIED; use an allowed permission mode that meets the task
+instead: Use an allowed permission mode that meets the task
 x-paintedwolf-scenarios:
   - id: default
     vars:

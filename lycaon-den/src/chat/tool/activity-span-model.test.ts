@@ -57,12 +57,12 @@ describe("weighted activity headlines", () => {
   it("changes the headline when accumulated work overtakes the incumbent", () => {
     const items = [
       tool(part("w1", "edit", "a.go", { kind: "write" })),
-      tool(part("v1", "verify", "unit")),
+      tool(part("v1", "page_act", "unit")),
     ];
     expect(spanOf(items).label).toBe("editing files");
 
-    items.push(tool(part("v2", "verify", "integration")));
-    expect(spanOf(items).label).toBe("checking work");
+    items.push(tool(part("v2", "page_act", "integration")));
+    expect(spanOf(items).label).toBe("testing the interface");
   });
 
   it("holds same-tier incumbent below hysteresis margin and promotes at threshold", () => {
@@ -86,7 +86,7 @@ describe("weighted activity headlines", () => {
   it("keeps the incumbent headline on a tie", () => {
     const span = spanOf([
       tool(part("w1", "edit", "a.go", { kind: "write" })),
-      tool(part("v1", "verify", "unit")),
+      tool(part("v1", "page_act", "unit")),
     ]);
     expect(span.label).toBe("editing files");
   });
@@ -161,8 +161,8 @@ describe("index warming activity", () => {
 describe("application testing and title stability", () => {
   it("differentiates local loopback endpoints from external services", () => {
     const authored = TOOL_ACTIVITY_PRESENTATION.http_request!;
-    const verifyItem = tool(part("v-pair", "verify", "unit"));
-    const verifyHeadline = spanOf([verifyItem]).label;
+    const pageItem = tool(part("v-pair", "page_act", "unit"));
+    const pageHeadline = spanOf([pageItem]).label;
 
     const localHostItem = tool(part("h1", "http_request", "http://localhost:3000/api/auth/signin", {
       args: { url: "http://localhost:3000/api/auth/signin" },
@@ -204,23 +204,23 @@ describe("application testing and title stability", () => {
     expect(spanOf([externalItem]).label).toBe(authored.headline);
     expect(spanOf([dnsPrefixItem]).label).toBe(authored.headline);
 
-    // Varying only the target URL determines whether pairing with verify promotes to composite.
-    const verifyCand = activityCandidate(verifyItem as ActivityItem);
-    const localComposite = detectCompositeHeadline([localHostCand, verifyCand]);
+    // Varying only the target URL determines whether pairing with a page action promotes to composite.
+    const pageCand = activityCandidate(pageItem as ActivityItem);
+    const localComposite = detectCompositeHeadline([localHostCand, pageCand]);
     expect(localComposite).not.toBeNull();
     expect(localComposite).not.toBe(localHostCand.headline);
-    expect(localComposite).not.toBe(verifyHeadline);
+    expect(localComposite).not.toBe(pageHeadline);
     expect(localComposite).not.toBe(authored.headline);
-    expect(detectCompositeHeadline([localIpCand, verifyCand])).toBe(localComposite);
-    expect(detectCompositeHeadline([localLoopbackSubnetCand, verifyCand])).toBe(localComposite);
-    expect(spanOf([localHostItem, verifyItem]).label).toBe(localComposite);
-    expect(spanOf([localIpItem, verifyItem]).label).toBe(localComposite);
-    expect(spanOf([localLoopbackSubnetItem, verifyItem]).label).toBe(localComposite);
+    expect(detectCompositeHeadline([localIpCand, pageCand])).toBe(localComposite);
+    expect(detectCompositeHeadline([localLoopbackSubnetCand, pageCand])).toBe(localComposite);
+    expect(spanOf([localHostItem, pageItem]).label).toBe(localComposite);
+    expect(spanOf([localIpItem, pageItem]).label).toBe(localComposite);
+    expect(spanOf([localLoopbackSubnetItem, pageItem]).label).toBe(localComposite);
 
-    expect(detectCompositeHeadline([externalCand, verifyCand])).toBeNull();
-    expect(detectCompositeHeadline([dnsPrefixCand, verifyCand])).toBeNull();
-    expect(spanOf([externalItem, verifyItem]).label).toBe(verifyHeadline);
-    expect(spanOf([dnsPrefixItem, verifyItem]).label).toBe(verifyHeadline);
+    expect(detectCompositeHeadline([externalCand, pageCand])).toBeNull();
+    expect(detectCompositeHeadline([dnsPrefixCand, pageCand])).toBeNull();
+    expect(spanOf([externalItem, pageItem]).label).toBe(pageHeadline);
+    expect(spanOf([dnsPrefixItem, pageItem]).label).toBe(pageHeadline);
 
     // Non-special scheme 127/8 stays local while same-scheme DNS and external targets stay external.
     const nonSpecialLocalItem = tool(part("h-grpc-local", "http_request", "grpc://127.0.0.2:50051/health", {

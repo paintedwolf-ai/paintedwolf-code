@@ -2,6 +2,8 @@ package loopwake
 
 import (
 	"context"
+	"log/slog"
+	"slices"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -19,7 +21,14 @@ func startConditionMonitor(ctx context.Context, loop *WaitSubscriptions, store *
 	if loop == nil || store == nil || (!hasActiveCondition(lease.Conditions) && !hasConditionKind(lease.Conditions, WaitTriggerProcessDone)) {
 		return
 	}
-	go monitorConditions(ctx, loop, store, lease)
+	ctx, finish, err := loop.Waits.timerWork.Begin(ctx)
+	if err != nil {
+		return
+	}
+	go func() {
+		defer finish()
+		monitorConditions(ctx, loop, store, lease)
+	}()
 }
 
 func hasActiveCondition(conditions []awaitstore.Condition) bool {
@@ -42,8 +51,15 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 		if reconcileWaitConditions(ctx, loop, store, lease) {
 			return
 		}
+		// Read command state once after registration to close the race with
+		// completion. Later completions arrive through the process wake.
 		if !hasActiveCondition(lease.Conditions) {
-			delay = 30 * time.Second
+			return
+		}
+		if hasConditionKind(lease.Conditions, WaitTriggerProcessDone) {
+			lease.Conditions = slices.DeleteFunc(slices.Clone(lease.Conditions), func(c awaitstore.Condition) bool {
+				return c.Kind == string(WaitTriggerProcessDone)
+			})
 		}
 		timerFired := make(chan struct{})
 		stopTimer := loop.clock().AfterFunc(delay, func() { close(timerFired) })
@@ -62,23 +78,29 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 	}
 }
 
-// Reconciliation stops only for a terminal lease or a completed settlement.
-// Store failures leave the host monitor alive for a later retry.
+// The store owns the winner. A failed read cannot authorize a network probe,
+// but the host can still record an observed command end against its lease ID.
 func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) bool {
 	if ctx.Err() != nil {
 		return true
 	}
 	active, ok, err := store.ForSession(ctx, lease.SessionID)
 	if err != nil {
-		return false
+		slog.WarnContext(ctx, "could not read a wait before checking its conditions",
+			"component", loopLogComponent, "session_id", lease.SessionID, "lease_id", lease.ID, "error", err)
+	} else if !ok || active.ID != lease.ID {
+		return true
 	}
-	if !ok || active.ID != lease.ID || waitDeadlineExpired(loop, lease) {
+	if waitDeadlineExpired(loop, lease) {
 		return true
 	}
 	for _, condition := range lease.Conditions {
-		winner, terminal := conditionOutcome(ctx, lease, condition)
+		var winner awaitstore.Condition
+		var terminal bool
 		if condition.Kind == string(WaitTriggerProcessDone) && len(condition.Handles) > 0 {
 			winner, terminal = loop.processConditionOutcome(ctx, lease.SessionID, condition)
+		} else if err == nil {
+			winner, terminal = conditionOutcome(ctx, lease, condition)
 		}
 		if !terminal {
 			continue
@@ -86,8 +108,12 @@ func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store
 		if waitDeadlineExpired(loop, lease) {
 			return true
 		}
-		_, err := loop.resolveLease(ctx, store, lease, winner)
-		return err == nil
+		loop.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: winner, settled: func(ctx context.Context, answer waitAnswer) {
+			if answer.won {
+				loop.resumeResolvedLease(ctx, lease, winner, nil)
+			}
+		}})
+		return true
 	}
 	return false
 }
@@ -137,15 +163,6 @@ func leaseAccess(lease awaitstore.Lease) readiness.Access {
 			SessionID: lease.SessionID, RootSessionID: lease.RootSessionID, ProjectID: lease.ProjectID,
 			ProjectDir: lease.ProjectDir, ToolCallID: lease.ToolCallID, Image: "wait",
 		},
-		Loopback: func(port uint16) bool { return portCovered(lease.LoopbackPorts, port) },
+		Loopback: func(port uint16) bool { return slices.Contains(lease.LoopbackPorts, port) },
 	}
-}
-
-func portCovered(ports []uint16, port uint16) bool {
-	for _, allowed := range ports {
-		if allowed == port {
-			return true
-		}
-	}
-	return false
 }

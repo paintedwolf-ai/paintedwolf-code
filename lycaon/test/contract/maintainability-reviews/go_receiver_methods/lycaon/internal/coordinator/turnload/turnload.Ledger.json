@@ -4,7 +4,7 @@
   "kind": "runtime_service",
   "workstream": "web-research-flow",
   "disposition": "retain",
-  "reason": "Retain the 23-method standing-surface ledger. Family completion is a pure catalog operation within the existing turn transaction. OfferOrder records the session's tool offer order under the same lock as the standing set it orders; its sequence rules are pure functions in offer_order.go. Request lifetime, cold boundaries, restore, offer order and locking remain in the ledger. Focused lifetime, family, continuity and offer-prefix contracts bound this responsibility.",
+  "reason": "Retain the 23-method standing-surface ledger. Family completion is a pure catalog operation within the existing turn transaction. OfferOrder orders a request's tools and RecordOffered stores the order of a request that is built, both under the lock of the standing set; their sequence rules are pure functions in offer_order.go. Request lifetime, cold boundaries, restore, offer order and locking remain in the ledger. Focused lifetime, family, continuity and offer-prefix contracts bound this responsibility.",
   "reviewed_commit": "d2acf3e454b45de060a1377917122c2d3b03c1a8",
   "ceiling": 23,
   "boundaries": {

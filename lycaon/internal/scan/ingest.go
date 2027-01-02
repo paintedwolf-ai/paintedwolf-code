@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -27,8 +28,9 @@ const ScanSourceRegistry ScanSource = "registry"
 
 // IngestMeta carries context for evidence ingestion.
 type IngestMeta struct {
-	ScanID     string
-	ProjectDir string
+	WorkerSource *WorkerSource
+	ScanID       string
+	ProjectDir   string
 	// EvidenceRoot is the host data dir for JSONL (~/.config/paintedwolf/projects/...).
 	EvidenceRoot         string
 	OverlayRootPaths     []string
@@ -48,6 +50,15 @@ type IngestMeta struct {
 // ScanResultIngester persists normalized findings and projects budgeted guidance.
 type ScanResultIngester interface {
 	Ingest(ctx context.Context, source ScanSource, result *scanoutput.Result, meta IngestMeta) (evidence.Record, error)
+}
+
+// IngestedFindings returns the findings that an ingester kept in its record.
+func IngestedFindings(rec evidence.Record) ([]api.SecurityFinding, error) {
+	findings, ok := rec.Artifacts["findings"].([]api.SecurityFinding)
+	if !ok {
+		return nil, errors.New("scan ingest record has no findings")
+	}
+	return findings, nil
 }
 
 // BuildEngineProof records scanner completion evidence.
@@ -198,6 +209,9 @@ func (i *IngesterImpl) Ingest(ctx context.Context, source ScanSource, result *sc
 		artifacts, "", "", meta.HeadSHA, 0, time.Now().UTC(),
 	)
 
+	if meta.WorkerSource != nil {
+		return rec, nil
+	}
 	if i.Inspector != nil && meta.DelegationID != "" {
 		taskID := meta.TaskID
 		if taskID == "" {

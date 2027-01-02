@@ -22,12 +22,7 @@ import (
 
 // unanswered are the relations the application has no reader for yet. Reading
 // one is refused, never answered with no rows.
-var unanswered = []recordrelations.Name{
-	recordrelations.CommandResults, recordrelations.EndpointReadiness, recordrelations.Grants,
-	recordrelations.HeldCalls, recordrelations.HostResources, recordrelations.ListeningPorts, recordrelations.MessageParts,
-	recordrelations.Messages, recordrelations.ObservationLines, recordrelations.Observations, recordrelations.Processes,
-	recordrelations.SandboxRoots, recordrelations.SystemInfo,
-}
+var unanswered = []recordrelations.Name{recordrelations.CommandResults, recordrelations.EndpointReadiness}
 
 // everyRelation reads each relation from its own database and prints the
 // columns it answered with, or the code it was refused with.
@@ -45,7 +40,7 @@ func everyRelation(root string) (steps []wiring.CitableStep, want map[string][]s
 		reads = append(reads, fmt.Sprintf("(%q, %q, %q)", rel.Name, db, query))
 		want[string(rel.Name)] = []string{strings.Join(rel.Columns, ",")}
 		if slices.Contains(unanswered, rel.Name) {
-			want[string(rel.Name)] = []string{policycode.CommandDatabaseStopped.String()}
+			want[string(rel.Name)] = []string{policycode.CommandRecordsNotAvailable.String()}
 		}
 	}
 	// A script's delivered output is bounded, so the relations take turns.

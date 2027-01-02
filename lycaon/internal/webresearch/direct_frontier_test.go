@@ -266,3 +266,18 @@ func TestFrontierResidualURLsRanksUnprobedLeftovers(t *testing.T) {
 		t.Fatalf("residuals = %v want nil at zero cap", urls)
 	}
 }
+
+func TestFrontierThinFlagIgnoresQuotedThinNote(t *testing.T) {
+	fr := newFrontier(2, maxHitsPerHost)
+	fr.hits = []WebHit{
+		{URL: "https://thin.example/app", Snippet: thinContentNote, thin: true},
+		{URL: "https://strong.example/doc", Snippet: "Guide quoting: " + thinContentNote, thin: false},
+	}
+	if got := fr.strongHits(); got != 1 {
+		t.Fatalf("strongHits() = %d, want 1", got)
+	}
+	ordered := fr.finalHits()
+	if len(ordered) != 2 || ordered[0].URL != "https://strong.example/doc" {
+		t.Fatalf("finalHits() = %+v, want non-thin hit first", ordered)
+	}
+}

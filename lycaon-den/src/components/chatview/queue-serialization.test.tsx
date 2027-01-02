@@ -7,6 +7,7 @@ import { createQueueController } from "./queue-controller.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { QueueDraft, QueueItem, QueueMutateRequest, Session } from "../../api/types.ts";
@@ -55,14 +56,20 @@ function createStatefulQueueFixture(initial: Record<string, QueueDraft>, opts?: 
   const apply = (sessionId: string, body: QueueMutateRequest): QueueDraft => {
     const current = states.get(sessionId);
     if (!current) throw new Error(`unknown session ${sessionId}`);
-    if (body.expected_revision !== current.revision) {
+    const arranging = body.op === "hold" && body.transient === true;
+    if (!arranging && body.expected_revision !== current.revision) {
       throw new LycaonApiError("Revision conflict", 409, "queue_revision_conflict");
     }
     const next = structuredClone(current);
     next.revision += 1;
     switch (body.op) {
       case "hold":
-        next.hold = Boolean(body.hold);
+        if (arranging) {
+          const others = (next.arranging_clients ?? []).filter((id) => id !== body.client_id);
+          next.arranging_clients = body.hold ? [...others, body.client_id!] : others;
+        } else {
+          next.hold = Boolean(body.hold);
+        }
         break;
       case "update": {
         const targetId = body.item_ids?.[0];
@@ -134,6 +141,12 @@ function createStatefulQueueFixture(initial: Record<string, QueueDraft>, opts?: 
   };
 }
 
+/** The request that starts or ends this window's arranging hold. */
+const arrangeHold = (hold: boolean, expectedRevision: number) =>
+  ({ op: "hold", hold, transient: true, client_id: clientIdentity(), expected_revision: expectedRevision });
+
+const isArranging = (draft: QueueDraft | null | undefined) => Boolean(draft?.arranging_clients?.includes(clientIdentity()));
+
 describe("QueuePopover arrangement mutation serialization", () => {
   afterEach(() => {
     registerNoticePublisher(null);
@@ -171,6 +184,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
           onFireNow={controller.fireNow}
           onRemove={controller.remove}
           onUpdate={controller.update}
+          unsavedText={controller.unsavedText}
+          onDraftText={controller.setDraftText}
+          onDiscardDraft={controller.discardDraft}
           onReorder={controller.reorder}
           onLink={controller.link}
           onUnlink={controller.unlink}
@@ -183,8 +199,8 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Click edit (fires hold: true with rev 1, held open).
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
-    expect(fixture.pending).toHaveLength(1);
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: true, expected_revision: 1 });
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 1));
 
     // Type and press Enter BEFORE initial hold: true settles!
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
@@ -204,11 +220,11 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Resolve update (rev 2 -> 3) -> release hold: false dispatches with rev 3.
     fixture.pending.shift()!.resolve();
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: false, expected_revision: 3 });
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(false, 3));
 
     fixture.pending.shift()!.resolve();
     await waitFor(() => expect(fixture.state("sess-1").revision).toBe(4));
-    expect(fixture.state("sess-1").hold).toBe(false);
+    expect(isArranging(fixture.state("sess-1"))).toBe(false);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("updated text");
     expect([...notices.index().values()].flat()).toEqual([]);
   });
@@ -242,6 +258,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
           onFireNow={controller.fireNow}
           onRemove={controller.remove}
           onUpdate={controller.update}
+          unsavedText={controller.unsavedText}
+          onDraftText={controller.setDraftText}
+          onDiscardDraft={controller.discardDraft}
           onReorder={controller.reorder}
           onLink={controller.link}
           onUnlink={controller.unlink}
@@ -259,14 +278,14 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.blur(input));
 
     await waitFor(() => expect(fixture.state("sess-1").revision).toBe(4));
-    expect(fixture.state("sess-1").hold).toBe(false);
+    expect(isArranging(fixture.state("sess-1"))).toBe(false);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("after blur");
 
     // Start editing again, then unmount while editing -> transient hold must release cleanly.
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
-    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(true));
+    await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(true));
     unmount();
-    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+    await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(false));
   });
 
   it("reports explicit error, keeps hold active on failed edit (never releasing stale original), and allows recovery", async () => {
@@ -308,6 +327,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
           onFireNow={controller.fireNow}
           onRemove={controller.remove}
           onUpdate={controller.update}
+          unsavedText={controller.unsavedText}
+          onDraftText={controller.setDraftText}
+          onDiscardDraft={controller.discardDraft}
           onReorder={controller.reorder}
           onLink={controller.link}
           onUnlink={controller.unlink}
@@ -328,7 +350,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     await waitFor(() => expect([...notices.index().values()].flat().length).toBe(1));
     expect(fixture.calls.filter((c) => c.body.op === "update")).toHaveLength(1);
     expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
-    expect(fixture.state("sess-1").hold).toBe(true);
+    expect(isArranging(fixture.state("sess-1"))).toBe(true);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("original");
 
     // User can recover by editing again and saving cleanly, and the transient hold releases.
@@ -338,7 +360,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     fireEvent.input(retryInput);
     flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.state("sess-1").queue_items[0]?.text).toBe("recovered edit"));
-    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+    await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(false));
   });
 
   it("releases transient hold on Escape after a failed save while preserving an intentional pause", async () => {
@@ -378,6 +400,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
             onFireNow={controller.fireNow}
             onRemove={controller.remove}
             onUpdate={controller.update}
+            unsavedText={controller.unsavedText}
+            onDraftText={controller.setDraftText}
+            onDiscardDraft={controller.discardDraft}
             onReorder={controller.reorder}
             onLink={controller.link}
             onUnlink={controller.unlink}
@@ -395,19 +420,13 @@ describe("QueuePopover arrangement mutation serialization", () => {
       flush(() => fireEvent.keyDown(input, { key: "Enter" }));
 
       await waitFor(() => expect([...notices.index().values()].flat().length).toBe(1));
-      expect(fixture.state("sess-1").hold).toBe(true);
+      expect(isArranging(fixture.state("sess-1"))).toBe(true);
       expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
 
       flush(() => fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Escape" }));
       expect(screen.queryByTestId("queue-edit-input")).toBeNull();
-      if (initialPaused) {
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(fixture.state("sess-1").hold).toBe(true);
-        expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
-      } else {
-        await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
-      }
+      await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(false));
+      expect(fixture.state("sess-1").hold).toBe(initialPaused);
       unmount();
     }
   });
@@ -440,9 +459,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // 1. Start arrange on sess-1 (hold: true queued at rev 10, still in flight).
     flush(() => controller.beginArrange());
-    expect(fixture.pending).toHaveLength(1);
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.sessionId).toBe("sess-1");
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: true, expected_revision: 10 });
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 10));
 
     // 2. Switch active session to sess-2 (rev 50) while sess-1's hold is STILL in flight!
     appStore.actions.setCurrentSession(makeSession("sess-2"));
@@ -451,7 +470,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // 3. sess-2 mutation progresses independently without waiting for sess-1!
     void flush(() => controller.update("item-2", "s2 updated"));
-    expect(fixture.pending).toHaveLength(2);
+    await waitFor(() => expect(fixture.pending).toHaveLength(2));
     expect(fixture.pending[1]!.sessionId).toBe("sess-2");
     expect(fixture.pending[1]!.body).toEqual({
       op: "update", item_ids: ["item-2"], text: "s2 updated", expected_revision: 50,
@@ -464,24 +483,24 @@ describe("QueuePopover arrangement mutation serialization", () => {
     fixture.pending[0]!.resolve(); // resolves sess-1 hold: true (10 -> 11)
     await waitFor(() => expect(fixture.calls.filter((c) => c.sessionId === "sess-1")).toHaveLength(2));
     const sess1Release = fixture.calls.filter((c) => c.sessionId === "sess-1")[1]!;
-    expect(sess1Release.body).toEqual({ op: "hold", hold: false, expected_revision: 11 });
+    expect(sess1Release.body).toEqual(arrangeHold(false, 11));
     fixture.pending[fixture.pending.length - 1]!.resolve();
-    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+    await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(false));
 
     // 5. Competing intentional pause during arrange on sess-2 must NOT be released by endArrange.
     flush(() => controller.beginArrange());
-    flush(() => controller.setPaused(true));
+    flush(() => void controller.setPaused(true));
     flush(() => controller.endArrange());
-    while (fixture.pending.length > 0) {
-      fixture.pending.shift()!.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    }
+    await waitFor(() => {
+      for (const request of fixture.pending.splice(0)) request.resolve();
+      expect(fixture.calls.filter((c) => c.sessionId === "sess-2" && c.body.transient && c.body.hold === false)).toHaveLength(1);
+      expect(isArranging(fixture.state("sess-2"))).toBe(false);
+    });
     expect(fixture.state("sess-2").hold).toBe(true);
-    expect(fixture.calls.filter((c) => c.sessionId === "sess-2" && c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
+    expect(fixture.calls.filter((c) => c.sessionId === "sess-2" && c.body.op === "hold" && c.body.hold === false && !c.body.transient)).toHaveLength(0);
   });
 
-  it("aborts queued edit and never releases external pause when initial hold conflicts on stale revision, then recovers", async () => {
+  it("refuses a queued edit based on a stale revision, keeps the external pause, then recovers", async () => {
     const appStore = createAppStore();
     appStore.actions.setCurrentSession(makeSession("sess-1"));
     const staleLocal: QueueDraft = {
@@ -518,6 +537,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
           onFireNow={controller.fireNow}
           onRemove={controller.remove}
           onUpdate={controller.update}
+          unsavedText={controller.unsavedText}
+          onDraftText={controller.setDraftText}
+          onDiscardDraft={controller.discardDraft}
           onReorder={controller.reorder}
           onLink={controller.link}
           onUnlink={controller.unlink}
@@ -530,8 +552,8 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Click edit with stale local rev 1 -> queues hold: true (expected_revision: 1).
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
-    expect(fixture.pending).toHaveLength(1);
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: true, expected_revision: 1 });
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 1));
 
     // Fast Enter before initial hold settles -> queues update + release behind initial hold.
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
@@ -540,19 +562,24 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
     expect(fixture.pending).toHaveLength(1);
 
-    // Resolve initial hold -> 409 conflict refreshes store to { rev: 2, hold: true }.
+    // The arranging hold needs no revision; the edit behind it was based on revision 1 and conflicts.
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({
+      op: "update", item_ids: ["item-1"], text: "stale-race edit", expected_revision: 1,
+    });
     fixture.pending.shift()!.resolve();
     await waitFor(() => expect([...notices.index().values()].flat().length).toBe(1));
-    await waitFor(() => expect(appStore.state.queueDraft?.revision).toBe(2));
+    await waitFor(() => expect(appStore.state.queueDraft?.revision).toBe(3));
 
-    // Neither update nor hold: false may execute after initial hold failed.
+    // The refused edit is neither repeated nor followed by a release.
     expect(fixture.pending).toHaveLength(0);
-    expect(fixture.calls.filter((c) => c.body.op === "update")).toHaveLength(0);
     expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
+    expect(isArranging(fixture.state("sess-1"))).toBe(true);
     expect(fixture.state("sess-1").hold).toBe(true);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("original");
 
-    // Recovery: edit again against refreshed rev 2 (externally paused) -> saves cleanly and preserves external pause.
+    // Recovery: edit again against refreshed rev 3 (externally paused) -> saves cleanly and preserves external pause.
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     retryInput.value = "recovered after conflict";
@@ -561,13 +588,15 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual({
-      op: "update", item_ids: ["item-1"], text: "recovered after conflict", expected_revision: 2,
+      op: "update", item_ids: ["item-1"], text: "recovered after conflict", expected_revision: 3,
     });
     fixture.pending.shift()!.resolve();
-    await waitFor(() => expect(fixture.state("sess-1").revision).toBe(3));
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(false, 4));
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(false));
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("recovered after conflict");
     expect(fixture.state("sess-1").hold).toBe(true);
-    expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
   });
 
   it("re-acquires transient hold on back-to-back edit cycles before the previous release resolves", async () => {
@@ -599,6 +628,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
           onFireNow={controller.fireNow}
           onRemove={controller.remove}
           onUpdate={controller.update}
+          unsavedText={controller.unsavedText}
+          onDraftText={controller.setDraftText}
+          onDiscardDraft={controller.discardDraft}
           onReorder={controller.reorder}
           onLink={controller.link}
           onUnlink={controller.unlink}
@@ -611,8 +643,9 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Cycle 1: acquire hold (1 -> 2), save "first" (2 -> 3), leave release hold: false (3 -> 4) in flight.
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
     fixture.pending.shift()!.resolve();
-    await waitFor(() => expect(appStore.state.queueDraft?.hold).toBe(true));
+    await waitFor(() => expect(isArranging(appStore.state.queueDraft)).toBe(true));
 
     const firstInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     firstInput.value = "first";
@@ -626,17 +659,17 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Cycle 1's release hold: false is now in flight while appStore.queueDraft.hold is still true.
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: false, expected_revision: 3 });
-    expect(appStore.state.queueDraft?.hold).toBe(true);
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(false, 3));
+    expect(isArranging(appStore.state.queueDraft)).toBe(true);
 
     // Cycle 2 starts BEFORE Cycle 1's release resolves: must NOT treat Cycle 1's transient hold as intentional!
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     // Resolve Cycle 1's hold: false (3 -> 4) -> Cycle 2's hold: true (4 -> 5) must run immediately behind it.
     fixture.pending.shift()!.resolve();
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: true, expected_revision: 4 });
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 4));
     fixture.pending.shift()!.resolve();
-    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(true));
+    await waitFor(() => expect(isArranging(fixture.state("sess-1"))).toBe(true));
 
     // Finish Cycle 2: save "second" (5 -> 6) and release hold: false (6 -> 7).
     const secondInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
@@ -650,11 +683,11 @@ describe("QueuePopover arrangement mutation serialization", () => {
     fixture.pending.shift()!.resolve();
 
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
-    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: false, expected_revision: 6 });
+    expect(fixture.pending[0]!.body).toEqual(arrangeHold(false, 6));
     fixture.pending.shift()!.resolve();
 
     await waitFor(() => expect(fixture.state("sess-1").revision).toBe(7));
-    expect(fixture.state("sess-1").hold).toBe(false);
+    expect(isArranging(fixture.state("sess-1"))).toBe(false);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("second");
   });
 });

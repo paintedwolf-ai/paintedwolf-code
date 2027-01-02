@@ -1,6 +1,67 @@
 package commandsurface
 
-import "strings"
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// StaticInputFiles returns the statically known paths read by input redirects
+// and source commands in a command program.
+func StaticInputFiles(ctx context.Context, source string) []string {
+	if strings.TrimSpace(source) == "" {
+		return nil
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return nil
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return nil
+	}
+	parser, err := NewProgramParser(ctx, memory)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = parser.Close() }()
+	parsed, err := parser.Parse([]byte(source), ParseOptions{SourceName: "approval-inputs"})
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = parsed.Close() }()
+	var files []string
+	add := func(path string) {
+		if path != "" && !slices.Contains(files, path) {
+			files = append(files, path)
+		}
+	}
+	WalkPlan(parsed.plan.Statements, PlanVisitor{
+		Redirect: func(r ProgramRedirect) {
+			if r.Operator == "<" {
+				if text, ok := StaticWordText(r.Target); ok {
+					add(text)
+				}
+			}
+		},
+		Command: func(cmd CommandNode) {
+			simple, ok := cmd.(SimpleCommand)
+			if !ok || len(simple.Words) < 2 {
+				return
+			}
+			head, ok := StaticWordText(simple.Words[0])
+			if !ok || (head != "source" && head != ".") {
+				return
+			}
+			if text, ok := StaticWordText(simple.Words[1]); ok {
+				add(text)
+			}
+		},
+	})
+	return files
+}
 
 // PlanVisitor receives what a walk over a plan comes to. A nil function skips
 // its kind; what the kind holds is walked all the same.
@@ -12,6 +73,13 @@ type PlanVisitor struct {
 	Arithmetic func(ArithmeticNode)
 	// Command comes after the words and statements it holds.
 	Command func(CommandNode)
+	// Simple comes with Command, together with the statement whose redirects the
+	// command has.
+	Simple func(Statement, SimpleCommand)
+	// Apart walks a part whose changes to the shell the commands written after
+	// it do not see: a subshell, a side of a pipeline, a background statement, a
+	// substitution, or a body that only runs when it is called.
+	Apart func(walk func())
 }
 
 // Place says what surrounds a part of a word in the source.
@@ -43,6 +111,17 @@ func WalkSimpleCommands(statements []Statement, visit func(SimpleCommand)) {
 		if simple, ok := command.(SimpleCommand); ok {
 			visit(simple)
 		}
+	}})
+}
+
+// WalkWordNodes visits every WordNode anywhere in stmts, including redirects,
+// here-documents, assignments, tests, arithmetic, and nested substitutions.
+func WalkWordNodes(stmts []Statement, visit func(WordNode)) {
+	if visit == nil {
+		return
+	}
+	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, _ Place) {
+		visit(node)
 	}})
 }
 
@@ -92,7 +171,23 @@ func (w planWalker) statements(list []Statement) {
 	}
 }
 
+func (w planWalker) apart(walk func()) {
+	if w.Apart == nil {
+		walk()
+		return
+	}
+	w.Apart(walk)
+}
+
 func (w planWalker) statement(s Statement) {
+	if s.Background {
+		w.apart(func() { w.statementParts(s) })
+		return
+	}
+	w.statementParts(s)
+}
+
+func (w planWalker) statementParts(s Statement) {
 	if w.Statement != nil {
 		w.Statement(s)
 	}
@@ -105,27 +200,39 @@ func (w planWalker) statement(s Statement) {
 			w.parts(redirect.HereDocument.Parts, Place{Embedded: true})
 		}
 	}
-	w.command(s.Command)
+	w.command(s, s.Command)
 }
 
-func (w planWalker) command(node CommandNode) {
+func (w planWalker) command(stmt Statement, node CommandNode) {
 	switch command := node.(type) {
 	case SimpleCommand:
 		w.assignments(command.Assignments)
 		w.words(command.Words)
+		if w.Simple != nil {
+			w.Simple(stmt, command)
+		}
 	case EnvironmentDeclaration:
 		w.assignments(command.Assignments)
 		w.words(command.Words)
 	case StatementGroup:
-		w.statements(command.Statements)
+		if command.Isolated {
+			w.apart(func() { w.statements(command.Statements) })
+		} else {
+			w.statements(command.Statements)
+		}
 	case BinaryCommand:
-		w.statement(command.Left)
-		w.statement(command.Right)
+		if command.Operator == "|" || command.Operator == "|&" {
+			w.apart(func() { w.statement(command.Left) })
+			w.apart(func() { w.statement(command.Right) })
+		} else {
+			w.statement(command.Left)
+			w.statement(command.Right)
+		}
 	case Conditional:
 		w.statements(command.Condition)
 		w.statements(command.Then)
 		if command.Else != nil {
-			w.command(*command.Else)
+			w.command(stmt, *command.Else)
 		}
 	case WhileLoop:
 		w.statements(command.Condition)
@@ -140,13 +247,13 @@ func (w planWalker) command(node CommandNode) {
 		w.words(command.Items)
 		w.statements(command.Body)
 	case FunctionDeclaration:
-		w.statement(command.Body)
+		w.apart(func() { w.statement(command.Body) })
 	case TestExpression:
 		w.test(command.Expression)
 	case ArithmeticCommand:
 		w.arithmetic(command.Expression)
 	case TrapCommand:
-		w.requote().statements(command.Statements)
+		w.apart(func() { w.requote().statements(command.Statements) })
 	case TimedCommand:
 		w.statements(command.Pipeline)
 	}
@@ -200,11 +307,11 @@ func (w planWalker) parts(nodes []WordNode, place Place) {
 				w.parts(part.Replacement.Parts, Place{Quoted: place.Quoted, Embedded: true})
 			}
 		case SubstitutionPart:
+			held := w
 			if part.Backquotes {
-				w.requote().statements(part.Statements)
-			} else {
-				w.statements(part.Statements)
+				held = w.requote()
 			}
+			w.apart(func() { held.statements(part.Statements) })
 		case ArithmeticPart:
 			w.arithmetic(part.Expression)
 		}

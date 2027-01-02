@@ -71,8 +71,8 @@ phases:
 			t.Fatalf("stored phase[%d].ID = %q, want %q", i, rec.EffectiveSummary.Phases[i].ID, result.EffectiveSummary.Phases[i].ID)
 		}
 	}
-	if err := wfSessionStore.Delete(context.Background(), sess.ID, "hotfix-session", "1.0.0"); err != nil {
-		testutil.FailErr(t, "wfSessionStore.Delete failed", err)
+	if err := wfSessionStore.DeletePublished(context.Background(), *rec); err != nil {
+		testutil.FailErr(t, "wfSessionStore.DeletePublished failed", err)
 	}
 	if _, err := wfSessionStore.Get(context.Background(), sess.ID, "hotfix-session", "1.0.0"); err == nil {
 		t.Fatal("expected row deleted")

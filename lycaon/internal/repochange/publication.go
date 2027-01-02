@@ -19,7 +19,11 @@ func Delivering(root, tree string) bool { return Delivery(root, tree) != nil }
 
 // Delivery returns the end of one change that Delivering counts, or nil.
 func Delivery(root, tree string) <-chan struct{} {
-	rootKey, treeKey := physicalDir(root), physicalDir(tree)
+	return DeliveryByKey(physicalDir(root), physicalDir(tree))
+}
+
+// DeliveryByKey is Delivery for roots resolved with PhysicalRoot. It reads no disk.
+func DeliveryByKey(rootKey, treeKey string) <-chan struct{} {
 	rel, ok := relWithinRoot(rootKey, treeKey)
 	if !ok {
 		rel = "."
@@ -60,6 +64,8 @@ func eventKindName(kind Kind) string {
 		return "worktree_changed"
 	case IndexChanged:
 		return "index_changed"
+	case RefsChanged:
+		return "refs_changed"
 	default:
 		return "unknown"
 	}

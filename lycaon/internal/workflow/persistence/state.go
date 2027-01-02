@@ -21,151 +21,46 @@ type State struct {
 	transactions *Transactions
 }
 
-func (s *State) CreateState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error {
+func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error {
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := s.transactions.createState(ctx, db.New(tx), run, projectDir, vars); err != nil {
-		return err
+	err = s.updateVarsTx(ctx, tx, run, projectDir, vars, tx.Commit)
+	if errors.Is(err, errVarsMoved) {
+		_ = tx.Rollback()
+		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
 	}
-	if err := s.transactions.enqueueRunTx(ctx, tx, run, api.WorkflowEventKindRunStarted, ""); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	if err != nil {
 		return err
 	}
 	s.transactions.outbox.Notify()
 	return nil
 }
 
-func (s *State) Update(ctx context.Context, run *api.WorkflowRun) error {
+// ActiveVarsTx is ActiveStateInTx.
+func (s *State) ActiveVarsTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	return ActiveStateInTx(ctx, tx, sessionID)
+}
+
+// UpdateVarsTx is UpdateVars inside the caller's transaction. Its event is
+// delivered once the caller commits and wakes the outbox.
+func (s *State) UpdateVarsTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, vars map[string]any) error {
 	if run == nil {
 		return fmt.Errorf("workflow run required")
 	}
-	if run.UpdatedAt.IsZero() {
-		run.UpdatedAt = time.Now().UTC()
-	}
-	tx, err := s.transactions.db.BeginTx(ctx, nil)
+	stored, err := db.New(tx).GetWorkflowRun(ctx, run.ID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	queries := db.New(tx)
-	previous, err := queries.GetWorkflowRun(ctx, run.ID)
-	if err != nil {
-		return err
-	}
-	failureJSON, err := db.MarshalJSON(run.Failure)
-	if err != nil {
-		return fmt.Errorf("encode workflow failure: %w", err)
-	}
-	n, err := queries.UpdateWorkflowRun(ctx, db.UpdateWorkflowRunParams{
-		Status:       string(run.Status),
-		CurrentPhase: run.CurrentPhase,
-		PauseReason:  db.NullString(run.PauseReason),
-		FailureJson:  failureJSON,
-		UpdatedAt:    timelayout.Format(run.UpdatedAt),
-		PausedAt:     db.NullTimePtr(run.PausedAt),
-		CompletedAt:  db.NullTimePtr(run.CompletedAt),
-		ID:           run.ID,
-		Revision:     run.Revision,
-	})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		_ = tx.Rollback()
-		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
-	}
-	next := *run
-	next.Revision++
-	event, previousPhase := workflowMutationEvent(previous.CurrentPhase, next.CurrentPhase)
-	if err := s.transactions.enqueueRunTx(ctx, tx, &next, event, previousPhase); err != nil {
-		return err
-	}
-	if endsPause(previous.Status, next.Status) {
-		if err := s.transactions.jobs.EnqueueRunJobEventsTx(ctx, tx, s.transactions.outbox, next.ID); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	*run = next
-	s.transactions.announce()
-	return nil
+	return s.updateVarsTx(ctx, tx, run, stored.ProjectDir, vars, func() error { return nil })
 }
 
-func (s *State) CommitState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error {
-	if run == nil {
-		return fmt.Errorf("workflow run required")
-	}
-	if vars == nil {
-		vars = map[string]any{}
-	}
-	raw, err := json.Marshal(vars)
-	if err != nil {
-		return err
-	}
-	if run.UpdatedAt.IsZero() {
-		run.UpdatedAt = time.Now().UTC()
-	}
-	tx, err := s.transactions.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := db.New(tx)
-	previous, err := queries.GetWorkflowRun(ctx, run.ID)
-	if err != nil {
-		return err
-	}
-	failureJSON, err := db.MarshalJSON(run.Failure)
-	if err != nil {
-		return fmt.Errorf("encode workflow failure: %w", err)
-	}
-	n, err := queries.CommitWorkflowRunState(ctx, db.CommitWorkflowRunStateParams{
-		Status:       string(run.Status),
-		CurrentPhase: run.CurrentPhase,
-		ProjectDir:   projectDir,
-		VarsJson:     string(raw),
-		PauseReason:  db.NullString(run.PauseReason),
-		FailureJson:  failureJSON,
-		UpdatedAt:    timelayout.Format(run.UpdatedAt),
-		PausedAt:     db.NullTimePtr(run.PausedAt),
-		CompletedAt:  db.NullTimePtr(run.CompletedAt),
-		ID:           run.ID,
-		Revision:     run.Revision,
-	})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		_ = tx.Rollback()
-		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
-	}
-	next := *run
-	next.Revision++
-	event, previousPhase := workflowMutationEvent(previous.CurrentPhase, next.CurrentPhase)
-	if err := s.transactions.enqueueRunTx(ctx, tx, &next, event, previousPhase); err != nil {
-		return err
-	}
-	if endsPause(previous.Status, next.Status) {
-		if err := s.transactions.jobs.EnqueueRunJobEventsTx(ctx, tx, s.transactions.outbox, next.ID); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	*run = next
-	s.transactions.announce()
-	return nil
-}
+var errVarsMoved = errors.New("the run has another revision")
 
-func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error {
+// updateVarsTx stores vars and gives run its new revision once commit succeeds.
+func (s *State) updateVarsTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, projectDir string, vars map[string]any, commit func() error) error {
 	if run == nil {
 		return fmt.Errorf("workflow run required")
 	}
@@ -176,11 +71,6 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 	if err != nil {
 		return err
 	}
-	tx, err := s.transactions.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC()
 	n, err := db.New(tx).UpdateWorkflowRunVars(ctx, db.UpdateWorkflowRunVarsParams{
 		ProjectDir: projectDir,
@@ -193,8 +83,7 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 		return err
 	}
 	if n == 0 {
-		_ = tx.Rollback()
-		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
+		return errVarsMoved
 	}
 	next := *run
 	next.Revision++
@@ -202,11 +91,29 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 	if err := s.transactions.enqueueRunTx(ctx, tx, &next, api.WorkflowEventKindRunUpdated, ""); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commit(); err != nil {
 		return err
 	}
 	*run = next
-	s.transactions.outbox.Notify()
+	return nil
+}
+
+// AcknowledgeWake stores vars without a new revision, so a command that a person
+// sends about the run they see is still accepted.
+func (s *State) AcknowledgeWake(ctx context.Context, run *api.WorkflowRun, vars map[string]any) error {
+	raw, err := json.Marshal(vars)
+	if err != nil {
+		return err
+	}
+	n, err := s.transactions.queries.AcknowledgeWorkflowRunWake(ctx, db.AcknowledgeWorkflowRunWakeParams{
+		VarsJson: string(raw), ID: run.ID, Revision: run.Revision,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
+	}
 	return nil
 }
 
@@ -265,7 +172,7 @@ func (s *State) UpdateTopologyVars(
 				break
 			}
 			if err != nil {
-				return err
+				return runstate.NotWritten(err)
 			}
 		}
 		if closed {

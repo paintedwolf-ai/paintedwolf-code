@@ -15,13 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// compute binds, captures and applies every section before anything lands.
+// compute captures and applies every section before anything lands.
 // Any section that cannot apply sets status 1 and nothing changes; a --3way
 // conflict still applies and is reported after publication.
 func (r *applyRun) compute(sections []*applySection) error {
@@ -29,9 +29,6 @@ func (r *applyRun) compute(sections []*applySection) error {
 	for _, s := range sections {
 		if has(r.p.Argv, "-v") {
 			writeLine(r.stderr, "Checking patch "+s.name+"...")
-		}
-		if err := r.bind(s); err != nil {
-			return err
 		}
 		problem, err := r.capture(s)
 		if err != nil {
@@ -59,6 +56,47 @@ func (r *applyRun) compute(sections []*applySection) error {
 		r.status = 1
 	}
 	return nil
+}
+
+// try computes sections that change nothing.
+func (r *applyRun) try(sections []*applySection) error {
+	if err := mutation.AdmitPatchTrial(r.tc, patchTargets(sections)); err != nil {
+		return err
+	}
+	return r.compute(sections)
+}
+
+func patchTargets(sections []*applySection) []mutation.PatchTarget {
+	targets := make([]mutation.PatchTarget, 0, len(sections))
+	for _, s := range sections {
+		targets = append(targets, s.target)
+	}
+	return targets
+}
+
+// computeReviewed computes sections that will change the work tree, and settles
+// the path rules for their files before it says anything about them.
+func (r *applyRun) computeReviewed(sections []*applySection) error {
+	var err error
+	if r.tc, err = r.p.filesystem.OpenPatch(r.ctx, r.tc, patchTargets(sections)); err != nil {
+		return err
+	}
+	stderr, said := r.stderr, &bytes.Buffer{}
+	r.stderr = said
+	err = r.compute(sections)
+	r.stderr = stderr
+	if err != nil {
+		return err
+	}
+	steps := make([]mutation.PatchStep, 0, len(sections))
+	for _, s := range sections {
+		steps = append(steps, mutation.PatchStep{Target: s.target, Change: s.change})
+	}
+	if r.tc, err = r.p.filesystem.ReviewPatch(r.ctx, r.tc, steps); err != nil {
+		return err
+	}
+	_, err = said.WriteTo(stderr)
+	return err
 }
 
 // bind resolves a section's paths against the command directory; index
@@ -243,6 +281,9 @@ func (r *applyRun) direct(s *applySection) bool {
 		writeLine(r.stderr, "error: binary patch does not apply to '"+s.name+"'")
 	case text.Failed > 0:
 		r.failures = append(r.failures, text.Failures(s.name)...)
+		if !r.cached {
+			r.unmatched = append(r.unmatched, sourceview.SearchedText(r.ctx, r.tc, s.target.OldAbs, s.name, s.before, sourceview.Extent{Part: text.PartSearched}))
+		}
 		for _, hunk := range text.Hunks {
 			if hunk.Applied {
 				continue
@@ -426,20 +467,24 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 	for i, entry := range entries {
 		paths[i] = entry.Path
 	}
-	tc := withRepoRoot(r.tc, r.repo.Root)
+	tc, err := withRepoRoot(r.tc, r.repo.Root)
+	if err != nil {
+		return err
+	}
 	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
 	worktreeWritten := !r.cached && r.effects > 0
 	expectedEntries := r.stageScope
 	if expectedEntries == nil {
 		expectedEntries = []git.ExpectedIndexEntry{}
 	}
-	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
+	result, err := r.p.mutations().Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
 		Kind:            "stage",
 		Entries:         entries,
 		Paths:           paths,
 		ExpectedEntries: expectedEntries,
 	})
 	if result.Attempted {
+		reportStoredFiles(r.ctx, paths)
 		r.effects++
 	}
 	if err != nil {

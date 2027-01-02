@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -18,24 +19,65 @@ type RefusalContext struct {
 	// MediatedNetwork includes allowed and denied broker observations.
 	MediatedNetwork        []EgressHost
 	RemotePackageExecution *RemotePackageExecutionBoundary
-	// FailedStages are the finished invocation's failed stage command lines;
-	// empty while it runs.
+	// FailedStages are the invocation's failed stage command lines.
 	FailedStages []string
+	// CommandLine is the whole command line of the invocation.
+	CommandLine string
+	// Program is the executable of an invocation that runs one program.
+	Program string
 	// SucceededStages are the command lines of stages that completed with exit 0.
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
 	Running bool
+	// RunningHandle names the session job of a running command; a terminal or parked
+	// program has none.
+	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
-	// SettledProcesses counts live processes the host ended when the launch
-	// settled after the command's own process exited.
-	SettledProcesses int
+	// SettledProcesses are the programs that the command had left running and that
+	// the host ended.
+	SettledProcesses osprocess.Ended
+	// OutputLeftOpen says that a program the command left running still has the
+	// command's output open.
+	OutputLeftOpen bool
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
+	// Programs is set for a command that launched its programs one by one. A
+	// command without it is judged as one program by FailedStages and
+	// TerminationReason.
+	Programs *ProgramRefusals
 	// GitTransports carries host-evidenced transport outcomes for network Git executions.
 	GitTransports []GitTransportObservation
 	// SSHRecoveries carries evidenced SSH trust and signing observations per SSH stage.
 	SSHRecoveries []SSHRecoveryObservation
+}
+
+// ProgramRefusals are a command's refused programs by how they ended.
+type ProgramRefusals struct{ Failed, Stopped RefusedPrograms }
+
+// ProgramRefusals are the refused programs this observation tells of.
+func (o Observation) ProgramRefusals() ProgramRefusals {
+	return ProgramRefusals{Failed: o.RefusedFailed, Stopped: o.RefusedStopped}
+}
+
+// Merge joins more refused programs of the same command.
+func (p ProgramRefusals) Merge(other ProgramRefusals) ProgramRefusals {
+	return ProgramRefusals{Failed: p.Failed.Merge(other.Failed), Stopped: p.Stopped.Merge(other.Stopped)}
+}
+
+// programRefusals keeps what one program was refused if it failed or was stopped.
+func (c RefusalContext) programRefusals() ProgramRefusals {
+	switch {
+	case c.Programs != nil:
+		return *c.Programs
+	case c.Running:
+		return ProgramRefusals{}
+	case len(c.FailedStages) > 0:
+		return ProgramRefusals{Failed: refusedProgram(c.Program, strings.Join(c.FailedStages, " | "), c.Refusals)}
+	case c.TerminationReason != "" && c.TerminationReason != TerminationExited:
+		return ProgramRefusals{Stopped: refusedProgram(c.Program, c.CommandLine, c.Refusals)}
+	}
+	return ProgramRefusals{}
 }
 
 // StampedRefusal combines denial guidance and observations.
@@ -63,7 +105,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 // AttributeRefusal derives a denial's attribution from its observations. It
 // records nothing, so a read may call it.
 func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
-	out := StampedRefusal{Observation: Observation{Applied: b.Applied}}
+	out := StampedRefusal{Observation: Observation{Applied: b.Applied, Settled: settledBy(b.Applied, context.TerminationReason, context.SettledProcesses), OutputLeftOpen: context.OutputLeftOpen}}
 	if !b.Applied {
 		return out
 	}
@@ -71,9 +113,11 @@ func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out.Observation.FailedStages = append([]string(nil), context.FailedStages...)
 	out.Observation.SucceededStages = append([]string(nil), context.SucceededStages...)
 	out.Observation.Running = context.Running
+	out.Observation.RunningHandle = context.RunningHandle
 	out.Observation.TerminationReason = context.TerminationReason
-	out.Observation.SettledProcesses = context.SettledProcesses
 	out.Observation.Refusals = context.Refusals
+	programs := context.programRefusals()
+	out.Observation.RefusedFailed, out.Observation.RefusedStopped = programs.Failed, programs.Stopped
 	if len(context.GitTransports) > 0 {
 		out.Observation.GitTransports = make([]GitTransportObservation, len(context.GitTransports))
 		for i, tr := range context.GitTransports {

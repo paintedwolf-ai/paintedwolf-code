@@ -25,7 +25,7 @@ func TestBindTurnRequestFollowsTheFinalSurface(t *testing.T) {
 			}
 			st := &promptLoopTurnState{}
 			turn.Context.pinTurnSurface(st, "s1", tc.preliminary)
-			turn.bindTurnRequest(t.Context(), "s1", "coordinator", st, coordinatorTurnRequest{SurfaceID: tc.final})
+			turn.bindTurnRequest("s1", st, coordinatorTurnRequest{SurfaceID: tc.final})
 			if st.coordinatorFrame.AnsweringUnderHost != tc.underHost || st.turnSurfaceID != tc.final || announced != tc.final {
 				t.Fatalf("under host = %v, surface = %q, announced = %q", st.coordinatorFrame.AnsweringUnderHost, st.turnSurfaceID, announced)
 			}

@@ -53,8 +53,8 @@ func TestProgramProvenanceFailureRollsBackAllRecords(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_custody BEFORE INSERT ON evidence_records WHEN NEW.kind = 'write' BEGIN SELECT RAISE(ABORT, 'custody rejected'); END`)
 	testutil.FailErr(t, "install custody failure", err)
 	commit := func() error {
-		_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}, evidence.ProgramHTTPProvenance{
-			UntrustedContent: true, ObservedURLs: []string{"https://example.invalid/"}, ClearedPaths: []string{"replaced.go"},
+		_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID}, evidence.ProgramHTTPProvenance{
+			UntrustedContent: true, ObservedURLs: []string{"https://example.invalid/"}, Origins: []evidence.FileOrigin{{File: inFolder("replaced.go")}},
 		})
 		return err
 	}
@@ -88,9 +88,9 @@ func TestProgramProvenanceRollsBackBothSessionLedgers(t *testing.T) {
 		WHEN NEW.session_id IN (SELECT id FROM sessions WHERE parent_session_id IS NULL)
 		BEGIN SELECT RAISE(ABORT, 'chat custody rejected'); END`)
 	testutil.FailErr(t, "install chat write failure", err)
-	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID, ProjectDir: child.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID}
 	const url = "https://example.invalid/file"
-	prov := evidence.ProgramHTTPProvenance{ProgramID: "program:atomic", UntrustedContent: true, ObservedURLs: []string{url}, CustodyPaths: []string{"file.txt"}}
+	prov := evidence.ProgramHTTPProvenance{ProgramID: "program:atomic", UntrustedContent: true, ObservedURLs: []string{url}, Origins: []evidence.FileOrigin{{File: inFolder("file.txt"), URLs: []string{url}}}}
 	if _, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, prov); err == nil {
 		t.Fatal("chat failure did not abort publication")
 	}
@@ -107,7 +107,7 @@ func TestProgramProvenanceRollsBackBothSessionLedgers(t *testing.T) {
 	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, prov)
 	testutil.FailErr(t, "commit both ledgers", err)
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		urls, err := st.Evidence.ExternalCustodyForPaths(ctx, evidence.ProgramProvenanceTarget{SessionID: sessionID, ProjectDir: target.ProjectDir}, []string{"file.txt"})
+		urls, err := externalCustody(ctx, st, sessionID, "file.txt")
 		testutil.FailErr(t, "read committed custody", err)
 		if len(urls.URLs) != 1 || urls.URLs[0] != url {
 			t.Fatalf("custody for %s = %v", sessionID, urls.URLs)
@@ -117,10 +117,13 @@ func TestProgramProvenanceRollsBackBothSessionLedgers(t *testing.T) {
 		t.Fatal("shared custody marked the chat as having ingested the child output")
 	}
 	// Rows saved from a record have no address to name.
-	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, evidence.ProgramHTTPProvenance{ProgramID: "program:rows", CustodyPaths: []string{"rows.txt"}})
+	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: "program:rows",
+		Origins:   []evidence.FileOrigin{{File: inFolder("rows.txt"), External: true}},
+	})
 	testutil.FailErr(t, "commit custody without an address", err)
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		held, err := st.Evidence.ExternalCustodyForPaths(ctx, evidence.ProgramProvenanceTarget{SessionID: sessionID, ProjectDir: target.ProjectDir}, []string{"rows.txt"})
+		held, err := externalCustody(ctx, st, sessionID, "rows.txt")
 		testutil.FailErr(t, "read custody without an address", err)
 		if !held.Held || len(held.URLs) != 0 {
 			t.Fatalf("custody of saved rows for %s = %+v", sessionID, held)

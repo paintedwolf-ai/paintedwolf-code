@@ -1,6 +1,9 @@
 package conditions
 
-import "github.com/lycaon/lycaon/internal/toolscope"
+import (
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolscope"
+)
 
 // RegisterProjectConditions registers chat-first project root vocabulary.
 func RegisterProjectConditions(reg *ConditionRegistry) error {
@@ -25,6 +28,9 @@ func RegisterProjectToolConditions(reg *ConditionRegistry) error {
 	// The complement of the catalog's no_folder_allowlist, which the coordinator
 	// surface also reads to hide the same tools.
 	return reg.Register("tool_requires_project_roots", func(ec EvalContext) (bool, error) {
-		return toolscope.CallRequiresProjectRoots(ec.ToolName, ec.ToolArgs), nil
+		if op, ok := recordrelations.OperationNamed(ec.ToolName); ok {
+			return op.Is(recordrelations.FactNeedsFolder) || op.Is(recordrelations.FactChangesFiles), nil
+		}
+		return toolscope.RequiresProjectRoots(ec.ToolName), nil
 	})
 }

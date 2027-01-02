@@ -3,18 +3,29 @@ id: SANDBOX_SOCKET_PATH_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.limit, paintedwolf.path_characters, paintedwolf.path_empty, paintedwolf.path_no_session_folder, paintedwolf.path_not_text, paintedwolf.path_problem, paintedwolf.path_unknown_name, paintedwolf.path_without_folder, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.requested_path]
 when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
 x-paintedwolf-families: [isolation]
 message: the structured socket path request is invalid
-what: 'The requested socket (`capability_request.socket_paths` or a tool''s socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile.'
-cause: 'The structured path failed validation: {{ paintedwolf.rejection_reason }}.'
+what: '{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The requested socket (`capability_request.socket_paths` or a tool''s socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile.{% endif %}'
+cause: '{% if paintedwolf.path_problem %}{% if paintedwolf.path_not_text %}Each path is written as text.{% endif %}{% if paintedwolf.path_empty %}The path is empty.{% endif %}{% if paintedwolf.path_characters %}The path contains a NUL character (shown as `\0`) or bytes that are not UTF-8 (shown as `?`).{% endif %}{% if paintedwolf.limit %}The path is longer than {{ paintedwolf.limit }} bytes.{% endif %}{% if paintedwolf.path_no_session_folder %}The path starts at a folder of this chat that this call does not have.{% endif %}{% if paintedwolf.path_unknown_name %}The first part of the path is a name that this request cannot resolve to a folder.{% endif %}{% if paintedwolf.path_without_folder %}The path is relative, and the working folder of this call could not be found.{% endif %}{% else %}The structured path failed validation: {{ paintedwolf.rejection_reason }}.{% endif %}'
 why: AF_UNIX grants must name exact absolute paths the host can validate before any process starts.
-fix: Use nonempty valid UTF-8 absolute paths without NUL, naming the intended service sockets. Correct the reported input and retain the requested service scope; do not infer socket paths by parsing stderr.
-instead: Branch on Code; correct structured args — never parse stderr
+fix: '{% if paintedwolf.path_problem %}{% if paintedwolf.path_no_session_folder %}Name a folder that this call has, or write the path from `/`.{% else %}{% if paintedwolf.path_unknown_name %}Write the folder that it stands for, from `/`. If a folder in the working folder has this name itself, start the entry with `./`.{% else %}{% if paintedwolf.path_without_folder %}Write the path from `/`.{% else %}Correct that entry and send the call again.{% endif %}{% endif %}{% endif %}{% else %}Use nonempty valid UTF-8 absolute paths without NUL, naming the intended service sockets. Correct the reported input and retain the requested service scope; do not infer socket paths by parsing stderr.{% endif %}'
 x-paintedwolf-scenarios:
   - id: command_socket_path_invalid
     vars: {}
+  - id: socket_path_empty
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: empty, path_empty: true}
+  - id: socket_path_characters
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: characters, path_characters: true, requested_path: 'service\0.sock'}
+  - id: socket_path_too_long
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: too_long, limit: 1024}
+  - id: socket_path_without_folder
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: no_folder, path_without_folder: true, requested_path: run/service.sock}
+  - id: socket_path_unknown_name
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: unknown_name, path_unknown_name: true, requested_path: $RUN_DIR/service.sock}
+  - id: socket_path_no_session_folder
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: no_session_folder, path_no_session_folder: true, requested_path: $scratch/out}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +42,6 @@ func TestAskProgramEntryRejectsPrunedEnvelopeFields(t *testing.T) {
 		{field: "snapshot_capture", value: map[string]any{"caption": "snap"}},
 		{field: "socks_proxy", value: false},
 		{field: "terminal_capture", value: map[string]any{"winsize": map[string]any{"cols": 80, "rows": 24}}},
-		{field: "verification", value: false},
 	} {
 		t.Run(c.field, func(t *testing.T) {
 			args := map[string]any{"command": "pwd", c.field: c.value}
@@ -147,8 +147,8 @@ func TestAskProgramAdmitsReadPipelinesAndRefusesWritesCurlAndExternal(t *testing
 	for _, cmd := range []string{
 		"/bin/echo outside",
 		"external -- /bin/echo outside",
-		"cat --definitely-unsupported-flag src/notes.txt", // unsupported option triggers native-gap fallback to invokeExternal
-		"git commit --allow-empty -m 'gap'",               // unsupported git option triggers native-gap fallback to invokeExternal
+		"wc --definitely-unsupported-flag src/notes.txt", // unsupported option triggers native-gap fallback to invokeExternal
+		"git commit --allow-empty -m 'gap'",              // unsupported git option triggers native-gap fallback to invokeExternal
 	} {
 		raw, callErr := f.Call(t, t.Context(), cmd)
 		testutil.FailErr(t, "run refused external "+cmd, callErr)
@@ -403,9 +403,83 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	}
 }
 
-func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture) {
+// Where nothing may be launched, the host answers questions about files itself.
+// A Git form it does not run is refused with forms that run there, and only
+// those.
+func TestReadOnlyGitAnswersOrNamesTheFormsThatRun(t *testing.T) {
+	f := newAskComposedFixture(t)
+	bin, err := gitengine.BinaryPath()
+	testutil.FailErr(t, "bundled git", err)
+	runGitCLI(t, bin, f.Dir, "init", "-q", "-b", "main")
+	for name, text := range map[string]string{"tracked.txt": "tracked\n", "other.txt": "other\n", "build.log": "log\n", ".gitignore": "*.log\n"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte(text), 0o600))
+	}
+	runGitCLI(t, bin, f.Dir, "add", "tracked.txt")
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "read-only effects", err)
+	check := func(t *testing.T, code string) {
+		t.Helper()
+		for _, question := range []struct {
+			program, stdout string
+			status          int
+		}{
+			{"git ls-files --error-unmatch tracked.txt", "tracked.txt\n", 0},
+			{"git ls-files --error-unmatch other.txt", "", 1},
+			{"git check-ignore -v build.log", ".gitignore:1:*.log\tbuild.log\n", 0},
+			{"git check-ignore other.txt", "", 1},
+		} {
+			raw, err := f.Call(t, t.Context(), question.program)
+			testutil.FailErr(t, question.program, err)
+			out := decodeOutcome(t, raw)
+			if out.Refusal != nil || out.Status != question.status || out.Stdout != question.stdout {
+				t.Errorf("%s: %+v", question.program, out)
+			}
+		}
+		offered := func(program string) string {
+			raw, err := f.Call(t, t.Context(), program)
+			testutil.FailErr(t, program, err)
+			out := decodeOutcome(t, raw)
+			if out.Refusal == nil || out.Refusal.Code != code || out.Refusal.Details["command"] != "git" {
+				t.Fatalf("%s: refusal %+v, want %s for git", program, out.Refusal, code)
+			}
+			form, _ := out.Refusal.Details["expected_form"].(string)
+			return form
+		}
+		listing, err := toolcontract.CatalogCommand("git ls-files")
+		testutil.FailErr(t, "git ls-files declaration", err)
+		if got := offered("git ls-files --eol"); got != listing.Argv {
+			t.Errorf("an unknown option offers %q, want %q", got, listing.Argv)
+		}
+		names := strings.Split(offered("git whatchanged"), ", ")
+		if !slices.Contains(names, "git check-ignore") || !slices.Contains(names, "git ls-files") {
+			t.Errorf("an unknown subcommand offers %v", names)
+		}
+		for _, name := range names {
+			name, _, _ = strings.Cut(name, " [")
+			spec, err := toolcontract.CatalogCommand(name)
+			testutil.FailErr(t, "offered command "+name, err)
+			if !slices.ContainsFunc(spec.Effects, func(effect toolcontract.EffectRequirement) bool {
+				effects, err := effect.CommandEffects(nil)
+				return err == nil && readOnly.Allows(effects)
+			}) {
+				t.Errorf("%s is offered but never only reads", name)
+			}
+		}
+		if got := offered("git gc --auto"); strings.Contains(got, "git commit,") {
+			t.Errorf("a writing command is offered: %q", got)
+		}
+	}
+	t.Run("ask mode", func(t *testing.T) { check(t, policycode.SessionAskModeActive.String()) })
+	t.Run("read-only worker", func(t *testing.T) {
+		useReadOnlyWorkerProfile(t, f)
+		check(t, policycode.CommandEffectNotAllowed.String())
+	})
+}
+
+// useReadOnlyWorkerProfile runs the fixture's later calls as a read-only worker
+// in Agent mode.
+func useReadOnlyWorkerProfile(t *testing.T, f *askComposedFixture) {
 	t.Helper()
-	// 6. Independent restriction in Agent mode (worker_readonly profile) attributes denial to the profile, never Ask mode.
 	f.askMode = false
 	f.sessionMode = api.SessionModeAgent
 	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -423,14 +497,20 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 		tc.Identity.Agent = "worker_readonly"
 		tc.Identity.ParentSessionID = "root-session"
 	}
+}
+
+func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture) {
+	t.Helper()
+	// 6. Independent restriction in Agent mode (worker_readonly profile) attributes denial to the profile, never Ask mode.
+	useReadOnlyWorkerProfile(t, f)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hint catalog", err)
 	rawWorkerRO, err := f.Call(t, t.Context(), "find src -name '*.tmp' -delete")
 	testutil.FailErr(t, "worker_readonly refusal in Agent mode", err)
 	outWorkerRO := decodeOutcome(t, rawWorkerRO)
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is outside profile **worker_readonly**.",
-		"Cause: Its bound effect set (`mutation`) is not permitted by the active command surface.",
 		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
-		"report the required change to the coordinator",
 	} {
 		if outWorkerRO.Refusal == nil || !strings.Contains(outWorkerRO.Refusal.Feedback, want) {
 			t.Fatalf("worker_readonly feedback missing %q:\n%+v", want, outWorkerRO.Refusal)
@@ -463,7 +543,6 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedWithForm := decodeOutcome(t, rawMixedWithForm)
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is outside profile **web_research**.",
-		"Cause: Its bound effect set (`mutation`) is not permitted by the active command surface.",
 		"Fix: Available forms on this surface: find [default-predicates-print].",
 	} {
 		if outMixedWithForm.Refusal == nil || !strings.Contains(outMixedWithForm.Refusal.Feedback, want) {
@@ -480,7 +559,6 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedNoForm := decodeOutcome(t, rawMixedNoForm)
 	for _, want := range []string{
 		"Rejected: `mkdir` (`each-target`) at 1:1 is outside profile **web_research**.",
-		"Cause: Its bound effect set (`mutation`) is not permitted by the active command surface.",
 		"Fix: Do not retry this operation on the active surface.",
 	} {
 		if outMixedNoForm.Refusal == nil || !strings.Contains(outMixedNoForm.Refusal.Feedback, want) {
@@ -559,5 +637,52 @@ func TestBR09OrchestrationAllowsReadsAndRefusesProgramWrites(t *testing.T) {
 	testutil.FailErr(t, "read permitted output", err)
 	if string(data) != "hi\n" {
 		t.Fatalf("published %q", data)
+	}
+}
+
+// A pipeline whose stages are each refused reports the refusal its leftmost
+// stage receives on its own, on every run, whichever stage the scheduler
+// reaches first. Rejection codes are public vocabulary and must not depend on
+// goroutine order.
+func TestAskPipelineRefusalCodeIsTheLeftmostStagesOwn(t *testing.T) {
+	f := newAskComposedFixture(t)
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(f.Dir, "src"), 0o755))
+	testutil.FailErr(t, "write notes.txt", os.WriteFile(filepath.Join(f.Dir, "src", "notes.txt"), []byte("alpha\n"), 0o644))
+
+	stages := []string{"external -- /bin/echo outside", "tee src/out.txt", "mkdir src/newdir", "rm src/notes.txt"}
+	alone := map[string]string{}
+	for _, stage := range stages {
+		raw, err := f.Call(t, t.Context(), stage)
+		testutil.FailErr(t, "run refused stage "+stage, err)
+		out := decodeOutcome(t, raw)
+		if out.Refusal == nil {
+			t.Fatalf("%s: not refused in Ask: %+v", stage, out)
+		}
+		alone[stage] = out.Refusal.Code
+	}
+	const runs = 8
+	for _, left := range stages {
+		for _, right := range stages {
+			if alone[left] == alone[right] {
+				continue
+			}
+			program := left + " | " + right
+			for range runs {
+				raw, err := f.Call(t, t.Context(), program)
+				testutil.FailErr(t, "run "+program, err)
+				out := decodeOutcome(t, raw)
+				if out.Refusal == nil || out.Refusal.Code != alone[left] {
+					t.Fatalf("%s: refusal = %+v, want the leftmost stage's %s", program, out.Refusal, alone[left])
+				}
+			}
+		}
+	}
+	for _, path := range []string{"src/out.txt", "src/newdir"} {
+		if _, err := os.Stat(filepath.Join(f.Dir, path)); !os.IsNotExist(err) {
+			t.Fatalf("refused stage wrote %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.Dir, "src", "notes.txt")); err != nil {
+		t.Fatalf("refused stage removed notes.txt: %v", err)
 	}
 }

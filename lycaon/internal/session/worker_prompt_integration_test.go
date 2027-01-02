@@ -59,7 +59,7 @@ func setupWorkerPromptFixture(t *testing.T) (*session.Host, *store.Repositories,
 	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: &board.SnapshotBuilder{
 		Repo: repotest.NewProvider(t),
 		Git:  git.NewManager(),
-	}}, board.DefaultInjectFormatter(), mgr.Promotion)
+	}}, board.DefaultInjectFormatter())
 	return mgr, store, rec
 }
 
@@ -78,7 +78,6 @@ func TestChildPromptIncludesWorkerContextBlock(t *testing.T) {
 		PhaseID:            "implement",
 		TopologyPattern:    "pipeline",
 		CompletionCriteria: []string{"job:complete"},
-		LegTools:           []string{"read", "write"},
 		Checklist:          []string{implementVerifyChecklist},
 	}})
 
@@ -87,7 +86,7 @@ func TestChildPromptIncludesWorkerContextBlock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module worker.board\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	testdbseed.BindSessionWorkspace(t, store.DB(), parent.ID, dir)
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
@@ -116,19 +115,19 @@ func TestChildPromptIncludesWorkerContextBlock(t *testing.T) {
 	if !strings.Contains(legBlock, "lycaon-worker-leg:v1") {
 		t.Fatalf("leg block missing inject sentinel: %q", legBlock)
 	}
-	if !strings.Contains(legBlock, "phase_id: implement") || !strings.Contains(legBlock, "- read") {
-		t.Fatalf("leg block missing phase or tools: %q", legBlock)
+	if !strings.Contains(legBlock, "phase_id: implement") {
+		t.Fatalf("leg block missing phase: %q", legBlock)
 	}
 }
 
 func TestChildPromptIncludesPlaybookWhenMatched(t *testing.T) {
-	mgr, _, rec := setupWorkerPromptFixture(t)
+	mgr, store, rec := setupWorkerPromptFixture(t)
 	mgr.SetWorkerContextBuilder(&stubWorkerContext{ctx: inject.WorkerLegContext{
 		Checklist: []string{implementVerifyChecklist, "Branch on Code: from tool rejects"},
 	}})
 
 	ctx := context.Background()
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
 		AgentType: orchestration.ProfileImplementer,
@@ -150,11 +149,11 @@ func TestChildPromptIncludesPlaybookWhenMatched(t *testing.T) {
 }
 
 func TestChildPromptDistinctAgentTypes(t *testing.T) {
-	mgr, _, rec := setupWorkerPromptFixture(t)
+	mgr, store, rec := setupWorkerPromptFixture(t)
 	mgr.SetWorkerContextBuilder(&stubWorkerContext{ctx: inject.WorkerLegContext{Checklist: []string{"x"}}})
 
 	ctx := context.Background()
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	implChild, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
 		AgentType: orchestration.ProfileImplementer,
@@ -199,13 +198,13 @@ func TestChildPromptDistinctAgentTypes(t *testing.T) {
 }
 
 func TestCoordinatorPromptUnchanged(t *testing.T) {
-	mgr, _, rec := setupWorkerPromptFixture(t)
+	mgr, store, rec := setupWorkerPromptFixture(t)
 	mgr.SetWorkerContextBuilder(&stubWorkerContext{ctx: inject.WorkerLegContext{
 		LegID: "should-not-appear",
 	}})
 
 	ctx := context.Background()
-	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	if _, err := mgr.Submissions.Prompt(ctx, sess.ID, "coordinate"); err != nil {
 		testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
@@ -216,14 +215,14 @@ func TestCoordinatorPromptUnchanged(t *testing.T) {
 }
 
 func TestWorkerPromptExposesApplicableSkillsWithoutBialy(t *testing.T) {
-	mgr, _, _ := setupWorkerPromptFixture(t)
+	mgr, store, _ := setupWorkerPromptFixture(t)
 	ledger := turnload.NewLedger()
 	mgr.Coordinator.Loading.SetLedger(ledger)
 	wireSkillsCatalogForPromptTest(t, mgr)
 	mgr.SetWorkerContextBuilder(&stubWorkerContext{ctx: inject.WorkerLegContext{Checklist: []string{"survey"}}})
 
 	ctx := context.Background()
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create", err)
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
 		AgentType: orchestration.ProfileRepoResearcher,
@@ -231,7 +230,9 @@ func TestWorkerPromptExposesApplicableSkillsWithoutBialy(t *testing.T) {
 	})
 	testutil.FailErr(t, "mgr.Workers.SpawnChild", err)
 	curated := map[string]bool{}
-	for _, sk := range mgr.Profiles.CompileMachine(ctx, child, orchestration.ProfileRepoResearcher).Surface.Skills {
+	machine, err := mgr.Profiles.CompileMachine(ctx, child, orchestration.ProfileRepoResearcher)
+	testutil.FailErr(t, "resolve the skills for the turn", err)
+	for _, sk := range machine.Surface.Skills {
 		curated[sk.Name] = true
 	}
 	for _, name := range []string{"investigate-code-history", "trace-a-system-invariant"} {
@@ -254,13 +255,15 @@ func TestWorkerPromptExposesApplicableSkillsWithoutBialy(t *testing.T) {
 }
 
 func TestCoordinatorInvestigateIndexesAllSkills(t *testing.T) {
-	mgr, _, _ := setupWorkerPromptFixture(t)
+	mgr, store, _ := setupWorkerPromptFixture(t)
 	wireSkillsCatalogForPromptTest(t, mgr)
 	ctx := context.Background()
-	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create", err)
 	listed := map[string]bool{}
-	for _, sk := range mgr.Profiles.CompileMachine(ctx, sess, prompts.CoordinatorProfileID).Surface.Skills {
+	machine, err := mgr.Profiles.CompileMachine(ctx, sess, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "resolve the skills for the turn", err)
+	for _, sk := range machine.Surface.Skills {
 		listed[sk.Name] = true
 	}
 	for _, name := range []string{

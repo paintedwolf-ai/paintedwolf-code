@@ -1,0 +1,46 @@
+spec_version: "1.0"
+id: WORKER_LANE_WORKSPACE_MISMATCH
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.base_overlay_id, paintedwolf.chat_worktree, paintedwolf.path, paintedwolf.project_folder, paintedwolf.rejection_code, paintedwolf.requested_path, paintedwolf.root_label, paintedwolf.root_status, paintedwolf.worker]
+when: paintedwolf.rejection_code == "WORKER_LANE_WORKSPACE_MISMATCH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} cannot continue{% if paintedwolf.requested_path %} in `{{ paintedwolf.requested_path }}`{% endif %}.'
+what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}{% if paintedwolf.requested_path %} in `{{ paintedwolf.requested_path }}`{% endif %}.'
+cause: '{% if paintedwolf.root_status %}The folders of the earlier work could not be confirmed.{% else %}{% if paintedwolf.path %}The pending work was started in folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %} (`{{ paintedwolf.path }}`), which this chat does not use now.{% else %}The pending work was started before that folder was attached.{% endif %}{% endif %}'
+why: 'Continuing could edit the wrong folder or discard pending work.'
+fix: '{% if paintedwolf.root_status %}Start a new worker in the current workspace without relying on the previous result.{% else %}{% if not paintedwolf.path %}Land or reject the pending work, then continue.{% else %}{% if paintedwolf.chat_worktree %}Only the user can restore this chat''s worktree: in the Git tab they choose Create worktree, which uses the same folder again. Tell the user this and keep the pending work. Once that is done, continue from it.{% else %}{% if paintedwolf.project_folder %}Only the user can switch this chat: in the Git tab they choose Return to project folder, which removes the chat''s worktree and needs its changes committed first. Tell the user this and keep the pending work. Once that is done, continue from it.{% else %}The worker can continue from it only while this chat uses that same folder; a folder removed from the project and added again counts as a new one. Tell the user this and keep the pending work.{% endif %}{% endif %}{% endif %}{% endif %}'
+instead: 'Use a separate worker for a different workspace.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree-a
+      requested_path: /tmp/worktree-b
+      base_overlay_id: result-base
+      project_folder: true
+  - id: removed_worktree
+    vars:
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      requested_path: /tmp/project
+      chat_worktree: true
+  - id: detached
+    vars:
+      worker: parser-fix
+      path: /tmp/project-a
+      requested_path: /tmp/project-b
+  - id: added_folder
+    vars:
+      worker: parser-fix
+      requested_path: /tmp/project-b
+  - id: unreadable
+    vars:
+      worker: parser-fix
+      requested_path: /tmp/worktree-b
+      root_status: unavailable

@@ -51,6 +51,7 @@ func newGatedPassFixture(t *testing.T) *gatedPassFixture {
 	pass, err := f.svc.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
 		WorkflowRunID: "wf-1",
 		SessionID:     "sess-a",
+		ProjectID:     testdbseed.DefaultProjectID,
 	})
 	testutil.FailErr(t, "RequestFull", err)
 	f.passID = pass.ID
@@ -119,26 +120,49 @@ func (f *gatedPassFixture) recipientProof(t *testing.T) scanbase.PassRootProof {
 	return recipient
 }
 
+// listed returns the passes that the fixture's folder shows, by their IDs.
+func (f *gatedPassFixture) listed(t *testing.T) map[string]scanbase.PassWithScans {
+	t.Helper()
+	view, err := f.store.FullPasses.OpenReadView(t.Context())
+	testutil.FailErr(t, "OpenReadView", err)
+	defer view.Close()
+	passes, err := view.PassesForScope(t.Context(), testdbseed.DefaultProjectID, "root-app", "inc-1", f.canonical)
+	testutil.FailErr(t, "PassesForScope", err)
+	byID := make(map[string]scanbase.PassWithScans, len(passes))
+	for _, pass := range passes {
+		byID[pass.Pass.PassID] = pass
+	}
+	return byID
+}
+
 // insertHistoricalPass stores a pass recorded without a start order.
 func (f *gatedPassFixture) insertHistoricalPass(t *testing.T, requiredRoots string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := f.database.ExecContext(t.Context(),
+	// The column refuses invalid JSON, so only a damaged file holds it.
+	tx, err := f.database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
+	testutil.FailErr(t, "allow a damaged value", err)
+	_, err = tx.ExecContext(t.Context(),
 		`INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
 		 VALUES ('hist-1', ?, '["lycaon-sast"]', 'manual', ?, ?, ?, 0)`,
 		f.canonical, now, now, requiredRoots,
 	)
 	testutil.FailErr(t, "insert historical row", err)
+	_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
+	testutil.FailErr(t, "refuse damaged values again", err)
+	testutil.FailErr(t, "commit", tx.Commit())
 }
 
 func TestFullPassFreezesTheLogicalRootItCovers(t *testing.T) {
 	f := newGatedPassFixture(t)
-	passes, err := f.store.FullPasses.ListAllPasses(t.Context())
-	testutil.FailErr(t, "ListAllPasses", err)
-	if len(passes) != 1 || passes[0].PassID != f.passID || !passes[0].HasFrozenRoots || passes[0].StartOrder != 1 {
+	passes := f.listed(t)
+	pass := passes[f.passID].Pass
+	if len(passes) != 1 || !pass.HasFrozenRoots || pass.StartOrder != 1 {
 		t.Fatalf("unexpected frozen pass record: %+v", passes)
 	}
-	roots := passes[0].RequiredRoots
+	roots := pass.RequiredRoots
 	if len(roots) != 1 || roots[0].RootID != "root-app" || roots[0].Incarnation != "inc-1" {
 		t.Fatalf("required roots = %+v, want logical root-app/inc-1", roots)
 	}
@@ -205,48 +229,34 @@ func TestWorkflowGateNeedsEveryFrozenRoot(t *testing.T) {
 func TestPassWithoutFrozenRootsStaysIncomplete(t *testing.T) {
 	f := newSettledPassFixture(t)
 	f.insertHistoricalPass(t, `[]`)
-	passes, err := f.store.FullPasses.ListAllPasses(t.Context())
-	testutil.FailErr(t, "ListAllPasses with historical", err)
-	foundHist := false
-	for _, p := range passes {
-		if p.PassID == "hist-1" {
-			foundHist = true
-			if p.HasFrozenRoots || p.Complete {
-				t.Fatalf("historical row should have HasFrozenRoots=false, Complete=false: %+v", p)
-			}
-		}
-	}
-	if !foundHist {
+	hist, ok := f.listed(t)["hist-1"]
+	if !ok {
 		t.Fatal("historical pass not returned")
+	}
+	if hist.Damaged != nil || hist.Pass.HasFrozenRoots || hist.Pass.Complete {
+		t.Fatalf("historical pass = %+v, want it readable, without frozen roots and incomplete", hist)
 	}
 }
 
-func TestUnreadableFrozenRootsFailPassListing(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		roots   func(canonical string) string
-		wantErr string
-	}{
-		{
-			name:    "wrong shape",
-			roots:   func(string) string { return `{"not":"an-array"}` },
-			wantErr: "required_roots_json: json: cannot unmarshal object",
-		},
-		{
-			name: "contradictory incarnations",
-			roots: func(canonical string) string {
-				return `[{"root_id":"root-app","incarnation":"inc-1","canonical_path":"` + canonical + `","scanners":["lycaon-sast"]},{"root_id":"root-app","incarnation":"inc-2","canonical_path":"` + canonical + `","scanners":["lycaon-sast"]}]`
-			},
-			wantErr: "contradictory incarnations",
-		},
+func TestDamagedPassIsListedBesideReadableOnes(t *testing.T) {
+	const root = `{"root_id":"root-app","project_id":"` + testdbseed.DefaultProjectID + `",`
+	for _, tc := range []struct{ name, roots string }{
+		{"wrong shape", `[` + root + `"incarnation":"inc-1","scanners":"lycaon-sast"}]`},
+		{"not a list", `{"not":"an-array"}`},
+		{"a list of no roots", `[1]`},
+		{"no project", `[{"root_id":"root-app","incarnation":"inc-1","scanners":["lycaon-sast"]}]`},
+		{"invalid JSON", `[{"root_id"`},
+		{"contradictory incarnations", `[` + root + `"incarnation":"inc-1","scanners":["lycaon-sast"]},` + root + `"incarnation":"inc-2","scanners":["lycaon-sast"]}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGatedPassFixture(t)
-			roots := tc.roots(f.canonical)
-			f.insertHistoricalPass(t, roots)
-			_, err := f.store.FullPasses.ListAllPasses(t.Context())
-			if !errors.Is(err, scanbase.ErrCorruptPassRoots) || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("required roots %s: err = %v, want ErrCorruptPassRoots containing %q", roots, err, tc.wantErr)
+			f.insertHistoricalPass(t, tc.roots)
+			passes := f.listed(t)
+			if damaged := passes["hist-1"]; !errors.Is(damaged.Damaged, scanbase.ErrCorruptPassRoots) || !damaged.Unread() {
+				t.Errorf("damaged pass = %+v, want it listed with its damage", damaged)
+			}
+			if readable := passes[f.passID]; readable.Damaged != nil || !readable.Pass.HasFrozenRoots {
+				t.Errorf("readable pass = %+v, want it unharmed", readable)
 			}
 		})
 	}

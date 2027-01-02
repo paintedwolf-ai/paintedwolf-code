@@ -3,6 +3,7 @@ package guidance
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -101,6 +102,26 @@ func EvaluateWorkerCitations(
 	}
 }
 
+// CitedLineUnobserved reports a finding whose source was observed but whose line was
+// not, and how the finding named it. Quoted text is a claim of its own, and damaged
+// evidence says nothing about its lines, so both stay as written.
+func CitedLineUnobserved(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (string, bool) {
+	handle := strings.TrimSpace(finding.Evidence)
+	if finding.Line <= 0 || strings.TrimSpace(finding.Excerpt) != "" || ev.BodyUnavailable(handle) {
+		return "", false
+	}
+	unverifiable := func(f WorkerFindingInput) []string {
+		_, offenders, _, _, _ := resolveWorkerFindingCitations(roots, []WorkerFindingInput{f}, ev)
+		return offenders
+	}
+	offenders := unverifiable(finding)
+	finding.Line, finding.EndLine = 0, 0
+	if len(offenders) == 0 || len(unverifiable(finding)) > 0 {
+		return "", false
+	}
+	return offenders[0], true
+}
+
 // LedgerHasSurveyHandle reports whether the ledger contains a successful survey-kind handle.
 func LedgerHasSurveyHandle(ev evidence.Ledger) bool {
 	binding := evidence.ActiveBinding()
@@ -136,7 +157,6 @@ func EvaluateSurfaceClaimComplete(legStatus string, ev evidence.Ledger) (code st
 // PrependHandleTag prefixes captured tool output with its evidence handle tag.
 func PrependHandleTag(content, handle string) string {
 	handle = strings.TrimSpace(handle)
-	content = strings.TrimSpace(content)
 	if handle == "" {
 		return content
 	}
@@ -154,6 +174,7 @@ func resolveWorkerFindingCitations(
 	findings []WorkerFindingInput,
 	ev evidence.Ledger,
 ) (resolved []evidence.Resolution, unverifiable, surveyAdvisories, surfaceUngrounded, pageMeasure []string) {
+	roots = ev.WithOwnFolders(roots)
 	resolved = make([]evidence.Resolution, len(findings))
 	seen := map[string]struct{}{}
 	surveySeen := map[string]struct{}{}
@@ -169,14 +190,17 @@ func resolveWorkerFindingCitations(
 		line := finding.Line
 		excerpt := strings.TrimSpace(finding.Excerpt)
 		if handle == "" && path != "" && line <= 0 && excerpt == "" {
-			// Survey-grade citations are advisory.
-			if citationResolvesToSurveyRecord(roots, finding, ev) {
+			outcome := classifyBarePath(roots, finding, ev, path)
+			switch outcome.class {
+			case closeoutCitationGrounded:
+				resolved[i] = outcome.resolution
+			case closeoutCitationSurvey:
 				addOffender(&surveyAdvisories, surveySeen, path)
 				resolved[i] = evidence.Resolution{Path: path, Verdict: evidence.VerdictTraced}
-				continue
+			default:
+				addOffender(&unverifiable, seen, path)
+				resolved[i] = evidence.Resolution{Path: path, Verdict: evidence.VerdictUnverifiable}
 			}
-			addOffender(&unverifiable, seen, path)
-			resolved[i] = evidence.Resolution{Path: path, Verdict: evidence.VerdictUnverifiable}
 			continue
 		}
 		// Bare handles still require ledger membership.
@@ -383,14 +407,69 @@ func resolveWorkerFindingCitation(
 	finding WorkerFindingInput,
 	ev evidence.Ledger,
 ) evidence.Resolution {
+	res := resolveCitationAsNamed(roots, finding, ev)
+	if res.Verdict.Grounded() {
+		return res
+	}
+	if quoted, ok := observationOfQuotedPlace(roots, finding, ev); ok {
+		return quoted
+	}
+	if same, ok := observationOfSameContent(roots, finding, ev); ok {
+		return same
+	}
+	if written, ok := linesOfOwnWrite(roots, finding, ev); ok {
+		return written
+	}
+	return res
+}
+
+func resolveCitationAsNamed(
+	roots evidence.CitationRoots,
+	finding WorkerFindingInput,
+	ev evidence.Ledger,
+) evidence.Resolution {
 	res := resolveWorkerFindingCitationExact(roots, finding, ev)
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known && res.Verdict == evidence.VerdictUnverifiable {
-		res = bindLooseCitation(roots.ProjectDir, finding, ev, res)
+		res = bindLooseCitation(roots, finding, ev, res)
 	}
 	if finding.EndLine > 0 {
 		res = applyCitationRange(finding, ev, res)
 	}
 	return countedCoordinate(finding, ev, res)
+}
+
+// observationOfQuotedPlace finds the record that holds a quoted place when the
+// citation names a different one. Path, line and quotation identify the place
+// without the handle, so the record that showed exactly that text there is the
+// source. A quotation found on another line does not count, and neither does a
+// named record that showed this line itself: the quotation contradicts it.
+func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (evidence.Resolution, bool) {
+	named, known := evidence.ResolveHandle(ev, finding.Evidence)
+	if !known || finding.Line <= 0 || strings.TrimSpace(finding.Path) == "" || strings.TrimSpace(finding.Excerpt) == "" {
+		return evidence.Resolution{}, false
+	}
+	finding.Evidence = ""
+	res := resolveCitationAsNamed(roots, finding, ev)
+	rec, ok := evidence.ResolveHandle(ev, res.Handle)
+	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 || !holdsQuotation(rec, res.Path, finding) {
+		return evidence.Resolution{}, false
+	}
+	if named.PrimaryLedgerPath() == rec.PrimaryLedgerPath() && evidence.LineInRanges(finding.Line, named.LineRanges) {
+		return evidence.Resolution{}, false
+	}
+	res.Verdict = evidence.VerdictBound
+	return res, true
+}
+
+// holdsQuotation reports whether rec showed the quotation where the finding
+// places it: at its line, or beginning inside its range.
+func holdsQuotation(rec evidence.Record, path string, finding WorkerFindingInput) bool {
+	if evidence.HoldsTextAt(rec, path, finding.Line, finding.Excerpt) {
+		return true
+	}
+	return slices.ContainsFunc(evidence.ExcerptAnchors(rec, path, finding.Excerpt), func(anchor int) bool {
+		return anchor > finding.Line && anchor <= finding.EndLine
+	})
 }
 
 func resolveWorkerFindingCitationExact(
@@ -421,32 +500,12 @@ func resolveWorkerFindingCitationExact(
 		}
 		return res
 	}
-	if handle == "" {
-		return evidence.Resolution{
-			Line:    line,
-			Excerpt: excerpt,
-			Verdict: evidence.VerdictUnverifiable,
-		}
+	return evidence.Resolution{
+		Handle:  handle,
+		Line:    line,
+		Excerpt: excerpt,
+		Verdict: evidence.VerdictUnverifiable,
 	}
-	rec, ok := evidence.ResolveHandle(ev, handle)
-	if !ok {
-		return evidence.Resolution{
-			Handle:  handle,
-			Line:    line,
-			Excerpt: excerpt,
-			Verdict: evidence.VerdictUnverifiable,
-		}
-	}
-	if rec.PrimaryLedgerPath() == "" {
-		return resolveHandleOnlyCitation(ev, handle, line, excerpt)
-	}
-	res := evidence.Resolve(roots, evidence.Triple{
-		Path: rec.PrimaryLedgerPath(), Line: line, Excerpt: excerpt,
-	}, ev, handle)
-	if strings.TrimSpace(res.Path) == "" {
-		res.Path = rec.PrimaryLedgerPath()
-	}
-	return res
 }
 
 // resolveBareHandleCitation checks direct handle membership and any supplied path.
@@ -468,49 +527,6 @@ func resolveBareHandleCitation(roots evidence.CitationRoots, ev evidence.Ledger,
 		Path:    resolvedPath,
 		Verdict: evidence.VerdictTraced,
 	}, true
-}
-
-func resolveHandleOnlyCitation(ev evidence.Ledger, handle string, line int, excerpt string) evidence.Resolution {
-	out := evidence.Resolution{
-		Handle:  handle,
-		Line:    line,
-		Excerpt: excerpt,
-	}
-	var path string
-	if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-		path = rec.PrimaryLedgerPath()
-		out.Path = rec.PrimaryLedgerPath()
-	}
-	if evidence.ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
-		out.Verdict = evidence.VerdictMatched
-		return out
-	}
-	if excerpt != "" && excerptMatchesOtherHandle(ev, handle, line, excerpt) {
-		out.Verdict = evidence.VerdictUnverifiable
-		return out
-	}
-	out.Verdict = evidence.VerdictTraced
-	return out
-}
-
-func excerptMatchesOtherHandle(ev evidence.Ledger, citedHandle string, line int, excerpt string) bool {
-	excerpt = strings.TrimSpace(excerpt)
-	if excerpt == "" {
-		return false
-	}
-	for handle := range ev.Handles {
-		if handle == citedHandle {
-			continue
-		}
-		var otherPath string
-		if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-			otherPath = rec.PrimaryLedgerPath()
-		}
-		if evidence.ExcerptMatchesHandle(ev, handle, otherPath, line, excerpt) {
-			return true
-		}
-	}
-	return false
 }
 
 // offenderCitedHandle returns the handle supplied by the citation. A path-only
@@ -637,6 +653,7 @@ func ResolveFindingsForWire(
 	findings []WorkerFindingInput,
 	notes []string,
 ) []ResolvedFinding {
+	roots = ev.WithOwnFolders(roots)
 	var out []ResolvedFinding
 	for i, finding := range findings {
 		note := ""

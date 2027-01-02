@@ -35,6 +35,9 @@ type SourceWriteRequest struct {
 	RootID   string
 	Content  string
 	Encoding string
+	// FromEncoding is the encoding the file has now, when this save changes it.
+	// Empty means Encoding: a file in any other is refused.
+	FromEncoding string
 	// BaseSHA256 guards the atomic replacement.
 	BaseSHA256 string
 	SessionID  string
@@ -174,21 +177,22 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 	if err != nil {
 		return nil, err
 	}
-	currentDoc, _, err := textfile.Open(current, textfile.LimitsForRaw(SourceReadMaxBytes))
-	if err != nil && (req.Encoding == textfile.UTF16LE || req.Encoding == textfile.UTF16BE) {
-		currentDoc, _, err = textfile.OpenAsUTF16WithoutBOM(current, req.Encoding, textfile.LimitsForRaw(SourceReadMaxBytes))
-	}
-	if err != nil {
-		return nil, ErrSourceEncodingInvalid
-	}
-	if currentDoc.Encoding() != req.Encoding {
-		return nil, ErrSourceEncodingInvalid
-	}
 	if bytes.Equal(current, next) {
 		return &sourceWritePlan{Result: SourceWriteResult{
 			Path: rel, RootID: rootID, AbsPath: abs, SizeBytes: int64(len(next)), SHA256: textfile.SHA256(next),
 			Before: current, After: next,
 		}, BaseSHA256: base, RootPath: rootPath, OutsideParentIdentity: req.OutsideParentIdentity}, nil
+	}
+	from := req.FromEncoding
+	if from == "" {
+		from = req.Encoding
+	}
+	currentDoc, _, err := textfile.Open(current, textfile.LimitsForRaw(SourceReadMaxBytes))
+	if err != nil && (from == textfile.UTF16LE || from == textfile.UTF16BE) {
+		currentDoc, _, err = textfile.OpenAsUTF16WithoutBOM(current, from, textfile.LimitsForRaw(SourceReadMaxBytes))
+	}
+	if err != nil || currentDoc.Encoding() != from {
+		return nil, ErrSourceEncodingInvalid
 	}
 	if textfile.SHA256(current) != base {
 		return nil, ErrSourceWriteConflict

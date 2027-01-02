@@ -41,22 +41,20 @@ func (a *Mounted) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 		DenyDirectSource: append([]string(nil), state.deny...), Facts: a.facts, AccessCount: state.access.Add(1)}, nil
 }
 
-func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
+func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (layeredfs.BarrierToken, func() error, error) {
 	state, err := a.find(viewID, "checkpoint_barrier")
 	if err != nil {
-		return adapter.BarrierReceipt{}, nil, err
+		return layeredfs.BarrierToken{}, nil, err
 	}
-	fail := func(err error) (adapter.BarrierReceipt, func() error, error) {
-		return adapter.BarrierReceipt{}, nil, a.failure("checkpoint_barrier", adapter.ReasonBarrierFailed, err)
-	}
-	if state.quiesce != nil {
-		if err := state.quiesce(ctx, viewID); err != nil {
-			return fail(err)
-		}
+	fail := func(err error) (layeredfs.BarrierToken, func() error, error) {
+		return layeredfs.BarrierToken{}, nil, a.failure("checkpoint_barrier", adapter.ReasonBarrierFailed, err)
 	}
 	token, err := state.view.Core.BeginCheckpointBarrier(ctx)
 	if err != nil {
 		return fail(err)
+	}
+	if a.Held != nil {
+		a.Held(viewID)
 	}
 	var once sync.Once
 	var releaseErr error
@@ -69,14 +67,7 @@ func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		})
 		return releaseErr
 	}
-	if state.flush != nil {
-		if err := state.flush(ctx, viewID); err != nil {
-			_ = release()
-			return fail(err)
-		}
-	}
-	return adapter.BarrierReceipt{ViewID: viewID, AdapterID: a.ID(), Token: token, WritersQuiesced: true,
-		OperationsDrained: true, DirtyDataFlushed: true, WritableMappingsFlushed: true}, release, nil
+	return token, release, nil
 }
 
 func (a *Mounted) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {

@@ -76,14 +76,16 @@ func TestBindReviewerVerdictEvidenceFallsBackToCoordinatorLedger(t *testing.T) {
 
 func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "verdict-uncredited-scope"
-	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "transformed",
-		DirectQuery:  directQuery,
+		RecordID:     "m1",
+		Database:     `"$db/records.db"`,
+		Query:        citedQuery,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})
@@ -101,8 +103,8 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &eval)
-	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
-		t.Fatalf("authorized verdict eval = %+v want transformed + directQuery", eval)
+	if eval.Uncredited.Reason != "transformed" || eval.Uncredited.Query != citedQuery {
+		t.Fatalf("authorized verdict eval = %+v want transformed + citedQuery", eval)
 	}
 
 	narrowed := guidance.VerdictGroundingEval{
@@ -110,7 +112,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(narrowedCtx, sessID, 1, visibleRoots, &narrowed)
-	if narrowed.UncreditedReason != "transformed" || narrowed.UncreditedQuery != "" {
+	if narrowed.Uncredited.Reason != "transformed" || narrowed.Uncredited.Query != "" {
 		t.Fatalf("narrowed verdict eval = %+v want empty query", narrowed)
 	}
 
@@ -120,7 +122,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			UngroundedSample: []string{h},
 		}
 		attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &unrelated)
-		if unrelated.UncreditedReason != "" || unrelated.UncreditedQuery != "" {
+		if unrelated.Uncredited.Reason != "" || unrelated.Uncredited.Query != "" {
 			t.Fatalf("unrelated %s verdict eval = %+v want omitted", h, unrelated)
 		}
 	}
@@ -130,7 +132,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(authCtx, sessID, 2, visibleRoots, &laterTurn)
-	if laterTurn.UncreditedReason != "" || laterTurn.UncreditedQuery != "" {
+	if laterTurn.Uncredited.Reason != "" || laterTurn.Uncredited.Query != "" {
 		t.Fatalf("later turn verdict eval = %+v want omitted", laterTurn)
 	}
 }
@@ -224,7 +226,8 @@ func TestEvaluateVerdictGroundingAttachesUncreditedReasonForWrongExcerpt(t *test
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "transformed",
-		DirectQuery:  directQuery,
+		Database:     `"$db/records.db"`,
+		Query:        directQuery,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})
@@ -258,15 +261,15 @@ func TestEvaluateVerdictGroundingAttachesUncreditedReasonForWrongExcerpt(t *test
 	if eval.Code != policycode.SubmitVerdictCitationUngrounded {
 		t.Fatalf("code = %v want %v", eval.Code, policycode.SubmitVerdictCitationUngrounded)
 	}
-	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
-		t.Fatalf("auth eval = %+v want UncreditedReason=transformed and UncreditedQuery=%q", eval, directQuery)
+	if eval.Uncredited.Reason != "transformed" || eval.Uncredited.Query != directQuery {
+		t.Fatalf("auth eval = %+v want an uncredited reason of transformed and the query %q", eval, directQuery)
 	}
 
 	narrowed, err := svc.EvaluateVerdictGrounding(narrowedCtx, sessID, badExcerpt, nil, nil)
 	if err != nil {
 		t.Fatalf("EvaluateVerdictGrounding(narrowed): %v", err)
 	}
-	if narrowed.UncreditedReason != "transformed" || narrowed.UncreditedQuery != "" {
+	if narrowed.Uncredited.Reason != "transformed" || narrowed.Uncredited.Query != "" {
 		t.Fatalf("narrowed eval = %+v want transformed with empty query", narrowed)
 	}
 }

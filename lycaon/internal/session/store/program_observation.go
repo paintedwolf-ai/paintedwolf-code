@@ -2,15 +2,24 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error) {
+func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error) {
 	rec := evidence.BuildProgramObservation(tool, receipt, content)
 	if rec.Kind == "" {
 		return "", nil
@@ -35,6 +44,11 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 		return "", err
 	}
 	rec.Handle = evidence.FormatHandle(rec.Kind, ordinal)
+	if check != nil {
+		if err := check(rec.Handle, content); err != nil {
+			return "", err
+		}
+	}
 	if _, err := writeEvidenceRecord(ctx, q, s.dataDir, sessionID, projectID, rec); err != nil {
 		return "", err
 	}
@@ -49,27 +63,9 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 	return rec.Handle, nil
 }
 
-// Preserve custody order across the records from one program.
-func programProvenanceRecords(roots evidence.CitationRoots, prov evidence.ProgramHTTPProvenance) []evidence.Record {
-	var recs []evidence.Record
-	for _, rec := range [programCustodyRecordSlots]evidence.Record{
-		evidence.BuildProgramHTTPRecord(roots, prov),
-		evidence.BuildProgramTreeRecord(roots, prov),
-		evidence.BuildProgramCustodyReplacementRecord(roots, prov),
-	} {
-		if rec.Kind != "" {
-			recs = append(recs, rec)
-		}
-	}
-	return recs
-}
-
 // CommitProgramHTTPProvenance persists what a command program received from
-// the network, the directories it filled, and the custody it replaced.
+// the network and the origins it gave files and folders.
 func (ev *sqlEvidence) CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {
-	if len(programProvenanceRecords(evidence.CitationRoots{ProjectDir: target.ProjectDir}, prov)) == 0 {
-		return "", nil
-	}
 	intent := programPublicationIntent{Target: target, Provenance: prov}
 	unlock := intent.lock(ev.core)
 	defer unlock()
@@ -80,7 +76,13 @@ func (ev *sqlEvidence) CommitProgramHTTPProvenance(ctx context.Context, target e
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	records, err := ev.writeProgramProvenanceTargets(ctx, ev.core.queries.WithTx(tx), intent, programCustodyReservation{})
+	q := ev.core.queries.WithTx(tx)
+	if prov.DirectWriteID != "" {
+		if err := q.DeleteProgramPublicationFallback(ctx, prov.DirectWriteID); err != nil {
+			return "", err
+		}
+	}
+	records, err := ev.writeProgramProvenanceTargets(ctx, q, intent, programCustodyReservation{})
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +118,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 	if err != nil {
 		return writes, err
 	}
-	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, target, prov, reservation.primary)
+	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, prov, reservation.primary)
 	if err != nil || !intent.sharesCustody() {
 		return writes, err
 	}
@@ -127,8 +129,8 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 	if chatProjectID != projectID {
 		return writes, fmt.Errorf("program provenance spans different projects")
 	}
-	prov.UntrustedContent = false
-	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target, prov, reservation.shared)
+	prov.UntrustedContent, prov.ObservedURLs = false, nil
+	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, prov, reservation.shared)
 	return writes, err
 }
 
@@ -152,29 +154,29 @@ func (s *sqlCore) lockProvenanceTarget(sessionID, chatID string, shared bool) fu
 	}
 }
 
-func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID string, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance, nextSeq int) ([]evidence.Record, error) {
-	// The chat may work in another folder than the worker that wrote the files.
-	roots, err := sessionCitationRoots(ctx, q, target.PathSession(), target.ProjectDir)
-	if err != nil {
+func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID string, prov evidence.ProgramHTTPProvenance, custodySeq int) ([]evidence.Record, error) {
+	if err := requirePlacedOrigins(ctx, q, sessionID, prov); err != nil {
 		return nil, err
 	}
-	recs := programProvenanceRecords(roots, prov)
+	recs := evidence.BuildProgramProvenanceRecordsForSession(sessionID, prov)
 	var inserted []evidence.Record
 	for i := range recs {
 		rec := &recs[i]
+		rec.Origin = prov.Origin
+		rec.Origin.ProgramID = strings.TrimSpace(prov.ProgramID)
 		ordinal, err := nextEvidenceOrdinal(ctx, q, sessionID, rec.Kind)
 		if err != nil {
 			return nil, err
 		}
 		rec.Handle = evidence.FormatHandle(rec.Kind, ordinal)
 		if evidence.ReplacesWholeFileCustody(*rec) && rec.CustodySeq() == 0 {
-			if nextSeq == 0 {
-				if nextSeq, err = nextCustodySeq(ctx, q, sessionID); err != nil {
+			// One number for all of them: within a program the nearest origin holds.
+			if custodySeq == 0 {
+				if custodySeq, err = nextCustodySeq(ctx, q, sessionID); err != nil {
 					return nil, err
 				}
 			}
-			rec.SetCustodySeq(nextSeq)
-			nextSeq++
+			rec.SetCustodySeq(custodySeq)
 		}
 		ok, err := writeEvidenceRecord(ctx, q, ev.core.dataDir, sessionID, projectID, *rec)
 		if err != nil {
@@ -187,38 +189,405 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// ExternalCustodyForPaths returns the external content any of paths holds in the
-// ledgers of the target's session and of its chat.
-func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, target evidence.ProgramProvenanceTarget, paths []string) (evidence.ExternalContent, error) {
-	if len(paths) == 0 {
-		return evidence.ExternalContent{}, nil
+// requirePlacedOrigins refuses a file of which nothing says in which folder of the
+// project it is. Each session would take it for a file of its own folder.
+func requirePlacedOrigins(ctx context.Context, q *db.Queries, sessionID string, prov evidence.ProgramHTTPProvenance) error {
+	unplaced := prov.UnplacedFile()
+	if !unplaced.Named() {
+		return nil
 	}
-	// The chat may work in another folder than the session whose paths these are.
-	roots, err := sessionCitationRoots(ctx, ev.core.queries, target.PathSession(), target.ProjectDir)
-	if err != nil {
-		return evidence.ExternalContent{}, err
+	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	if err != nil || len(roots.Roots) == 0 {
+		return err
 	}
-	sessions := []string{target.SessionID}
-	if target.ChatSessionID != "" && target.ChatSessionID != target.SessionID {
-		sessions = append(sessions, target.ChatSessionID)
-	}
-	var content evidence.ExternalContent
-	for _, sessionID := range sessions {
-		ledger, err := loadMetadataLedger(ctx, ev.core.queries, sessionID, roots)
-		if err != nil {
-			return evidence.ExternalContent{}, err
-		}
-		content.Add(evidence.ExternalCustody(ledger, custodyQueryKeys(roots, paths)))
-	}
-	return content, nil
+	return fmt.Errorf("the origin of %q names no folder", unplaced)
 }
 
-// custodyQueryKeys maps path tokens to the keys custody is indexed under, so
-// each spelling of a path finds its own folder's custody and no other's.
-func custodyQueryKeys(roots evidence.CitationRoots, paths []string) []string {
-	keys := make([]string, 0, len(paths))
-	for _, p := range paths {
-		keys = append(keys, evidence.CustodyKey(roots, p))
+// EvidenceVersion must see the journal, staged writes and committed sequence
+// together. A commit between reads could otherwise hide a pending write.
+func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID, excludeWrite string) (evidence.CustodyVersion, error) {
+	tx, err := ev.core.db.BeginReadTx(ctx)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
 	}
-	return keys
+	defer func() { _ = tx.Rollback() }()
+	q := ev.core.queries.WithTx(tx)
+	maxSeq, err := q.MaxCustodySeq(ctx, sessionID)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	pending, err := q.HasPendingFileWrites(ctx, db.HasPendingFileWritesParams{SessionID: sessionID, ExcludeWrite: excludeWrite})
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	primaryStaged, err := q.MaxPrimaryStagedProgramCustodyStart(ctx, sessionID)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	sharedStaged, err := q.MaxSharedStagedProgramCustodyStart(ctx, sessionID)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	return evidence.CustodyVersion{
+		MaxCustodySeq: int(maxSeq),
+		HasStaged:     pending != 0 || primaryStaged > 0 || sharedStaged > 0,
+	}, nil
+}
+
+// ExternalCustody reads the session's record of files that came from outside.
+func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, excludeWrite string) (evidence.RecordedOrigins, error) {
+	return ev.readOrigins(ctx, sessionID, excludeWrite)
+}
+
+// AbandonProgramPublication is the single operation for giving up a preparing
+// publication when a command fails before staging or is recovered after host
+// loss: if an early fallback record exists, its verified written origins are
+// settled; otherwise the publication transitions to abandoned.
+func (ev *sqlEvidence) AbandonProgramPublication(ctx context.Context, sessionID, programID string) error {
+	s := ev.core
+	rtx, err := s.db.BeginReadTx(ctx)
+	if err != nil {
+		return err
+	}
+	rq := s.queries.WithTx(rtx)
+	row, err := rq.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
+	if errors.Is(err, sql.ErrNoRows) {
+		_ = rtx.Rollback()
+		return nil
+	}
+	if err != nil {
+		_ = rtx.Rollback()
+		return err
+	}
+	if programPublicationState(row.State) != programPublicationPreparing {
+		_ = rtx.Rollback()
+		return nil
+	}
+	rows, fbErr := rq.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams{SessionID: sessionID, WriteID: programID})
+	_ = rtx.Rollback()
+	if fbErr != nil {
+		return fbErr
+	}
+	if len(rows) == 0 {
+		_, err := s.queries.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
+		return err
+	}
+	return ev.recoverFileWrites(ctx, sessionID, programID, rows)
+}
+
+type journalPage struct {
+	Header json.RawMessage `json:"header"`
+	Index  int             `json:"index"`
+	Data   json.RawMessage `json:"data"`
+}
+
+func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
+	if prov.Origins == nil {
+		prov.Origins = []evidence.FileOrigin{}
+	}
+	intent := programPublicationIntent{Target: target, Provenance: prov}
+	header, pages, digest, err := intent.encode()
+	if err != nil {
+		return err
+	}
+	s := ev.core
+	unlock := intent.lock(s)
+	defer unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	if err := requirePlacedOrigins(ctx, q, target.SessionID, prov); err != nil {
+		return err
+	}
+	if (prov.ProgramID == "") == (prov.DirectWriteID == "") {
+		return fmt.Errorf("file publication needs one write identity")
+	}
+	if prov.ProgramID != "" {
+		row, err := q.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: target.SessionID, ProgramID: prov.ProgramID})
+		if err != nil {
+			return err
+		}
+		if programPublicationState(row.State) != programPublicationPreparing {
+			return fmt.Errorf("program is no longer preparing writes")
+		}
+	}
+	for i, page := range pages {
+		part, err := json.Marshal(journalPage{Header: json.RawMessage(header), Index: i, Data: json.RawMessage(page)})
+		if err != nil {
+			return err
+		}
+		if err := q.AppendProgramPublicationFallback(ctx, db.AppendProgramPublicationFallbackParams{
+			WriteID: prov.WriteID(), ProgramID: sql.NullString{String: prov.ProgramID, Valid: prov.ProgramID != ""},
+			SessionID: target.SessionID, ChatSessionID: target.ChatSessionID, FallbackJson: string(part), FallbackDigest: digest,
+		}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Writes are appended in one transaction. A reader must see every page
+// before the announced content can take part in an answer.
+type journalReader struct {
+	header, digest, sessionID, writeID string
+	pages                              []string
+	count                              int
+}
+
+func (r *journalReader) read(sessionID, writeID, data, digest string) (*programPublicationIntent, error) {
+	var part journalPage
+	if err := json.Unmarshal([]byte(data), &part); err != nil {
+		return nil, err
+	}
+	if len(r.pages) == 0 {
+		var header programPublicationHeader
+		if err := json.Unmarshal(part.Header, &header); err != nil {
+			return nil, err
+		}
+		if header.PageCount <= 0 {
+			return nil, fmt.Errorf("missing file publication pages")
+		}
+		*r = journalReader{header: string(part.Header), digest: digest, sessionID: sessionID, writeID: writeID, count: header.PageCount}
+	}
+	if part.Index != len(r.pages) || r.header != string(part.Header) || r.digest != digest || r.writeID != writeID || r.sessionID != sessionID {
+		return nil, fmt.Errorf("inconsistent file publication pages")
+	}
+	r.pages = append(r.pages, string(part.Data))
+	if len(r.pages) != r.count {
+		return nil, nil
+	}
+	intent, err := readPublication(r.header, r.pages, digest)
+	if err != nil {
+		return nil, err
+	}
+	if intent.Target.SessionID != sessionID || intent.Provenance.WriteID() != writeID {
+		return nil, fmt.Errorf("file write belongs to another call")
+	}
+	*r = journalReader{}
+	return &intent, nil
+}
+
+func (r *journalReader) finish() error {
+	if len(r.pages) != 0 {
+		return fmt.Errorf("incomplete file publication journal")
+	}
+	return nil
+}
+
+func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigin {
+	type originKey struct {
+		file   evidence.OriginFile
+		folder bool
+	}
+	merged := make([]evidence.FileOrigin, 0, len(prev)+len(next))
+	index := make(map[originKey]int, len(prev)+len(next))
+	add := func(entries []evidence.FileOrigin) {
+		for _, entry := range entries {
+			key := originKey{file: entry.File, folder: entry.Folder}
+			if idx, ok := index[key]; ok {
+				merged[idx].External = merged[idx].External || entry.External
+				for _, u := range entry.URLs {
+					merged[idx].URLs = appendUniqueURL(merged[idx].URLs, u)
+				}
+				continue
+			}
+			var urls []string
+			for _, u := range entry.URLs {
+				urls = appendUniqueURL(urls, u)
+			}
+			index[key] = len(merged)
+			merged = append(merged, evidence.FileOrigin{
+				File:                entry.File,
+				External:            entry.External,
+				URLs:                urls,
+				Folder:              entry.Folder,
+				ObservedCustodySeqs: entry.ObservedCustodySeqs,
+			})
+		}
+	}
+	add(prev)
+	add(next)
+	return merged
+}
+
+func appendUniqueURL(dst []string, u string) []string {
+	for _, existing := range dst {
+		if existing == u {
+			return dst
+		}
+	}
+	return append(dst, u)
+}
+
+// resolveAnnouncedPortions evaluates announced unpack portions in order. For
+// each path, the newest announcement whose pre-unpack state differs from what
+// currently lies on disk wrote the file; older announcements for that path no
+// longer count, and if none differs nobody wrote it. os.ErrNotExist and
+// syscall.ENOTDIR both prove the path does not exist; any other stat error
+// fails recovery so the fallback rows and preparing publication stay intact.
+func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.FileOrigin, error) {
+	var order []evidence.OriginFile
+	winner := make(map[evidence.OriginFile][]string)
+	for _, portion := range portions {
+		for _, af := range portion.Provenance.AnnouncedFiles {
+			urls := af.URLs
+			if len(urls) == 0 {
+				urls = portion.Provenance.ObservedURLs
+			}
+			external := portion.Provenance.UntrustedContent || len(urls) > 0
+			if af.AbsPath == "" || !af.File.Named() || !external {
+				continue
+			}
+			info, err := os.Lstat(af.AbsPath)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+					continue
+				}
+				return nil, fmt.Errorf("stat announced unpack path %s: %w", af.File, err)
+			}
+			if af.PreExists && samePreExtractionFile(info, af) {
+				continue
+			}
+			if _, seen := winner[af.File]; !seen {
+				order = append(order, af.File)
+			}
+			winner[af.File] = append([]string(nil), urls...)
+		}
+	}
+	out := make([]evidence.FileOrigin, 0, len(order))
+	for _, p := range order {
+		out = append(out, evidence.FileOrigin{
+			File:     p,
+			Folder:   false,
+			External: true,
+			URLs:     winner[p],
+		})
+	}
+	return out, nil
+}
+
+func samePreExtractionFile(info os.FileInfo, af evidence.AnnouncedUnpackFile) bool {
+	if info.Size() != af.PreSize || info.ModTime().UnixNano() != af.PreModTimeUnixNano {
+		return false
+	}
+	if af.PreDevIno != "" {
+		if dev, ino, ok := fspath.StatDevIno(info); ok {
+			cur := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if cur != af.PreDevIno {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (ev *sqlEvidence) recoverFileWrites(ctx context.Context, sessionID, programID string, rows []db.ListProgramPublicationFallbacksRow) error {
+	portions := make([]programPublicationIntent, 0, len(rows))
+	var combined programPublicationIntent
+	var journal journalReader
+	for _, fb := range rows {
+		portion, err := journal.read(sessionID, programID, fb.FallbackJson, fb.FallbackDigest)
+		if err != nil {
+			return err
+		}
+		if portion == nil {
+			continue
+		}
+		if err := portion.placeOrigins(ctx, ev.core.queries); err != nil {
+			return err
+		}
+		if len(portions) == 0 {
+			combined.Target = portion.Target
+			combined.Provenance.ProgramID = portion.Provenance.ProgramID
+			combined.Provenance.DirectWriteID = portion.Provenance.DirectWriteID
+			combined.Provenance.Tool = portion.Provenance.Tool
+		} else if combined.Target != portion.Target || combined.Provenance.DirectWriteID != portion.Provenance.DirectWriteID {
+			return fmt.Errorf("inconsistent write targets")
+		}
+		for _, u := range portion.Provenance.ObservedURLs {
+			combined.Provenance.ObservedURLs = appendUniqueURL(combined.Provenance.ObservedURLs, u)
+		}
+		combined.Provenance.UntrustedContent = combined.Provenance.UntrustedContent || portion.Provenance.UntrustedContent
+		combined.Provenance.Origins = mergeFallbackOrigins(combined.Provenance.Origins, portion.Provenance.Origins)
+		portions = append(portions, *portion)
+	}
+	if err := journal.finish(); err != nil {
+		return err
+	}
+
+	resolved, err := resolveAnnouncedPortions(portions)
+	if err != nil {
+		return err
+	}
+	combined.Provenance.Origins = mergeFallbackOrigins(combined.Provenance.Origins, resolved)
+	combined.Provenance.AnnouncedFiles = nil
+
+	s := ev.core
+	unlock := combined.lock(s)
+	defer unlock()
+	release := bloblifecycle.AcquirePublication(s.dataDir)
+	defer release()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+
+	// Delete fallback rows before abandoning the output publication (trigger-enforced),
+	// then record verified unpacked file origins in the same transaction. Output
+	// publication always ends as abandoned because staging never completed.
+	if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
+		return err
+	}
+	if combined.Provenance.ProgramID != "" {
+		count, err := q.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{
+			SessionID: sessionID, ProgramID: programID,
+		})
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			row, err := q.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
+			if err != nil || programPublicationState(row.State) == programPublicationAbandoned {
+				return err
+			}
+			return fmt.Errorf("preparing program publication changed before fallback abandonment")
+		}
+	}
+	var records programProvenanceWrites
+	if len(combined.Provenance.Origins) > 0 {
+		reservation, err := combined.reserveCustody(ctx, q)
+		if err != nil {
+			return err
+		}
+		records, err = ev.writeProgramProvenanceTargets(ctx, q, combined, reservation)
+		if err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(combined.Provenance.Origins) > 0 {
+		records.applyTrust(s, combined.Target)
+	}
+	return nil
+}
+
+// RecoverDirectWrites runs before new calls can start. Direct calls have no
+// retained command output to release, only the journal of possible writes.
+func (ev *sqlEvidence) RecoverDirectWrites(ctx context.Context) error {
+	return bootrecovery.EachPage(ctx, "saved file", func(ctx context.Context, after string) ([]db.ListInterruptedDirectWritesRow, error) {
+		return ev.core.queries.ListInterruptedDirectWrites(ctx, db.ListInterruptedDirectWritesParams{AfterID: after, BatchSize: 64})
+	}, func(key db.ListInterruptedDirectWritesRow) string { return key.WriteID }, func(ctx context.Context, key db.ListInterruptedDirectWritesRow) error {
+		rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams(key))
+		if err != nil {
+			return err
+		}
+		return ev.recoverFileWrites(ctx, key.SessionID, key.WriteID, rows)
+	})
 }

@@ -1,9 +1,9 @@
 # Product support for registered tree-sitter grammars, by grammar name.
 #
-# structural_navigation: editor navigation, structural search and the
-#   STRUCTURAL_LANG_UNKNOWN roster offer the grammar.
-# embedded_scripts: the grammar's documents carry inline scripts, so an
-#   outline that finds only markup also runs the regex definition pass.
+# structural_navigation: editor navigation and structural search offer the
+#   grammar.
+# embedded_scripts: the grammar's documents hold scripts, which are read with
+#   their own grammar.
 #
 # A name the grammar registry does not hold, a repeated name, an entry with no
 # support, or an unknown property is refused at load.
@@ -92,6 +92,8 @@ grammars:
   - name: svelte
     embedded_scripts: true
   - name: swift
+    structural_navigation: true
+  - name: tsx
     structural_navigation: true
   - name: typescript
     structural_navigation: true

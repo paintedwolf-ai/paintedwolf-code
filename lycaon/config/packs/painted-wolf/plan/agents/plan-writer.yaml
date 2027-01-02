@@ -9,8 +9,4 @@ capabilities:
   - write
 topology_roles:
   - worker
-dispatch_lanes:
-  - plan
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/plan-writer.md

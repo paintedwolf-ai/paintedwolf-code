@@ -54,6 +54,31 @@ func TestPromotedCommandStatesWhatItReachedAndUnderWhatBoundary(t *testing.T) {
 	}
 }
 
+// A running command's observation names its job, also once a program's stages
+// are merged into it; a finished one names none.
+func TestRunningObservationNamesItsJob(t *testing.T) {
+	boundary := confine.Boundary{Applied: true}
+	for _, tc := range []struct {
+		name    string
+		observe func(tools.ToolContext)
+		handle  string
+	}{
+		{"continued in the background", func(tctx tools.ToolContext) {
+			_, err := EncodeCommandRunning(tctx, RunOutcome{Handle: "h-1", Boundary: boundary}, time.Second)
+			testutil.FailErr(t, "encode running result", err)
+		}, "h-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &tools.ToolInvocationOut{}
+			out.Facts.Confine = confine.Observation{Applied: true, SucceededStages: []string{"true"}}
+			tc.observe(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}})
+			if got := out.Facts.Confine; got.RunningHandle != tc.handle || got.Running != (tc.handle != "") {
+				t.Fatalf("running = %t, handle = %q, want %q", got.Running, got.RunningHandle, tc.handle)
+			}
+		})
+	}
+}
+
 // Every command result states its boundary.
 func TestEveryCommandResultShapeStatesItsBoundary(t *testing.T) {
 	outcome := RunOutcome{

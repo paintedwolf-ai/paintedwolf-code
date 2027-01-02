@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +42,7 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run100, dirA, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run100, dirA, map[string]any{})
 	testutil.FailErr(t, "create state for 1.0.0 run", err)
 
 	// Session B: runs 2.0.0
@@ -60,7 +61,7 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run200, dirB, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run200, dirB, map[string]any{})
 	testutil.FailErr(t, "create state for 2.0.0 run", err)
 
 	// Verify both runs query anchors without interference
@@ -84,12 +85,12 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 	testutil.FailErr(t, "create live session", err)
 
 	// Each run resolves its own sealed archive key.
-	active100, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessA.ID)
-	if !ok || active100.Archive != "security-survey/1.0.0" {
+	active100, err := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessA.ID)
+	if err != nil || active100.Archive != "security-survey/1.0.0" {
 		t.Fatalf("1.0.0 run archive = %+v, want security-survey/1.0.0", active100)
 	}
-	active200, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessB.ID)
-	if !ok || active200.Archive != "security-survey/2.0.0" {
+	active200, err := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessB.ID)
+	if err != nil || active200.Archive != "security-survey/2.0.0" {
 		t.Fatalf("2.0.0 run archive = %+v, want security-survey/2.0.0", active200)
 	}
 

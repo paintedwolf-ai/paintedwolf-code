@@ -25,7 +25,7 @@ func (s *Service) completeFileBriefing(ctx context.Context, briefing Briefing, m
 		}
 		return
 	}
-	generationCtx, cancel := context.WithTimeout(curationctx.WithoutLane(ctx), s.config.GenerationTimeout())
+	generationCtx, cancel := context.WithTimeout(curationctx.WithoutLane(ctx), time.Duration(s.config.Generation.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	var collected strings.Builder
 	collectedRunes := 0

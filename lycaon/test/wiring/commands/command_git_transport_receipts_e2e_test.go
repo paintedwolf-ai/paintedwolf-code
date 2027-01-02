@@ -24,7 +24,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -60,26 +59,7 @@ type continuedTransportClient struct {
 	observedHandle atomic.Value
 }
 
-func (c *continuedTransportClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	hasWait, hasCmdOut := false, false
-	for _, td := range req.Tools {
-		switch td.Name {
-		case "wait":
-			hasWait = true
-		case "command_output":
-			hasCmdOut = true
-		}
-	}
-	if !hasWait {
-		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "load-wait", Name: "request_tools", Args: map[string]any{"need": "wait"},
-		}}}, nil
-	}
-	if !hasCmdOut {
-		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "load-cmd-out", Name: "request_tools", Args: map[string]any{"need": "command_output"},
-		}}}, nil
-	}
+func (c *continuedTransportClient) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	switch c.step.Add(1) {
 	case 1:
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
@@ -103,37 +83,25 @@ func (c *continuedTransportClient) Complete(ctx context.Context, req modelcall.C
 		}
 		c.observedHandle.Store(running.Handle)
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "wait-before-exit", Name: "wait",
-			Args: map[string]any{
-				"timeout_ms": 60_000,
-				"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{running.Handle}}},
-			},
+			ID: "wait-before-exit", Name: "command", Args: map[string]any{"command": "wait " + running.Handle},
 		}}}, nil
 	case 3:
 		return &modelcall.Completion{Content: "Observed continued wake."}, nil
 	case 4:
 		hdl, _ := c.observedHandle.Load().(string)
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "wait-after-exit", Name: "wait",
-			Args: map[string]any{
-				"timeout_ms": 60_000,
-				"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{hdl}}},
-			},
+			ID: "wait-after-exit", Name: "command", Args: map[string]any{"command": "wait " + hdl},
 		}}}, nil
 	case 5:
 		hdl, _ := c.observedHandle.Load().(string)
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "wait-duplicate", Name: "wait",
-			Args: map[string]any{
-				"timeout_ms": 60_000,
-				"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{hdl}}},
-			},
+			ID: "wait-duplicate", Name: "command", Args: map[string]any{"command": "wait " + hdl},
 		}}}, nil
 	case 6:
 		hdl, _ := c.observedHandle.Load().(string)
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "cmd-out-after", Name: "command_output",
-			Args: map[string]any{"handle": hdl, "cursor": 0},
+			ID: "output-after", Name: "command",
+			Args: map[string]any{"command": "sqlite3 -readonly \"$db/records.db\" \"SELECT text FROM output WHERE task_id = '" + hdl + "' ORDER BY seq\""},
 		}}}, nil
 	default:
 		return &modelcall.Completion{Content: "Post-exit checks finished."}, nil
@@ -277,7 +245,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 			t.Fatalf("parked wake outcome = %+v", parkWakeOutcome)
 		}
 
-		// 3. Continued background program: wait before exit, wait after exit, duplicate wait, command_output.
+		// 3. Continued background program: wait before exit, wait after exit, duplicate wait, output.
 		contRepo := seedRepo(t)
 		fifoPath := filepath.Join(contRepo, "gate.fifo")
 		testutil.FailErr(t, "mkfifo", syscall.Mkfifo(fifoPath, 0o600))
@@ -359,6 +327,10 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 			return slices.Contains(clock.TimersDue(), toolcontract.ProgramInlineWait)
 		})
 		clock.Advance(toolcontract.ProgramInlineWait)
+		testutil.WaitFor(t, "the wait for the running program can park", func() bool {
+			return contClient.observedHandle.Load() != nil && slices.Contains(clock.TimersDue(), toolcontract.ProgramParkThreshold)
+		})
+		clock.Advance(toolcontract.ProgramParkThreshold)
 		select {
 		case err := <-promptDone:
 			testutil.FailErr(t, "continued turn parks on wait", err)
@@ -380,10 +352,15 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		contProgramID = running.ProgramID
 		contHandle = running.Handle
 
-		loop := h.CoordinatorRuntime.CoordinatorLoop()
-		testutil.WaitFor(t, "session sleeping on process_done handle", func() bool {
-			return slices.Contains(loop.Waits.ActiveProcessHandles(cont.session), contHandle)
-		})
+		_, waitingJSON, _, ok := hostmarker.SplitToolJSONBody(rawToolResult(t, h, cont.session, "wait-before-exit"))
+		if !ok {
+			waitingJSON = rawToolResult(t, h, cont.session, "wait-before-exit")
+		}
+		var waiting command.ParkedProgramResult
+		testutil.FailErr(t, "decode the parked wait", json.Unmarshal([]byte(waitingJSON), &waiting))
+		if waiting.State != "parked" || waiting.ProgramID == "" {
+			t.Fatalf("the wait for the running program did not park: %+v", waiting)
+		}
 
 		releaseGate()
 
@@ -394,7 +371,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 				return false
 			}
 			for _, m := range msgs {
-				if m.Kind == wire.MessageKindHostLoopWake && strings.Contains(m.Content, contHandle) {
+				if m.Kind == wire.MessageKindHostLoopWake && strings.Contains(m.Content, waiting.ProgramID) {
 					contWake = m
 					return true
 				}
@@ -402,40 +379,27 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 			return false
 		})
 		wiring.WaitForSessionIdleGate(t, h, t.Context(), cont.session)
-		assertRenderedTransportDenied(t, "wait-before-exit-wake", contWake.Content, wantDest)
-		for _, wantToken := range []string{"exit_code=128", "program_id=" + contProgramID, "effect_certainty=unknown", "stderr_ref=output:"} {
-			if !strings.Contains(contWake.Content, wantToken) {
-				t.Fatalf("continued wake missing %q in %q", wantToken, contWake.Content)
-			}
+		if got := decodeProgramOutcomeFromWake(t, contWake.Content); got.Status != 128 {
+			t.Fatalf("the parked wait ended with %d, want the exit of the program it waited for: %+v", got.Status, got)
 		}
 
-		// Run wait after exit, duplicate wait, and command_output in a follow-up prompt.
+		// Run wait after exit, duplicate wait, and a read of the output in a follow-up prompt.
 		promptBounded(t, cont.session, "verify post-exit reads")
 		wiring.WaitForSessionIdleGate(t, h, t.Context(), cont.session)
 
-		waitAfterRaw := rawToolResult(t, h, cont.session, "wait-after-exit")
-		waitDupRaw := rawToolResult(t, h, cont.session, "wait-duplicate")
-		waitAfterReport := decodeWaitReport(t, waitAfterRaw)
-		waitDupReport := decodeWaitReport(t, waitDupRaw)
-		if waitAfterReport != waitDupReport {
-			t.Fatalf("wait-after-exit and duplicate wait reports diverged:\nfirst: %s\ndup:   %s", waitAfterReport, waitDupReport)
-		}
-		assertRenderedTransportDenied(t, "wait-after-exit", waitAfterReport, wantDest)
-		for _, wantToken := range []string{"exit_code=128", "program_id=" + contProgramID, "effect_certainty=unknown", "stderr_ref=output:"} {
-			if !strings.Contains(waitAfterReport, wantToken) {
-				t.Fatalf("wait-after-exit report missing %q in %q", wantToken, waitAfterReport)
+		for _, callID := range []string{"wait-after-exit", "wait-duplicate"} {
+			if got := decodeProgramOutcomeFromToolResult(t, rawToolResult(t, h, cont.session, callID)); got.Status != 128 {
+				t.Fatalf("%s ended with %d, want the exit of the program it waited for: %+v", callID, got.Status, got)
 			}
 		}
-
-		cmdOutRaw := rawToolResult(t, h, cont.session, "cmd-out-after")
-		assertRenderedTransportDenied(t, "command_output", cmdOutRaw, wantDest)
+		assertRenderedTransportDenied(t, "output", rawToolResult(t, h, cont.session, "output-after"), wantDest)
 
 		// Assert exactly one terminal wake delivery for the continued handle.
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), cont.session)
 		testutil.FailErr(t, "read continued session transcript", err)
 		wakeCount := 0
 		for _, m := range msgs {
-			if m.Kind == wire.MessageKindHostLoopWake && strings.Contains(m.Content, contHandle) {
+			if m.Kind == wire.MessageKindHostLoopWake && (strings.Contains(m.Content, contHandle) || strings.Contains(m.Content, waiting.ProgramID)) {
 				wakeCount++
 			}
 		}
@@ -462,7 +426,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		rawReceipt, err := reopened.Commands.ProgramReceiptResult(t.Context(), tc.sessionID, tc.programID)
 		testutil.FailErr(t, tc.label+" ProgramReceiptResult", err)
 		var receiptOutcome command.ProgramOutcome
-		testutil.FailErr(t, tc.label+" decode receipt outcome", json.Unmarshal([]byte(rawReceipt), &receiptOutcome))
+		testutil.FailErr(t, tc.label+" decode receipt outcome", json.Unmarshal([]byte(rawReceipt.Result), &receiptOutcome))
 		if receiptOutcome.ProgramID != tc.programID || receiptOutcome.Status != 128 || len(receiptOutcome.NonzeroExecutions) != 1 || receiptOutcome.NonzeroExecutions[0].EffectCertainty != "none" {
 			t.Fatalf("%s reopened ProgramReceiptResult = %+v", tc.label, receiptOutcome)
 		}
@@ -785,21 +749,6 @@ func decodeProgramOutcomeFromWake(t *testing.T, content string) command.ProgramO
 	var out command.ProgramOutcome
 	testutil.FailErr(t, "decode wake ProgramOutcome", dec.Decode(&out))
 	return out
-}
-
-func decodeWaitReport(t *testing.T, raw string) string {
-	t.Helper()
-	_, body, _, ok := hostmarker.SplitToolJSONBody(raw)
-	if !ok {
-		body = raw
-	}
-	var res loopwake.WaitToolResult
-	testutil.FailErr(t, "decode WaitToolResult", json.Unmarshal([]byte(body), &res))
-	if res.Status != "process_done" || len(res.Conditions) != 1 || res.Conditions[0].Outcome != "satisfied" {
-		t.Fatalf("unexpected WaitToolResult: %+v", res)
-	}
-	cond := res.Conditions[0]
-	return cond.Report
 }
 
 func assertRenderedTransportDenied(t *testing.T, label, content, wantDest string) {

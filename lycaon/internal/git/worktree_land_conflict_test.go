@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func TestLandWorktreeConflictPreservesQuotedPathNames(t *testing.T) {
@@ -60,5 +62,45 @@ func TestUnavailableConflictPathsAreNotReportedAsNone(t *testing.T) {
 	err := &MergeConflictError{PathsUnavailable: true}
 	if err.Error() == (&MergeConflictError{}).Error() {
 		t.Fatalf("PathsUnavailable error %q must be distinct from ordinary empty conflict message", err.Error())
+	}
+}
+
+func TestAbortFailedMergeSetsPathsUnavailableWhenDiffFails(t *testing.T) {
+	t.Parallel()
+	mgr, dir := initWorktreeRepo(t)
+	base, err := mgr.Branch(t.Context(), dir)
+	testutil.FailErr(t, "base branch", err)
+
+	wtPath := filepath.Join(worktreeParent(t), "topic-diff-fail")
+	topicBranch := "session/topic-diff-fail"
+	testutil.FailErr(t, "add worktree", mgr.AddWorktree(t.Context(), dir, wtPath, topicBranch, base))
+
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base edit\n"), 0o600))
+	_, err = mgr.Commit(t.Context(), dir, GitCommitOpts{Message: "base edit", Paths: []string{"base.txt"}})
+	testutil.FailErr(t, "commit base", err)
+
+	testutil.FailErr(t, "write topic", os.WriteFile(filepath.Join(wtPath, "base.txt"), []byte("topic edit\n"), 0o600))
+	_, err = mgr.Commit(t.Context(), wtPath, GitCommitOpts{Message: "topic edit", Paths: []string{"base.txt"}})
+	testutil.FailErr(t, "commit topic", err)
+
+	gittest.Run(t, dir, "config", "diff.orderFile", filepath.Join(t.TempDir(), "missing-orderfile"))
+
+	effect, finish, err := gitstate.BeginMutation(t.Context(), dir, gitstate.MutationPaths{})
+	testutil.FailErr(t, "begin mutation", err)
+	defer finish()
+
+	err = mergeCommit(effect, dir, topicBranch, "merge topic")
+	var conflict *MergeConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("mergeCommit error = %v, want *MergeConflictError", err)
+	}
+	if !conflict.PathsUnavailable {
+		t.Fatalf("conflict.PathsUnavailable = false, want true")
+	}
+	if len(conflict.Paths) != 0 {
+		t.Fatalf("conflict.Paths = %#v, want empty", conflict.Paths)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); !os.IsNotExist(statErr) {
+		t.Fatalf("MERGE_HEAD still present after abort: %v", statErr)
 	}
 }

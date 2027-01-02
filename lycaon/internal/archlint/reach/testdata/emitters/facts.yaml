@@ -5,3 +5,6 @@ host_facts:
   - name: paintedwolf.family_observed
   - name: paintedwolf.provider_fact
   - name: paintedwolf.derived_member
+  - name: paintedwolf.looked_up
+    diagnostic: true
+  - name: paintedwolf.looked_up_by_full_name

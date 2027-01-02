@@ -3,17 +3,17 @@ id: SANDBOX_CAPABILITY_REQUEST_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.capability, paintedwolf.capability_contract_known, paintedwolf.capability_request_fields, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.capability, paintedwolf.capability_contract_known, paintedwolf.capability_request_fields, paintedwolf.limit, paintedwolf.path_characters, paintedwolf.path_empty, paintedwolf.path_no_session_folder, paintedwolf.path_not_text, paintedwolf.path_problem, paintedwolf.path_unknown_name, paintedwolf.path_without_folder, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.requested_path]
 when: paintedwolf.rejection_code == "SANDBOX_CAPABILITY_REQUEST_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_capability
 x-paintedwolf-families: [isolation]
 message: structured capability request invalid
-what: The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}.
-cause: The request did not match the receiving tool's declared capability schema.
+what: '{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}.{% endif %}'
+cause: '{% if paintedwolf.path_problem %}{% if paintedwolf.path_not_text %}Each path is written as text.{% endif %}{% if paintedwolf.path_empty %}The path is empty.{% endif %}{% if paintedwolf.path_characters %}The path contains a NUL character (shown as `\0`) or bytes that are not UTF-8 (shown as `?`).{% endif %}{% if paintedwolf.limit %}The path is longer than {{ paintedwolf.limit }} bytes.{% endif %}{% if paintedwolf.path_no_session_folder %}The path starts at a folder of this chat that this call does not have.{% endif %}{% if paintedwolf.path_unknown_name %}The first part of the path is a name that this request cannot resolve to a folder.{% endif %}{% if paintedwolf.path_without_folder %}The path is relative, and the working folder of this call could not be found.{% endif %}{% else %}The request did not match the receiving tool''s declared capability schema.{% endif %}'
 why: ''
-fix: '{% if paintedwolf.capability_contract_known %}{% if paintedwolf.capability_request_fields %}Use a non-empty capability_request object with fields from {{ paintedwolf.capability_request_fields }}, following this tool''s schema.{% else %}Remove capability_request; this tool does not accept it.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.path_problem %}{% if paintedwolf.path_no_session_folder %}Name a folder that this call has, or write the path from `/`.{% else %}{% if paintedwolf.path_unknown_name %}Write the folder that it stands for, from `/`. If a folder in the working folder has this name itself, start the entry with `./`.{% else %}{% if paintedwolf.path_without_folder %}Write the path from `/`.{% else %}Correct that entry and send the call again.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.capability_contract_known %}{% if paintedwolf.capability_request_fields %}Use a non-empty capability_request object with fields from {{ paintedwolf.capability_request_fields }}, following this tool''s schema.{% else %}Remove capability_request; this tool does not accept it.{% endif %}{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: server_and_client
@@ -33,3 +33,17 @@ x-paintedwolf-scenarios:
   - id: no_capabilities
     vars:
       tool: read
+  - id: path_not_text
+    vars: {tool: command, field: capability_request.read_path, capability: read_path, path_problem: not_text, path_not_text: true}
+  - id: path_empty
+    vars: {tool: command, field: capability_request.write_root, capability: write_root, path_problem: empty, path_empty: true}
+  - id: path_characters
+    vars: {tool: command, field: capability_request.read_path, capability: read_path, path_problem: characters, path_characters: true, requested_path: 'notes\0.txt'}
+  - id: path_too_long
+    vars: {tool: command, field: capability_request.write_root, capability: write_root, path_problem: too_long, limit: 1024}
+  - id: path_without_folder
+    vars: {tool: command, field: capability_request.read_path, capability: read_path, path_problem: no_folder, path_without_folder: true, requested_path: notes/today.txt}
+  - id: path_unknown_name
+    vars: {tool: command, field: capability_request.read_path, capability: read_path, path_problem: unknown_name, path_unknown_name: true, requested_path: $BUILD_DIR/out}
+  - id: path_no_session_folder
+    vars: {tool: command, field: capability_request.write_root, capability: write_root, path_problem: no_session_folder, path_no_session_folder: true, requested_path: $scratch/out}

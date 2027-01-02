@@ -32,14 +32,13 @@ func TestHandleCancelProjectRemovalAnswersAccepted(t *testing.T) {
 		Run: func(ctx context.Context, work func(context.Context)) {
 			go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
 		},
-		Delete: func(ctx context.Context, _ string, _ bool, _ string, _ func(wire.ProjectRemovalProgress)) error {
-			gate := projectremoval.CancelGateFromContext(ctx)
+		Hold: func(context.Context, string) (func(context.Context) error, func(), error) {
+			return func(context.Context) error { return nil }, func() {}, nil
+		},
+		Delete: func(ctx context.Context, _ projectremoval.Removal) error {
 			close(entered)
 			<-ctx.Done()
 			<-finish
-			if gate.IsUserCanceled(ctx) {
-				return &projectremoval.Failure{Code: wire.ApiErrorCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
-			}
 			return ctx.Err()
 		},
 	}

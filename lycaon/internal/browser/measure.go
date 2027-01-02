@@ -37,6 +37,8 @@ type MeasureRequest struct {
 	Caption      string
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// AdmitFile decides about each file served from ProjectDir.
+	AdmitFile AdmitFile
 }
 
 // ElementRect is getBoundingClientRect in CSS pixels.
@@ -147,7 +149,7 @@ func (m *MeasurePool) Measure(ctx context.Context, req MeasureRequest) (MeasureR
 	held, err := OpenHeld(ctx, m.Pool, OpenOpts{
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback,
+		Loopback: req.Loopback, AdmitFile: req.AdmitFile,
 	})
 	if err != nil {
 		return MeasureResult{}, err
@@ -170,16 +172,13 @@ func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req Measure
 	}
 	// Idle-mode pages settle before each measurement.
 	waitIdleQuiet(page, held.Evidence, held.WaitIdle)
-	finalURL := held.TargetURL
-	if info, ierr := PageInfo(page); ierr == nil && info != nil {
-		finalURL = info.URL
-		if !SameOrigin(held.Origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return MeasureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": held.Origin, "navigation_url": finalURL, "navigation_origin": held.Origin})
-		}
+	finalURL, err := held.captureURL(page)
+	if err != nil {
+		return MeasureResult{}, held.withPendingNavigation(err)
 	}
 	out, err := measureOpenPage(page, sels, styleKeys, held.Width, held.Height, finalURL, req) //nolint:contextcheck // The page carries this call's context.
 	if err != nil {
-		return MeasureResult{}, err
+		return MeasureResult{}, held.withPendingNavigation(err)
 	}
 	out.PageID = strings.TrimSpace(pageID)
 	return projectMeasureResult(ctx, held.Projector, held.CaptureScope, out)
@@ -287,7 +286,7 @@ func probeElementsWithReach(page *rod.Page, selectors, styleKeys []string) ([]Me
 	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
 	defer cancel()
 	page = page.Context(ctx)
-	if err := page.WaitLoad(); err != nil {
+	if err := awaitDocument(page); err != nil {
 		return nil, fmt.Errorf("probe elements wait load: %w", err)
 	}
 	raw, err := page.Eval(`(sels, props) => {

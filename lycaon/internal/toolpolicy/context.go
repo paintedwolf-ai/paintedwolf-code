@@ -45,14 +45,22 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 		}
 		facts.postureRules = postureRulesForSession(ctx, deps, sess)
 		if deps.ProjectRootCount != nil && sess != nil {
-			facts.projectRootCount = deps.ProjectRootCount(ctx, sess)
+			var err error
+			facts.projectRootCount, err = deps.ProjectRootCount(ctx, sess)
+			if err != nil {
+				return facts, err
+			}
 		}
 		if deps.OverlayRootPaths != nil && sess != nil {
-			facts.overlayRootPaths = deps.OverlayRootPaths(ctx, sess)
+			var err error
+			facts.overlayRootPaths, err = deps.OverlayRootPaths(ctx, sess)
+			if err != nil {
+				return facts, err
+			}
 		}
 	}
-	if agents, ok := TaskSpawnAllowlistFromContext(ctx); ok {
-		facts.workflow.AllowedAgents = agents
+	if roster := AgentRosterFromContext(ctx); roster != nil {
+		facts.workflow.AllowedAgents = append([]string{}, roster.Declared...)
 	}
 	facts.workflow.AllowedAgents = slices.Clone(facts.workflow.AllowedAgents)
 	facts.workflow.ManifestRules = slices.Clone(facts.workflow.ManifestRules)
@@ -94,7 +102,7 @@ func policyFactsFromFrame(frame *inject.CoordinatorTurnFrame) policyFacts {
 		PhaseHumanApproval: frame.Runtime.PhaseHumanApproval,
 	}
 	if frame.Roster != nil {
-		state.AllowedAgents = frame.Roster.Effective
+		state.AllowedAgents = append([]string{}, frame.Roster.Declared...)
 	}
 	if frame.Runtime.Blueprint != nil {
 		state.BlueprintPath = frame.Runtime.Blueprint.Path

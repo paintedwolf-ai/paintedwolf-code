@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceobservation"
 )
@@ -40,6 +41,23 @@ type observation struct {
 	Size       int64
 	Mode       uint32
 	ModifiedNS int64
+	// settled is set when an equal native observation proves the digests.
+	settled fspath.FileObservation
+}
+
+// proves reports whether the file system rules out a change since the digests
+// were read. A restored size and modification time do not satisfy it.
+func (o observation) proves(info os.FileInfo) bool {
+	return o.SHA256 != "" && o.settled.Known && o.matches(info) && fspath.ObserveFile(info) == o.settled
+}
+
+// unchanged is the cheap comparison: metadata alone where the digests were read
+// without a promise of the file system, and what proves asks where there is one.
+func (o observation) unchanged(info os.FileInfo) bool {
+	if o.settled.Known {
+		return o.proves(info)
+	}
+	return o.matches(info)
 }
 
 func (o observation) matches(info os.FileInfo) bool {
@@ -67,6 +85,14 @@ type observed struct {
 	pending  map[string]observation
 	hits     int
 	reads    int
+	// proof collects what a survey looked at; nil outside one.
+	proof *treeProof
+}
+
+func (o *observed) saw(seen fspath.FileObservation) {
+	if o.proof != nil {
+		o.proof.saw(seen)
+	}
 }
 
 func (s *Store) newObserved(ctx context.Context, rootPath string) (*observed, error) {
@@ -92,7 +118,7 @@ func (o *observed) prior(ctx context.Context, rel string) (observation, bool) {
 	if err != nil {
 		return observation{}, false
 	}
-	return observation{SHA256: row.SHA256, GitOID: row.GitOID, Size: row.Size, Mode: mode, ModifiedNS: row.ModifiedNS}, true
+	return observation{SHA256: row.SHA256, GitOID: row.GitOID, Size: row.Size, Mode: mode, ModifiedNS: row.ModifiedNS, settled: row.Settled}, true
 }
 
 func (o *observed) record(rel string, obs observation) {
@@ -107,7 +133,7 @@ func (o *observed) flush(ctx context.Context, s *Store) error {
 	for rel, obs := range o.pending {
 		files = append(files, sourceobservation.File{
 			Path: rel, SHA256: obs.SHA256, GitOID: obs.GitOID, Size: obs.Size,
-			Mode: int64(obs.Mode), ModifiedNS: obs.ModifiedNS,
+			Mode: int64(obs.Mode), ModifiedNS: obs.ModifiedNS, Settled: obs.settled,
 		})
 	}
 	if err := s.observations.Put(ctx, o.rootPath, files); err != nil {
@@ -153,16 +179,17 @@ func (i *identifier) lookup(ctx context.Context, rel string) (string, bool) {
 func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, ref fileRef, verify Verify) (Entry, error) {
 	info, err := ref.stat()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fspath.Gone(err) {
 			return Entry{}, errVanished
 		}
-		return Entry{}, err
+		return Entry{}, treeError(ref.Abs, err)
 	}
 	s.deltas.diag.statChecks.Add(1)
 	if !info.Mode().IsRegular() {
 		return Entry{}, errSkipped
 	}
-	if verify != VerifyContent {
+	base.saw(fspath.ObserveFile(info))
+	if !verify.checksContent() {
 		if oid, ok := ids.lookup(ctx, ref.Path); ok {
 			base.hits++
 			s.deltas.diag.statReuses.Add(1)
@@ -171,11 +198,15 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				Size: info.Size(), Mode: uint32(info.Mode()), ModifiedNS: info.ModTime().UnixNano(),
 			}, nil
 		}
-		if prior, ok := base.prior(ctx, ref.Path); ok && prior.matches(info) {
+		if prior, ok := base.prior(ctx, ref.Path); ok && prior.unchanged(info) {
 			base.hits++
 			s.deltas.diag.statReuses.Add(1)
 			return prior.entry(base.rootPath, ref.Path), nil
 		}
+	} else if prior, ok := base.prior(ctx, ref.Path); ok && verify != VerifyReread && prior.proves(info) {
+		base.hits++
+		s.deltas.diag.statReuses.Add(1)
+		return prior.entry(base.rootPath, ref.Path), nil
 	}
 	if info.Size() > maxHashBytes {
 		return Entry{
@@ -193,10 +224,10 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			base.reads++
 			info, err = os.Lstat(ref.Abs)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if fspath.Gone(err) {
 					return Entry{}, errVanished
 				}
-				return Entry{}, err
+				return Entry{}, treeError(ref.Abs, err)
 			}
 			if !info.Mode().IsRegular() {
 				return Entry{}, errSkipped
@@ -208,16 +239,19 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				}, nil
 			}
 			continue
-		case os.IsNotExist(err):
+		case fspath.Gone(err):
 			return Entry{}, errVanished
 		case err != nil:
-			return Entry{}, err
+			return Entry{}, treeError(ref.Abs, err)
 		}
 		base.reads++
 		s.deltas.diag.contentRead.Add(1)
+		// A file that may hide a writer does not settle.
+		base.saw(obs.settled)
 		base.record(ref.Path, obs)
 		return obs.entry(base.rootPath, ref.Path), nil
 	}
+	base.saw(fspath.FileObservation{})
 	if prior, ok := base.prior(ctx, ref.Path); ok {
 		return prior.entry(base.rootPath, ref.Path), errUnstable
 	}
@@ -269,6 +303,13 @@ func hashFile(ctx context.Context, rootPath, rel string, before os.FileInfo) (ob
 		return observation{}, err
 	}
 	defer func() { _ = file.Close() }()
+	// The floor precedes the observation, and the observation the read.
+	floor := fspath.FileChangeFloor(file)
+	opened, err := file.Stat()
+	if err != nil {
+		return observation{}, err
+	}
+	seen := fspath.ObserveFile(opened)
 	digest := sha256.New()
 	// The blob header includes the expected byte count.
 	gitSHA1 := sourceblob.GitBlobSHA1(before.Size())
@@ -284,9 +325,14 @@ func hashFile(ctx context.Context, rootPath, rel string, before os.FileInfo) (ob
 	if copied != before.Size() || !sameFileVersion(before, after) {
 		return observation{}, errChanged
 	}
+	var settled fspath.FileObservation
+	if floor.Settles(seen) && fspath.ObserveFile(after) == seen {
+		settled = seen
+	}
 	return observation{
 		SHA256: hex.EncodeToString(digest.Sum(nil)), GitOID: hex.EncodeToString(gitSHA1.Sum(nil)),
 		Size: after.Size(), Mode: uint32(after.Mode()), ModifiedNS: after.ModTime().UnixNano(),
+		settled: settled,
 	}, nil
 }
 

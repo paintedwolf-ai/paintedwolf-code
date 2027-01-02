@@ -43,15 +43,15 @@ func TestQuoteProgramKeepsValuesLiteral(t *testing.T) {
 	}{
 		{
 			name: "dollar and apostrophes together",
-			argv: []string{"code-rewrite", "--pattern", "f($A, 'x')"},
+			argv: []string{"rewrite", "--pattern", "f($A, 'x')"},
 		},
 		{
 			name: "adjacent apostrophes, quotes, expansions, and whitespace",
-			argv: []string{"code-rewrite", "--pattern", "'", "--rewrite", "''$A'' \"it's\" $(id) `pwd` a'b''c"},
+			argv: []string{"rewrite", "--pattern", "'", "--rewrite", "''$A'' \"it's\" $(id) `pwd` a'b''c"},
 		},
 		{
 			name: "empty and glob-like operands",
-			argv: []string{"code-rewrite", "--pattern", "", "--rewrite", "*.go {a,b} @file"},
+			argv: []string{"rewrite", "--pattern", "", "--rewrite", "*.go {a,b} @file"},
 		},
 	}
 

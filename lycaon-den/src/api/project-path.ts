@@ -34,7 +34,7 @@ export function splitQualifiedRootPath(
 
 export type ResolveProjectFileInput = {
   roots: readonly ResolveProjectRoot[];
-  /** Session's active root (`workspace_root_id`); bare paths resolve here first. */
+  /** Session's active root (`workspace_root_id`); bare paths resolve here, or nowhere once it is gone. */
   activeRootId?: string;
 };
 
@@ -117,17 +117,14 @@ export function longestMatchingRoot(
   return best;
 }
 
-/** Bare paths resolve against the session's active root, then the primary root. */
+/** Bare paths resolve against the named active root, or the primary root when none is named. */
 function baseRootForBarePath(
   roots: readonly ResolveProjectRoot[],
   activeRootId?: string,
-): ResolveProjectRoot {
+): ResolveProjectRoot | undefined {
   const want = activeRootId?.trim();
-  if (want) {
-    const active = roots.find((root) => root.id === want);
-    if (active) return active;
-  }
-  return roots.find((root) => root.is_primary === true) ?? roots[0]!;
+  if (want) return roots.find((root) => root.id === want);
+  return roots.find((root) => root.is_primary === true) ?? roots[0];
 }
 
 /** Resolves paths contained by an attached root. */
@@ -169,6 +166,9 @@ export function resolveProjectFile(
         : normalizePathForJail(labeled.path, platform);
     } else {
       const base = baseRootForBarePath(roots, project.activeRootId);
+      if (!base) {
+        return { error: "outside_roots" };
+      }
       candidate = joinRootRelative(base.path, rel, platform);
     }
   }

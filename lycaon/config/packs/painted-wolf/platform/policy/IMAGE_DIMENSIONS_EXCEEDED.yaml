@@ -16,7 +16,7 @@ what: '{{ tool }} cannot display {{ paintedwolf.path }} because its dimensions (
 cause: Image dimensions exceed the maximum perceivable ceiling.
 why: Visual perception models have bounded input dimensions.
 fix: Scale down the image before viewing.
-instead: Branch on Code IMAGE_DIMENSIONS_EXCEEDED; resize the image to fit within {{ paintedwolf.max_dimension }}px
+instead: Resize the image to fit within {{ paintedwolf.max_dimension }}px
 x-paintedwolf-scenarios:
   - id: default
     vars:

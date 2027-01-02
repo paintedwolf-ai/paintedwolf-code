@@ -75,7 +75,7 @@ func TestGitDiffCompactionOracleRetainsRowIdentitiesAndShrinksBodies(t *testing.
 	wire := "[git_diff#1]\n" + string(raw)
 
 	// Budget fits all three rows with full >1024-byte paths, cursor, and shrunk
-	// 1024-byte diff bodies while forcing real compaction (len(wire) > 30 KB).
+	// diff bodies while forcing real compaction (len(wire) > 30 KB).
 	const maxBytes = 7500
 
 	out, changed := FitWireJSON(wire, maxBytes)
@@ -120,8 +120,8 @@ func TestGitDiffCompactionOracleRetainsRowIdentitiesAndShrinksBodies(t *testing.
 		if !ok {
 			t.Fatalf("row %d diff has type %T, want string", i, rawDiff)
 		}
-		if len(gotDiff) == 0 || len(gotDiff) >= len(oversizedDiff) || !strings.HasPrefix(oversizedDiff, gotDiff) {
-			t.Fatalf("row %d diff = %d bytes (prefix=%v), want non-empty prefix shorter than %d", i, len(gotDiff), strings.HasPrefix(oversizedDiff, gotDiff), len(oversizedDiff))
+		if len(gotDiff) == 0 || len(gotDiff) >= len(oversizedDiff) || !startAndEndOf(oversizedDiff, gotDiff) {
+			t.Fatalf("row %d diff = %d bytes (start and end=%v), want its start and end, shorter than %d", i, len(gotDiff), startAndEndOf(oversizedDiff, gotDiff), len(oversizedDiff))
 		}
 		if row["diff_truncated"] != true || row["diff_bytes"] != float64(len(oversizedDiff)) {
 			t.Fatalf("row %d diff truncation metadata: truncated=%v bytes=%v, want true/%d", i, row["diff_truncated"], row["diff_bytes"], len(oversizedDiff))

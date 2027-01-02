@@ -15,12 +15,13 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 const openLockShards = 32
 
 var openLocks [openLockShards]sync.Mutex
@@ -39,15 +40,18 @@ CREATE TABLE IF NOT EXISTS observed_files (
     layer TEXT NOT NULL DEFAULT 'trunk',
     uncertain INTEGER NOT NULL DEFAULT 0,
     source_generation INTEGER NOT NULL DEFAULT 0,
-    ino INTEGER NOT NULL DEFAULT 0,
-    dev INTEGER NOT NULL DEFAULT 0,
+    proof_device INTEGER NOT NULL,
+    proof_inode INTEGER NOT NULL,
+    proof_changed_ns INTEGER NOT NULL,
+    proof_links INTEGER NOT NULL,
     PRIMARY KEY (root_path, path)
 ) STRICT, WITHOUT ROWID;
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 `
 const selectFile = `
 SELECT path, sha256, git_oid, size, mode, modified_ns,
-       provenance, completeness, layer, uncertain, source_generation, ino, dev
+       provenance, completeness, layer, uncertain, source_generation,
+       proof_device, proof_inode, proof_changed_ns, proof_links
 FROM observed_files WHERE root_path = ? AND path = ?`
 
 // File is one file's last verified digests, provenance, layer, and stat/inode facts.
@@ -63,7 +67,9 @@ type File struct {
 	Layer            layeredfs.LayerSource
 	Uncertain        bool
 	SourceGeneration uint64
-	Ino              uint64
+	// Settled is the native observation under which the file system proves these
+	// digests for as long as it stays equal. The zero value proves nothing.
+	Settled fspath.FileObservation
 }
 
 // Store is an explicitly rebuildable SQLite index separate from user history.
@@ -212,10 +218,11 @@ func scanFile(row *sql.Row) (File, bool, error) {
 	var file File
 	var prov, comp, layer string
 	var uncertain int64
-	var gen, ino, dev int64
+	var gen, device, inode, changed, links int64
 	err := row.Scan(
 		&file.Path, &file.SHA256, &file.GitOID, &file.Size, &file.Mode, &file.ModifiedNS,
-		&prov, &comp, &layer, &uncertain, &gen, &ino, &dev,
+		&prov, &comp, &layer, &uncertain, &gen,
+		&device, &inode, &changed, &links,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, false, nil
@@ -228,8 +235,12 @@ func scanFile(row *sql.Row) (File, bool, error) {
 	file.Layer = layeredfs.LayerSource(layer)
 	file.Uncertain = uncertain != 0
 	file.SourceGeneration = uint64(gen) //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
-	file.Ino = uint64(ino)              //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
-	_ = dev
+	if changed != 0 {
+		file.Settled = fspath.FileObservation{
+			Identity: fspath.AllocationIdentity{Device: uint64(device), Inode: uint64(inode)}, //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
+			Changed:  changed, Size: file.Size, Links: uint64(links), Known: true,             //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
+		}
+	}
 	return file, true, nil
 }
 
@@ -278,16 +289,19 @@ func (s *Store) Put(ctx context.Context, rootPath string, files []File) error {
 			uncertainInt = 1
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO observed_files (root_path, path, sha256, git_oid, size, mode, modified_ns, provenance, completeness, layer, uncertain, source_generation, ino, dev)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO observed_files (root_path, path, sha256, git_oid, size, mode, modified_ns, provenance, completeness, layer, uncertain, source_generation, proof_device, proof_inode, proof_changed_ns, proof_links)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(root_path, path) DO UPDATE SET
 sha256=excluded.sha256, git_oid=excluded.git_oid, size=excluded.size, mode=excluded.mode, modified_ns=excluded.modified_ns,
 provenance=excluded.provenance, completeness=excluded.completeness, layer=excluded.layer,
-uncertain=excluded.uncertain, source_generation=excluded.source_generation, ino=excluded.ino, dev=excluded.dev
+uncertain=excluded.uncertain, source_generation=excluded.source_generation,
+proof_device=excluded.proof_device, proof_inode=excluded.proof_inode, proof_changed_ns=excluded.proof_changed_ns, proof_links=excluded.proof_links
 WHERE observed_files.layer != 'private' OR excluded.layer = 'private'`,
 			rootPath, norm.Path, norm.SHA256, norm.GitOID, norm.Size, norm.Mode, norm.ModifiedNS,
 			string(norm.Provenance), string(norm.Completeness), string(norm.Layer),
-			uncertainInt, int64(norm.SourceGeneration), int64(norm.Ino), int64(0)); err != nil { //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
+			uncertainInt, int64(norm.SourceGeneration), //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
+			int64(norm.Settled.Identity.Device), int64(norm.Settled.Identity.Inode), //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
+			norm.Settled.Changed, int64(norm.Settled.Links)); err != nil { //nolint:gosec // SQLite holds 64-bit values signed; they round-trip bit for bit.
 			return err
 		}
 	}

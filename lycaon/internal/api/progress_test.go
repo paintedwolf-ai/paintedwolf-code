@@ -46,7 +46,7 @@ func TestHandleSessionProgressReturnsDigestAndSurfacesStoreErrors(t *testing.T) 
 	sessions := stubProgressSessionRepo{
 		sessions: map[string]*wire.Session{
 			"root-1":  {ID: "root-1"},
-			"child-1": {ID: "child-1", ParentSessionID: "root-1"},
+			"child-1": {ID: "child-1", ParentSessionID: "root-1", RootSessionID: "root-1"},
 		},
 	}
 

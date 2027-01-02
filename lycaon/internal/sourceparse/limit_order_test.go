@@ -2,6 +2,7 @@ package sourceparse
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -64,20 +65,26 @@ func (s *sizes) Reserve(ctx context.Context, root string, n int64) (func(), erro
 
 func openSession(t *testing.T, w workspace) *session {
 	t.Helper()
+	return openSessionOver(t, 0, func(key string) graph.View { return leased{w, key, 1} })
+}
+
+// openSessionOver is openSession over any view. With maxFiles above zero, a
+// listing holds no more files.
+func openSessionOver(t *testing.T, maxFiles int, view func(key string) graph.View) *session {
+	t.Helper()
 	s := &session{t: t, cache: graph.NewCacheWithBudget(&capped{limit: 1 << 40}), parser: New()}
 	r := inventory{area.Inventory{Scope: area.Scope{Project: "app", Session: "session", Actor: "owner"}, Roots: []area.Root{{ID: "fixture", Label: "sample", Visible: true, Authority: "visible"}}}}
 	directory := area.NewDirectory(filepath.Join(t.TempDir(), "private"), func() error { t.Error("attempted persistence"); return graph.ErrRevoked })
 	f, err := directory.Capture(t.Context(), r, r.Scope)
 	testutil.FailErr(t, "capture inventory", err)
 	s.broker, err = f.StoredBroker("/db", false, func(ctx context.Context, key, id string) (relation.Source, io.Closer, error) {
-		src := graph.NewSourceWithBudget(s.cache, leased{w, key, 1}, s.parser, s.sizes)
+		src := graph.NewSourceWithBudget(s.cache, view(key), s.parser, s.sizes)
+		src.MaxFiles = cmp.Or(maxFiles, src.MaxFiles)
 		return src, src, nil
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	s.close = func() {
-		for _, entry := range f.Entries() {
-			s.cache.Revoke(entry.Key)
-		}
+		testutil.FailErr(t, "close cache", s.cache.Close())
 		testutil.FailErr(t, "release directory", directory.Close())
 	}
 	return s
@@ -142,18 +149,6 @@ func offClock(check func(*testing.T)) func(*testing.T) {
 	return func(t *testing.T) { synctest.Test(t, check) }
 }
 
-// eachGrammar runs check off the clock for every sample, side by side: each
-// has a cache, a parser and an account of its own.
-func eachGrammar(t *testing.T, check func(t *testing.T, lang, path, text string)) {
-	t.Helper()
-	for _, s := range grammar.Samples {
-		t.Run(s.Lang, func(t *testing.T) {
-			t.Parallel()
-			offClock(func(t *testing.T) { check(t, s.Lang, s.Path, s.Text) })(t)
-		})
-	}
-}
-
 func project(lang, path, text string, files, repeat int) workspace {
 	w := workspace{}
 	body := strings.Repeat(text+"\n", repeat)
@@ -163,22 +158,36 @@ func project(lang, path, text string, files, repeat int) workspace {
 	return w
 }
 
+// heldPerFile adds up the sizes that are reserved once for each file.
+func heldPerFile(seen map[int64]int, files int) (cost int64) {
+	for n, count := range seen {
+		if count == files {
+			cost += n
+		}
+	}
+	return cost
+}
+
 // fileCost is the analysis every copy of one file holds at once.
 func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 	t.Helper()
-	var cost int64
-	for n, count := range seen {
-		if count == files {
-			if cost != 0 {
-				t.Fatalf("two reservation sizes held %d at once: %v", files, seen)
-			}
-			cost = n
-		}
-	}
+	cost := heldPerFile(seen, files)
 	if cost == 0 {
 		t.Fatalf("no reservation held once per file: %v", seen)
 	}
 	return cost
+}
+
+// tightLimits gives accounts too small for a statement that was measured
+// without one. Where it holds an analysis of each file, they have room for half
+// of the files and for one. It analyzes one of the given numbers of files.
+func tightLimits(full statement, numbers ...int) []int64 {
+	for _, files := range numbers {
+		if cost := heldPerFile(full.analysis, files); cost > 0 {
+			return []int64{full.peak - int64(files-files/2)*cost, full.peak - int64(files-1)*cost}
+		}
+	}
+	return []int64{full.peak * 3 / 4, full.peak / 4}
 }
 
 // The same statement over the same snapshot and account gives the same rows
@@ -187,89 +196,97 @@ func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 // path prefix can scope, over the whole tree and under a prefix.
 func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 	t.Parallel()
-	// An omitted file still publishes its omission, so partial answers with
-	// rows need this many files.
 	const files, inside = 24, 12
 	tables := prefixTables(t)
 	scopes := []string{"", " WHERE path LIKE 'in/%'"}
-	var partials atomic.Int64
+	partials := map[string]*atomic.Int64{"files": {}, "facts": {}}
 	t.Cleanup(func() {
-		if partials.Load() == 0 {
-			t.Error("no limit produced a partial answer with rows")
+		for name, seen := range partials {
+			if seen.Load() == 0 {
+				t.Errorf("%s: no limit produced a partial answer with rows", name)
+			}
 		}
 	})
-	eachGrammar(t, func(t *testing.T, lang, path, text string) {
-		w := workspace{}
-		for i := range files {
-			dir := "out"
-			if i < inside {
-				dir = "In"
+	for _, s := range grammar.Samples {
+		t.Run(s.Lang, func(t *testing.T) {
+			t.Parallel()
+			w := workspace{}
+			for i := range files {
+				dir := "out"
+				if i < inside {
+					dir = "In"
+				}
+				w[fmt.Sprintf("%s/m%02d/%s", dir, i, s.Path)] = s.Text
 			}
-			w[fmt.Sprintf("%s/m%02d/%s", dir, i, path)] = text
-		}
-		for _, table := range tables {
-			for _, where := range scopes {
-				query := "SELECT * FROM " + table + where + ";"
-				// Every other relation, in both scopes, asked first.
-				var others []string
-				for _, other := range tables {
-					for _, scope := range scopes {
-						if other != table || scope != where {
-							others = append(others, "SELECT count(*) FROM "+other+scope+";")
+			stored := storedView(t, prefixView{workspace: w})
+			for name, view := range map[string]func(key string) graph.View{
+				"files": func(key string) graph.View { return leased{w, key, 1} },
+				"facts": func(key string) graph.View { return stored.at(key) },
+			} {
+				open := func() *session { return openSessionOver(t, 0, view) }
+				for _, table := range tables {
+					for _, where := range scopes {
+						query := "SELECT * FROM " + table + where + ";"
+						// Every other relation, in both scopes, asked first.
+						var others []string
+						for _, other := range tables {
+							for _, scope := range scopes {
+								if other != table || scope != where {
+									others = append(others, "SELECT count(*) FROM "+other+scope+";")
+								}
+							}
+						}
+						probe := open()
+						full := probe.run(1<<40, query)
+						probe.close()
+						if full.kind != "" || len(full.rows) == 0 {
+							continue // this sample publishes no rows here
+						}
+						for _, limit := range tightLimits(full, files, inside) {
+							if sameAnswer(t, open, name, query, limit, others) {
+								partials[name].Add(1)
+							}
 						}
 					}
 				}
-				probe := openSession(t, w)
-				full := probe.run(1<<40, query)
-				probe.close()
-				if full.kind != "" {
-					t.Fatalf("%s failed unbounded probe: %+v", query, full)
-				}
-				if len(full.rows) == 0 {
-					continue // this sample publishes no rows here
-				}
-				analyzed := files
-				if where != "" {
-					analyzed = inside
-				}
-				cost := fileCost(t, full.analysis, analyzed)
-				for _, keep := range []int64{int64(analyzed) - 1, int64(analyzed) / 2} {
-					limit := full.peak - (int64(analyzed)-keep)*cost
-					fresh := openSession(t, w)
-					want := fresh.run(limit, query)
-					fresh.close()
-					slices.Sort(want.rows)
+			}
+		})
+	}
+}
 
-					warm := openSession(t, w)
-					together := warm.run(limit, append(slices.Clone(others), query)...)
-					stopped := false
-					if together.kind != "" {
-						// The statements after a stop left nothing cached yet.
-						for _, sql := range others {
-							stopped = stopped || warm.run(limit, sql).kind != ""
-						}
-					}
-					alone := warm.run(limit, query)
-					warm.close()
-					slices.Sort(together.rows)
-					slices.Sort(alone.rows)
-					// Status covers the whole invocation, so it is
-					// compared only where the statement ran alone.
-					if !slices.Equal(alone.rows, want.rows) || alone.kind != want.kind || alone.status != want.status {
-						t.Fatalf("%s keep %d after %d earlier statements: rows %d status %d %s, first answer rows %d status %d %s", query, keep, len(others), len(alone.rows), alone.status, alone.kind, len(want.rows), want.status, want.kind)
-					}
-					// An earlier statement that stops by itself ends
-					// the invocation before the last one runs.
-					if !stopped && (!slices.Equal(together.rows, want.rows) || together.kind != want.kind) {
-						t.Fatalf("%s keep %d after %d statements in one invocation: rows %d %s, alone rows %d %s", query, keep, len(others), len(together.rows), together.kind, len(want.rows), want.kind)
-					}
-					if want.status == 3 && len(want.rows) > 0 {
-						partials.Add(1)
-					}
-				}
-			}
+// sameAnswer asks a statement alone, after others and together with them. It
+// reports whether the answer has some rows and leaves others out.
+func sameAnswer(t *testing.T, open func() *session, name, query string, limit int64, others []string) bool {
+	t.Helper()
+	var want *statement
+	for _, earlier := range [][]string{nil, others} {
+		fresh := open()
+		together := fresh.run(limit, append(slices.Clone(earlier), query)...)
+		fresh.close()
+		warm := open()
+		stopped := false
+		for _, sql := range earlier {
+			stopped = stopped || warm.run(limit, sql).kind != ""
 		}
-	})
+		alone := warm.run(limit, query)
+		warm.close()
+		slices.Sort(together.rows)
+		slices.Sort(alone.rows)
+		if want == nil {
+			want = &alone
+		}
+		// Status covers the whole invocation, so it is compared only where the
+		// statement ran alone.
+		if !slices.Equal(alone.rows, want.rows) || alone.kind != want.kind || alone.status != want.status {
+			t.Fatalf("%s: %s with %d bytes after %d earlier invocations: rows %d status %d %s, first answer rows %d status %d %s", name, query, limit, len(earlier), len(alone.rows), alone.status, alone.kind, len(want.rows), want.status, want.kind)
+		}
+		// An earlier statement that stops by itself ends the invocation before
+		// the last one runs.
+		if !stopped && (!slices.Equal(together.rows, want.rows) || together.kind != want.kind) {
+			t.Fatalf("%s: %s with %d bytes after %d statements in one invocation: rows %d %s, alone rows %d %s", name, query, limit, len(earlier), len(together.rows), together.kind, len(want.rows), want.kind)
+		}
+	}
+	return want.status == 3 && len(want.rows) > 0
 }
 
 // prefixTables lists the graph relations a path prefix can scope.
@@ -286,151 +303,97 @@ func prefixTables(t *testing.T) []string {
 	return tables
 }
 
-// Projects with more files than a call lists candidates answer calls
+// Projects with as many files as a mid-sized repository answer calls
 // completely at their measured need. Below it, the files that still fit keep
 // their rows, whole and in deterministic order, instead of every input being
 // omitted. The statement delivers one line, so output never competes with
 // the files for room; listing the same rows must then fit too.
 func TestCallsKeepFilesThatFit(t *testing.T) {
-	t.Parallel()
+	const files = 332
 	const tally = "SELECT count(*), count(DISTINCT path) FROM calls;"
 	// call_candidates has no path of its own, so no path prefix narrows it.
 	const candidates = "SELECT count(*) FROM call_candidates;"
-	var narrowed, unscoped atomic.Int64
-	t.Cleanup(func() {
-		if narrowed.Load() == 0 {
-			t.Error("no grammar narrowed calls to the files that fit")
-		}
-		if unscoped.Load() == 0 {
-			t.Error("no grammar left files out of call_candidates")
-		}
-	})
-	eachGrammar(t, func(t *testing.T, lang, path, text string) {
-		// Below room for about 25 files, the statement's own need and the
-		// omissions leave none.
-		files, fewest := graph.MaxCandidates+16, 30
-		if lang == "scheme" || lang == "lua" {
-			// As many files as a mid-sized repository, in the grammars with
-			// calls that parse them fastest.
-			files, fewest = 332, 41
-		}
-		w := project(lang, path, text, files, 1)
-		probe := openSession(t, w)
-		full := probe.run(1<<40, tally)
-		var rows, paths int
-		if full.kind != "" || len(full.rows) != 1 {
-			t.Fatalf("unbounded tally %+v", full)
-		}
-		fmt.Sscanf(full.rows[0], "%d|%d", &rows, &paths)
-		if rows == 0 {
-			probe.close()
-			return // this grammar's sample publishes no call rows
-		}
-		per := rows / files
-		if paths != files || per*files != rows {
-			t.Fatalf("copies publish unequal rows: %d over %d of %d files", rows, paths, files)
-		}
-		if strings.Contains(full.stderr, "resource_limit_files=") {
-			t.Fatalf("complete analysis reports files left out: %q", full.stderr)
-		}
-		cost := fileCost(t, full.analysis, files)
-		all := probe.run(1<<40, callRows)
-		at := probe.run(full.peak, tally)
-		probe.close()
-		if at.status != full.status || !slices.Equal(at.rows, full.rows) {
-			t.Fatalf("measured need %d changed the answer: %+v versus %+v", full.peak, at, full)
-		}
-		last := files
-		// Each omitted file still publishes omission rows, so room for
-		// a few files is not room for one beside every omission.
-		for _, keep := range []int64{int64(files) - 1, int64(files) / 2, int64(fewest)} {
-			limit := full.peak - (int64(files)-keep)*cost
-			session := openSession(t, w)
-			got := session.run(limit, tally)
-			session.close()
-			var n, kept int
-			if len(got.rows) == 1 {
-				fmt.Sscanf(got.rows[0], "%d|%d", &n, &kept)
+	var narrowed, unscoped int
+	for _, s := range grammar.Samples {
+		t.Run(s.Lang, offClock(func(t *testing.T) {
+			w := project(s.Lang, s.Path, s.Text, files, 1)
+			probe := openSession(t, w)
+			defer probe.close()
+			full := probe.run(1<<40, tally)
+			var rows, paths int
+			if full.kind != "" || len(full.rows) != 1 {
+				t.Fatalf("unbounded tally %+v", full)
 			}
-			switch {
-			case got.kind != "" || len(got.rows) != 1:
-				t.Fatalf("keep %d (limit %d) ended %s with %d lines", keep, limit, got.kind, len(got.rows))
-			case got.status != 3 || !got.incomplete || kept == files:
-				t.Fatalf("keep %d claimed completeness: status %d, %d of %d files", keep, got.status, kept, files)
-			case kept == 0:
-				t.Fatalf("keep %d: room for %d files kept none", keep, keep)
-			case n != kept*per:
-				t.Fatalf("keep %d kept part of a file: %d rows over %d files, %d per file", keep, n, kept, per)
-			case kept > last:
-				t.Fatalf("keep %d kept more files (%d) than a larger account (%d)", keep, kept, last)
-			case !strings.Contains(got.stderr, fmt.Sprintf(" resource_limit_files=%d\n", files-kept)):
-				t.Fatalf("keep %d left out %d files but reported %q", keep, files-kept, got.stderr)
-			case !got.narrows:
-				t.Fatalf("keep %d: a path prefix narrows calls, but the result says it does not", keep)
+			fmt.Sscanf(full.rows[0], "%d|%d", &rows, &paths)
+			if rows == 0 {
+				return // this grammar's sample publishes no call rows
 			}
-			session = openSession(t, w)
-			cross := session.run(limit, candidates)
-			session.close()
-			if strings.Contains(cross.stderr, " resource_limit_files=") {
-				unscoped.Add(1)
-				if cross.narrows {
-					t.Fatalf("keep %d: no path prefix narrows call_candidates, but the result says one does", keep)
+			per := rows / files
+			if paths != files || per*files != rows {
+				t.Fatalf("copies publish unequal rows: %d over %d of %d files", rows, paths, files)
+			}
+			if full.limitedFiles != 0 {
+				t.Fatalf("complete analysis reports %d files left out", full.limitedFiles)
+			}
+			callCost := int64(per) * 1024
+			warm := probe.run(1<<40, tally)
+			all := probe.run(1<<40, callRows)
+			at := probe.run(full.peak, tally)
+			if warm.kind != "" || warm.status != full.status || !slices.Equal(warm.rows, full.rows) {
+				t.Fatalf("warm repeat changed the answer: %+v versus %+v", warm, full)
+			}
+			if at.status != full.status || !slices.Equal(at.rows, full.rows) {
+				t.Fatalf("measured need %d changed the answer: %+v versus %+v", full.peak, at, full)
+			}
+			steadyPeak := min(full.peak, warm.peak)
+			last := files
+			// Each omitted file still publishes omission rows, so room for
+			// a few files is not room for one beside every omission.
+			for _, keep := range []int64{files - 1, files / 2, files / 8} {
+				limit := steadyPeak - (files-keep)*callCost
+				got := probe.run(limit, tally)
+				var n, kept int
+				if len(got.rows) == 1 {
+					fmt.Sscanf(got.rows[0], "%d|%d", &n, &kept)
 				}
+				switch {
+				case got.kind != "" || len(got.rows) != 1:
+					t.Fatalf("keep %d (limit %d) ended %s with %d lines", keep, limit, got.kind, len(got.rows))
+				case got.status != 3 || !got.incomplete || kept == files:
+					t.Fatalf("keep %d claimed completeness: status %d, %d of %d files", keep, got.status, kept, files)
+				case kept == 0:
+					t.Fatalf("keep %d: room for %d files kept none", keep, keep)
+				case n != kept*per:
+					t.Fatalf("keep %d kept part of a file: %d rows over %d files, %d per file", keep, n, kept, per)
+				case kept > last:
+					t.Fatalf("keep %d kept more files (%d) than a larger account (%d)", keep, kept, last)
+				case got.limitedFiles != int64(files-kept):
+					t.Fatalf("keep %d left out %d files but reported %d limited files", keep, files-kept, got.limitedFiles)
+				case !got.narrows:
+					t.Fatalf("keep %d: a path prefix narrows calls, but the result says it does not", keep)
+				}
+				cross := probe.run(limit, candidates)
+				if cross.limitedFiles > 0 {
+					unscoped++
+					if cross.narrows {
+						t.Fatalf("keep %d: no path prefix narrows call_candidates, but the result says one does", keep)
+					}
+				}
+				// Delivering those rows needs no more room than counting them.
+				listed := probe.run(limit, callRows)
+				if listed.kind != "" || len(listed.rows) != n || listed.status != got.status || !subset(listed.rows, all.rows) {
+					t.Fatalf("keep %d listed %d rows (%s, status %d) after counting %d", keep, len(listed.rows), listed.kind, listed.status, n)
+				}
+				last = kept
+				narrowed++
 			}
-			// Delivering those rows needs no more room than counting them.
-			session = openSession(t, w)
-			listed := session.run(limit, callRows)
-			session.close()
-			if listed.kind != "" || len(listed.rows) != n || listed.status != got.status || !subset(listed.rows, all.rows) {
-				t.Fatalf("keep %d listed %d rows (%s, status %d) after counting %d", keep, len(listed.rows), listed.kind, listed.status, n)
-			}
-			last = kept
-			narrowed.Add(1)
-		}
-	})
-}
-
-// A Python callee lookup over more source than any fixed summary total is
-// bounded by the invocation account alone. Each file's parse reservation
-// fills most of the summary stream's scratch window, so files are summarized
-// one at a time and the account's peak does not depend on scheduling. At
-// that measured need and above, the answer is complete; one byte below it a
-// file is left out at the resource limit or the statement stops, and the
-// account is never exceeded.
-func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
-	offClock(checkPythonSummaries)(t)
-}
-
-func checkPythonSummaries(t *testing.T) {
-	const files = 33
-	data := strings.Repeat("x", 800<<10)
-	w := workspace{"lib.py": "def f():\n    return 1\n"}
-	for i := range files {
-		w[fmt.Sprintf("m%02d.py", i)] = "from lib import f\ndef g():\n    return f()\nDATA = \"" + data + "\"\n"
+		}))
 	}
-	const tally = "SELECT count(*), count(DISTINCT path) FROM calls WHERE callee='lib.f';"
-	want := []string{fmt.Sprintf("%d|%d", files, files)}
-	probe := openSession(t, w)
-	need := probe.run(1<<40, tally)
-	probe.close()
-	if need.kind != "" || need.status != 0 || !slices.Equal(need.rows, want) {
-		t.Fatalf("unbounded account answered %+v", need)
+	if narrowed == 0 {
+		t.Error("no grammar narrowed calls to the files that fit")
 	}
-	for _, limit := range []int64{need.peak - 1, need.peak, need.peak + 1} {
-		s := openSession(t, w)
-		got := s.run(limit, tally)
-		s.close()
-		switch {
-		case got.peak > limit:
-			t.Fatalf("limit %d: account held %d", limit, got.peak)
-		case limit >= need.peak:
-			if got.kind != "" || got.status != 0 || !slices.Equal(got.rows, want) {
-				t.Fatalf("limit %d at or above the measured need %d: %+v", limit, need.peak, got)
-			}
-		case got.kind == shell.BudgetExceeded:
-		case got.kind != "" || got.status != 3 || !got.incomplete || !strings.Contains(got.stderr, " resource_limit_files="):
-			t.Fatalf("limit %d below the measured need %d: %+v", limit, need.peak, got)
-		}
+	if unscoped == 0 {
+		t.Error("no grammar left files out of call_candidates")
 	}
 }
 

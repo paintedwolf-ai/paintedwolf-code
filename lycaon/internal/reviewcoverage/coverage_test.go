@@ -40,6 +40,10 @@ func TestReviewRequiresCurrentEvidenceForEveryObligationAndGap(t *testing.T) {
 	if err := Validate(facts, review); err != nil {
 		t.Fatalf("a handle naming its path was refused: %v", err)
 	}
+	review.Assessments[0].CitedEvidence = []api.CitationGroundingCitedEvidence{{Handle: "command#1", Excerpt: "exit status 0"}}
+	if err := Validate(facts, review); err != nil {
+		t.Fatalf("a result quoted by its handle was refused: %v", err)
+	}
 	tests := map[string]func(*api.CoverageReview){
 		"stale":                   func(r *api.CoverageReview) { r.Revision = "old" },
 		"missing":                 func(r *api.CoverageReview) { r.Assessments = r.Assessments[:1] },
@@ -48,6 +52,9 @@ func TestReviewRequiresCurrentEvidenceForEveryObligationAndGap(t *testing.T) {
 		"unanchored":              func(r *api.CoverageReview) { r.Assessments[1].CitedEvidence = nil },
 		"line without path": func(r *api.CoverageReview) {
 			r.Assessments[1].CitedEvidence = []api.CitationGroundingCitedEvidence{{Handle: "file#1", Line: 3}}
+		},
+		"excerpt of nothing": func(r *api.CoverageReview) {
+			r.Assessments[1].CitedEvidence = []api.CitationGroundingCitedEvidence{{Excerpt: "exit status 0"}}
 		},
 		"unmapped":            func(r *api.CoverageReview) { r.Assessments[1].Obligations = nil },
 		"invented obligation": func(r *api.CoverageReview) { r.Assessments[1].Obligations = []string{"other"} },

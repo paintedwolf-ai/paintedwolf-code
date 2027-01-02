@@ -18,8 +18,7 @@ SETUP_GAPS = {'profile_binding_approximate', 'profile_binding_mismatch', 'uninje
 OBSERVATION_GAPS = {
     'missing_sidecar_log', 'incomplete_sidecar_log', 'missing_program_status_code',
     'unresolved_command_handle', 'command_wait_timeout', 'command_wait_rejected', 'running_command_without_handle',
-    'command_output_truncated', 'command_output_cursor_gap', 'command_output_missing', 'command_output_rejected',
-    'command_output_unavailable', 'command_output_page_limit',
+    'command_output_truncated', 'command_output_missing', 'command_output_rejected',
 }
 OPENING_MARKERS = ('server listening', 'listening', 'server started', 'startup')
 CLOSING_MARKERS = (
@@ -113,21 +112,24 @@ def has_structured_span(details):
     return isinstance(details.get('source_start_byte'), int) and isinstance(details.get('source_end_byte'), int)
 
 
-def _scope_denial_without_effects(payload, details, children):
-    """Verify a reached write denial against its settled owner executions."""
+def _scope_denial_without_effects(payload, details, audit):
+    """Verify that a reached write denial left nothing but the plan changes committed before it."""
+    children = audit['invocation_program_executions']
+    planned = {c['execution_id'] for c in audit.get('plan_commits') or () if c['outcome'] == 'applied'}
+    others = [row for row in children if row.get('id') not in planned]
     program = payload.get('program_id')
     execution = details.get('execution_id')
     if (not program or details.get('program_id') != program or not execution
             or details.get('command_execution') != 'observed'
             or payload.get('executed_children') != len(children)
-            or payload.get('completed_effects') != 0 or payload.get('uncertain_effects') != 0):
+            or payload.get('completed_effects') != len(children) - len(others) or payload.get('uncertain_effects') != 0):
         return False
     allowed_states = require_declared_members('InvocationExecutionState', ('completed', 'refused'))
     if not all(row.get('program_id') == program and row.get('settled_at')
                and row.get('effect_certainty') == 'none'
-               and row.get('state') in allowed_states for row in children):
+               and row.get('state') in allowed_states for row in others):
         return False
-    stopped = [row for row in children if row.get('id') == execution]
+    stopped = [row for row in others if row.get('id') == execution]
     return (len(stopped) == 1 and stopped[0].get('state') == 'refused'
             and stopped[0].get('stop_code') == 'WRITE_SCOPE_DENIED'
             and stopped[0].get('owner_invoked') == 1)
@@ -154,7 +156,7 @@ def extract_recovery(case_id, payload, raw_result, audit, unexpected_cmd):
         and details.get('command_execution') in {None, 'not_started'}
     )
     zero_effects = pre_execution or (code == 'WRITE_SCOPE_DENIED' and _scope_denial_without_effects(
-        payload, details, audit['invocation_program_executions']))
+        payload, details, audit))
     inv_failure = (raw_result.get('invocation') or {}).get('failure') or {}
     replay_fact = details.get('program_replay_available')
     retry_fact = details.get('retryable') if isinstance(details.get('retryable'), bool) else inv_failure.get('retryable')
@@ -310,9 +312,6 @@ def classify_case_disposition(record, *, engine_provenance=None):
     """Assign explicit qualified/unqualified disposition and discrepancy category."""
     gaps = list(record.get('observation_gaps') or [])
     reasons = list(gaps)
-    if record.get('has_progress_update') and record.get('native_envelope_qualified') is not True:
-        if 'sibling_progress_substitute' not in reasons:
-            reasons.append('sibling_progress_substitute')
     if record.get('attempt') != 'measured' and 'unmeasured_attempt' not in reasons:
         reasons.append('unmeasured_attempt')
     if record.get('qualification') != 'native-runtime' and 'non_native_qualification' not in reasons:
@@ -324,8 +323,6 @@ def classify_case_disposition(record, *, engine_provenance=None):
     disposition = 'qualified' if not reasons else 'unqualified'
     qualified_pass = bool(disposition == 'qualified' and record.get('passed') is True)
     categories = []
-    if record.get('has_progress_update') and record.get('native_envelope_qualified') is not True:
-        categories.append('proven_contract_mismatch')
     if any(g in SETUP_GAPS for g in gaps) or record.get('attempt') != 'measured':
         categories.append('missing_setup')
     if any(_is_observation_gap(g) for g in gaps) or 'unverified_engine_provenance' in reasons:
@@ -371,8 +368,8 @@ def aggregate_qualification(all_cases, records):
 
 
 def build_discrepancy_breakdown(records):
-    """Break all non-qualified-passing cases down by missing_setup, missing_observation, proven_contract_mismatch, runtime_issue."""
-    buckets = {k: [] for k in ('missing_setup', 'missing_observation', 'proven_contract_mismatch', 'runtime_issue')}
+    """Break all non-qualified-passing cases down by missing_setup, missing_observation, runtime_issue."""
+    buckets = {k: [] for k in ('missing_setup', 'missing_observation', 'runtime_issue')}
     for r in records:
         cat = r.get('discrepancy_category')
         if cat in buckets:

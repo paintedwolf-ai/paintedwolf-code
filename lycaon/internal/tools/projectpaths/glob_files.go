@@ -6,22 +6,30 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // GlobFiles is pathname expansion's view of one invocation's logical paths.
 // Directories list through the held-root confined walk, and a candidate is a
 // match only when an ordinary read operand of it would be admitted. Symbolic
 // links are entries, never directories, so a walk never traverses one, except
-// along an attached root's own parent chain.
+// along an attached root's own parent chain and, where the pattern writes the
+// link, into a place outside that a person opened.
 type GlobFiles struct {
 	Paths     *ProgramPaths
 	CheckRead func(context.Context, string) error
+	// Review asks a person about a folder that the expansion may not list.
+	Review ReadReview
+	// asked names the places already put to a person for this expansion.
+	asked []string
 }
 
 func (g GlobFiles) checkRead(ctx context.Context, path string) error {
@@ -31,7 +39,21 @@ func (g GlobFiles) checkRead(ctx context.Context, path string) error {
 	return g.CheckRead(ctx, globOperand(path))
 }
 
-var _ commandsurface.GlobFiles = GlobFiles{}
+var _ commandsurface.ReviewedGlobFiles = GlobFiles{}
+
+// Reviewed gives the view that a person's answer about the refused folder opens.
+func (g GlobFiles) Reviewed(ctx context.Context, refusal error) (commandsurface.GlobFiles, error) {
+	var refused globRefusalError
+	if !errors.As(refusal, &refused) || slices.Contains(g.asked, refused.path) {
+		return nil, refusal
+	}
+	paths, err := g.Paths.Reviewed(ctx, refused.path, refused.err, g.Review)
+	if err != nil {
+		return nil, err
+	}
+	g.Paths, g.asked = paths, append(slices.Clone(g.asked), refused.path)
+	return g, nil
+}
 
 // ReservedFolder identifies missing database variables before globbing.
 func (GlobFiles) ReservedFolder(name string) bool { return workspace.NamespaceName(name) }
@@ -59,19 +81,19 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(dir), false)
 	if err != nil || bound.Null {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	file, err := bound.Open()
 	if err != nil {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	defer func() { _ = file.Close() }()
 	if info, err := file.Stat(); err != nil || !info.IsDir() {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	listed, err := file.ReadDir(maximum + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	entries := make([]commandsurface.GlobEntry, 0, len(listed))
 	for _, entry := range listed {
@@ -85,10 +107,8 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 	return entries, nil
 }
 
-// Entry reports a literal component without following a final link. A
-// component outside read authority, such as an ancestor of an admitted root,
-// is not observed: it continues the walk, and only an admitted directory
-// beneath it can list or match.
+// Entry reports a literal component without following a final link.
+// Ancestors of an attached root allow traversal without observation.
 func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobEntry, bool, error) {
 	if e, ok, err := g.databaseEntry(ctx, path); ok {
 		return e, err == nil, err
@@ -101,10 +121,7 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err != nil {
-		if refusal := globRefusal(err); refusal != nil {
-			return commandsurface.GlobEntry{}, false, refusal
-		}
-		return commandsurface.GlobEntry{Dir: true}, true, nil
+		return commandsurface.GlobEntry{}, false, globRefusal(path, err)
 	}
 	if bound.Null {
 		return commandsurface.GlobEntry{}, false, nil
@@ -114,10 +131,14 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	}
 	stat, err := bound.Stat(false)
 	if err != nil {
-		return commandsurface.GlobEntry{}, false, globRefusal(err)
+		return commandsurface.GlobEntry{}, false, globRefusal(path, err)
 	}
 	link := stat.Mode&os.ModeSymlink != 0
-	return commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}, true, nil
+	found := commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}
+	if place := g.Paths.Place(path, false); link && g.Review != nil && filepath.IsAbs(place) && place != g.Paths.Absolute(path) {
+		found.Refused = globRefusal(path, surveyPathEscapeReject(g.Paths.context, path))
+	}
+	return found, true, nil
 }
 
 // Admit applies the invocation's read authority, with its boundary, to the
@@ -137,10 +158,10 @@ func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
 		return false, nil
 	}
 	if err == nil {
-		_, err = ResolveRead(ctx, g.Paths.boundary, g.Paths.context, filepath.Join(bound.Resolved.Root.Path, bound.exactRelative))
+		_, err = bound.Stat(false)
 	}
 	if err != nil {
-		return false, globRefusal(err)
+		return false, globRefusal(path, err)
 	}
 	return true, nil
 }
@@ -180,11 +201,20 @@ func globOperand(path string) string {
 	return path
 }
 
-// globRefusal keeps cancellation and resource limits; any other refusal means
-// the walk observes nothing at that path, and the literal word reaches the
-// operation's own path authority.
-func globRefusal(err error) error {
+type globRefusalError struct {
+	path string
+	err  error
+}
+
+func (e globRefusalError) Error() string   { return e.err.Error() }
+func (e globRefusalError) Unwrap() error   { return e.err }
+func (globRefusalError) GlobRefusal() bool { return true }
+
+// Only path refusals may yield to a permitted sibling. Resource limits and
+// cancellation stop the walk, and a missing path is simply not a match.
+func globRefusal(path string, err error) error {
 	var pathErr *PathError
+	var reject *toolrejection.ToolReject
 	switch {
 	case err == nil:
 		return nil
@@ -192,6 +222,16 @@ func globRefusal(err error) error {
 		return err
 	case errors.As(err, &pathErr) && pathErr.Code == policycode.CommandLimitExceeded:
 		return err
+	case errors.As(err, &reject):
+		if reject.Code == policycode.CommandLimitExceeded {
+			return err
+		}
+		return globRefusalError{path: path, err: err}
+	}
+	if ref, ok := osrefusal.Classify(err, globOperand(path)); ok {
+		data := ref.Facts()
+		data["creation_required"] = false
+		return globRefusalError{path: path, err: toolrejection.Restate(err, &toolrejection.ToolReject{Code: policycode.SystemPathUnavailable, Data: data})}
 	}
 	return nil
 }

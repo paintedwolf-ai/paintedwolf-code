@@ -132,6 +132,9 @@ func TestNpmPublishReadsThePackageItRunsOn(t *testing.T) {
 	}{
 		{command: "npm publish", local: true},
 		{command: "npm publish --tag next --access=public", local: true},
+		{command: "npm publish --dry-run --no-git-checks ./private", local: true},
+		{command: "npm publish --unlisted private"},
+		{command: "npm publish --unlisted=private", local: true},
 		{command: "npm unpublish root@1.0.0", local: true},
 		{command: "npm publish", cwd: "public"},
 		{command: "npm publish", cwd: "private", local: true},
@@ -186,6 +189,15 @@ func TestEnvironmentEndpointAppliesToTheProgramAndServiceThatReadIt(t *testing.T
 						used = general
 					}
 					got := ResolveEffectReach("command", map[string]any{"command": command, "env": env}, "/project", nil)
+					var names, values []string
+					for key, value := range env {
+						names = append(names, key)
+						values = append(values, value.(string))
+					}
+					stage := ResolveEffectReach("command", map[string]any{"command": command, "environment_names": names, "environment_values": values}, "/project", nil)
+					if stage != got {
+						t.Errorf("%s with %v: installed stage %q, declared %q", command, env, stage, got)
+					}
 					// A remote endpoint for another service may leave the reach unproven.
 					settled := general != remote && storage != remote && identity != remote
 					if (got == EffectReachLocal && used != local) || (got != EffectReachLocal && used == local && settled) {
@@ -205,6 +217,28 @@ func TestEnvironmentEndpointAppliesToTheProgramAndServiceThatReadIt(t *testing.T
 	} {
 		if got := ResolveEffectReach("command", map[string]any{"command": command, "env": env}, "/project", nil); got == EffectReachLocal {
 			t.Errorf("%q is local", command)
+		}
+	}
+}
+
+func TestEveryApplicableEndpointMustBeLocal(t *testing.T) {
+	project := t.TempDir()
+	testutil.FailErr(t, "write package", os.WriteFile(filepath.Join(project, "package.json"), []byte("{\"name\":\"example\"}"), 0600))
+	for _, tc := range []struct{ command, a, b string }{
+		{"npm publish", "npm_config_registry", "NPM_CONFIG_REGISTRY"},
+		{"aws s3api delete-bucket --bucket example", "AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL_S3API"},
+	} {
+		for _, a := range []string{localRegistry, remoteRegistry} {
+			for _, b := range []string{localRegistry, remoteRegistry} {
+				for _, args := range []map[string]any{
+					{"command": tc.command, "env": map[string]string{tc.a: a, tc.b: b}},
+					{"command": tc.command, "environment_names": []string{tc.b, tc.a}, "environment_values": []string{b, a}},
+				} {
+					if got := ResolveEffectReach("command", args, project, []string{project}); (got == EffectReachLocal) != (a == localRegistry && b == localRegistry) {
+						t.Errorf("classified %v as %s", args, got)
+					}
+				}
+			}
 		}
 	}
 }

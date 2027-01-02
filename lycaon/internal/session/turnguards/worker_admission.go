@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,23 +18,11 @@ func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
 	}
 	return workeradmission.WorkerCycleGuardDeps{
 		Workers: m.workerQueue,
-		MaxWorkers: func(ctx context.Context, sessionID string) int {
+		Limits: func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
 			if m.workflows == nil {
-				return 0
+				return workflowfacts.ParallelTaskLimits{}, nil
 			}
-			return m.workflows.Ambient.ParallelTaskMaxWorkers(ctx, sessionID)
-		},
-		MaxReadWorkers: func(ctx context.Context, sessionID string) int {
-			if m.workflows == nil {
-				return 0
-			}
-			return m.workflows.Ambient.ParallelTaskMaxReadWorkers(ctx, sessionID)
-		},
-		MaxWriteWorkers: func(ctx context.Context, sessionID string) int {
-			if m.workflows == nil {
-				return 0
-			}
-			return m.workflows.Ambient.ParallelTaskMaxWriteWorkers(ctx, sessionID)
+			return m.workflows.Ambient.ParallelTaskLimits(ctx, sessionID)
 		},
 		PendingObligations: func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
 			if m.workflows == nil {
@@ -63,12 +50,12 @@ func (m *Service) observeAskWorkerWrites(ctx context.Context, sess *api.Session,
 	}
 	var reject *toolrejection.ToolReject
 	switch tool {
-	case toolcontract.ToolTask:
-		reject = toolrejection.AsToolReject(workeradmission.RequireAskReadScope(tool, identity.MutationCapable, true, identity.Scope))
+	case startWorkerRow:
+		reject = toolrejection.AsToolReject(workeradmission.RequireAskReadScope(identity.MutationCapable, true, identity.Scope))
 		if reject != nil && identity.AgentType != "" {
 			reject.Data["agent_type"] = identity.AgentType
 		}
-	case toolcontract.ToolInstructWorker:
+	case instructWorkerRow:
 		if m.checkAskInstruction != nil {
 			reject = toolrejection.AsToolReject(m.checkAskInstruction(ctx, sess.ID, args))
 		}

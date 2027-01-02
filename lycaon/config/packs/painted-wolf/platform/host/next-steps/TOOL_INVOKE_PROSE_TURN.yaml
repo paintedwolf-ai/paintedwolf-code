@@ -1,4 +1,5 @@
 steps:
-  - tool: "complete_leg"
-    say: "Submit {% if load %}{{ load }}, then {% endif %}{{ call }} with the actual complete, partial, or blocked result and its observed evidence."
+  - record: "deliveries"
+    set: {leg_status: "partial", summary: "THE RESULT ITSELF"}
+    say: "Deliver with {% if load %}{{ load }}, then {% endif %}{{ call }}, the actual status (complete, partial or blocked) and the observed evidence in `findings`."
     otherwise: "Reply using the current closeout format and end the turn."

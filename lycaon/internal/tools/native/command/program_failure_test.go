@@ -200,7 +200,7 @@ func TestCommandToolPropagatesFailureTrackerToProgramRuntime(t *testing.T) {
 		testutil.FailErr(t, "begin parent receipt", err)
 		callTC := tc
 		callTC.Identity.ToolCallID = callID
-		callTC.Invocation.ID = parent.ID
+		callTC.Invocation = tools.RecordedInvocation(parent, f.Recorder, testdbseed.DefaultProjectID, f.Session, callTC.Identity.MessageID, callID, "command", parent.ArgsDigest, contract)
 		_, err = tool.Run(t.Context(), map[string]any{"command": "false"}, callTC)
 		return err
 	}

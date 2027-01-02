@@ -1,0 +1,63 @@
+spec_version: "1.0"
+id: SYNTAX_CHECK_FINDINGS
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.syntax_age_unknown, paintedwolf.syntax_check_reported, paintedwolf.syntax_earlier, paintedwolf.syntax_expected, paintedwolf.syntax_files_left_out, paintedwolf.syntax_found, paintedwolf.syntax_more, paintedwolf.syntax_new, paintedwolf.syntax_unchecked_failed, paintedwolf.syntax_unchecked_limit, paintedwolf.syntax_unchecked_stopped, paintedwolf.syntax_unchecked_time]
+when: paintedwolf.syntax_check_reported
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:syntax_check
+message: the syntax check could not read all of a changed file
+what: >-
+  The change is made.{% if paintedwolf.syntax_found %} The syntax check could not read all of {{ paintedwolf.syntax_found }}.{% endif %}{% if paintedwolf.syntax_new %} New with this change: {{ paintedwolf.syntax_new }}.{% endif %}{% if paintedwolf.syntax_age_unknown %} New or there before, which the check could not tell: {{ paintedwolf.syntax_age_unknown }}.{% endif %}{% if paintedwolf.syntax_earlier %} There before, in or beside the changed lines: {{ paintedwolf.syntax_earlier }}.{% endif %}{% if paintedwolf.syntax_expected %} What the check expected: {{ paintedwolf.syntax_expected }}.{% endif %}{% if paintedwolf.syntax_more %} More places like these are in {{ paintedwolf.syntax_more }}.{% endif %}{% if paintedwolf.syntax_files_left_out %} Changed files that the syntax check could not read completely and that are not named here: {{ paintedwolf.syntax_files_left_out }}.{% endif %}{% if paintedwolf.syntax_unchecked_time %} Syntax not checked, because the check ran out of time: {{ paintedwolf.syntax_unchecked_time }}.{% endif %}{% if paintedwolf.syntax_unchecked_limit %} Syntax not checked, because the check reached its limit on size, depth or memory: {{ paintedwolf.syntax_unchecked_limit }}.{% endif %}{% if paintedwolf.syntax_unchecked_stopped %} Syntax not checked, because the call was stopped before: {{ paintedwolf.syntax_unchecked_stopped }}.{% endif %}{% if paintedwolf.syntax_unchecked_failed %} Syntax not checked, because the check itself failed: {{ paintedwolf.syntax_unchecked_failed }}.{% endif %}
+cause: >-
+  {% if paintedwolf.syntax_found %}This is how Painted Wolf Code's own parser reads the text. It can misread text that the language accepts.{% else %}{% if paintedwolf.syntax_files_left_out %}This is how Painted Wolf Code's own parser reads the text. It can misread text that the language accepts.{% endif %}{% endif %}
+fix: >-
+  {% if paintedwolf.syntax_new %}Look at the new places, and correct what you did not mean to write.{% endif %}{% if paintedwolf.syntax_age_unknown %} Look at the places that may be new, and correct what you did not mean to write.{% endif %}{% if paintedwolf.syntax_found %} Leave text that is as you meant it.{% endif %}
+instead: The language's own compiler or checker decides whether a file is valid
+x-paintedwolf-scenarios:
+  - id: new
+    vars:
+      tool: command
+      syntax_check_reported: true
+      syntax_found: [src/main.go]
+      syntax_new: ['src/main.go:12:5 `func main( {`']
+      syntax_expected: ['src/main.go:12:5 `)`']
+    expect_contains:
+      - 'New with this change: src/main.go:12:5'
+  - id: earlier
+    vars:
+      tool: command
+      syntax_check_reported: true
+      syntax_found: [src/main.go]
+      syntax_earlier: ['src/main.go:12:5 `func main( {`']
+  - id: new_and_earlier
+    vars:
+      tool: command
+      syntax_check_reported: true
+      syntax_found: [src/main.go]
+      syntax_new: ['src/main.go:12:5 `func main( {`']
+      syntax_earlier: ['src/main.go:14:1 `}}`']
+      syntax_more: [src/main.go]
+  - id: age_unknown
+    vars:
+      tool: command
+      syntax_check_reported: true
+      syntax_found: [src/main.go]
+      syntax_age_unknown: ['src/main.go:12:5 `func main( {`']
+  - id: unchecked
+    vars:
+      tool: command
+      syntax_check_reported: true
+      syntax_unchecked_time: [src/main.go]
+      syntax_unchecked_limit: [src/b.go]
+      syntax_unchecked_failed: [src/c.go]
+      syntax_unchecked_stopped: [src/d.go]
+  - id: landing
+    vars:
+      tool: command
+      syntax_check_reported: true
+      syntax_found: [src/main.go, src/b.go]
+      syntax_new: ['src/main.go:12:5 `func main( {`', 'src/b.go:3:1 `}}`']
+      syntax_files_left_out: 3

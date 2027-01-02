@@ -35,6 +35,11 @@ type Deps struct {
 	DataDir         string
 }
 
+type stashOperator interface {
+	Stash(ctx context.Context, dir, message string) error
+	Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error)
+}
+
 type Handler struct {
 	Board           *board.SnapshotBuilder
 	CommitDrafter   compaction.Summarizer

@@ -194,8 +194,8 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 	projectID := workspaceProjectFromContext(ctx, projKey)
 	metaDir := enginepaths.MetaDirForBranchRoot(binding.Root)
 	cv, snap, err := services.coordinator.ClaimSelectedView(ctx, claim.ClaimRequest{
-		HiddenPaths: m.hiddenEnginePaths(),
-		HiddenNames: m.hiddenEngineNames(),
+		HiddenPaths: m.placement.hiddenEnginePaths(),
+		HiddenNames: m.placement.hiddenEngineNames(),
 		Identity: claim.ClaimIdentity{
 			WorkerID:         binding.ID,
 			ProjectID:        projectID,
@@ -203,7 +203,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 			SourceGeneration: 1,
 		},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
+			RuntimeDir:     workerRuntimeDir(m.placement.branchRoot, binding.Root),
 			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
 			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
 			BranchDir:      binding.Root,
@@ -216,10 +216,8 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		ParentCheckpointIDs: parents.CheckpointIDs,
 		Hooks: claim.ClaimHooks{
 			Retention:         services.retention,
-			VerifyConfinement: m.selector.VerifyViewConfinement,
+			VerifyConfinement: m.placement.selector.VerifyViewConfinement,
 			PrivateGit:        services.privateGit,
-			Quiesce:           viewWritersHeldByBarrier,
-			FlushClient:       viewWritersHeldByBarrier,
 			Observations:      tracker,
 		},
 	}, choice.Adapter, choice.Probe)
@@ -272,11 +270,6 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	return nil
 }
 
-// viewWritersHeldByBarrier is the barrier's writer step for an engine-served view. The server holds
-// every mutation at the gate for the barrier's whole span, including from a worker's background
-// process, so there is nothing further to stop and no writable mapping the engine holds.
-func viewWritersHeldByBarrier(context.Context, string) error { return nil }
-
 // refuseLiveBranchView stops a rebuild from recursing through a mount or discarding an unsettled
 // view. A record whose view something else settled, such as recovery, no longer holds the branch.
 func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
@@ -290,6 +283,11 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 	if services.coordinator.SettlementUnresolved(jobID) {
 		return fmt.Errorf("%w: view %q", claim.ErrSettlementUnresolved, jobID)
 	}
+	leave, err := holdFolder(context.Background(), branchRoot, soleUse)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	branchClaimsMu.RLock()
 	rec := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()
@@ -300,7 +298,7 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 		if err := settleMaterializedBranchView(context.Background(), rec.layered); err != nil {
 			return err
 		}
-		m.forgetBranchViews(branchRoot)
+		m.views.forget(branchRoot)
 		releaseBranchClaimState(branchRoot)
 		return nil
 	}
@@ -354,7 +352,7 @@ func (m *Manager) createBranchSkeleton(
 		return nil, err
 	}
 	if purpose == rebuildWorker {
-		if err := removeReleasedTree(ctx, m.stateRoot, project, branchRoot, m, nil); err != nil {
+		if err := removeReleasedTree(ctx, m.placement.stateRoot, project, branchRoot, m, nil, false); err != nil {
 			return nil, err
 		}
 		if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
@@ -378,19 +376,19 @@ func (m *Manager) createBranchSkeleton(
 	tree := verifiedTree{root: branchRoot, identity: identity}
 	if purpose == newWorker {
 		if err := project.Mkdir(metaName, 0o700); err != nil {
-			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.placement.stateRoot, project, tree, nil, nil))
 		}
 	}
-	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
+	binding := &Binding{ID: jobID, StateRoot: m.placement.stateRoot, Root: branchRoot, preparing: identity}
 	meta.Preparing = identity
 	dir, err := fspath.OpenDirectory(project, metaName, nil)
 	if err != nil {
-		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.placement.stateRoot, project, tree, nil, nil))
 	}
 	defer func() { _ = dir.Close() }()
 	if purpose == newWorker {
 		if err := writeHeldMeta(dir, meta, firstRecord); err != nil {
-			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, dir))
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.placement.stateRoot, project, tree, nil, dir))
 		}
 	} else if err := writeHeldMeta(dir, meta, replaceRecord); err != nil {
 		return nil, errors.Join(classifyProvisionError(err), binding.withdrawReplacement(context.WithoutCancel(ctx), project, dir))
@@ -404,7 +402,7 @@ func (m *Manager) createBranchSkeleton(
 			// The reservation caller rolls back the whole unpublished binding.
 			return binding, classifyProvisionError(err)
 		}
-		return nil, errors.Join(classifyProvisionError(err), binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project))
+		return nil, errors.Join(classifyProvisionError(err), binding.discardFailedCopy(context.WithoutCancel(ctx), m.placement.stateRoot, project))
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
 	return binding, nil

@@ -7,11 +7,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // A retired tool keeps its tier only when command still reaches its operation.
+// A command that only runs others has none: each of those has its own.
 func TestRetiredToolsHoldNoToolTier(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "agent-public-retirements.json"))
@@ -34,10 +37,19 @@ func TestRetiredToolsHoldNoToolTier(t *testing.T) {
 		}
 		// A successor list names tools; a content contract replaces a tool with no operation.
 		var successors []string
-		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared {
+		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared && toolcontract.IsCommandOperation(tool) && !onlyRunsCommands(t, tool) {
 			t.Errorf("retired tool %s lost the operation tier command reaches", tool)
 		}
 	}
+}
+
+func onlyRunsCommands(t *testing.T, name string) bool {
+	t.Helper()
+	spec, ok, err := commandprogram.ResolveCommand(commandprogram.Fields{{Value: name}})
+	testutil.FailErr(t, "resolve "+name, err)
+	return ok && len(spec.Effects) > 0 && !slices.ContainsFunc(spec.Effects, func(effect toolcontract.EffectRequirement) bool {
+		return !slices.Equal(effect.Requires, []string{"child-dispatch"})
+	})
 }
 
 // TestEveryNativeToolDeclaresATier checks approval classification coverage.

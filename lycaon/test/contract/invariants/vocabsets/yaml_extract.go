@@ -7,9 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"gopkg.in/yaml.v3"
 )
 
 func extractYAMLSets(r *invariants.Run) []LiteralSet {
@@ -31,7 +32,6 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	}
 	noticeTemplates(r, out)
 	assessmentFields(r, out)
-	conditionProfiles(r, out)
 	for i, set := range out {
 		if detectorMetadata(set) {
 			out[i].NonSet = "rule provenance or annotation"
@@ -43,14 +43,21 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	return out
 }
 
-func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]LiteralSet) {
+func walkYAMLNode(node *yaml.Node, rel, marker, location string, out *[]LiteralSet) {
 	if node == nil {
 		return
 	}
+	if node.LineComment != "" {
+		marker = node.LineComment
+	}
 	if node.Kind == yaml.MappingNode {
+		// A marker behind a one-line mapping is about the sequence inside it.
+		if node.Style&yaml.FlowStyle == 0 {
+			marker = ""
+		}
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := node.Content[i].Value
-			walkYAMLNode(node.Content[i+1], rel, key, invariants.YAMLChild(location, key), out)
+			walkYAMLNode(node.Content[i+1], rel, marker, invariants.YAMLChild(location, key), out)
 		}
 		return
 	}
@@ -70,7 +77,7 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 				*out = append(*out, LiteralSet{
 					File:     rel,
 					Location: location,
-					Domain:   yamlBinding(node, parentKey),
+					Domain:   yamlBinding(marker),
 					NonSet:   yamlOrder(rel, location),
 					Line:     node.Line,
 					Lang:     "yaml",
@@ -85,17 +92,14 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 		if node.Kind == yaml.SequenceNode {
 			loc += fmt.Sprintf("/%d", i)
 		}
-		walkYAMLNode(child, rel, "", loc, out)
+		walkYAMLNode(child, rel, marker, loc, out)
 	}
 }
 
-// Only schema markers supplied by the vocabulary generator identify a
-// domain. A matching list elsewhere remains an independent candidate.
-func yamlBinding(node *yaml.Node, key string) string {
-	if key != "enum" && key != "values" {
-		return ""
-	}
-	name, found := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(node.LineComment, "#")), "codegen:")
+// Only markers that the vocabulary generator reads identify a domain. A
+// matching list elsewhere remains an independent candidate.
+func yamlBinding(marker string) string {
+	name, found := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(marker, "#")), "codegen:")
 	if !found {
 		return ""
 	}

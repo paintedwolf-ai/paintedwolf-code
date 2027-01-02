@@ -28,14 +28,66 @@ type ResolvedAgentsMD struct {
 	Path string // repo-relative POSIX path, e.g. "lycaon/AGENTS.md"
 }
 
+// chainResolver answers one batch of paths, looking up each root and each
+// AGENTS.md location once. A later batch needs a new resolver to see changes.
+type chainResolver struct {
+	roots map[string]rootLookup
+	files map[agentsMDLocation]agentsMDLookup
+}
+
+type rootLookup struct {
+	canonical string
+	err       error
+}
+
+type agentsMDLocation struct{ root, rel string }
+
+type agentsMDLookup struct {
+	found *ResolvedAgentsMD
+	err   error
+}
+
+func (c *chainResolver) root(absRoot string) (string, error) {
+	if known, ok := c.roots[absRoot]; ok {
+		return known.canonical, known.err
+	}
+	canonical, err := canonicalRoot(absRoot)
+	if c.roots == nil {
+		c.roots = map[string]rootLookup{}
+	}
+	c.roots[absRoot] = rootLookup{canonical: canonical, err: err}
+	return canonical, err
+}
+
+func (c *chainResolver) find(root, relSlash string) (*ResolvedAgentsMD, error) {
+	at := agentsMDLocation{root: root, rel: relSlash}
+	if known, ok := c.files[at]; ok {
+		return known.found, known.err
+	}
+	found, err := findAgentsMD(root, relSlash)
+	if c.files == nil {
+		c.files = map[agentsMDLocation]agentsMDLookup{}
+	}
+	c.files[at] = agentsMDLookup{found: found, err: err}
+	return found, err
+}
+
 // ResolveChainMetadata returns the runtime chain paths without reading bodies.
 func ResolveChainMetadata(absRoot string, relPath string) ([]ResolvedAgentsMD, error) {
-	chain, err := resolveChainWithinRoot(absRoot, relPath)
+	chains := chainResolver{}
+	return chains.resolve(absRoot, relPath)
+}
+
+func (c *chainResolver) resolve(absRoot string, relPath string) ([]ResolvedAgentsMD, error) {
+	root, err := c.root(absRoot)
 	if err != nil {
 		return nil, err
 	}
-	overlayRel := settingsoverlay.Rel(protectedpath.AgentsMDFileName)
-	overlay, err := findAgentsMD(absRoot, overlayRel)
+	chain, err := c.ancestors(root, relPath)
+	if err != nil {
+		return nil, err
+	}
+	overlay, err := c.find(root, settingsoverlay.Rel(protectedpath.AgentsMDFileName))
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +167,8 @@ func ListIndex(ctx context.Context, absRoot string) ([]ResolvedAgentsMD, error) 
 	return out, nil
 }
 
-// resolveChainWithinRoot collects ancestor AGENTS.md files for relPath under absRoot.
-func resolveChainWithinRoot(absRoot string, relPath string) ([]ResolvedAgentsMD, error) {
-	root, err := canonicalRoot(absRoot)
-	if err != nil {
-		return nil, err
-	}
+// ancestors collects the AGENTS.md files from root down to relPath's folder.
+func (c *chainResolver) ancestors(root string, relPath string) ([]ResolvedAgentsMD, error) {
 	relSlash, err := normalizeRelPath(relPath)
 	if err != nil {
 		return nil, err
@@ -133,7 +181,7 @@ func resolveChainWithinRoot(absRoot string, relPath string) ([]ResolvedAgentsMD,
 
 	var chain []ResolvedAgentsMD
 	rootAgents := protectedpath.AgentsMDFileName
-	if resolved, loadErr := findAgentsMD(root, rootAgents); loadErr != nil {
+	if resolved, loadErr := c.find(root, rootAgents); loadErr != nil {
 		return nil, loadErr
 	} else if resolved != nil {
 		chain = append(chain, *resolved)
@@ -152,7 +200,7 @@ func resolveChainWithinRoot(absRoot string, relPath string) ([]ResolvedAgentsMD,
 				prefix = prefix + "/" + part
 			}
 			agentsRel := filepath.ToSlash(filepath.Join(prefix, protectedpath.AgentsMDFileName))
-			resolved, loadErr := findAgentsMD(root, agentsRel)
+			resolved, loadErr := c.find(root, agentsRel)
 			if loadErr != nil {
 				return nil, loadErr
 			}
@@ -179,23 +227,13 @@ func chainDirectory(root string, relSlash string) string {
 	return dirRel
 }
 
-// findAgentsMD returns the regular file at relSlash, or nil when there is none.
-func findAgentsMD(absRoot string, relSlash string) (*ResolvedAgentsMD, error) {
-	absRoot, err := canonicalRoot(absRoot)
-	if err != nil {
-		return nil, err
-	}
-	relSlash, err = normalizeRelPath(relSlash)
-	if err != nil {
-		return nil, err
-	}
-	if err := assertWithinRoot(absRoot, relSlash); err != nil {
-		return nil, err
-	}
-	full := filepath.Join(absRoot, filepath.FromSlash(relSlash))
+// findAgentsMD returns the regular file at relSlash under a canonical root, or
+// nil when there is none.
+func findAgentsMD(root string, relSlash string) (*ResolvedAgentsMD, error) {
+	full := filepath.Join(root, filepath.FromSlash(relSlash))
 	info, err := os.Lstat(full)
 	if err != nil {
-		// Nothing exists below a file either.
+		// Nothing lies below a file.
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, nil
 		}

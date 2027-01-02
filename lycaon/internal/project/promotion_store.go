@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -112,12 +113,16 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
+	advance, err := r.databases.advanceEpoch(ctx, tx, root.ID)
+	if err != nil {
+		return nil, err
+	}
 	// An outcome left by an earlier promotion must not show on this one.
 	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.databases.advanceEpoch(root.ID)
+	advance()
 	lock.changes.Add(1)
 	return promotion, nil
 }
@@ -136,21 +141,23 @@ func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Prom
 	if err != nil {
 		return nil, err
 	}
-	return promotionFromRow(row)
+	promotion, err := promotionFromRow(row)
+	if err != nil {
+		return nil, &UnreadableProjectError{ProjectID: projectID, Err: err}
+	}
+	return promotion, nil
 }
 
-func (r *SQLRegistry) ListPromotions(ctx context.Context) ([]Promotion, error) {
+// PromotingProjects names the projects with a stored promotion, also where the
+// promotion itself cannot be read.
+func (r *SQLRegistry) PromotingProjects(ctx context.Context) ([]string, error) {
 	rows, err := r.queries.ListProjectPromotions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Promotion, 0, len(rows))
+	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		promotion, parseErr := promotionFromRow(row)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		out = append(out, *promotion)
+		out = append(out, row.ProjectID)
 	}
 	return out, nil
 }
@@ -394,12 +401,16 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, nil, err
 	}
+	advance, err := r.databases.advanceEpoch(ctx, tx, root.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
 	publish()
+	advance()
 	lock.changes.Add(1)
-	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
 		r.retired.record(projectID, root.Variable)
 	}

@@ -1,14 +1,19 @@
 package rules
 
 import (
+	"cmp"
+	"context"
+	"fmt"
+
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
 
 // evaluateOrderedRules returns the first rule that denies the call. A rule that
 // could not be evaluated might have denied it, so without another denial its
 // error refuses the call.
-func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
+func evaluateOrderedRules(ctx context.Context, registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
 	var unread error
 	for _, rule := range rules {
 		ok, err := MatchWhen(registry, rule.When, eval)
@@ -21,7 +26,7 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 		if !ok {
 			continue
 		}
-		return outcomeFromThen(rule), nil
+		return rule.Deny(ctx, eval)
 	}
 	if unread != nil {
 		return nil, unread
@@ -29,8 +34,8 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-// fileChangingWorkerTask reports a worker-round call whose named agent's
-// tool profile grants a tool that changes files.
+// fileChangingWorkerTask reports a worker-round call whose named agent can
+// change files.
 func fileChangingWorkerTask(tool string, args map[string]any) bool {
 	return conditions.NamedAgentChangesFiles(tool, args)
 }
@@ -40,18 +45,30 @@ func denyCode(rule RuleEntry) string {
 	return rule.Then.Deny.Code
 }
 
-func outcomeFromThen(rule RuleEntry) *RuleOutcome {
+// Deny returns the denial the rule declares, its text filled for the call.
+func (rule RuleEntry) Deny(ctx context.Context, eval EvalContext) (*RuleOutcome, error) {
 	deny := rule.Then.Deny
+	message, err := conditions.RenderPlanCopy(ctx, deny.Message, eval.BlueprintPath)
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+	}
+	required, err := conditions.RenderPlanCopy(ctx, deny.MinRequired, eval.BlueprintPath)
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+	}
 	// A rule names its code in YAML; posture loading refuses one with no row.
 	code, _ := registered.Lookup(deny.Code)
-	return &RuleOutcome{
-		Allowed:           false,
-		Code:              code,
-		RejectCode:        code,
-		Message:           deny.Message,
-		PhaseRequired:     deny.PhaseRequired,
-		PhaseRequiredName: deny.PhaseRequiredName,
-		MinRequired:       deny.MinRequired,
-		MaxPlaybook:       deny.MaxPlaybook,
+	phase, label, err := deny.phase()
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 	}
+	out := refusal(code, message, phase)
+	out.PhaseRequiredName = label
+	out.MinRequired = cmp.Or(required, message)
+	out.MaxPlaybook = deny.MaxPlaybook
+	return out, nil
+}
+
+func refusal(code policycode.Code, message, phase string) *RuleOutcome {
+	return &RuleOutcome{Code: code, Message: message, PhaseRequired: phase}
 }

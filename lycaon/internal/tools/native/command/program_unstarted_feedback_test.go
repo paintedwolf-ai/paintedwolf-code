@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -375,11 +376,15 @@ func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 					t.Errorf("%s reports %q, want %q\n%s", wait, got, want, joined.Feedback)
 				}
 			}
+			waited := map[string]bool{}
+			for _, job := range f.Background.LedgerJobs(f.Session) {
+				waited[job.Handle] = true
+			}
 			_, err := f.Call(t, t.Context(), "{ "+refused+"; } & pwd")
 			testutil.FailErr(t, "start a job nothing waits for", err)
-			jobs := f.Background.LedgerJobs(f.Session)
+			jobs := slices.DeleteFunc(f.Background.LedgerJobs(f.Session), func(job bgprocess.JobSnapshot) bool { return waited[job.Handle] })
 			if len(jobs) != 1 {
-				t.Fatalf("background jobs = %+v", jobs)
+				t.Fatalf("background jobs nothing waited for = %+v", jobs)
 			}
 			for range 2 {
 				later := refusal("pwd; wait " + jobs[0].Handle)
@@ -391,6 +396,8 @@ func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 	}
 }
 
+// The host adds its one line after what the command printed itself, which may
+// say nothing of the refusal.
 func TestStatementStopDeliversOneDiagnostic(t *testing.T) {
 	for route, tool := range map[string]string{"native": "head", "hosted": ""} {
 		for _, stage := range []string{"admission", "refused", "failed", "already printed"} {
@@ -430,11 +437,15 @@ func TestStatementStopDeliversOneDiagnostic(t *testing.T) {
 				raw, err := f.Call(t, t.Context(), "head -n 1; printf unreachable")
 				testutil.FailErr(t, "run stopped command", err)
 				out := decodeOutcome(t, raw)
-				if invoked != (stage != "admission") || out.Refusal == nil || out.Refusal.Code != code.String() || out.Stdout != "" || strings.Count(out.Stderr, "\n") != 1 {
+				if invoked != (stage != "admission") || out.Refusal == nil || out.Refusal.Code != code.String() || out.Stdout != "" {
 					t.Fatalf("invoked=%v, outcome=%s", invoked, raw)
 				}
-				if stage == "already printed" && out.Stderr != printed {
-					t.Fatalf("producer diagnostic changed: %q", out.Stderr)
+				own := ""
+				if stage == "already printed" {
+					own = printed
+				}
+				if stop, kept := strings.CutPrefix(out.Stderr, own); !kept || strings.Count(stop, "\n") != 1 {
+					t.Fatalf("stderr %q, want %q and one line for the stop", out.Stderr, own)
 				}
 			})
 		}

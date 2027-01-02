@@ -145,7 +145,7 @@ func TestScanEvidenceKeepsTheFolderItsRowNames(t *testing.T) {
 		"no folder named":  {`{"findings":[{"locations":[{"uri":"main.go"}]}]}`, "root-p"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := evidence.BuildEvidenceRecord(roots, "scan_query", nil, tc.body)
+			rec := evidence.BuildEvidenceRecord(roots, "scan_query", nil, evidence.ToolOutput{Body: tc.body})
 			ids := evidence.PathIdentitiesForRecord(rec)
 			if want := (evidence.PathIdentity{RootID: tc.rootID, ScopeRel: "main.go"}); len(ids) != 1 || ids[0] != want {
 				t.Fatalf("flagged files = %+v, want %+v", ids, want)
@@ -160,7 +160,7 @@ func TestRecordKeepsBothFoldersOfOnePath(t *testing.T) {
 	refs, _, _ := twoRoots(t)
 	roots := evidence.CitationRoots{Roots: refs, ActiveRootID: "root-p"}
 	built := evidence.BuildEvidenceRecord(roots, "scan_query", nil,
-		`{"findings":[{"root_id":"root-p","locations":[{"uri":"main.go"}]},{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`)
+		evidence.ToolOutput{Body: `{"findings":[{"root_id":"root-p","locations":[{"uri":"main.go"}]},{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`})
 	loaded := evidence.Record{Handle: "scan#1", Kind: built.Kind, Path: built.Path, RootID: built.RootID}
 	evidence.ApplyRecordAux(&loaded, evidence.CloneRecordForStore(built))
 	evidence.StampDisplayKeys(roots, &loaded)

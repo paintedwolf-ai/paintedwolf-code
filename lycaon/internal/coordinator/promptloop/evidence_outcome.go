@@ -1,8 +1,6 @@
 package promptloop
 
 import (
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -14,14 +12,10 @@ func toolEvidenceEligible(run toolInvocation, tool string, args map[string]any) 
 	if run.hostAnswered || run.reject != nil {
 		return false
 	}
-	// A dispatch record exists only for a worker the producer says it accepted.
-	if binding := evidence.ActiveBinding(); binding.ToolKindForArgs(tool, args) == evidence.KindTask {
-		return run.succeeded() && run.captures.dispatch != nil && strings.TrimSpace(run.captures.dispatch.WorkerID) != ""
-	}
 	if run.succeeded() {
 		return true
 	}
-	if run.receipt == nil || !run.receipt.Invoked ||
+	if run.receipt == nil || !run.receipt.WasInvoked() ||
 		run.receipt.Status != api.InvocationStatusError || run.contract.Evidence() != toolcontract.EvidenceAttempt {
 		return false
 	}

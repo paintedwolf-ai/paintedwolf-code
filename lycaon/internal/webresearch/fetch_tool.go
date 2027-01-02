@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -57,7 +56,8 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if deps.FetchWarmHook != nil && fetched != nil {
 			deps.FetchWarmHook(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID, fetched.URL, fetched.Title, projectDirFrom(tctx))
 		}
-		return appendSecretReceipt(ctx, out), nil
+		recordSecretReceipt(ctx, tctx.Effects.Out)
+		return out, nil
 	})
 }
 
@@ -134,26 +134,31 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	cached := hit
 	if hit {
 		res = fetchResultFromCache(entry)
-		if class, reason := classifyFetchMIME(res.ContentType, rawURLPath(res.URL), []byte(res.Text)); class != mimeTextual {
-			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(res.ContentType), "reason": reason}}
+		if class, reason := classifyFetchMIME(res.ContentType, rawURLPath(res.URL), []byte(res.Text)); class != mimeTextual && class != mimeDocument {
+			return "", nil, fetchTypeReject(res.ContentType, reason)
 		}
 	} else {
 		release, err := acquireFetchBudget(ctx, a, rawURL)
 		if err != nil {
 			return "", nil, err
 		}
-		body, err := a.Crawler.fetchBytes(ctx, FetchOptions{URL: rawURL})
+		limits := a.Budget.limits.Read
+		body, err := a.Crawler.fetchBytes(ctx, FetchOptions{URL: rawURL, Read: limits})
 		release()
 		if err != nil {
 			return "", nil, err
 		}
-		if isImageMIME(body.ContentType) || isImageExtension(rawURLPath(body.URL)) {
+		class, reason := classifyFetchMIME(body.ContentType, rawURLPath(body.URL), body.Body)
+		if class == mimeVisual {
 			return handleFetchVisual(ctx, a, body)
 		}
-		if class, reason := classifyFetchMIME(body.ContentType, rawURLPath(body.URL), body.Body); class != mimeTextual {
-			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(body.ContentType), "reason": reason}}
+		if class != mimeTextual && class != mimeDocument {
+			return "", nil, fetchTypeReject(body.ContentType, reason)
 		}
-		res = fetchTextResult(body)
+		res, err = a.Crawler.convert(ctx, body, class, limits)
+		if err != nil {
+			return "", nil, err
+		}
 		fetched = &res
 		ext = fetchCacheExt(res)
 		// Redirecting URLs retain the caller's cache key.
@@ -163,7 +168,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	stateFetchStatus(a.Tctx, res.Status)
 	if a.Offset > 0 && a.Limit > 0 {
 		noteRetrievedFrom(a.Tctx, res.URL)
-		return FormatFetchRange(res.URL, res.Text, a.Offset, a.Limit), fetched, nil
+		return FormatFetchRange(res, a.Offset, a.Limit), fetched, nil
 	}
 	var outline fileoutline.Result
 	if len(res.Text) > inlineFullMaxBytes {
@@ -171,21 +176,6 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	}
 	noteRetrievedFrom(a.Tctx, res.URL)
 	return FormatFetchResult(res, outline, hit, cached), fetched, nil
-}
-
-func isImageMIME(contentType string) bool {
-	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	return strings.HasPrefix(ct, "image/") || ct == "image/svg+xml"
-}
-
-func isImageExtension(urlPath string) bool {
-	ext := strings.ToLower(path.Ext(strings.TrimSpace(urlPath)))
-	switch ext {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico":
-		return true
-	default:
-		return false
-	}
 }
 
 func mapFetchToolErr(err error) error {
@@ -213,7 +203,6 @@ func mapFetchToolErr(err error) error {
 		return &toolrejection.ToolReject{
 			Code: policycode.FetchUrlBodyTooLarge,
 			Data: map[string]any{
-				"bytes":          tooLarge.Actual,
 				"max_bytes":      tooLarge.Limit,
 				"resource_limit": true,
 			},
@@ -236,6 +225,13 @@ func mapFetchToolErr(err error) error {
 	return err
 }
 
+func fetchTypeReject(contentType, reason string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.FetchUrlTypeUnsupported,
+		Data: map[string]any{"content_type": mediaTypeOnly(contentType), "reason": reason},
+	}
+}
+
 func acquireFetchBudget(ctx context.Context, a fetchURLToolArgs, rawURL string) (func(), error) {
 	b := a.Budget
 	if b == nil {
@@ -250,7 +246,7 @@ func noteRetrievedFrom(tctx tools.ToolContext, observedURL string) {
 		return
 	}
 	if host := fetchProvenanceHost(observedURL); host != "" && host != "unknown" {
-		tctx.Effects.Out.RetrievedFrom = host
+		tctx.Effects.Out.Retrieval.Source = host
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,8 +16,9 @@ func (l *modelTurn) effectiveCompactionConfig(ctx context.Context, sess *api.Ses
 	var cfg compaction.CompactionConfig
 	hasConfig := false
 	if l != nil && l.Deps.CompactionConfig != nil {
-		cfg = l.Deps.CompactionConfig(ctx, sess)
-		hasConfig = true
+		var err error
+		cfg, err = l.Deps.CompactionConfig(ctx, sess)
+		hasConfig = err == nil
 	}
 	return cfg, hasConfig
 }
@@ -27,15 +29,35 @@ func (l *modelTurn) recoverFromContextOverflow(
 	sessionID string,
 	history []api.Message,
 	st *promptLoopTurnState,
-	surfaceID string,
 	callProvider, callModel string,
 	transcriptEstimate int,
 	tooSmall *failure.ProviderContextTooSmallError,
-) []api.Message {
+) ([]api.Message, error) {
 	if tooSmall == nil {
-		return history
+		return history, nil
+	}
+	if st != nil {
+		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
 	reportedWindow := tooSmall.MaxContext
+	var cfg compaction.CompactionConfig
+	if l.Deps.CompactionConfig != nil {
+		var err error
+		cfg, err = l.Deps.CompactionConfig(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		cfg = compaction.DefaultCompactionConfig()
+		if reportedWindow > 0 {
+			cfg.ModelContextWindow = reportedWindow
+		}
+		cfg.HardCeilingTokens = 0
+		cfg.TargetTokens = 0
+		if normalized, err := compaction.NormalizeConfig(cfg); err == nil {
+			cfg = normalized
+		}
+	}
 	providerID := strings.TrimSpace(tooSmall.ProviderID)
 	if providerID == "" {
 		providerID = strings.TrimSpace(callProvider)
@@ -56,17 +78,17 @@ func (l *modelTurn) recoverFromContextOverflow(
 	} else if l.Tools != nil && l.Tools.Deps.CompactOversizedToolResults != nil {
 		_ = l.Tools.Deps.CompactOversizedToolResults(ctx, sessionID, sess)
 		if l.Tools.Deps.ReloadHistory != nil {
-			if reloaded, err := l.Tools.Deps.ReloadHistory(ctx, sessionID, sess, surfaceID); err == nil && len(reloaded) > 0 {
+			if reloaded, err := l.Tools.Deps.ReloadHistory(ctx, sessionID, sess); err == nil && len(reloaded) > 0 {
 				compacted = reloaded
 			}
 		}
 	}
 	compacted = messageview.PreserveRequestIntent(compacted, history)
-	compacted = l.compactHistoryToWindow(ctx, sess, sessionID, compacted, reportedWindow)
+	compacted = l.compactHistoryToWindow(ctx, sess, sessionID, compacted, reportedWindow, cfg)
 	if st != nil {
 		st.history = compacted
 	}
-	return compacted
+	return compacted, nil
 }
 
 func (l *modelTurn) compactHistoryToWindow(
@@ -75,21 +97,10 @@ func (l *modelTurn) compactHistoryToWindow(
 	sessionID string,
 	history []api.Message,
 	reportedWindow int,
+	cfg compaction.CompactionConfig,
 ) []api.Message {
 	if len(history) == 0 {
 		return history
-	}
-	cfg, ok := l.effectiveCompactionConfig(ctx, sess)
-	if !ok {
-		cfg = compaction.DefaultCompactionConfig()
-		if reportedWindow > 0 {
-			cfg.ModelContextWindow = reportedWindow
-		}
-		cfg.HardCeilingTokens = 0
-		cfg.TargetTokens = 0
-		if normalized, err := compaction.NormalizeConfig(cfg); err == nil {
-			cfg = normalized
-		}
 	}
 	targetTokens := cfg.TargetTokens
 	if reportedWindow > 0 && (targetTokens <= 0 || targetTokens >= reportedWindow) {
@@ -136,7 +147,7 @@ func (l *modelTurn) compactHistoryToWindow(
 		if fitCfg.KeepRecentMessages <= 0 || fitCfg.KeepRecentMessages >= len(ctxMsgs) {
 			fitCfg.KeepRecentMessages = max(1, len(ctxMsgs)/2)
 		}
-		fitted := compaction.DeterministicFitWithReserve(fitCfg, ctxMsgs, maxTokens, 0)
+		fitted := compaction.DeterministicFitWithReserve(ctx, fitCfg, ctxMsgs, maxTokens, 0)
 		if len(fitted) > 0 {
 			ctxMsgs = fitted
 		}

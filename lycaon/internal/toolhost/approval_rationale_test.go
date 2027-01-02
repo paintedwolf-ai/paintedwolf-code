@@ -41,10 +41,6 @@ func (m memProgress) Snapshot(_ context.Context, _ string) (progress.Snapshot, e
 	return progress.Snapshot{Rows: m.rows}, nil
 }
 
-type rootID struct{}
-
-func (rootID) RootSessionID(_ context.Context, sessionID string) string { return sessionID }
-
 type scriptedGenerator struct {
 	mu          sync.Mutex
 	out         string
@@ -111,6 +107,10 @@ func (p *patchCapture) PollCheckpoint(context.Context, string) (*hitl.Checkpoint
 func (p *patchCapture) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (p *patchCapture) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (p *patchCapture) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -163,7 +163,7 @@ func newHarness(t *testing.T, generator briefing.Generator) harness {
 func attachRequest(checkpointID string) toolapproval.AIRationaleAttachRequest {
 	return toolapproval.AIRationaleAttachRequest{
 		CheckpointID: checkpointID,
-		ToolContext:  tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", WorkerJobID: "job-1", ToolCallID: "tc1"}},
+		ToolContext:  tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", RootSessionID: "s1", WorkerJobID: "job-1", ToolCallID: "tc1"}},
 		Tool:         "command", Args: map[string]any{"command": "git push"},
 		Explanation: &hitl.ApprovalExplanation{What: "SUPPLIED_WHAT", Who: "SUPPLIED_WHO", IfWrong: "SUPPLIED_IF_WRONG"},
 	}
@@ -191,7 +191,7 @@ func TestApprovalRationalePatchesOneSentenceFromLiveEvidence(t *testing.T) {
 	generator := &scriptedGenerator{out: "Pushes the branch the user asked to ship. This advances the goal."}
 	h := newHarness(t, generator)
 	h.deps.Cause = memCause{read: cause(), refs: refs}
-	h.deps.Workers, h.deps.Progress, h.deps.Root = memWorkers{task: &api.WorkerTask{Brief: "SUPPLIED_BRIEF"}}, memProgress{rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "SUPPLIED_STEP"}}}, rootID{}
+	h.deps.Workers, h.deps.Progress = memWorkers{task: &api.WorkerTask{Brief: "SUPPLIED_BRIEF"}}, memProgress{rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "SUPPLIED_STEP"}}}
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
 	ev := h.caps.next(t)
 	if ev.verb != "patch" || ev.checkpointID != "chk" || ev.recordID == "" || ev.text != "Pushes the branch the user asked to ship." {

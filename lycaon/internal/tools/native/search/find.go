@@ -8,13 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/pattern"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
-	"mvdan.cc/sh/v3/pattern"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Boolean nodes short-circuit before reaching predicates or actions.
@@ -23,6 +25,8 @@ type findNode struct {
 	left, right *findNode
 	test        func(*findRun, entry) (bool, error)
 	structural  bool
+	key         string
+	value       string
 }
 
 func (n *findNode) eval(r *findRun, e entry) (bool, error) {
@@ -47,7 +51,7 @@ func (n *findNode) eval(r *findRun, e entry) (bool, error) {
 		var err error
 		e, err = r.walker.inspect(e)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				return false, nil
 			}
 			return false, err
@@ -180,7 +184,7 @@ func (r *findRun) primary(option commandprogram.BoundOption) (*findNode, error) 
 		value = option.Values[0].Value
 	}
 	test := func(f func(*findRun, entry) (bool, error)) (*findNode, error) {
-		return &findNode{op: "primary", test: f, structural: structuralPrimary(option.Key)}, nil
+		return &findNode{op: "primary", test: f, structural: structuralPrimary(option.Key), key: option.Key, value: value}, nil
 	}
 	switch option.Key {
 	case "-name", "-iname", "-path", "-ipath":
@@ -458,7 +462,7 @@ func (r *findRun) newerTest(key, value string) (*findNode, error) {
 		}
 		err = statErr
 	}
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, value, err); ok {
 		inv.fail(false, "'%s': %s", value, reason)
 		return nil, errFindAbort
 	}
@@ -486,9 +490,12 @@ func (r *findRun) empty(e entry) (bool, error) {
 		if err := r.walker.visit(); err != nil {
 			return false, err
 		}
+		if e.depth > 0 && e.bound.StaysClosed() {
+			return false, nil
+		}
 		names, err := r.walker.directoryNames(e)
 		if err != nil {
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				r.inv.fail(false, "'%s': %s", e.display, reason)
 				return false, nil
 			}

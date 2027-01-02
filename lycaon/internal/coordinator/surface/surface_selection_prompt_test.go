@@ -1,13 +1,15 @@
-package surface
+package surface_test
 
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestIsVisibleUserTurn_rejectsCoordinatorHostRetryNudge(t *testing.T) {
-	if isVisibleUserTurn([]api.Message{hostNudgeTurnMessage("citation grounding retry")}) {
+func TestComputeSurfaceFacts_hostRetryNudgeIsNoVisibleUserTurn(t *testing.T) {
+	history := []api.Message{hostNudgeTurnMessage("citation grounding retry")}
+	if surface.ComputeSurfaceFacts(api.CoordinatorRunContext{}, &api.Session{}, history, surface.ImplementSessionState{}).VisibleUserTurn {
 		t.Fatal("coordinator host retry nudge must not count as visible user turn")
 	}
 }
@@ -26,16 +28,16 @@ func TestResolveTurnProfile_citationNudgeDoesNotRerouteFromSynthesis(t *testing.
 		api.Message{Role: api.MessageRoleAssistant, Content: "closeout attempt"},
 		guidanceTurnMessage("citation grounding retry", "SYNTH_HANDLE_NOT_IN_LEGS"),
 	)
-	state := ImplementSessionState{WrapupGatesLoaded: true, BatchReadyForSynthesis: true}
+	state := surface.ImplementSessionState{WrapupGatesLoaded: true, BatchReadyForSynthesis: true}
 	runCtx := api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"}
-	profile := ResolveTurnProfile(runCtx, &api.Session{Posture: api.SessionPostureBuild}, history, state)
+	profile := surface.ResolveTurnProfile(runCtx, &api.Session{Posture: api.SessionPostureBuild}, history, state)
 	if profile.SurfaceID != "implement_synthesis" {
 		t.Fatalf("anchor surface = %q want implement_synthesis", profile.SurfaceID)
 	}
 	if profile.ModeRefs[0] != "implement-synthesis" {
 		t.Fatalf("modeRefs = %v", profile.ModeRefs)
 	}
-	emptyRun := ResolveTurnProfile(api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPostureBuild}, history, state)
+	emptyRun := surface.ResolveTurnProfile(api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPostureBuild}, history, state)
 	if emptyRun.SurfaceID == "implement_synthesis" {
 		t.Fatalf("empty workflow must not select synthesis; got %q", emptyRun.SurfaceID)
 	}

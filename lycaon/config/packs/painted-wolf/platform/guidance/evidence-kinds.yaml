@@ -34,6 +34,8 @@ evidence_kinds:
   # Render is authored intent; page, tui, and http are observed surfaces.
   render: { shape: visual }
   page:   { shape: surface_snapshot }
+  # An image or video that was looked at: what it shows, not how a surface runs.
+  view:   { shape: artifact }
   tui:    { shape: surface_snapshot }
   # Page geometry is a text measurement.
   page_geometry: { shape: page_geometry }
@@ -47,12 +49,14 @@ evidence_kinds:
   # not what it contains. No tool produces it.
   source_change: { shape: structured_event }
   # The watch reported the match, not what its subject holds. No tool produces it;
-  # the host mints it for deliveries of watch.
-  watch_match: { shape: structured_event, minted_for: watch }
+  # the host mints it for a subscription of command.
+  watch_match: { shape: structured_event, minted_for: command }
 
+# Every tool a model can call is listed: with the kind its results are cited
+# by, or with why they prove nothing by themselves. Released tools stay, because
+# their results in stored chats are shortened by their kind.
 tools:
   task:          { produces_evidence: { kind: task } }
-  instruct_worker: { produces_evidence: { kind: task } }
   read:          { produces_evidence: { kind: read } }
   grep:          { produces_evidence: { kind: grep } }
   find:          { produces_evidence: { kind: find } }
@@ -74,13 +78,8 @@ tools:
       variants:
         - when_arg_present: terminal_capture
           kind: tui
-  command_output: { produces_evidence: { kind: command } }
-  command_stop:   { produces_evidence: { kind: command } }
+  python:        { produces_evidence: { kind: command } }
   verify:        { produces_evidence: { kind: command } }
-  preview_overlay: { produces_evidence: { kind: overlay_receipt } }
-  promote_overlay: { produces_evidence: { kind: overlay_receipt } }
-  reject_overlay: { produces_evidence: { kind: overlay_receipt } }
-  shelve_overlay: { produces_evidence: { kind: overlay_receipt } }
   diff:          { produces_evidence: { kind: diff } }
   git_commit:    { produces_evidence: { kind: git_receipt } }
   git_restore:   { produces_evidence: { kind: git_receipt } }
@@ -110,6 +109,10 @@ tools:
   capture_page:  { produces_evidence: { kind: page } }
   page_open:     { produces_evidence: { kind: page } }
   page_snapshot: { produces_evidence: { kind: page } }
+  page_act:      { produces_evidence: { kind: page } }
+  page_close:    { produces_evidence: { kind: page } }
+  view_image:    { produces_evidence: { kind: view } }
+  view_video:    { produces_evidence: { kind: view } }
   measure_page:  { produces_evidence: { kind: page_geometry } }
   secret_generate: { produces_evidence: { kind: secret_lifecycle } }
   secret_list:     { produces_evidence: { kind: secret_lifecycle } }
@@ -120,3 +123,4 @@ tools:
   terminal_read:   { produces_evidence: { kind: terminal_session } }
   terminal_snapshot: { produces_evidence: { kind: terminal_session } }
   terminal_close:  { produces_evidence: { kind: terminal_session } }
+  request_tools: { without_evidence: "Changes the host's own state, which its card shows." }

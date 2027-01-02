@@ -16,8 +16,7 @@ import (
 type programReceiptLimits struct {
 	events, bytes, arguments, nodes, children int64
 	terminalEvents, terminalBytes             int64
-	parentEvents, parentBytes, progressEvents int64
-	progressBytes                             int64
+	parentEvents, parentBytes                 int64
 }
 
 type traceChargeMode int
@@ -25,9 +24,7 @@ type traceChargeMode int
 const (
 	traceChargeNonTerminal traceChargeMode = iota
 	traceChargeChildStart
-	traceChargeProgressStart
 	traceChargeChildSettlement
-	traceChargeProgressSettlement
 	traceChargeProgramSettlement
 )
 
@@ -51,13 +48,10 @@ var receiptLimits = sync.OnceValues(func() (programReceiptLimits, error) {
 			limits.children = limit.Maximum
 		}
 	}
-	limits.terminalEvents = catalog.Language.SettlementReserve["per_live_child_events"]
-	limits.terminalBytes = catalog.Language.SettlementReserve["per_live_child_bytes"]
-	limits.parentEvents = catalog.Language.SettlementReserve["parent_events"]
-	limits.parentBytes = catalog.Language.SettlementReserve["parent_bytes"]
-	limits.progressEvents = catalog.Language.SettlementReserve["progress_events"]
-	limits.progressBytes = catalog.Language.SettlementReserve["progress_bytes"]
-	if limits.events < 1 || limits.bytes < 1 || limits.arguments < 1 || limits.nodes < 1 || limits.children < 1 || limits.terminalEvents < 1 || limits.terminalBytes < 1 || limits.parentEvents < 1 || limits.parentBytes < 1 || limits.progressEvents < 1 || limits.progressBytes < 1 {
+	reserve := catalog.Language.SettlementReserve
+	limits.terminalEvents, limits.terminalBytes = reserve.ChildEvents, reserve.ChildBytes
+	limits.parentEvents, limits.parentBytes = reserve.ParentEvents, reserve.ParentBytes
+	if limits.events < 1 || limits.bytes < 1 || limits.arguments < 1 || limits.nodes < 1 || limits.children < 1 || limits.terminalEvents < 1 || limits.terminalBytes < 1 || limits.parentEvents < 1 || limits.parentBytes < 1 {
 		return limits, fmt.Errorf("compiled language is missing receipt resource bounds")
 	}
 	return limits, nil
@@ -71,8 +65,8 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 	if err != nil {
 		return err
 	}
-	var usedEvents, usedBytes, liveParent, liveProgress, liveChildren, totalChildren int64
-	if err := tx.QueryRowContext(ctx, traceBudgetSQL, programID).Scan(&usedEvents, &usedBytes, &liveParent, &liveProgress, &liveChildren, &totalChildren); err != nil {
+	var usedEvents, usedBytes, liveParent, liveChildren, totalChildren int64
+	if err := tx.QueryRowContext(ctx, traceBudgetSQL, programID).Scan(&usedEvents, &usedBytes, &liveParent, &liveChildren, &totalChildren); err != nil {
 		return fmt.Errorf("read program trace budget: %w", err)
 	}
 	switch mode {
@@ -83,8 +77,6 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 			return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "child_executions", "resource_unit": "children", "maximum": limits.children, "observed": totalChildren + 1})
 		}
 		liveChildren++
-	case traceChargeProgressStart:
-		liveProgress = 1
 	case traceChargeChildSettlement:
 		if events > limits.terminalEvents || bytes > limits.terminalBytes {
 			return errors.New("child settlement exceeds reserved terminal budget")
@@ -92,19 +84,14 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 		if liveChildren > 0 {
 			liveChildren--
 		}
-	case traceChargeProgressSettlement:
-		if events > limits.progressEvents || bytes > limits.progressBytes {
-			return errors.New("progress settlement exceeds reserved terminal budget")
-		}
-		liveProgress = 0
 	case traceChargeProgramSettlement:
-		if events > limits.parentEvents*(1+liveChildren+liveProgress) || bytes > limits.parentBytes*(1+liveChildren+liveProgress) {
+		if events > limits.parentEvents*(1+liveChildren) || bytes > limits.parentBytes*(1+liveChildren) {
 			return errors.New("program settlement exceeds reserved terminal budget")
 		}
-		liveParent, liveProgress, liveChildren = 0, 0, 0
+		liveParent, liveChildren = 0, 0
 	}
-	reservedEvents := liveParent*limits.parentEvents + liveProgress*limits.progressEvents + liveChildren*limits.terminalEvents
-	reservedBytes := liveParent*limits.parentBytes + liveProgress*limits.progressBytes + liveChildren*limits.terminalBytes
+	reservedEvents := liveParent*limits.parentEvents + liveChildren*limits.terminalEvents
+	reservedBytes := liveParent*limits.parentBytes + liveChildren*limits.terminalBytes
 	if usedEvents+events+reservedEvents > limits.events {
 		return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "trace_events", "resource_unit": "events", "maximum": limits.events, "observed": usedEvents + events + reservedEvents})
 	}

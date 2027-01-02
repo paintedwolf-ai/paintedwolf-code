@@ -70,7 +70,7 @@ func (m *Service) openGatesWithDisposition(ctx context.Context, sess *api.Sessio
 	if sessionverification.AllowsBlockedSourceVerifyLeaves(disp, state.OpenLeaves) {
 		return nil, false
 	}
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	leaves := strings.Join(state.OpenLeaves, ", ")
 	count, retry := m.closeouts.Delay(sess.ID, root, closeouts.GateDelay, invokeAllowed, closeoutGateDelayMaxPerPrompt)
 	reject, blocked := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
@@ -109,11 +109,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 	if m == nil || sess == nil || sess.IsWorkerChild() || m.planCloseout == nil || !workersIdle {
 		return nil, false
 	}
-	workspacePath := ""
-	if m.Workspace != nil {
-		workspacePath, _ = m.Workspace.ActivePath(ctx, sess)
-	}
-	verdict, err := m.planCloseout.CheckSessionCloseout(ctx, sess.ID, workspacePath)
+	verdict, err := m.planCloseout.CheckSessionCloseout(ctx, sess.ID)
 	if err != nil {
 		return refuseUnread(err)
 	}
@@ -121,7 +117,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 		return nil, false
 	}
 	code := verdict.Code
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	count, retry := m.closeouts.Delay(sess.ID, root, closeouts.GateDelay, invokeAllowed, closeoutGateDelayMaxPerPrompt)
 	reject, blocked := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.WorkersIdle = workersIdle
@@ -182,7 +178,7 @@ func openWork(decision workeroutcomes.ReportEligibilityDecision) string {
 		return "results from workers have not been considered"
 	case workeroutcomes.EligibilityBlockSourceVerification:
 		return "a required check has not passed"
-	case workeroutcomes.EligibilityBlockUnknownWorkerRead, workeroutcomes.EligibilityBlockUnknownProgressRead:
+	case workeroutcomes.EligibilityBlockUnknownWorkerRead, workeroutcomes.EligibilityBlockUnknownProgressRead, workeroutcomes.EligibilityBlockUnknownCheckRead:
 		return "the state of the work could not be read"
 	default:
 		return "work on this request is still open"
@@ -197,7 +193,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		return nil
 	}
 	decision, implState, _, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
-	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
+	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkersUnread != nil {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)

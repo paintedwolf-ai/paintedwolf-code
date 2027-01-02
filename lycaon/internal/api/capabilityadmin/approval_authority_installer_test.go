@@ -176,7 +176,7 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 		grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.After(time.Now().UTC()) {
 		t.Fatalf("renewed authority = %+v", grants)
 	}
-	if ok, ports := runtime.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8000 {
+	if ok, ports := runtime.SessionPortsForProject("chat-1", ""); !ok || len(ports) != 1 || ports[0] != 8000 {
 		t.Fatalf("listen view after renew = (%v, %v)", ok, ports)
 	}
 }
@@ -504,8 +504,7 @@ func newReplayEnv() replayEnv {
 	listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
 	connRT := approvalstate.NewSandboxPortGrantRuntime()
 	connRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionConnect)
-	dipRT := approvalstate.NewDirectIPCapabilityRuntime()
-	dipRT.SetGrantStore(gate)
+	dipRT := approvalstate.NewDirectIPCapabilityRuntime(gate)
 	return replayEnv{
 		gate:      gate,
 		pathRT:    pathRT,
@@ -580,15 +579,15 @@ func oldShapeApprovals(writeRoot, readFile, grantedDir string) []oldShapeApprova
 			cpID:    "op-listen",
 			optJSON: `{"id":"listen","authority":[{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8080],"grant":{"id":"g-listen","scope":"chat","predicate":{"category":"local_listen","pattern":"8080"}}}]}`,
 			assertBefore: func(t *testing.T, e replayEnv) {
-				if ok, ports := e.listenRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+				if ok, ports := e.listenRT.SessionPortsForProject("chat-1", ""); ok || len(ports) != 0 {
 					t.Fatalf("listen ports before replay = (%v, %v), want none", ok, ports)
 				}
 			},
 			assertAfter: func(t *testing.T, e replayEnv) {
-				if ok, ports := e.listenRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8080 {
+				if ok, ports := e.listenRT.SessionPortsForProject("chat-1", ""); !ok || len(ports) != 1 || ports[0] != 8080 {
 					t.Fatalf("replayed local_listen_chat ports = (%v, %v), want [8080]", ok, ports)
 				}
-				if ok, ports := e.connRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+				if ok, ports := e.connRT.SessionPortsForProject("chat-1", ""); ok || len(ports) != 0 {
 					t.Fatalf("replayed local_listen_chat leaked connect ports = (%v, %v)", ok, ports)
 				}
 			},
@@ -597,15 +596,15 @@ func oldShapeApprovals(writeRoot, readFile, grantedDir string) []oldShapeApprova
 			cpID:    "op-conn",
 			optJSON: `{"id":"conn","authority":[{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[9090],"grant":{"id":"g-conn","scope":"chat","predicate":{"category":"loopback_connect","pattern":"9090"}}}]}`,
 			assertBefore: func(t *testing.T, e replayEnv) {
-				if ok, ports := e.connRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+				if ok, ports := e.connRT.SessionPortsForProject("chat-1", ""); ok || len(ports) != 0 {
 					t.Fatalf("connect ports before replay = (%v, %v), want none", ok, ports)
 				}
 			},
 			assertAfter: func(t *testing.T, e replayEnv) {
-				if ok, ports := e.connRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 9090 {
+				if ok, ports := e.connRT.SessionPortsForProject("chat-1", ""); !ok || len(ports) != 1 || ports[0] != 9090 {
 					t.Fatalf("replayed loopback_connect_chat ports = (%v, %v), want [9090]", ok, ports)
 				}
-				if ok, ports := e.listenRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+				if ok, ports := e.listenRT.SessionPortsForProject("chat-1", ""); ok || len(ports) != 0 {
 					t.Fatalf("replayed loopback_connect_chat leaked listen ports = (%v, %v)", ok, ports)
 				}
 			},

@@ -103,7 +103,6 @@ func factsToContext(facts map[string]any) (*GuardContext, error) {
 	setBool("tool_payload_chunkable", &gc.Invocation.ToolPayloadChunkable)
 	setBool("tool_changes_files", &gc.Invocation.ToolChangesFiles)
 	setBool("tool_is_delegation", &gc.Invocation.ToolIsDelegation)
-	setBool("tool_is_handoff", &gc.Invocation.ToolIsHandoff)
 	setBool("path_outside_scope", &gc.Access.PathOutsideScope)
 	// Filesystem profile and host observations a fixture may set directly.
 	setBool("path_denied", &gc.Rejection.PathDenied)

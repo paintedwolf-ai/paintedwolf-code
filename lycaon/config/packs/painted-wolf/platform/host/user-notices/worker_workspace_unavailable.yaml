@@ -6,15 +6,27 @@ message: >-
   {% if reason == "missing_repository" -%}
   The worker’s Git repository at {{ repository }} is missing. Its latest changes
   have not been saved in a checkpoint. The worker’s files are in {{ folder }}.
-  {%- elif reason == "inspection_failed" -%}
-  Painted Wolf Code could not check the worker’s files for changes.
-  The files remain in {{ folder }} without a new checkpoint.
-  {%- elif reason == "inspection_folder_unavailable" -%}
-  Painted Wolf Code could not check the worker’s files for changes.
-  The worker’s last known folder at {{ folder }} could not be checked.
-  {%- elif reason == "save_failed" -%}
+  {%- elif reason == "unsaved" -%}
+  {% if unlisted -%}
+  Painted Wolf Code could not check the worker’s files for changes, so no
+  checkpoint has them.
+  {%- else -%}
   Painted Wolf Code could not save the worker’s changes in a checkpoint.
-  The edited files remain in {{ folder }}.
+  {%- endif %}
+  {% if place == "recovered" -%}
+  What it could keep of them is in {{ folder }}.
+  {%- elif place == "folder" -%}
+  The worker’s files are in {{ folder }}.
+  {%- if continues %} Its next round has them.{% endif %}
+  {%- elif continues -%}
+  The worker’s files stay with it, and its next round has them.
+  {%- elif place == "mounted" -%}
+  It moves what it can keep of them to {{ folder }}, and tries again when it next
+  starts if that fails. If that folder is missing, nothing has been moved there.
+  {%- else -%}
+  The worker’s folder is no longer there, and the recovery folder has nothing of
+  this round.
+  {%- endif %}
   {%- elif reason == "borrowed_objects" -%}
   This project's repository borrows Git objects from {{ folder }}, which is not
   one of the project's folders. No worker changes were applied to the project.
@@ -27,10 +39,12 @@ message: >-
   round. No worker changes were applied to the project.
   {%- endif %}
 suggested_action: >-
-  {% if reason == "missing_repository" or reason == "inspection_failed" or reason == "save_failed" -%}
+  {% if reason == "missing_repository" or reason == "unsaved" and (place == "recovered" or (place == "folder" or place == "mounted") and not continues) -%}
   Copy the files you need and continue with a new worker.
-  {%- elif reason == "inspection_folder_unavailable" -%}
-  Check whether {{ folder }} is still available, or continue with a new worker.
+  {%- elif reason == "unsaved" and continues -%}
+  Continue with the same worker.
+  {%- elif reason == "unsaved" -%}
+  Continue with a new worker.
   {%- elif reason == "borrowed_objects" -%}
   Attach the folder that holds {{ folder }} to the project so the coordinator
   can instruct the worker again.
@@ -57,15 +71,80 @@ scenarios:
     vars:
       reason: unreadable
       folder: /Users/ada/Library/Application Support/Painted Wolf/workers/7c1e
-  - id: inspection_failed
+  - id: unsaved_in_folder
     vars:
-      reason: inspection_failed
+      reason: unsaved
+      place: folder
       folder: /work/worker
-  - id: inspection_folder_unavailable
+      continues: false
+      unlisted: false
+  - id: unlisted_in_folder
     vars:
-      reason: inspection_folder_unavailable
+      reason: unsaved
+      place: folder
       folder: /work/worker
-  - id: save_failed
+      continues: false
+      unlisted: true
+  - id: unsaved_continues_in_folder
     vars:
-      reason: save_failed
+      reason: unsaved
+      place: folder
       folder: /work/worker
+      continues: true
+      unlisted: false
+  - id: unlisted_continues_in_folder
+    vars:
+      reason: unsaved
+      place: folder
+      folder: /work/worker
+      continues: true
+      unlisted: true
+  - id: unsaved_moving
+    vars:
+      reason: unsaved
+      place: mounted
+      folder: /work/recovery/worker/round
+      continues: false
+      unlisted: false
+  - id: unsaved_continues
+    vars:
+      reason: unsaved
+      place: mounted
+      folder: /work/recovery/worker/round
+      continues: true
+      unlisted: false
+  - id: unlisted_continues
+    vars:
+      reason: unsaved
+      place: unmounted
+      folder: ""
+      continues: true
+      unlisted: true
+  - id: unsaved_recovered
+    vars:
+      reason: unsaved
+      place: recovered
+      folder: /work/recovery/worker/round/intr-view-1
+      continues: false
+      unlisted: false
+  - id: unlisted_recovered
+    vars:
+      reason: unsaved
+      place: recovered
+      folder: /work/recovery/worker/round/intr-view-1
+      continues: false
+      unlisted: true
+  - id: unsaved_gone
+    vars:
+      reason: unsaved
+      place: gone
+      folder: ""
+      continues: false
+      unlisted: false
+  - id: unlisted_gone
+    vars:
+      reason: unsaved
+      place: gone
+      folder: ""
+      continues: false
+      unlisted: true

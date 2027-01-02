@@ -29,7 +29,7 @@ func TestSynthesisCanPublishWithoutAnAcceptedBaseline(t *testing.T) {
 	for range 8 {
 		prior.Summary.Facts = append(prior.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("earlier clue ", 12), StartOrd: 1, EndOrd: 1})
 	}
-	text, err := compaction.RenderContinuation(t.Context(), prior, false, 0)
+	text, err := compaction.RenderContinuation(t.Context(), prior, 0)
 	testutil.FailErr(t, "render previous continuation", err)
 	testutil.FailErr(t, "append captured page", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID,
 		api.Message{ID: "previous", Role: "assistant", Content: text, ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: text}}},
@@ -47,7 +47,7 @@ func TestSynthesisCanPublishWithoutAnAcceptedBaseline(t *testing.T) {
 	}
 	last := rows[len(rows)-1]
 	snapshot := store.CompactionView{CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq}
-	svc.scheduleProjectionSynthesis(t.Context(), sc, info, rows, prepared, baseline, snapshot, attemptPass{})
+	svc.reductionSynthesis().scheduleProjection(t.Context(), sc, info, rows, prepared, baseline, snapshot, attemptPass{})
 	testutil.FailErr(t, "wait for optional synthesis", svc.Runner.Synthesis.WaitContext(t.Context()))
 	view, ok, err := sqlStore.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read synthesized projection", err)

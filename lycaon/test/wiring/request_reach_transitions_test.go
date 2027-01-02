@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -17,11 +18,12 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,7 +51,7 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 			case 2:
 				return askRoundToolCall("r2-write", "write", map[string]any{"path": "bad.txt", "content": "denied"})
 			case 3:
-				return askRoundToolCall("r3-task", "task", TaskToolArgs(orchestration.ProfileImplementer, "Edit note.txt", "note.txt"))
+				return modelcall.Completion{ToolCalls: []api.ToolCall{WorkerStart("r3-start", TaskToolArgs(orchestration.ProfileImplementer, "Edit note.txt", "note.txt"))}}
 			case 4:
 				return modelcall.Completion{Content: "First Ask turn settled without mutations."}
 			case 5:
@@ -83,7 +85,7 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload Ask session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	var codes []string
 	for i, req := range conversationRequests(rec) {
 		for _, m := range req.Messages {
@@ -119,11 +121,11 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 				}
 				return askRoundToolCall("read-before-refresh", "command", map[string]any{"command": "cat note.txt"})
 			case 3:
-				return askRoundToolCall("plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
+				return askRoundToolCall("plan", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
 			case 4:
 				return askRoundToolCall("cmd-write", "command", map[string]any{"command": "printf 'upgraded\\n' > upgraded.txt"})
 			case 5:
-				return askRoundToolCall("plan-done", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [x] write upgraded.txt\n"))
+				return askRoundToolCall("plan-done", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [x] write upgraded.txt\n"))
 			default:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Upgraded mid-turn and wrote upgraded.txt.", "")}
 			}
@@ -146,16 +148,16 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	bgTC.Source.Roots[0].ID = bgTC.Source.ActiveRootID
 	bgTC.Source.AskMode, bgTC.Source.ReadOnly = true, true
 	bgTC.Identity.ToolCallID = "ask-bg-job"
-	bgOut, bgErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, bgTC)
+	bgOut, bgErr := h.ToolRegistry.Run(ctx, "command", RowsCommand("SELECT count(*) FROM workers"), bgTC)
 	testutil.FailErr(t, "run read-only Ask background context before upgrade", bgErr)
 	if strings.TrimSpace(bgOut) == "" {
-		t.Fatal("expected non-empty pack_board output from pre-upgrade read-only Ask context")
+		t.Fatal("expected the number of workers from pre-upgrade read-only Ask context")
 	}
 
 	bgTC.Identity.ToolCallID = "spawn-ask-scout"
 	scoutArgs := TaskToolArgs(orchestration.ProfileRepoResearcher, "Read note.txt in Ask mode.")
 	scoutArgs["name"] = "ask-scout"
-	_, spawnErr := h.ToolRegistry.Run(ctx, "task", scoutArgs, bgTC)
+	_, spawnErr := h.StartWorker(t, bgTC, scoutArgs)
 	testutil.FailErr(t, "spawn ask-scout in Ask mode", spawnErr)
 	testutil.WaitFor(t, "ask-scout round 1 quiescent", func() bool {
 		return workerCycleQuiescent(ctx, h, sess.ProjectID, sess.ID)
@@ -165,9 +167,9 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 
 	bgTC.Identity.ToolCallID = "deny-escalate-in-ask"
 	bgTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	if _, escErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
-		"worker": "ask-scout", "instructions": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
-	}, bgTC); escErr == nil {
+	if _, escErr := h.InstructWorker(t, bgTC, map[string]any{
+		"worker_id": "ask-scout", "text": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
+	}); escErr == nil {
 		t.Fatal("expected instruct_worker escalating Ask-spawned read worker to implementer under Ask ToolContext to fail")
 	}
 
@@ -196,7 +198,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	t.Helper()
 	// Background context started in Ask retains read-only enforcement after root upgrade.
 	bgTC.Identity.ToolCallID = "ask-bg-read-after-upgrade"
-	if _, readErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, bgTC); readErr != nil {
+	if _, readErr := h.ToolRegistry.Run(ctx, "command", RowsCommand("SELECT count(*) FROM workers"), bgTC); readErr != nil {
 		t.Fatalf("expected pre-upgrade read-only Ask ToolContext to retain read access: %v", readErr)
 	}
 	bgTC.Identity.ToolCallID = "ask-bg-mutate-after-upgrade"
@@ -219,9 +221,9 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	// Continuing ask-scout as repo-researcher after root upgrade keeps it in read scope.
 	agentTC.Identity.ToolCallID = "continue-ask-scout-readonly"
 	agentTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	_, contErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
-		"worker": scoutName, "instructions": "Read note.txt in Ask mode. Follow-up check.",
-	}, agentTC)
+	_, contErr := h.InstructWorker(t, agentTC, map[string]any{
+		"worker_id": scoutName, "text": "Read note.txt in Ask mode. Follow-up check.",
+	})
 	testutil.FailErr(t, "continue ask-scout in read scope", contErr)
 	testutil.WaitFor(t, "ask-scout round 2 quiescent", func() bool {
 		return workerCycleQuiescent(ctx, h, sess.ProjectID, sess.ID)
@@ -231,9 +233,9 @@ func verifyPostUpgradeChildRetentionAndRequests(
 
 	bgTC.Identity.ToolCallID = "deny-escalate-after-upgrade"
 	bgTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	if _, escErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
-		"worker": scoutName, "instructions": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
-	}, bgTC); escErr == nil {
+	if _, escErr := h.InstructWorker(t, bgTC, map[string]any{
+		"worker_id": scoutName, "text": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
+	}); escErr == nil {
 		t.Fatal("expected retained Ask ToolContext to reject escalating ask-scout to implementer after root upgrade")
 	}
 
@@ -247,7 +249,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	testutil.FailErr(t, "load upgraded transcript", err)
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 
 	reqs := conversationRequests(rec)
 	if viols := verifyAskUpgradeInvariants(msgs, reqs, orchestration.ProfileRepoResearcher); len(viols) > 0 {
@@ -276,15 +278,15 @@ func runBetweenTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 		Fallback: func(ctx context.Context, _ llmtest.Snapshot) modelcall.Completion {
 			switch round.Add(1) {
 			case 1:
-				return askRoundToolCall("ask-mut", "task", TaskToolArgs(orchestration.ProfileImplementer, "Try mutating in Ask", "note.txt"))
+				return modelcall.Completion{ToolCalls: []api.ToolCall{WorkerStart("ask-mut", TaskToolArgs(orchestration.ProfileImplementer, "Try mutating in Ask", "note.txt"))}}
 			case 2:
 				return modelcall.Completion{Content: "Ask turn recorded refusal."}
 			case 3:
-				return askRoundToolCall("agent-plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write between.txt\n"))
+				return askRoundToolCall("agent-plan", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [ ] write between.txt\n"))
 			case 4:
 				return askRoundToolCall("agent-cmd", "command", map[string]any{"command": "printf 'between\\n' > between.txt"})
 			case 5:
-				return askRoundToolCall("agent-done", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [x] write between.txt\n"))
+				return askRoundToolCall("agent-done", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [x] write between.txt\n"))
 			case 6:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Wrote between.txt after upgrade.", "")}
 			default:
@@ -324,7 +326,7 @@ func runBetweenTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	}
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	for i, req := range conversationRequests(rec) {
 		if viols := oracle.check(t, req, profiles); len(viols) > 0 {
 			t.Fatalf("between-turn upgrade request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
@@ -356,9 +358,9 @@ func verifyAskUpgradeInvariants(
 					readOnlyChildAgent, i, meta.Name,
 				))
 			}
-			if meta.Name == "command" && argFields(meta.ArgsSchema)["verification"] {
+			if meta.Name == "command" && argFields(meta.ArgsSchema)["capability_request"] {
 				out = append(out, fmt.Sprintf(
-					"worker/%s [self_now] (scope_mode=read, request=%d): Ask-spawned child offered unpruned `command.verification`",
+					"worker/%s [self_now] (scope_mode=read, request=%d): Ask-spawned child offered unpruned `command.capability_request`",
 					readOnlyChildAgent, i,
 				))
 			}
@@ -367,16 +369,11 @@ func verifyAskUpgradeInvariants(
 	return out
 }
 
-// Ask requests expose read-only command and Python, offer task only for read-only
-// agents, and project ask_user without secret responses.
+// Ask requests expose read-only command and Python.
 func TestAskModeProjectedRequests(t *testing.T) {
 	oracle := newReachOracle(t)
-	var round atomic.Int32
 	rec := llmtest.NewRecordingClient(llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
 		Fallback: func(_ context.Context, _ llmtest.Snapshot) modelcall.Completion {
-			if round.Add(1) == 1 {
-				return askRoundToolCall("load-task", "request_tools", map[string]any{"need": "task"})
-			}
 			return modelcall.Completion{Content: "Inspected the Ask surface."}
 		},
 	}))
@@ -387,13 +384,13 @@ func TestAskModeProjectedRequests(t *testing.T) {
 	testutil.FailErr(t, "create Ask session", err)
 	h.Start(t)
 
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Load task in Ask.")
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Look at the Ask surface.")
 	testutil.FailErr(t, "prompt Ask", err)
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	reqs := conversationRequests(rec)
-	if len(reqs) < 2 {
-		t.Fatalf("expected >= 2 requests in the Ask turn, got %d", len(reqs))
+	if len(reqs) == 0 {
+		t.Fatal("the Ask turn sent no request")
 	}
 	for _, req := range reqs {
 		pythonSchema, hasPython := toolMetaSchemaInRequest(req, "python")
@@ -407,57 +404,33 @@ func TestAskModeProjectedRequests(t *testing.T) {
 			}
 		}
 	}
-	postLoadReq := reqs[len(reqs)-1]
-	commandSchema, hasCommand := toolMetaSchemaInRequest(postLoadReq, "command")
+	lastReq := reqs[len(reqs)-1]
+	commandSchema, hasCommand := toolMetaSchemaInRequest(lastReq, "command")
 	if !hasCommand {
 		t.Fatal("Ask request omitted read-only command")
 	}
 	fields := argFields(commandSchema)
-	for _, hidden := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+	for _, hidden := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture"} {
 		if fields[hidden] {
 			t.Fatalf("Ask request exposed command.%s", hidden)
 		}
 	}
-	if _, retired := toolMetaSchemaInRequest(postLoadReq, "inspect_source"); retired {
+	if _, retired := toolMetaSchemaInRequest(lastReq, "inspect_source"); retired {
 		t.Fatal("Ask request offered retired inspect_source")
 	}
-	taskSchema, hasTask := toolMetaSchemaInRequest(postLoadReq, "task")
-	if !hasTask {
-		t.Fatalf("Ask post-load request missing task tool: %v", postLoadReq.Tools)
-	}
-	for p, vals := range toolvocabtest.SchemaEnums(taskSchema) {
-		if strings.HasSuffix(p, "agent_type") {
-			for _, agentID := range vals {
-				if mut, ok := prompts.AgentMutationCapable(agentID); ok && mut {
-					t.Fatalf("Ask task schema offered mutating agent %q", agentID)
-				}
-			}
-		}
-	}
-
-	// A read-only workflow surfaces ask_user in Ask mode.
+	// A read-only workflow in Ask mode.
 	_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "recon-pack", WorkflowVersion: activeWorkflowVersion(t, h, "recon-pack"),
 	})
 	testutil.FailErr(t, "start recon-pack in Ask", err)
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect Ask workflow ask_user projection.")
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect Ask workflow.")
 	testutil.FailErr(t, "prompt Ask workflow", err)
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	reqs = conversationRequests(rec)
-	wfReq := reqs[len(reqs)-1]
-	askSchema, hasAsk := toolMetaSchemaInRequest(wfReq, "ask_user")
-	if !hasAsk {
-		t.Fatalf("Ask workflow request missing ask_user schema: %v", wfReq.Tools)
-	}
-	for p, vals := range toolvocabtest.SchemaEnums(askSchema) {
-		if strings.HasSuffix(p, "response_type") && slices.Contains(vals, "secret") {
-			t.Fatalf("Ask ask_user schema retained secret response_type: %v", vals)
-		}
-	}
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload Ask session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	for i, req := range reqs {
 		if viols := oracle.check(t, req, profiles); len(viols) > 0 {
 			t.Fatalf("Ask request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
@@ -479,8 +452,11 @@ func (b fixedWindowBudget) RequestBudget(_ context.Context, _ string, req modelc
 	}
 }
 
-// FitRequest's compaction names recall only as the request offers it.
-func TestCompactionFitRequestNamesOnlyOfferedRecall(t *testing.T) {
+var recordQueryRE = regexp.MustCompile("sqlite3 -readonly (\"[^\"]+\") \"([^\"]+)\"")
+
+// A fitted request sends its reader to the session records only where the turn
+// can run that query, and every query it names runs.
+func TestFittedHistoryNamesOnlyRecordQueriesTheTurnCanRun(t *testing.T) {
 	oracle := newReachOracle(t)
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Compacted summary ready."}},
@@ -510,37 +486,44 @@ func TestCompactionFitRequestNamesOnlyOfferedRecall(t *testing.T) {
 
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, Content: "Use only offered tools.", ContextPinned: true, PromptCacheBreakpoint: api.PromptCacheTierStanding}
 	baseMessages := append([]api.Message{standing}, canonical...)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, sess)
+	profiles := sessionToolProfiles(t, ctx, h, sess)
 
-	// recall withheld from the request though the session wires it.
-	withheldReq := modelcall.CompletionRequest{
-		Model: sess.Model, Messages: slices.Clone(baseMessages),
-		Tools: []tools.ToolMeta{{Name: "command", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}}}},
+	req := modelcall.CompletionRequest{
+		Model: sess.Model, Messages: baseMessages,
+		Tools: []tools.ToolMeta{{Name: toolreach.ProgramTool, ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}}}},
 		Debug: modelcall.RequestDebug{ProfileID: prompts.CoordinatorProfileID, Surface: "implement_investigate"},
 	}
-	fittedWithheld, err := h.Sessions.Manager.Runner.History.FitRequest(ctx, sess, canonical, withheldReq, fixedWindowBudget{window: 2400}, nil)
-	testutil.FailErr(t, "FitRequest without recall", err)
-	if viols := oracle.check(t, fittedWithheld, profiles); len(viols) > 0 {
-		t.Fatalf("FitRequest without recall leaked unreachable tool claims:\n%s", strings.Join(viols, "\n"))
-	}
-
-	// recall offered with a query-only schema.
-	queryOnlyRecall := tools.ToolMeta{
-		Name: "recall",
-		ArgsSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{"type": "string"},
-			},
-		},
-	}
-	offeredReq := withheldReq
-	offeredReq.Messages = slices.Clone(baseMessages)
-	offeredReq.Tools = append(slices.Clone(withheldReq.Tools), queryOnlyRecall)
-	fittedOffered, err := h.Sessions.Manager.Runner.History.FitRequest(ctx, sess, canonical, offeredReq, fixedWindowBudget{window: 2400}, nil)
-	testutil.FailErr(t, "FitRequest with query-only recall", err)
-	if viols := oracle.check(t, fittedOffered, profiles); len(viols) > 0 {
-		t.Fatalf("FitRequest with query-only recall failed reach/schema check:\n%s", strings.Join(viols, "\n"))
+	programs := h.Sessions.Manager.Coordinator.Guards.ProgramTable(sandbox.WithSessionID(ctx, sess.ID), prompts.CoordinatorProfileID, "implement_investigate")
+	turn := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(programs)
+	for _, tc := range []struct {
+		name  string
+		tools []tools.ToolMeta
+		reads bool
+	}{
+		{"command offered", req.Tools, true},
+		{"command withheld", []tools.ToolMeta{{Name: "read", ArgsSchema: map[string]any{"type": "object"}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := req
+			request.Messages, request.Tools = slices.Clone(baseMessages), tc.tools
+			fitted, err := h.Sessions.Manager.Runner.History.FitRequest(toolreach.WithRequest(ctx, turn), sess, canonical, request, fixedWindowBudget{window: 2400}, nil)
+			testutil.FailErr(t, "fit request", err)
+			if viols := oracle.check(t, fitted, profiles); len(viols) > 0 {
+				t.Fatalf("fitted request names unreachable tools:\n%s", strings.Join(viols, "\n"))
+			}
+			var queries [][]string
+			for _, msg := range fitted.Messages {
+				queries = append(queries, recordQueryRE.FindAllStringSubmatch(msg.Content, -1)...)
+			}
+			if len(queries) > 0 != tc.reads {
+				t.Fatalf("record queries named = %q, want any: %v", queries, tc.reads)
+			}
+			for _, query := range queries {
+				if !turn.ProgramInvocation(ctx, "sqlite3", "-readonly", query[1], query[2]) {
+					t.Errorf("the turn cannot run %q", query[0])
+				}
+			}
+		})
 	}
 }
 

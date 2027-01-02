@@ -21,7 +21,8 @@ import (
 //   - Agent permission changes through chmodAgentPath record ChangeClassPermissionChange
 //     on the single effect row they already write.
 //   - Symlink replacements (updating an existing link's target or replacing an entry
-//     with a symlink) record ChangeClassSymlinkReplace on the single effect row; creating
+//     with a symlink) record ChangeClassSymlinkReplace on the link's row; a replaced
+//     file keeps its removal as a row before it. Creating
 //     a brand-new symlink records ChangeClassCreate and renaming a symlink records
 //     ChangeClassRename.
 //   - External filesystem reconciliation (sourcesnapshot) tracks file content digests and

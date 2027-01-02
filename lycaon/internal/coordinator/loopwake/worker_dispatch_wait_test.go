@@ -7,7 +7,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -27,12 +26,13 @@ func TestWorkerCompletionAcrossWaitRegistrationResumesOnce(t *testing.T) {
 				resumes.Add(1)
 				return &promptresult.Result{}, delivery.Admitted()
 			}
+			owed := trackOwed(&f.deps)
 			f.loop.SetDeps(f.deps)
 			finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
 			defer finish()
 			observe := f.loop.Observations.ObservePrompt(t.Context(), "session")
 			complete := func() {
-				f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "research", anchor.WorkerTaskFinished, "", "", anchor.Envelope{})
+				owed.finish(t, f.loop, "session", finishedWorker("research"))
 				f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "session", "research")
 			}
 			if boundary == "before lease" {
@@ -75,13 +75,15 @@ func TestWorkerCompletionAcrossWaitRegistrationResumesOnce(t *testing.T) {
 func TestWorkerCompletionObservedDuringDispatchDoesNotStartExtraTurn(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	f.deps.ParentWorkerReading = busyParentReading
+	owed := trackOwed(&f.deps)
 	f.loop.SetDeps(f.deps)
 	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
 	defer finish()
 	first := f.loop.Observations.ObservePrompt(t.Context(), "session")
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "comparison", anchor.WorkerTaskFinished, "", "", anchor.Envelope{})
+	owed.finish(t, f.loop, "session", finishedWorker("comparison"))
 	first(inject.CoordinatorTurnFrame{})
 	// The next response includes the completed worker before another dispatch.
+	owed.show("session")
 	f.loop.Observations.ObservePrompt(t.Context(), "session")(inject.CoordinatorTurnFrame{})
 	f.drain(t, finish)
 	if f.prompts.Load() != 0 || f.loop.Nudges.HasPendingLoopWakes("session") {

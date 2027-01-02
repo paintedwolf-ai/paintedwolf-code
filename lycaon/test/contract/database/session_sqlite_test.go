@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -32,7 +33,7 @@ func TestComposedSessionSQLite(t *testing.T) {
 	var spawned atomic.Int32
 	f.Configure = func(tc *tools.ToolContext) {
 		tc.Host.Databases = area
-		tc.Source.RecordViewProcess = func(int) error { spawned.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { spawned.Add(1); return nil }
 	}
 	for _, candidate := range []string{"empty", "unrelated"} {
 		t.Run(candidate, func(t *testing.T) {

@@ -1,0 +1,9 @@
+steps:
+  - record: "user_questions"
+    set: {question: "YOUR QUESTION"}
+    say: "Ask the user to attach the required repository root with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Ask the user in your reply to attach the required repository root."
+  - record: "rejections"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}", reason: "WHY"}
+    say: "Or discard the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Or discard the result if it is no longer needed."

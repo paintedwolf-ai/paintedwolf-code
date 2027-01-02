@@ -1,4 +1,4 @@
-package workerworkspace
+package workerworkspace_test
 
 import (
 	"context"
@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
-	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type failingWorkerTasks struct {
@@ -15,18 +17,25 @@ type failingWorkerTasks struct {
 	err error
 }
 
-func (f *failingWorkerTasks) ReadTask(context.Context, string) (*wire.WorkerTask, bool, error) {
+func (f *failingWorkerTasks) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	return nil, false, f.err
 }
 
 func TestDescriptorForJobReturnsUnavailableOnTaskReadError(t *testing.T) {
+	database, repos, projects, q, tasks, project, primary, sess := newTestEnv(t)
+	jobID, err := q.EnqueueWithProjectID(t.Context(), project.ID, api.WorkerTask{
+		AgentType: "implementer", Prompt: "edit", Brief: "edit", ProjectID: project.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
 	boom := errors.New("task table unreadable")
-	svc := &Service{
-		tasks: &failingWorkerTasks{err: boom},
-	}
-	_, err := svc.DescriptorForJob(t.Context(), people.Person{}, "proj-1", "sess-1", "job-1")
-	var fault *Fault
-	if !errors.As(err, &fault) || fault.Kind != FaultUnavailable || !errors.Is(err, boom) {
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Tasks: &failingWorkerTasks{WorkerTasks: tasks, err: boom}, Branches: q.Branches, Projects: projects,
+	})
+	defer svc.Close()
+	_, err = svc.DescriptorForJob(t.Context(), people.Person{ID: sess.OwnerPersonID}, project.ID, sess.ID, jobID)
+	var fault *workerworkspace.Fault
+	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable || !errors.Is(err, boom) {
 		t.Fatalf("DescriptorForJob err = %v, want FaultUnavailable wrapping %v", err, boom)
 	}
 }

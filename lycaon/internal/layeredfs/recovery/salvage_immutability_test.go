@@ -17,7 +17,7 @@ func TestRetainRegularFileIsolatesCancelledWorkFromLaterSourceMutation(t *testin
 	info, err := os.Lstat(src)
 	testutil.FailErr(t, "lstat src", err)
 
-	_, _, err = retainRegularFile(&Coordinator{}, &copyRoom{unknown: true}, src, staging, "work.txt", info)
+	_, err = retainRegularFile(&Coordinator{}, &copyRoom{unknown: true}, src, staging, "work.txt", info)
 	testutil.FailErr(t, "retainRegularFile", err)
 
 	// Mutating the live working file in place must NOT mutate the retained record in staging.

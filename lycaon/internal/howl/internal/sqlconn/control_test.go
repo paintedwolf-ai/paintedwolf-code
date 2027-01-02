@@ -40,7 +40,7 @@ func checkProgressUntilClose(t *testing.T) {
 	}
 	for _, q := range []string{"SELECT sum(i) FROM seq", "SELECT i FROM seq"} {
 		seen := 0
-		err := meter(context.Background(), c, 12, func(_ context.Context) error {
+		err := testMeterTicks(context.Background(), c, 12, func(_ context.Context) error {
 			rows, err := c.QueryContext(context.Background(), series+q)
 			if err != nil {
 				return err
@@ -60,7 +60,7 @@ func checkProgressUntilClose(t *testing.T) {
 		}
 		checkUnmetered(t, c)
 	}
-	if err := Meter(t.Context(), c, func(ctx context.Context) error {
+	if err := testMeter(t.Context(), c, func(ctx context.Context) error {
 		_, err := c.ExecContext(ctx, "SELECT nope")
 		return err
 	}); err == nil {
@@ -219,7 +219,7 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 		c := connection(t, sqlite.NewPrivateDriver())
 		testutil.FailErr(t, "apply limits", Limits(c))
 		start := time.Now()
-		err := Meter(t.Context(), c, func(ctx context.Context) error {
+		err := testMeter(t.Context(), c, func(ctx context.Context) error {
 			<-ctx.Done()
 			var n int
 			return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
@@ -230,13 +230,21 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 		}
 		short, cancel := context.WithTimeout(t.Context(), StatementDeadline/2)
 		defer cancel()
-		err = Meter(short, c, func(ctx context.Context) error {
+		err = testMeter(short, c, func(ctx context.Context) error {
 			<-ctx.Done()
 			return ctx.Err()
 		})
 		if errors.As(err, &reached) || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("caller's time ended: %v, want %v", err, context.DeadlineExceeded)
 		}
+		// A limit reached after the commit does not turn it into a failure.
+		testutil.FailErr(t, "work that finished before the deadline", MeterLimit(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+			if _, err := c.ExecContext(ctx, "CREATE TABLE committed(n)"); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return nil
+		}))
 		checkUnmetered(t, c)
 	})
 }
@@ -252,7 +260,7 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 	testutil.FailErr(t, "apply limits", Limits(c))
 	own := errors.New("the statement's own error")
 	for _, want := range []error{nil, own} {
-		err := Meter(t.Context(), c, func(ctx context.Context) error {
+		err := testMeter(t.Context(), c, func(ctx context.Context) error {
 			<-ctx.Done()
 			return want
 		})
@@ -260,14 +268,14 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 		if !errors.Is(err, want) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &reached) {
 			t.Errorf("late deadline = %v, want %v without limit", err, want)
 		}
-		err = meter(t.Context(), c, 1, func(context.Context) error {
+		err = testMeterTicks(t.Context(), c, 1, func(context.Context) error {
 			return want
 		})
 		if !errors.Is(err, want) || errors.As(err, &reached) {
 			t.Errorf("late work limit = %v, want %v without limit", err, want)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		err = Meter(ctx, c, func(context.Context) error {
+		err = testMeter(ctx, c, func(context.Context) error {
 			cancel()
 			return want
 		})
@@ -283,7 +291,7 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 func TestMeterKeepsFinishedWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := connection(t, sqlite.NewPrivateDriver())
-		testutil.FailErr(t, "finished work", Meter(t.Context(), c, func(ctx context.Context) error {
+		testutil.FailErr(t, "finished work", testMeter(t.Context(), c, func(ctx context.Context) error {
 			_, err := c.ExecContext(ctx, "BEGIN")
 			<-ctx.Done()
 			return err
@@ -348,7 +356,7 @@ func TestMeterJoinsInstructionLimitAndCallerCancellation(t *testing.T) {
 
 	// Hitting the tick budget joins *hardening.Limit with the expected instruction count.
 	const tickBudget = 2
-	err := meter(t.Context(), c, tickBudget, func(ctx context.Context) error {
+	err := testMeterTicks(t.Context(), c, tickBudget, func(ctx context.Context) error {
 		var n int64
 		return c.QueryRowContext(ctx, `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt`).Scan(&n)
 	})
@@ -359,7 +367,7 @@ func TestMeterJoinsInstructionLimitAndCallerCancellation(t *testing.T) {
 
 	// Canceling the caller context before ticks are exhausted joins context.Canceled without a limit.
 	ctx, cancel := context.WithCancel(t.Context())
-	err = Meter(ctx, c, func(mctx context.Context) error {
+	err = testMeter(ctx, c, func(mctx context.Context) error {
 		cancel()
 		var n int64
 		return c.QueryRowContext(mctx, `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt`).Scan(&n)
@@ -397,4 +405,12 @@ func TestSerializeRejectsEmptyDatabaseContent(t *testing.T) {
 	if err == nil || len(content) != 0 {
 		t.Fatalf("Serialize on empty bytes = (%d bytes, %v), want error", len(content), err)
 	}
+}
+
+func testMeter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) error {
+	return MeterLimit(ctx, c, StatementDeadline, fn)
+}
+
+func testMeterTicks(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Context) error) error {
+	return meterWithClock(ctx, c, ticks, StatementDeadline, realClock{}, fn)
 }

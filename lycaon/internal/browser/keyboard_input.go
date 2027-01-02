@@ -2,6 +2,7 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -157,7 +158,7 @@ func pressStroke(page *rod.Page, stroke keyStroke) error {
 	for _, m := range stroke.modifiers {
 		mask |= m.bit
 		if err := keyEvent(proto.InputDispatchKeyEventTypeRawKeyDown, m.info, mask, "").Call(page); err != nil {
-			return err
+			return inputSent(err)
 		}
 	}
 	text := ""
@@ -179,7 +180,7 @@ func pressStroke(page *rod.Page, stroke keyStroke) error {
 			err = upErr
 		}
 	}
-	return err
+	return inputSent(err)
 }
 
 func editingCommandKey(stroke keyStroke) string {
@@ -243,10 +244,10 @@ func typeText(page *rod.Page, text string) error {
 		}
 		ch := string(r)
 		if err := keyEvent(proto.InputDispatchKeyEventTypeKeyDown, info, 0, ch).Call(page); err != nil {
-			return err
+			return inputSent(err)
 		}
 		if err := keyEvent(proto.InputDispatchKeyEventTypeKeyUp, info, 0, "").Call(page); err != nil {
-			return err
+			return inputSent(err)
 		}
 	}
 	return nil
@@ -261,17 +262,9 @@ func checkTypedLength(value string) error {
 
 // focusField presses the target field so it takes focus the way a reader's click gives it.
 func focusField(page *rod.Page, drive *pageDrive, act CaptureAction) (aimResult, json.RawMessage, error) {
-	opts := act.driverArgs()
-	raw, err := driverCall(page, "aimField", withTimeout(opts, act.TimeoutMS))
-	if err != nil || !driverOK(raw) {
+	aimed, raw, err := approach(page, drive, "aimField", act.driverArgs(), act.TimeoutMS)
+	if err != nil || !aimed.OK {
 		return aimResult{}, raw, err
-	}
-	var aimed aimResult
-	if err := json.Unmarshal(raw, &aimed); err != nil {
-		return aimResult{}, nil, fmt.Errorf("decode field aim: %w", err)
-	}
-	if err := moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0); err != nil {
-		return aimResult{}, nil, err
 	}
 	for _, kind := range []proto.InputDispatchMouseEventType{proto.InputDispatchMouseEventTypeMousePressed, proto.InputDispatchMouseEventTypeMouseReleased} {
 		buttons := 1
@@ -279,7 +272,7 @@ func focusField(page *rod.Page, drive *pageDrive, act CaptureAction) (aimResult,
 			buttons = 0
 		}
 		if err := dispatchMouse(page, mouseEvent{kind: kind, at: aimed.Point, button: proto.InputMouseButtonLeft, buttons: buttons, clicks: 1}); err != nil {
-			return aimResult{}, nil, err
+			return aimResult{}, nil, inputSent(err)
 		}
 	}
 	return aimed, raw, nil
@@ -297,6 +290,32 @@ func focusedFieldReport(page *rod.Page) (map[string]any, error) {
 	return field, nil
 }
 
+// fieldAfterInput reads the field the text went into. A page that moved to another document
+// no longer has it, and a reading that failed is reported as unread; neither undoes the input.
+func fieldAfterInput(page *rod.Page, document proto.NetworkLoaderID) map[string]any {
+	field, err := focusedFieldReport(page)
+	if err == nil {
+		err = requireDocument(page, document)
+	}
+	if errors.Is(err, errDocumentReplaced) {
+		return map[string]any{}
+	}
+	if err != nil {
+		field = map[string]any{"read": false, "reason": err.Error()}
+	}
+	return map[string]any{"field": field}
+}
+
+// reportInputSent marks a failed step's report when part of its input had gone to the page.
+func reportInputSent(report json.RawMessage) (json.RawMessage, error) {
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(report, &out); err != nil {
+		return nil, inputSent(err)
+	}
+	out["input_sent"] = json.RawMessage("true")
+	return literaljson.Marshal(out)
+}
+
 // fillAction replaces a field's contents the way a reader does: focus it, select what is
 // there, and type over it. An empty value deletes the selection.
 func fillAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
@@ -309,10 +328,13 @@ func fillAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 	}
 	selected, err := driverCall(page, "selectFocusedContents", nil)
 	if err != nil {
-		return nil, err
+		return nil, inputSent(err)
 	}
 	if !driverOK(selected) {
-		return selected, nil
+		return reportInputSent(selected)
+	}
+	if err := requireDocument(page, aimed.document); err != nil {
+		return nil, inputSent(err)
 	}
 	if act.Value == "" {
 		err = pressStroke(page, keyStroke{key: input.Backspace.Info()})
@@ -320,13 +342,9 @@ func fillAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 		err = proto.InputInsertText{Text: act.Value}.Call(page)
 	}
 	if err != nil {
-		return nil, err
+		return nil, inputSent(err)
 	}
-	field, err := focusedFieldReport(page)
-	if err != nil {
-		return nil, err
-	}
-	return pointerResult(aimed, map[string]any{"field": field})
+	return pointerResult(aimed, fieldAfterInput(page, aimed.document))
 }
 
 // typeAction types into the located field, or into whatever holds focus when no target is named.
@@ -334,31 +352,43 @@ func typeAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 	if err := checkTypedLength(act.Value); err != nil {
 		return nil, err
 	}
-	aimed := aimResult{OK: true}
-	if !act.empty() {
-		var report json.RawMessage
-		var err error
-		aimed, report, err = focusField(page, drive, act)
-		if err != nil || !aimed.OK {
+	if act.empty() {
+		document, err := ShownDocument(page)
+		if err != nil {
+			return nil, err
+		}
+		if report, err := typeIntoFocus(page, document, act.Value); err != nil || report != nil {
 			return report, err
 		}
+		result := fieldAfterInput(page, document)
+		result["ok"] = true
+		return literaljson.Marshal(result)
 	}
-	before, err := focusedFieldReport(page)
-	if err != nil {
-		return nil, err
+	aimed, report, err := focusField(page, drive, act)
+	if err != nil || !aimed.OK {
+		return report, err
 	}
-	if editable, _ := before["editable"].(bool); !editable {
-		return literaljson.Marshal(map[string]any{"ok": false, "error": "no focused field"})
+	// Focusing the field was input of its own.
+	if report, err := typeIntoFocus(page, aimed.document, act.Value); err != nil {
+		return nil, inputSent(err)
+	} else if report != nil {
+		return reportInputSent(report)
 	}
-	if err := typeText(page, act.Value); err != nil {
-		return nil, err
-	}
+	return pointerResult(aimed, fieldAfterInput(page, aimed.document))
+}
+
+// typeIntoFocus types into the field that holds focus in document. It returns a report only
+// when no field there holds focus.
+func typeIntoFocus(page *rod.Page, document proto.NetworkLoaderID, text string) (json.RawMessage, error) {
 	field, err := focusedFieldReport(page)
 	if err != nil {
 		return nil, err
 	}
-	if act.empty() {
-		return literaljson.Marshal(map[string]any{"ok": true, "field": field})
+	if err := requireDocument(page, document); err != nil {
+		return nil, err
 	}
-	return pointerResult(aimed, map[string]any{"field": field})
+	if editable, _ := field["editable"].(bool); !editable {
+		return literaljson.Marshal(map[string]any{"ok": false, "error": "no focused field"})
+	}
+	return nil, typeText(page, text)
 }

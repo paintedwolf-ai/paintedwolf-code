@@ -18,19 +18,23 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/access"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanexecution "github.com/lycaon/lycaon/internal/scan/execution"
+	"github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SurfaceGate determines whether a root path is subject to scan configurations.
 type SurfaceGate interface {
 	AppliesPath(ctx context.Context, rootPath string) bool
+	PathApplies(ctx context.Context, rootPath string) (bool, error)
 	FilterPaths(ctx context.Context, rootPaths []string) []string
 }
 
@@ -47,11 +51,17 @@ type Runtime struct {
 	Triggers    *scan.TriggerService
 	GatesCfg    scancfg.GatesConfig
 	Scopes      *sourcescope.Provider
+	// Requests stores and starts the scans that agents ask for.
+	Requests *requests.Rows
+	// ScopeOf is what one call may read of the project's scans.
+	ScopeOf func(context.Context, tools.ToolContext) (access.CallerScope, error)
 }
 
 // ResourceTracker owns scanning bindings from their allocation through shutdown.
 type ResourceTracker interface {
 	Track(string, int, func(context.Context) error)
+	// TrackInput tracks an observer or a watch of something outside the engine.
+	TrackInput(string, int, func(context.Context) error)
 }
 
 // ScannerFixtures supplies deterministic scanner inputs for integration fixtures.
@@ -100,6 +110,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	store.Ignores.SecretIgnores = deps.ScanIgnores
 
 	coord := scan.NewCoordinator(store, deps.GitMgr, deps.Snapshots)
+	coord.OnEnded = deps.OnScanDone
 	if deps.Settings != nil {
 		coord.Settings = deps.Settings.SecurityScanners
 	}
@@ -132,9 +143,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}
 
 	var appliesPath func(context.Context, string) bool
+	var pathApplies func(context.Context, string) (bool, error)
 	var filterPaths func(context.Context, []string) []string
 	if deps.SurfaceGate != nil {
 		appliesPath = deps.SurfaceGate.AppliesPath
+		pathApplies = deps.SurfaceGate.PathApplies
 		filterPaths = deps.SurfaceGate.FilterPaths
 	}
 
@@ -144,7 +157,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}
 
 	runnerCfg := scancfg.DefaultRunnerConfig()
-	scannerReg, err := loadScannerRegistry(ctx, deps, runnerCfg.ExecProcessPriority(), appliesPath)
+	scannerReg, err := loadScannerRegistry(ctx, deps, runnerCfg.ExecProcessPriority(), pathApplies, store.Series)
 	if err != nil {
 		return nil, err
 	}
@@ -184,9 +197,12 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		cadence.Ignores.OverlayRootsApply = filterPaths
 		cadence.Preempt = runner.Preempt
 		cadence.Scopes = scopes
+		if deps.Projects != nil {
+			cadence.AttachedRoots = attachedProjectRoots(deps.Projects)
+		}
 		releaseCadence := cadence.ObserveRepochange()
 		if deps.Resources != nil {
-			deps.Resources.Track("scan-cadence-observer", 22, releaseCadence)
+			deps.Resources.TrackInput("scan-cadence-observer", 22, releaseCadence)
 		}
 	}
 
@@ -201,6 +217,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Provider: scanProvider,
 	}
 
+	asked := &requests.Rows{Database: deps.Database, Coordinator: coord, Registry: scannerReg, Full: cadence, Passes: store.FullPasses}
+	if deps.Settings != nil {
+		asked.Settings = deps.Settings.SecurityScanners
+	}
+
 	return &Runtime{
 		Store:       store,
 		Coordinator: coord,
@@ -213,6 +234,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Triggers:    triggers,
 		GatesCfg:    gatesCfg,
 		Scopes:      scopes,
+		Requests:    asked,
 	}, nil
 }
 
@@ -301,6 +323,24 @@ func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Ser
 			}
 		}
 		return errors.Join(errs...)
+	}
+}
+
+func attachedProjectRoots(projects project.Registry) func(context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		list, err := projects.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var roots []string
+		for _, p := range list {
+			for _, r := range p.Roots {
+				if r.Path != "" {
+					roots = append(roots, r.Path)
+				}
+			}
+		}
+		return roots, nil
 	}
 }
 

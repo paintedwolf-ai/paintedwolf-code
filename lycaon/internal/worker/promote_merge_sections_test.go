@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -746,4 +748,30 @@ func TestLiveStaleCleanPathReturnsStaleReviewWithoutZeroConflictReject(t *testin
 		t.Fatalf("status = %q, want merged", out2.Status)
 	}
 	assertFileHolds(t, cleanFile, "W1\nline2\nP3\n")
+}
+
+// A replacement of a project file too large to hold keeps the encoding that the file starts with.
+func TestReplacingALargeFileKeepsItsEncoding(t *testing.T) {
+	folder := t.TempDir()
+	for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM, textfile.UTF16LEBOM, textfile.UTF16BEBOM} {
+		encode := func(text string) []byte {
+			raw, err := textfile.EncodeBounded(text, encoding, textfile.LimitsForRaw(8*checkpoint.MaxMergeBytes))
+			testutil.FailErr(t, "encode", err)
+			return raw
+		}
+		body := encode(strings.Repeat("größe\n", checkpoint.MaxMergeBytes/4))
+		testutil.FailErr(t, "seed "+encoding, os.WriteFile(filepath.Join(folder, encoding), body, 0o600))
+		project, _, err := checkpoint.ReadContent(bytes.NewReader(body), int64(len(body)), checkpoint.FileContent(folder, encoding))
+		testutil.FailErr(t, "read project", err)
+		if !project.Large {
+			t.Fatalf("%s: %d bytes are held", encoding, len(project.Body))
+		}
+		for _, text := range []string{"größe\n", strings.Repeat("größe\n", promoteConflictMaxFileBytes/4)} {
+			got, err := resolvedPrimaryBytes(project, true, encoding, api.WorkerPromoteResolution{Content: text})
+			testutil.FailErr(t, "replace "+encoding, err)
+			if !bytes.Equal(got, encode(text)) {
+				t.Errorf("%s: the replacement of %d bytes holds %d others", encoding, len(encode(text)), len(got))
+			}
+		}
+	}
 }

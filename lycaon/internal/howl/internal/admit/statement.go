@@ -10,12 +10,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+
+	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 type Object struct{ DB, Name string }
@@ -32,9 +34,13 @@ type Plan struct {
 	Writes  map[Object]bool
 	// ThroughView holds the objects a view read on the statement's behalf.
 	ThroughView        map[Object]bool
+	RequestWrites      map[Object]bool
+	RequestWriteCols   map[Object]map[string]bool
+	RequestForm        recordrelations.WriteFormKind
 	Control, Savepoint string
 	DDL                bool
 	actions            map[Action]bool
+	places             map[string]string
 }
 
 func (p *Plan) Persistent() bool {
@@ -93,6 +99,17 @@ func (p *Plan) Calls(name string) bool {
 	return false
 }
 
+// Functions lists the SQL functions the statement calls, sorted.
+func (p *Plan) Functions() []string {
+	seen := map[string]bool{}
+	for action := range p.actions {
+		if name := Fold(action.Y); action.Code == sqlite.AuthFunction && name != "" {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
 func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 	if p.actions[Action{code, x, y, db, origin}] {
 		return sqlite.AuthorizerOK
@@ -105,10 +122,15 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records      bool
-	Target       string
-	Database     string
-	NotAvailable *recordrelations.NotAvailableError
+	Records bool
+	Target  string
+	// OnlyCoordinator is set for a worker's change of its coordinator's rows.
+	OnlyCoordinator bool
+	Database        string
+	Function        string
+	NotAvailable    *recordrelations.NotAvailableError
+	HostOwned       *recordrelations.HostOwnedError
+	RequestInvalid  *recordrelations.RequestInvalidError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -120,11 +142,22 @@ func (a Policy) readOnlyViolation(v Action) bool {
 	if db == "temp" || db == "" || db == "main" && !a.ReadOnly {
 		return false
 	}
-	return slices.Contains([]sqlite.AuthorizerActionCode{
-		sqlite.AuthAlterTable, sqlite.AuthCreateIndex, sqlite.AuthDropIndex,
-		sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
-		sqlite.AuthCreateTable, sqlite.AuthDropTable, sqlite.AuthCreateView, sqlite.AuthDropView,
-	}, v.Code)
+	return slices.Contains(WriteActions(), v.Code)
+}
+
+// writeActions are the authorizer actions that change a persistent
+// database. A read-only policy refuses exactly these as read-only.
+var writeActions = [...]sqlite.AuthorizerActionCode{
+	sqlite.AuthAlterTable, sqlite.AuthCreateIndex, sqlite.AuthDropIndex,
+	sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
+	sqlite.AuthCreateTable, sqlite.AuthDropTable, sqlite.AuthCreateView, sqlite.AuthDropView,
+	sqlite.AuthCreateTrigger, sqlite.AuthDropTrigger,
+}
+
+// WriteActions returns a copy of the authorizer actions that change a
+// persistent database. A read-only policy refuses exactly these as read-only.
+func WriteActions() []sqlite.AuthorizerActionCode {
+	return slices.Clone(writeActions[:])
 }
 
 type Policy struct {
@@ -140,9 +173,14 @@ type Policy struct {
 	// authority for this invocation. Nil means unrestricted (legacy callers).
 	Reach    *recordrelations.Reach
 	metadata bool
-	// saved maps a name only the records database declares to the schema whose
-	// own table or view of that name an unqualified use means.
-	saved map[string]string
+	// places maps the name of a relation to the database in which SQLite finds
+	// it where a statement names none.
+	places map[string]string
+	// WritableRecords holds the record relations this invocation may write, by
+	// folded name. Every other relation is read-only.
+	WritableRecords map[string]recordrelations.Relation
+	// RecordsSchemas tracks attached schema aliases bound to the records database.
+	RecordsSchemas map[string]bool
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -160,6 +198,7 @@ func Fold(s string) string {
 	}
 	return s
 }
+
 func Identifier(token string) string {
 	if len(token) < 2 {
 		return Fold(token)
@@ -186,15 +225,6 @@ func (a Policy) Object(db, name string) schema.Object {
 	return root
 }
 
-// schemaOf returns db, or for an unqualified name the schema of the saved or
-// TEMP object that SQLite finds before the records database.
-func (a Policy) schemaOf(db, name string) string {
-	if db == "" {
-		return a.saved[name]
-	}
-	return db
-}
-
 // Record returns the record relation that schema db serves as name. A table
 // someone saved under a relation's name is not one.
 func (a Policy) Record(db, name string) (recordrelations.Relation, bool) {
@@ -214,68 +244,6 @@ func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableErr
 		return a.Reach.CanReadObject(Fold(name), !a.Sourceless[db])
 	}
 	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
-}
-
-// findSaved returns the objects a program made under the name of a relation only
-// the records database declares, where an unqualified use means them. A table or
-// view is the row that names itself; an index or trigger names its table.
-func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]string, err error) {
-	if !slices.Contains(slices.Collect(maps.Values(a.Sourceless)), true) {
-		return nil, nil
-	}
-	databases, err := a.beforeRecords(ctx, c)
-	if err != nil || len(databases) == 0 {
-		return nil, err
-	}
-	parts, places := make([]string, len(databases)), make([]any, len(databases))
-	for i, db := range databases {
-		parts[i] = `SELECT ?,name FROM "` + strings.ReplaceAll(db, `"`, `""`) + `".sqlite_schema WHERE name=tbl_name`
-		places[i] = i
-	}
-	rows, err := c.QueryContext(ctx, strings.Join(parts, " UNION ALL ")+" ORDER BY 1", places...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	found = map[string]string{}
-	for rows.Next() {
-		var at int
-		var name string
-		if err := rows.Scan(&at, &name); err != nil {
-			return nil, err
-		}
-		name = Fold(name)
-		if found[name] == "" && a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record && a.Objects[name].Kind == 0 {
-			found[name] = databases[at]
-		}
-	}
-	return found, rows.Err()
-}
-
-// beforeRecords lists the databases in which SQLite looks an unqualified name
-// up before it reaches the records database: TEMP, main, then the attached ones
-// in the order of their attachment.
-func (a Policy) beforeRecords(ctx context.Context, c *sql.Conn) (out []string, err error) {
-	rows, err := c.QueryContext(ctx, "PRAGMA database_list")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	out = []string{"temp"}
-	for rows.Next() {
-		var seq int
-		var name, file string
-		if err := rows.Scan(&seq, &name, &file); err != nil {
-			return nil, err
-		}
-		if name = Fold(name); a.Sourceless[name] {
-			break
-		}
-		if name != "temp" {
-			out = append(out, name)
-		}
-	}
-	return out, rows.Err()
 }
 
 // Reserved reports a name saved and TEMP objects may not take. The records
@@ -317,34 +285,43 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			}
 		}
 	}
+	named := namesIn(tokens)
 	var err error
-	if a.saved, err = a.findSaved(ctx, c); err != nil {
-		return nil, err
+	if a.places == nil && a.namesRelation(named) {
+		if a.places, err = a.findPlaces(ctx, c); err != nil {
+			return nil, err
+		}
 	}
-	if code, target, ok := a.recordTarget(tokens); ok {
-		return nil, &Refusal{Code: code, Records: true, Target: target}
+	p.places = a.places
+	if ref := a.checkRecordTargetDDL(tokens); ref != nil {
+		return nil, ref
 	}
 	var denied error
+	var needPlaces bool
+	var unplaced []Action
 	err = sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
 			resolved := action
 			switch code {
 			case sqlite.AuthRead:
+				if a.places == nil && a.relation(Fold(x)) {
+					needPlaces = true
+				}
+				if db == "" && !a.metadata {
+					unplaced = append(unplaced, action)
+					p.actions[action] = true
+					return sqlite.AuthorizerOK
+				}
 				resolved.Database = a.schemaOf(db, Fold(x))
 			case sqlite.AuthPragma:
+				if a.places == nil && a.relation(Fold(y)) {
+					needPlaces = true
+				}
 				resolved.Database = a.schemaOf(db, Fold(y))
 			default: // Only reads and pragmas can leave the schema open.
 			}
-			if denyErr := a.reachRefusal(resolved); denyErr != nil {
-				denied = &Refusal{Code: code, Database: resolved.Database, NotAvailable: denyErr}
-				return sqlite.AuthorizerDeny
-			}
-			if !a.record(p, resolved) {
-				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(resolved)}
-				if target, ok := a.recordWrite(resolved); ok {
-					refusal.Records, refusal.Target = true, target
-				}
+			if refusal := a.judge(p, resolved); refusal != nil {
 				denied = refusal
 				return sqlite.AuthorizerDeny
 			}
@@ -372,7 +349,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				continue
 			}
 			if len(param) < 2 || !strings.ContainsAny(param[:1], ":@$") || seen[param[1:]] {
-				return errors.New("ambiguous or positional parameter")
+				return &ParameterFormError{Parameter: param}
 			}
 			seen[param[1:]] = true
 		}
@@ -383,10 +360,97 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		}
 		return nil
 	})
+	if needPlaces && a.places == nil {
+		if a.places, err = a.findPlaces(ctx, c); err != nil {
+			return nil, err
+		}
+		return a.Compile(ctx, c, text, tokens)
+	}
+	if denied == nil && len(unplaced) > 0 {
+		if refusal := a.judgeUnplaced(ctx, c, p, named, unplaced); refusal != nil {
+			return nil, refusal
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
+	if err := a.refuseModules(ctx, c, p); err != nil {
+		return nil, err
+	}
+	if ref := a.checkRequestUpdates(p); ref != nil {
+		return nil, ref
+	}
 	return p, nil
+}
+
+// judge refuses an action outside the policy, or notes in the plan what it does.
+func (a Policy) judge(p *Plan, v Action) *Refusal {
+	if unavailable := a.reachRefusal(v); unavailable != nil {
+		return &Refusal{Code: v.Code, Database: v.Database, NotAvailable: unavailable}
+	}
+	if refusal := a.checkRecordWriteRefusal(p, v); refusal != nil {
+		return refusal
+	}
+	if a.record(p, v) {
+		return nil
+	}
+	refusal := &Refusal{Code: v.Code, ReadOnly: a.readOnlyViolation(v)}
+	refusal.Target, refusal.Records = a.recordWrite(v)
+	if rel, ok := recordrelations.Lookup(refusal.Target); ok && refusal.Records && a.Reach != nil {
+		refusal.OnlyCoordinator = a.Reach.Topology.OnlyCoordinatorWrites(rel)
+	}
+	if v.Code == sqlite.AuthFunction {
+		refusal.Function = Fold(v.Y)
+	}
+	return refusal
+}
+
+// suppliedModules names the tables SQLite supplies itself. The driver fixes the
+// list, so it is read once, on a connection of its own.
+var suppliedModules = sync.OnceValues(func() (names map[string]bool, err error) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	rows, err := db.QueryContext(context.Background(), "SELECT DISTINCT name FROM pragma_module_list")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	names = map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names[Fold(name)] = true
+	}
+	return names, rows.Err()
+})
+
+// refuseModules refuses supplied tables such as dbstat, which describes host
+// tables. They are in no schema, so the agent may also have made a table of the
+// same name. Only that rare case looks at the schema, because looking takes a
+// read lock that an open transaction keeps.
+func (a Policy) refuseModules(ctx context.Context, c *sql.Conn, p *Plan) error {
+	supplied, err := suppliedModules()
+	if err != nil {
+		return err
+	}
+	for o := range p.Reads {
+		if o.DB == schema.CatalogSchema || a.Objects[o.Name].Kind != 0 || !supplied[o.Name] || hardening.ModuleAllowed(o.Name) {
+			continue
+		}
+		var made bool
+		if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE name=?1 COLLATE NOCASE AND ?2 IN ('',schema))", o.Name, o.DB).Scan(&made); err != nil {
+			return err
+		}
+		if !made {
+			return &Refusal{Code: sqlite.AuthRead}
+		}
+	}
+	return nil
 }
 
 func (a Policy) record(p *Plan, v Action) bool {
@@ -420,25 +484,6 @@ func (a Policy) record(p *Plan, v Action) bool {
 		p.read(Object{db, y}, "")
 		return true
 	case sqlite.AuthRead:
-		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every graph-bearing schema is a possible origin for graph tables,
-		// and every schema except temp and the catalog (including sourceless records
-		// databases) is a possible origin for record relations.
-		if kind := a.Object("", x).Kind; db == "" && (kind == schema.Graph || kind == schema.Record) {
-			for alias := range a.Schemas {
-				if alias == "temp" || alias == schema.CatalogSchema {
-					continue
-				}
-				if a.Object(alias, x).Records != a.Sourceless[alias] {
-					continue
-				}
-				p.read(Object{alias, x}, y)
-				if v.Origin != "" {
-					p.ThroughView[Object{alias, x}] = true
-				}
-			}
-			return true
-		}
 		if db == "" && v.Origin != "" && a.Objects[schema.CatalogSchema+"."+x].Kind == schema.Catalog {
 			return false
 		}
@@ -473,9 +518,19 @@ func (a Policy) record(p *Plan, v Action) bool {
 			return p.DDL
 		}
 		p.Writes[Object{db, y}] = true
+	case sqlite.AuthCreateTrigger, sqlite.AuthCreateTempTrigger, sqlite.AuthDropTrigger, sqlite.AuthDropTempTrigger:
+		// The body is judged each time it runs: its actions arrive with the
+		// trigger's name as their origin, under the same rules.
+		if a.Reserved(y) {
+			return false
+		}
+		p.Writes[Object{db, y}] = true
 	case sqlite.AuthInsert, sqlite.AuthDelete, sqlite.AuthUpdate:
 		if isSchema(x) || x == "sqlite_sequence" {
 			return p.DDL && (db == "temp" || db == "main")
+		}
+		if a.recordRequestWrite(p, v) {
+			return true
 		}
 	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthDropTable, sqlite.AuthDropTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthDropView, sqlite.AuthDropTempView:
 		if x == "sqlite_sequence" && v.Code == sqlite.AuthCreateTable {
@@ -613,17 +668,9 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 		}
 		return nil
 	}
-	// Unqualified AuthRead: check every bound schema except temp and the catalog that can hold target.
+	// SQLite names no database for a saved table whose columns are not read.
 	for alias := range a.Schemas {
-		if alias == "temp" || alias == schema.CatalogSchema {
-			continue
-		}
-		isRootDB := !a.Sourceless[alias]
-		obj := a.Object(alias, target)
-		if a.Object("", target).Kind == schema.Record && (obj.Kind != schema.Record || obj.Records == isRootDB) {
-			continue
-		}
-		if !isRootDB && obj.Kind != schema.Record {
+		if alias == "temp" || alias == schema.CatalogSchema || a.Sourceless[alias] {
 			continue
 		}
 		if allowed, err := a.MayRead(alias, target); !allowed {
@@ -632,3 +679,9 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	}
 	return nil
 }
+
+// ParameterFormError is a numbered parameter, or a second one that differs from
+// another only in its first sign.
+type ParameterFormError struct{ Parameter string }
+
+func (*ParameterFormError) Error() string { return "ambiguous or positional parameter" }

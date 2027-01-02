@@ -1,19 +1,12 @@
 package sourceview
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-
-	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/lycaon/lycaon/internal/structrewrite"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
-	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 // DirectoryReject reports an attempt to read or mutate a directory where a file is required.
@@ -54,29 +47,4 @@ func PathNotFound(tool, relPath, fullPath string) error {
 		data["suggestions"] = suggestions
 	}
 	return &toolrejection.ToolReject{Code: policycode.ReadPathNotFound, Data: data}
-}
-
-func PatternInvalid(path string, err error) error {
-	return safecmd.Reject(policycode.StructuralPatternInvalid, map[string]any{"path": path, "reason": err.Error()})
-}
-func LanguageUnknown(path, lang string) error {
-	return safecmd.Reject(policycode.StructuralLangUnknown, map[string]any{"path": path, "detail": fmt.Sprintf("unknown grammar %q", lang), "structural_languages": filekind.SupportedLanguages()})
-}
-
-func ParseReject(path, phase string, err error) *toolrejection.ToolReject {
-	var failure *tsparse.Failure
-	if !errors.As(err, &failure) {
-		return nil
-	}
-	var pattern *structrewrite.PatternError
-	if errors.As(err, &pattern) {
-		phase = "pattern"
-	}
-	data := failure.Facts(phase)
-	data["path"] = path
-	code := policycode.SourceParseFailed
-	if failure.Incomplete() {
-		code = policycode.SourceParseIncomplete
-	}
-	return &toolrejection.ToolReject{Code: code, Data: data}
 }

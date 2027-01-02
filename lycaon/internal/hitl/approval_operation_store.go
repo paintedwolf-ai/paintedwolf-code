@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,17 +86,8 @@ func (s *SQLStore) commitApprovalOperation(
 	committed.Result = result
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := stageCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved); err != nil {
+	if err := s.recordCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved); err != nil {
 		return false, err
-	}
-	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved)
-	if err != nil {
-		return false, err
-	}
-	if applied {
-		if err := deleteCheckpointDecisionStampTx(ctx, tx, committed); err != nil {
-			return false, err
-		}
 	}
 	if seal != nil {
 		if err := seal(tx); err != nil {
@@ -114,61 +107,40 @@ func (s *SQLStore) commitApprovalOperation(
 	return viaOutbox, nil
 }
 
-func stageCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) error {
+// recordCheckpointDecisionTx stages a decision for the model. The first one
+// made before the call's result is recorded goes with that result; every other
+// one gets its own message.
+func (s *SQLStore) recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) error {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return nil
 	}
-	raw, err := json.Marshal(checkpointDecisionMeta(row, status))
+	decision := checkpointDecisionMeta(row, status)
+	q := db.New(tx)
+	id, err := q.GetToolResultMessageID(ctx, db.GetToolResultMessageIDParams{
+		SessionID: row.SessionID, ToolCallID: db.NullString(toolCallID),
+	})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	raw, err := json.Marshal(decision)
 	if err != nil {
 		return err
 	}
-	return db.New(tx).UpsertCheckpointDecisionStamp(ctx, db.UpsertCheckpointDecisionStampParams{
-		SessionID: row.SessionID, ToolCallID: toolCallID,
-		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+	var late int64
+	if id != "" {
+		if s.ShowFurtherDecisionTx == nil {
+			return errors.New("checkpoint result projection is not configured")
+		}
+		if err := s.ShowFurtherDecisionTx(ctx, tx, row.SessionID, id, &decision); err != nil {
+			return err
+		}
+		late = 1
+	}
+	return q.InsertCheckpointDecisionStamp(ctx, db.InsertCheckpointDecisionStampParams{
+		SessionID: row.SessionID, CheckpointID: row.ID, ToolCallID: toolCallID, DecisionJson: string(raw),
+		AfterResult: late, CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
-}
-
-func deleteCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint) error {
-	toolCallID := checkpointToolCallID(row)
-	if toolCallID == "" {
-		return nil
-	}
-	return db.New(tx).DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
-		SessionID: row.SessionID, ToolCallID: toolCallID,
-	})
-}
-
-func patchCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) (bool, error) {
-	toolCallID := checkpointToolCallID(row)
-	if toolCallID == "" {
-		return false, nil
-	}
-	qtx := db.New(tx)
-	rows, err := qtx.ListSessionToolResults(ctx, row.SessionID)
-	if err != nil {
-		return false, err
-	}
-	for _, message := range rows {
-		raw := message.ToolResultJson.String
-		var result api.ToolResult
-		if err := json.Unmarshal([]byte(raw), &result); err != nil || result.ToolCallID != toolCallID {
-			continue
-		}
-		decision := checkpointDecisionMeta(row, status)
-		result.CheckpointDecision = &decision
-		updated, err := json.Marshal(result)
-		if err != nil {
-			return false, err
-		}
-		if err := qtx.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
-			ToolResultJson: db.NullString(string(updated)), ID: message.ID, SessionID: row.SessionID,
-		}); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	return false, nil
 }
 
 func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID string) error {
@@ -178,21 +150,25 @@ func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID s
 }
 
 func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state toolcontract.ReviewStateAdmission, visit func(preparedApprovalOperation) error) error {
-	return s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
+	operations := bootrecovery.Items{Kind: "approval"}
+	err := s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
 		return snapshot.queries.ScanPreparedApprovalOperations(ctx, func(row db.ListPreparedApprovalOperationsRow) error {
-			op := preparedApprovalOperation{CheckpointID: row.CheckpointID, SessionID: row.SessionID, authorityFormat: row.AuthorityFormat}
-			if err := json.Unmarshal([]byte(row.OptionJson), &op.Option); err != nil {
-				return fmt.Errorf("decode approval operation %s: %w", op.CheckpointID, err)
-			}
-			if op.authorityFormat != "" {
-				option, release, err := snapshot.approvedOption(ctx, state, operationAuthoritySource(op.CheckpointID), op.Option)
-				if err != nil {
-					return err
+			return operations.Settle(ctx, row.CheckpointID, func(ctx context.Context) error {
+				op := preparedApprovalOperation{CheckpointID: row.CheckpointID, SessionID: row.SessionID, authorityFormat: row.AuthorityFormat}
+				if err := json.Unmarshal([]byte(row.OptionJson), &op.Option); err != nil {
+					return fmt.Errorf("decode approval operation %s: %w", op.CheckpointID, err)
 				}
-				defer release()
-				op.Option = option
-			}
-			return visit(op)
+				if op.authorityFormat != "" {
+					option, release, err := snapshot.approvedOption(ctx, state, operationAuthoritySource(op.CheckpointID), op.Option)
+					if err != nil {
+						return err
+					}
+					defer release()
+					op.Option = option
+				}
+				return visit(op)
+			})
 		})
 	})
+	return errors.Join(operations.Err(), err)
 }

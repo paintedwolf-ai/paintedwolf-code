@@ -21,16 +21,17 @@ func RequirePathRefusal(t *testing.T, script, raw string, err error, expected st
 	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
 }
 
-// PythonHeader returns the connection lines of the text's one Python example.
+// PythonHeader returns the connection lines that every Python example of the
+// text opens with, or nothing without an example.
 func PythonHeader(t *testing.T, text string) string {
 	t.Helper()
-	blocks := CodeBlocks(t, text)["python"]
-	if len(blocks) == 0 {
-		return ""
-	}
-	header, _, ok := strings.Cut(blocks[0], "\n    ")
-	if !ok || len(blocks) != 1 {
-		t.Fatal("expected one executable Python connection")
+	var header string
+	for i, block := range CodeBlocks(t, text)["python"] {
+		opening, _, ok := strings.Cut(block, "\n    ")
+		if !ok || i > 0 && opening != header {
+			t.Fatal("expected the same executable Python connection in every example")
+		}
+		header = opening
 	}
 	return header
 }

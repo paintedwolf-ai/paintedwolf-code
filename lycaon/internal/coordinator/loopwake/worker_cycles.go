@@ -2,10 +2,14 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -13,6 +17,7 @@ import (
 type WorkerCyclesDeps struct {
 	GetSession          func(ctx context.Context, sessionID string) (*api.Session, error)
 	ParentWorkerReading ParentWorkerReading
+	JobOwed             func(ctx context.Context, sessionID, jobID string) (bool, error)
 }
 type WorkerCycles struct {
 	depsMu        sync.RWMutex
@@ -49,6 +54,9 @@ func (l *WorkerCycles) ReadParent(ctx context.Context, sessionID string) (worker
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
 	}
 	sess, err := deps.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return workeroutcomes.ParentReading{Known: true}, false, nil
+	}
 	if err != nil {
 		unk := unknownReadError(err, nil, sessionID, "session lookup failed")
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
@@ -104,14 +112,18 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 	return l.workerCycleIdle(ctx, sessionID, "")
 }
 
+// WakeAdmissible reports whether the session's workers leave it something to do:
+// all are done, or one needs an answer.
+func (l *WorkerCycles) WakeAdmissible(ctx context.Context, sessionID string) (bool, error) {
+	return l.wakeAdmissionState(ctx, sessionID, "")
+}
+
 // workerWakeProjectionAdmissible reports whether a whole-set projection admits
-// ordinary coordinator wakes (either the cycle is satisfied or an actionable
-// decision or prerequisite interrupt is open). Strict idle checks (quiescence
+// ordinary coordinator wakes (the cycle is satisfied, a decision is pending,
+// instructions are damaged or a prerequisite needs action). Strict idle checks (quiescence
 // and timer disarm) continue to use workerCycleIdle (proj.Satisfied only).
 func workerWakeProjectionAdmissible(proj workeroutcomes.WholeSetProjection) bool {
-	return proj.Satisfied ||
-		proj.InterruptReason == workeroutcomes.WaitInterruptDecision ||
-		proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction
+	return proj.Satisfied || proj.InterruptReason.Interrupts()
 }
 
 func (l *WorkerCycles) wakeAdmissionState(ctx context.Context, sessionID, completingJobID string) (admissible bool, readErr error) {
@@ -137,9 +149,31 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 	}
 	return proj.Satisfied
 }
+
+// endSettledWorkerWait ends the session's wait on a settled job that no owed
+// row covers, such as one its coordinator stopped. A row decides for its own
+// job, but it may be closed or acted on before the host settles the job, so a
+// wait whose whole set has finished ends here as well.
+func (l *WorkerCycles) endSettledWorkerWait(ctx context.Context, sessionID string, settled pendingLoopWake) {
+	if strings.TrimSpace(settled.completingJobID) == "" {
+		return
+	}
+	owed := false
+	if read := l.loopDeps().JobOwed; read != nil {
+		var err error
+		if owed, err = read(ctx, sessionID, settled.completingJobID); err != nil {
+			l.Nudges.holdUnread(ctx, sessionID, settled, err)
+			return
+		}
+	}
+	l.Subscriptions.resolveSubscribedWait(ctx, sessionID, settled, owed)
+}
+
 func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, completingJobID string) {
 	l.Nudges.dropDeferredRunningWorkerWakes(sessionID, completingJobID)
-	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, completingJobID)
+	l.endSettledWorkerWait(ctx, sessionID, pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, legID: completingJobID, completingJobID: completingJobID, endsWaitOnly: true,
+	})
 	l.Nudges.flushDeferredWhenWorkerCycleIdle(ctx, sessionID, completingJobID)
 	if !l.workerCycleIdle(ctx, sessionID, completingJobID) {
 		return

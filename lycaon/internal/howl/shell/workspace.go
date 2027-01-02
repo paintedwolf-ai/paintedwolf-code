@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
@@ -16,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 // workspaceStore owns the SQLite connection, lease identities, generation
@@ -36,12 +38,24 @@ type workspaceStore struct {
 	generations map[string]int64
 	// tempGrowth holds temp pages beyond tempHeadroom, one tempStep each.
 	tempGrowth []func()
+	// staged records a staged lease's changes until flushed or closed.
+	staged          *sqlite.Session
+	stagedSchema    [32]byte
+	stagedCommitted bool
+	stagedSeq       map[string]int64
+	stagedDropped   map[string]bool
+	stagedInputs    map[string]int64
+	stagedWritten   bool
+	// unsettled is why the last transaction's end is not known.
+	unsettled error
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	store      workspaceStore
-	progress   progress
+	store    workspaceStore
+	progress progress
+	// origin is where the text of the current statement begins in its input.
+	origin     Place
 	connected  connected
 	pending    []pendingOutput
 	reader     *Cursor
@@ -56,7 +70,10 @@ type session struct {
 	module     *graphsql.Module
 	records    *recordsql.Module
 	copyState  *CopyState
+	program    bool
+	spent      time.Duration
 	release    func()
+	empty      bool
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -100,6 +117,11 @@ func privatePath(path string, readonly, create bool) (string, error) {
 func openWorkspace(ctx context.Context, in Invocation, operand string, readonly bool) (*session, error) {
 	if in.Broker == nil || in.Budget == nil {
 		return nil, fail(Admission, "missing host authority or memory budget")
+	}
+	if in.Records != nil && !readonly {
+		// Records an earlier run left are settled before this connection can
+		// hold a lease. One that cannot be settled stays and blocks nothing here.
+		_ = in.Records.host.Store.Recover(ctx, in.Records.host.SessionID)
 	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {
@@ -159,16 +181,38 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
-	s.records.BindReach("main", main.Reach)
+	s.records.BindReach("main", main.Reach, main.Records)
+	writableRecords := s.store.in.Records.bind(s.records, main, readonly)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true
 	}
-	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
+	recordsSchemas := map[string]bool{}
+	if main.Records {
+		recordsSchemas["main"] = true
+	}
+	s.store.policy = admit.Policy{
+		ReadOnly:        ro,
+		Records:         main.Records,
+		Objects:         map[string]schema.Object{},
+		Schemas:         map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true},
+		Sourceless:      map[string]bool{"main": main.Records},
+		Reach:           main.Reach,
+		WritableRecords: writableRecords,
+		RecordsSchemas:  recordsSchemas,
+	}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
 	s.records.SetOrigin("main", main.RootID, "")
+	if main.Staged != nil {
+		if s.store.policy.ReadOnly {
+			return nil, fail(Admission, "read-only staged lease")
+		}
+		if err := s.store.recordChanges(ctx); err != nil {
+			return nil, err
+		}
+	}
 	ok = true
 	return s, nil
 }
@@ -226,7 +270,11 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		err = errors.Join(s.store.rollback(ctx), s.store.c.Close(), s.store.db.Close())
+		err = s.store.rollback(ctx)
+		if s.store.staged != nil {
+			err = errors.Join(err, s.store.settleStaged(context.WithoutCancel(ctx), err == nil))
+		}
+		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
 	}
 	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {

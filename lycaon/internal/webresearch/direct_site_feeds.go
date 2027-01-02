@@ -174,15 +174,17 @@ type FetchURLLimits struct {
 	SessionWindow     time.Duration
 	HostMaxInFlight   int
 	HostMinInterval   time.Duration
+	Read              FetchReadLimits
 }
 
 type fetchURLLimitsFile struct {
 	Version  int `yaml:"version"`
 	FetchURL struct {
-		SessionMaxFetches int    `yaml:"session_max_fetches"`
-		SessionWindow     string `yaml:"session_window"`
-		HostMaxInFlight   int    `yaml:"host_max_in_flight"`
-		HostMinInterval   string `yaml:"host_min_interval"`
+		SessionMaxFetches int                 `yaml:"session_max_fetches"`
+		SessionWindow     string              `yaml:"session_window"`
+		HostMaxInFlight   int                 `yaml:"host_max_in_flight"`
+		HostMinInterval   string              `yaml:"host_min_interval"`
+		Read              fetchReadLimitsFile `yaml:"read"`
 	} `yaml:"fetch_url"`
 }
 
@@ -244,6 +246,9 @@ func LoadFetchURLLimits() (FetchURLLimits, error) {
 			return FetchURLLimits{}, fmt.Errorf("web-research-limits: host_min_interval must be >= 0")
 		}
 		out.HostMinInterval = d
+	}
+	if out.Read, err = file.FetchURL.Read.limits(); err != nil {
+		return FetchURLLimits{}, fmt.Errorf("web-research-limits: read: %w", err)
 	}
 	if out.SessionMaxFetches <= 0 {
 		return FetchURLLimits{}, fmt.Errorf("web-research-limits: session_max_fetches must be positive")

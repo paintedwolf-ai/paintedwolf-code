@@ -27,9 +27,6 @@ func TestCheckpointRestartRestoresJoinedApproval(t *testing.T) {
 	checkpoints.SetCheckpointExpiry(func() time.Duration { return 0 })
 	coalesce := approvalstate.NewToolApprovalCoalesce()
 	testutil.FailErr(t, "restore approval checkpoint hooks", wireToolApprovalCheckpointHooks(t.Context(), checkpoints, coalesce, nil, nil))
-	if gotCount := coalesce.JoinedCount("chat", "pending-key"); gotCount != 3 {
-		t.Fatalf("restored joined_count = %d, want 3", gotCount)
-	}
 	if gotIDs := coalesce.JoinedToolCallIDs("chat", "pending-key"); !slices.Equal(gotIDs, []string{"call-1", "call-2", "call-3"}) {
 		t.Fatalf("restored joined_tool_call_ids = %v, want [call-1 call-2 call-3]", gotIDs)
 	}

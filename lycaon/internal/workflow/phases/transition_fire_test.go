@@ -36,6 +36,8 @@ func choiceTransitionsTestMgr(t *testing.T) (*workflow.RunManager, *store.Reposi
 	reg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{workflowdef.ManifestKey(m.ID, m.Version): m})
 	wfStore := workflowpersistence.New(sqlDB)
 	mgr := workflow.NewManager(wfStore, sessStore, reg, nil)
+	testManagerDBs.Store(mgr, sqlDB)
+	t.Cleanup(func() { testManagerDBs.Delete(mgr) })
 	dir := t.TempDir()
 	workflowtest.WireBlueprintDeps(mgr, dir)
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)

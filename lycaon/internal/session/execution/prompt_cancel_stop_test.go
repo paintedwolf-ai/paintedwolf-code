@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestAttachPromptCancelStopContextSurvivesTurnDeadline(t *testing.T) {
@@ -14,7 +15,8 @@ func TestAttachPromptCancelStopContextSurvivesTurnDeadline(t *testing.T) {
 	parent, cancelParent := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancelParent()
 
-	ctx := m.Attach(parent, "sess-1")
+	ctx, err := m.Attach(parent, "sess-1")
+	testutil.FailErr(t, "attach", err)
 	defer m.Cancel("sess-1")
 
 	stop := hitl.WaitContext(ctx)
@@ -39,7 +41,8 @@ func TestAttachPromptCancelStopContextSurvivesTurnDeadline(t *testing.T) {
 
 func TestDetachPromptCancelReleasesStopContext(t *testing.T) {
 	m := &Lifetime{}
-	ctx := m.Attach(context.Background(), "sess-2")
+	ctx, err := m.Attach(context.Background(), "sess-2")
+	testutil.FailErr(t, "attach", err)
 	stop := hitl.WaitContext(ctx)
 
 	m.Cancel("sess-2")

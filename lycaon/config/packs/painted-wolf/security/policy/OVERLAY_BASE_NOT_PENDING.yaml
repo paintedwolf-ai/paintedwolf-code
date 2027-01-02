@@ -3,17 +3,27 @@ id: OVERLAY_BASE_NOT_PENDING
 kind: policy
 on: coordinator.pre_invoke
 selector: {}
-requires_facts: [paintedwolf.base_overlay_checked, paintedwolf.base_overlay_id, paintedwolf.base_overlay_pending, paintedwolf.base_overlay_resolves, paintedwolf.merge_status, paintedwolf.rejection_reason, paintedwolf.tool_is_task]
+requires_facts: [paintedwolf.base_overlay_checked, paintedwolf.base_overlay_id, paintedwolf.base_overlay_pending, paintedwolf.base_overlay_resolves, paintedwolf.merge_status, paintedwolf.reason_cause, paintedwolf.rejection_reason, paintedwolf.tool_is_task]
 when: paintedwolf.tool_is_task && paintedwolf.base_overlay_checked && paintedwolf.base_overlay_id != "" && paintedwolf.base_overlay_resolves && !paintedwolf.base_overlay_pending
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '`task()` scope.base_overlay_id={{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %} — can no longer be stacked on'
-what: 'Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
-cause: The observed base state does not permit stacking a new worker.
+message: 'scope.base_overlay_id={{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }} — can no longer be stacked on'
+what: 'Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The observed base state does not permit stacking a new worker.{% endif %}'
 why: The worker needs an eligible base whose changes remain available as its starting tree.
-fix: If the base is merged, start from primary with scope.base_overlay_id unset. If it is rejected, orphaned, or aborted, inspect the retained result before choosing an eligible replacement base or starting an independent worker on primary. If the base worker is still working or asking, wait for it to reach waiting before stacking or instruct that worker directly once it waits.
+fix: If the base is merged, start from primary with scope.base_overlay_id unset. If it is shelved, land it first to build on it. If it is rejected, orphaned, or aborted, inspect the retained result before choosing an eligible replacement base or starting an independent worker on primary. If the base worker is still working or asking, wait for it to reach waiting before stacking or instruct that worker directly once it waits.
 instead: Use the observed merge_status and current worker roster to preserve required base changes; do not assume a closed base was merged.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [already_promoted, base_closed, base_still_running]
+  words:
+    already_promoted:
+      cause: That result has already landed on the project.
+    base_closed:
+      cause: That result was closed and is no longer available as a base.
+    base_still_running:
+      cause: The base worker is still running and has not delivered yet.
 x-paintedwolf-scenarios:
   - id: merged
     vars:
@@ -24,4 +34,9 @@ x-paintedwolf-scenarios:
     vars:
       base_overlay_id: ov-grep-impl
       merge_status: rejected
+      reason: base_closed
+  - id: shelved
+    vars:
+      base_overlay_id: ov-grep-impl
+      merge_status: shelved
       reason: base_closed

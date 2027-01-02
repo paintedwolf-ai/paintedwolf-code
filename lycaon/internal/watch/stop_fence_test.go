@@ -81,7 +81,7 @@ func TestSessionTreeStopFencesAndCancelsExplicitDerivedAndChildWatches(t *testin
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"selected-cmd"}}},
 	})
 	testutil.FailErr(t, "register selected watch", err)
-	_, err = store.SelectOrPark(t.Context(), SelectRequest{
+	_, err = SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{selectedRec.Handle},
 		AllowPark: true,
@@ -102,7 +102,7 @@ func TestSessionTreeStopFencesAndCancelsExplicitDerivedAndChildWatches(t *testin
 	testutil.FailErr(t, "register child watch", err)
 
 	// Execute session tree stop across root + child.
-	summary, err := store.FenceAndCancelSessions(t.Context(), []string{owner.SessionID, childSessID})
+	summary, err := fenceAndCancel(t.Context(), store, []string{owner.SessionID, childSessID})
 	testutil.FailErr(t, "fence and cancel tree", err)
 	if summary.CanceledCount != 4 {
 		t.Fatalf("canceled count = %d, want 4 (%v)", summary.CanceledCount, summary.CanceledHandles)
@@ -184,7 +184,7 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"parked-cmd"}}},
 	})
 	testutil.FailErr(t, "register selected watch", err)
-	parkedRes, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedRes, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{selRec.Handle},
 		AllowPark: true,
@@ -276,5 +276,47 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	testutil.FailErr(t, "inspect reconciled watch after restart", err)
 	if racedView.State != StateTerminal || racedView.Outcome != OutcomeCanceled {
 		t.Fatalf("restart recovery left watch non-canceled: %+v", racedView)
+	}
+}
+
+// fenceAndCancel stops sessions the way the app does: the fence first, then their watches.
+func fenceAndCancel(ctx context.Context, s *Store, sessionIDs []string) (StopSummary, error) {
+	if err := s.FenceSessions(ctx, sessionIDs); err != nil {
+		return StopSummary{}, err
+	}
+	return s.ReconcileStoppedSessions(ctx, sessionIDs...)
+}
+
+// While it is unknown whether the chat is stopping, no watch starts and no
+// output is handed over; both go on once the answer can be read.
+func TestWatchesWaitForAnUnreadStop(t *testing.T) {
+	store, _, _, owner := openTestWatchStore(t)
+	unread := errors.New("store unavailable")
+	var failed error
+	store.SetTreeStoppingFunc(func(context.Context, string) (bool, error) { return false, failed })
+	register := func() error {
+		_, err := store.Register(t.Context(), RegisterRequest{
+			Owner: owner, Delivery: DeliveryCollect, Repeat: true,
+			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone}},
+		})
+		return err
+	}
+	collect := func() error {
+		_, _, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:unread"})
+		return err
+	}
+	stopped := func() error {
+		_, err := store.IsSessionStopped(t.Context(), owner.SessionID)
+		return err
+	}
+	for name, ask := range map[string]func() error{"register": register, "collect": collect, "ask": stopped} {
+		failed = unread
+		if err := ask(); !errors.Is(err, unread) {
+			t.Errorf("%s with an unread stop: %v", name, err)
+		}
+		failed = nil
+		if err := ask(); err != nil {
+			t.Errorf("%s with the stop readable: %v", name, err)
+		}
 	}
 }

@@ -47,7 +47,7 @@ func TestRealEvaluatorSleepInterruptsAtTheWaitingStatement(t *testing.T) {
 	f, clock := newRealEvaluatorFixture(t)
 	parked := f.parkCall(t, "external -- /bin/echo start; sleep 600; external -- /bin/echo never")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
+	ended := takeEndedWaits(t, f.loop, f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
@@ -69,7 +69,7 @@ func TestRealEvaluatorRestartSettlesTheLeaseWithThePartialResult(t *testing.T) {
 	_, err := f.Recorder.InterruptRunning(t.Context())
 	testutil.FailErr(t, "interrupt receipts at boot", err)
 	restarted := f.engine(t)
-	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
+	restarted.Subscriptions.SetLostProgramResult(f.Runtime.LostResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
 	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != policycode.ToolOwnerInterrupted.String() {
@@ -93,7 +93,7 @@ func TestRealEvaluatorOutputSubstitutionInterruptsThroughTheLease(t *testing.T) 
 	f, clock := newRealEvaluatorFixture(t)
 	parked := f.parkCall(t, "true >(sleep 600)")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
+	ended := takeEndedWaits(t, f.loop, f.Session)
 	if len(ended) != 1 {
 		t.Fatalf("ended waits %+v", ended)
 	}

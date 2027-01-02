@@ -1,6 +1,8 @@
 package messageview
 
 import (
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,13 +68,46 @@ type Continuation struct {
 	Reason             string               `json:"reason"`
 }
 
-// ContinuationSummaryItem records one model-authored clue and the transcript
-// ordinal range and page identity of the page that produced it.
-type ContinuationSummaryItem struct {
-	Text     string `json:"text"`
+// HasSummary reports whether any page's findings survive in the record.
+func (c *Continuation) HasSummary() bool {
+	return len(c.Summary.Facts)+len(c.Summary.Completed)+len(c.Summary.Reacquire) > 0
+}
+
+// ContinuationSummaryPage identifies one summarized page and the transcript
+// ordinals it read.
+type ContinuationSummaryPage struct {
 	StartOrd int64  `json:"start_ord"`
 	EndOrd   int64  `json:"end_ord"`
 	PageID   uint64 `json:"page_id,omitempty"`
+}
+
+// ContinuationSummaryItem records one model-authored clue and the newest page
+// that stated it. EarlierPages lists the other pages that stated the same.
+type ContinuationSummaryItem struct {
+	Text         string                    `json:"text"`
+	StartOrd     int64                     `json:"start_ord"`
+	EndOrd       int64                     `json:"end_ord"`
+	PageID       uint64                    `json:"page_id,omitempty"`
+	EarlierPages []ContinuationSummaryPage `json:"earlier_pages,omitempty"`
+}
+
+// Pages lists every page the item rests on, its newest last.
+func (i ContinuationSummaryItem) Pages() []ContinuationSummaryPage {
+	pages := append([]ContinuationSummaryPage(nil), i.EarlierPages...)
+	return append(pages, ContinuationSummaryPage{StartOrd: i.StartOrd, EndOrd: i.EndOrd, PageID: i.PageID})
+}
+
+// RestingAlsoOn returns the item with earlier pages added to those it rests on.
+func (i ContinuationSummaryItem) RestingAlsoOn(earlier []ContinuationSummaryPage) ContinuationSummaryItem {
+	pages := i.Pages()
+	var added []ContinuationSummaryPage
+	for _, page := range earlier {
+		if !slices.Contains(pages, page) {
+			added = append(added, page)
+		}
+	}
+	i.EarlierPages = append(added, i.EarlierPages...)
+	return i
 }
 
 // ContinuationSummary contains model-authored navigation clues, not host state.
@@ -100,7 +135,7 @@ type ContinuationSource struct {
 
 // HasRecordedDetail identifies a command or report with a recorded observation.
 func (s ContinuationSource) HasRecordedDetail() bool {
-	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultTool(s.Tool) && s.Execution != nil
+	return s.Conclusion != "" || s.Command != "" || toolcontract.StoredProgramResultTool(s.Tool) && s.Execution != nil
 }
 
 // IsTerminalReference marks rows that cannot contribute to a summary.
@@ -119,9 +154,9 @@ func CloneContinuation(record *Continuation) *Continuation {
 		return nil
 	}
 	copy := *record
-	copy.Summary.Facts = append([]ContinuationSummaryItem(nil), record.Summary.Facts...)
-	copy.Summary.Completed = append([]ContinuationSummaryItem(nil), record.Summary.Completed...)
-	copy.Summary.Reacquire = append([]ContinuationSummaryItem(nil), record.Summary.Reacquire...)
+	copy.Summary.Facts = cloneSummaryItems(record.Summary.Facts)
+	copy.Summary.Completed = cloneSummaryItems(record.Summary.Completed)
+	copy.Summary.Reacquire = cloneSummaryItems(record.Summary.Reacquire)
 	copy.Sources = append([]ContinuationSource(nil), record.Sources...)
 	for i := range copy.Sources {
 		copy.Sources[i].Handles = append([]string(nil), record.Sources[i].Handles...)
@@ -143,6 +178,14 @@ func CloneContinuation(record *Continuation) *Continuation {
 	return &copy
 }
 
+func cloneSummaryItems(items []ContinuationSummaryItem) []ContinuationSummaryItem {
+	out := append([]ContinuationSummaryItem(nil), items...)
+	for i := range out {
+		out[i].EarlierPages = append([]ContinuationSummaryPage(nil), items[i].EarlierPages...)
+	}
+	return out
+}
+
 // ContinuationEffects retains the program owner’s recorded effect counts.
 type ContinuationEffects struct {
 	Completed int `json:"completed"`
@@ -157,7 +200,7 @@ type ContinuationExecution struct {
 	ReceiptID         string               `json:"receipt_id,omitempty"`
 	Outcome           string               `json:"outcome,omitempty"`
 	Status            string               `json:"status,omitempty"`
-	Invoked           bool                 `json:"invoked"`
+	Invoked           *bool                `json:"invoked"`
 	SourceRevision    string               `json:"source_revision,omitempty"`
 	SourceVerdict     string               `json:"source_verdict,omitempty"`
 	ProcessHandle     string               `json:"process_handle,omitempty"`

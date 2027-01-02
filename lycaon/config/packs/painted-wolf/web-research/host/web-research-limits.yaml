@@ -9,3 +9,18 @@ fetch_url:
   host_max_in_flight: 4
   # Minimum spacing between starts to one host. 0 = no pacing (usability charter).
   host_min_interval: 0s
+  read:
+    # Sized for annual reports, which often have tens of megabytes of pictures.
+    # A longer text is read up to the limit; a longer document is not read.
+    max_body_bytes: 67108864
+    # Building the tree of an HTML page takes many times its size in memory.
+    max_html_bytes: 33554432
+    # PDF, word processor, spreadsheet and presentation files are read in a
+    # process of their own, one at a time.
+    document:
+      max_pages: 2000
+      max_slides: 2000
+      max_text_bytes: 16777216
+      max_expansion_ratio: 100
+      max_worker_memory_bytes: 1073741824
+      max_parse: 2m

@@ -1,7 +1,26 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - reason
+    - path
 title: Could not switch branches
 message: >-
+  {% if reason == "ignored_files_in_the_way" -%}
+  This would replace files that Git ignores: {{ path }}. Nothing was changed.
+  {%- else -%}
   Git could not switch or create the branch. Check for conflicting local changes or a branch already in use by a worktree.
+  {%- endif %}
 suggested_action: >-
+  {% if reason == "ignored_files_in_the_way" -%}
+  Move them to a place that Git ignores as well, then try again.
+  {%- else -%}
   Commit or stash local changes before retrying. For a worktree chat, return to the project folder before switching branches.
+  {%- endif %}
+scenarios:
+  - id: ignored_files_in_the_way
+    vars:
+      reason: ignored_files_in_the_way
+      path: .env
+  - id: other
+    vars: {}

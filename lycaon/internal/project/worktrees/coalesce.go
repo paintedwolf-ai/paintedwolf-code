@@ -130,8 +130,8 @@ func (inv *Inventory) ScheduleRepoRefreshForProject(ctx context.Context, project
 	}
 	seen := make(map[string]struct{}, len(roots))
 	for _, root := range roots {
-		repo, ok := gitrepo.Discover(root.Path)
-		if !ok || repo.Root == "" {
+		repo, _ := gitrepo.Discover(root.Path)
+		if repo.Root == "" {
 			continue
 		}
 		top := canonicalPath(repo.Root)

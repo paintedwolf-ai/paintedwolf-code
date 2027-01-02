@@ -41,34 +41,31 @@ func TestEchoScreenCorpus(t *testing.T) {
 	r, s := echoFixture()
 	ref, punct := secretmatch.ReferenceToken(echoID), secretmatch.ReferenceToken(punctID)
 	b64 := func(v string) string { return base64.StdEncoding.EncodeToString([]byte(v)) }
-	type row struct {
-		name, body, want string
-		embedded         bool
-	}
+	type row struct{ name, body, want string }
 	rows := []row{
-		{"none", "data: line-0\n\ndata: line-1\n\n", "data: line-0\n\ndata: line-1\n\n", false},
-		{"words", "authentication authorization configuration", "authentication authorization configuration", false},
-		{"json", `{"echo":"` + plainEcho + `","n":1}`, `{"echo":"` + ref + `","n":1}`, false},
-		{"punct", "password=" + punctEcho + "\n", "password=" + punct + "\n", false},
-		{"adjacent", plainEcho + plainEcho, ref + ref, false},
-		{"prefix", plainEcho + plainEcho[:5], ref + plainEcho[:5], false},
-		{"base64", `{"b":"` + b64(plainEcho) + `"}`, `{"b":"` + ref + `"}`, false},
-		{"glued", `\n` + b64(punctEcho), `\n` + punct, false},
-		{"align0", "Authorization: Basic " + b64("adm:"+plainEcho) + "\n", "Authorization: Basic YWRt***\n", true},
-		{"align1", "Authorization: Basic " + b64("admi:"+plainEcho) + "\n", "Authorization: Basic YWRt***\n", true},
-		{"align2", "Authorization: Basic " + b64("admin:"+plainEcho) + "\n", "Authorization: Basic YWRtaW46" + ref + "\n", true},
-		{"basic_punct", "Authorization: Basic " + b64("admin:"+punctEcho) + "\n", "Authorization: Basic YWRtaW46" + punct + "\n", true},
-		{"url", "t=" + base64.RawURLEncoding.EncodeToString([]byte("admin:"+punctEcho+"??>>")) + "&x=1", "t=YWRtaW46" + punct + "_Pz4-&x=1", true},
-		{"padded_end", b64("a:"+plainEcho) + " tail", "*** tail", true},
-		{"raw_end", base64.RawStdEncoding.EncodeToString([]byte("ab:"+punctEcho)) + "\"", "YWI6" + punct + "\"", true},
-		{"two", punctEcho + " and " + b64("u:"+plainEcho), punct + " and ***", true},
+		{"none", "data: line-0\n\ndata: line-1\n\n", "data: line-0\n\ndata: line-1\n\n"},
+		{"words", "authentication authorization configuration", "authentication authorization configuration"},
+		{"json", `{"echo":"` + plainEcho + `","n":1}`, `{"echo":"` + ref + `","n":1}`},
+		{"punct", "password=" + punctEcho + "\n", "password=" + punct + "\n"},
+		{"adjacent", plainEcho + plainEcho, ref + ref},
+		{"prefix", plainEcho + plainEcho[:5], ref + plainEcho[:5]},
+		{"base64", `{"b":"` + b64(plainEcho) + `"}`, `{"b":"` + ref + `"}`},
+		{"glued", `\n` + b64(punctEcho), `\n` + punct},
+		{"align0", "Authorization: Basic " + b64("adm:"+plainEcho) + "\n", "Authorization: Basic YWRt***\n"},
+		{"align1", "Authorization: Basic " + b64("admi:"+plainEcho) + "\n", "Authorization: Basic YWRt***\n"},
+		{"align2", "Authorization: Basic " + b64("admin:"+plainEcho) + "\n", "Authorization: Basic YWRtaW46" + ref + "\n"},
+		{"basic_punct", "Authorization: Basic " + b64("admin:"+punctEcho) + "\n", "Authorization: Basic YWRtaW46" + punct + "\n"},
+		{"url", "t=" + base64.RawURLEncoding.EncodeToString([]byte("admin:"+punctEcho+"??>>")) + "&x=1", "t=YWRtaW46" + punct + "_Pz4-&x=1"},
+		{"padded_end", b64("a:"+plainEcho) + " tail", "*** tail"},
+		{"raw_end", base64.RawStdEncoding.EncodeToString([]byte("ab:"+punctEcho)) + "\"", "YWI6" + punct + "\""},
+		{"two", punctEcho + " and " + b64("u:"+plainEcho), punct + " and ***"},
 	}
 	for i, form := range secretmatch.EncodedForms(punctEcho) {
-		rows = append(rows, row{fmt.Sprintf("form_%d", i), "x=" + form + ";", "x=" + punct + ";", false})
+		rows = append(rows, row{fmt.Sprintf("form_%d", i), "x=" + form + ";", "x=" + punct + ";"})
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			if !row.embedded && row.want != r.ReferenceEchoes(row.body) {
+			if row.want != r.ReferenceEchoes(row.body) {
 				t.Fatal("buffered oracle differed")
 			}
 			check := func(parts ...io.Reader) {

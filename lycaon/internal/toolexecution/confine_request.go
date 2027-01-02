@@ -2,12 +2,18 @@ package toolexecution
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -150,11 +156,101 @@ func (e *Boundary) SetPathGrantsSource(fn PathGrantsSource) {
 	}
 }
 
+// PathRulesSource returns the path rules that hold for a call's programs.
+type PathRulesSource func(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule
+
+// SetPathRulesSource supplies path rules to review and execution.
+func (e *Boundary) SetPathRulesSource(fn PathRulesSource) {
+	if e != nil {
+		e.pathRulesSource = fn
+	}
+}
+
+// PersonalPlacesSource returns the person's own folders that are closed to a
+// call's programs.
+type PersonalPlacesSource func(ctx context.Context, scope hitl.ActionScope) []string
+
+// SetPersonalPlacesSource supplies the closed folders to review and execution.
+func (e *Boundary) SetPersonalPlacesSource(fn PersonalPlacesSource) {
+	if e != nil {
+		e.personalPlacesSource = fn
+	}
+}
+
+// readPathRules carries the path rules that hold now into tc, and the reading of
+// the closed folders, which judges each of them and only a program's boundary needs.
+func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
+	if e == nil {
+		return
+	}
+	var rules []pathrule.Rule
+	if e.pathRulesSource != nil {
+		rules = e.pathRulesSource(ctx, tc.ApprovalScope())
+	}
+	tc.Files.PathRules = append(rules, tc.Files.ChangeRule.ClosedFolders(*tc)...)
+	if e.personalPlacesSource != nil {
+		ctx, scope, roots := context.WithoutCancel(ctx), tc.ApprovalScope(), tc.Source.Roots
+		tc.Files.PersonalPlaces = confine.ReadPersonalPlaces(func() (closed, repositories []string) {
+			if closed = e.personalPlacesSource(ctx, scope); len(closed) > 0 {
+				repositories = attachedRepositories(roots)
+			}
+			return closed, repositories
+		})
+	}
+}
+
+// attachedRepositories is the Git data of the attached folders: the folder's
+// repository entry and, for a linked worktree, the common directory. Git reads
+// both for any use of the folder, and either can lie outside it. A pointer
+// counts only when the directory it names records the worktree in turn, so a
+// project cannot open a folder by naming it.
+func attachedRepositories(roots []projectroot.RootRef) []string {
+	var data []string
+	for _, root := range roots {
+		repo, err := gitrepo.Discover(root.Path)
+		if err != nil || repo.Root == "" {
+			continue
+		}
+		entry := filepath.Join(repo.Root, ".git")
+		if _, common, linked := privategit.LinkedWorktreeGitDirs(repo.Root); linked {
+			data = append(data, entry, common)
+		} else if info, err := os.Lstat(entry); err == nil && info.IsDir() {
+			data = append(data, entry)
+		}
+	}
+	return data
+}
+
 func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
 	if e == nil || e.pathGrantsSource == nil {
 		return nil
 	}
 	return e.pathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID))
+}
+
+// readPathGrants carries the path grants that hold now into tc, and which of
+// them a person gave. A grant that a policy gave lets a program use the path
+// but answers no question about the program.
+func (e *Boundary) readPathGrants(tc *tools.ToolContext) {
+	if e == nil || e.pathGrantsSource == nil {
+		return
+	}
+	tc.Files.PathGrants = e.pathGrants(*tc)
+	tc.Files.AnsweredPaths = nil
+	if e.Approvals == nil || e.Approvals.approvalGate == nil {
+		return
+	}
+	project, chat := strings.TrimSpace(tc.Identity.ProjectID), tc.ChatSessionID()
+	for _, grant := range e.Approvals.approvalGate.ListGrants(chat) {
+		if grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || grant.Predicate.Path == nil ||
+			grant.GrantedByPersonID == "" || grant.GrantedByPolicy != nil {
+			continue
+		}
+		inChat := chat != "" && grant.ChatSessionID == chat
+		if grant.Scope == hitl.ApprovalGrantScopeChat && inChat && (project == "" || grant.ProjectID == "" || grant.ProjectID == project) || grant.AppliesInProject(project) {
+			tc.Files.AnsweredPaths = append(tc.Files.AnsweredPaths, *grant.Predicate.Path)
+		}
+	}
 }
 
 // ActionConfineInputsForContext maps an invocation context onto the one
@@ -166,5 +262,11 @@ func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolCont
 	if e != nil && e.pathGrantsSource != nil {
 		tctx.Files.PathGrants = e.pathGrants(tctx)
 	}
+	e.readPathRules(ctx, &tctx)
 	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
+}
+
+// SandboxRoots lists what the boundary a process of this call would get opens.
+func (e *Boundary) SandboxRoots(ctx context.Context, tc tools.ToolContext) ([]confine.SandboxRoot, bool) {
+	return confine.SandboxRoots(e.actionConfineRequest(ctx, tc))
 }

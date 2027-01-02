@@ -20,43 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
-func TestSecretUsageForTurnMatrix(t *testing.T) {
-	t.Parallel()
-
-	empty := tools.ToolContext{}
-	if got := native.SecretUsageForTurn(empty, "DB_PASS"); !strings.Contains(got, "Pass the reference token") {
-		t.Fatalf("empty reach with var = %q", got)
-	}
-	if got := native.SecretUsageForTurn(empty, ""); !strings.Contains(got, "Pass the reference token") {
-		t.Fatalf("empty reach without var = %q", got)
-	}
-
-	var full tools.ToolContext
-	full.Turn.TurnOfferedToolNames = []string{"command", "verify", "terminal_open", "edit"}
-	gotFull := native.SecretUsageForTurn(full, "API_KEY")
-	for _, want := range []string{`command and verify`, `"$API_KEY"`, `terminal_open`, `"API_KEY": "<reference>"`, `argument tools`} {
-		if !strings.Contains(gotFull, want) {
-			t.Fatalf("full reach missing %q in %q", want, gotFull)
-		}
-	}
-	gotFullNoVar := native.SecretUsageForTurn(full, "")
-	if !strings.Contains(gotFullNoVar, `"ADMIN_PASSWORD": "<reference>"`) {
-		t.Fatalf("full reach without var = %q", gotFullNoVar)
-	}
-
-	var termSend tools.ToolContext
-	termSend.Turn.TurnOfferedToolNames = []string{"terminal_send"}
-	if got := native.SecretUsageForTurn(termSend, "API_KEY"); !strings.Contains(got, "In terminal_send") {
-		t.Fatalf("terminal_send reach = %q", got)
-	}
-
-	var other tools.ToolContext
-	other.Turn.TurnOfferedToolNames = []string{"secret_list"}
-	if got := native.SecretUsageForTurn(other, "API_KEY"); !strings.Contains(got, "Pass the reference token") {
-		t.Fatalf("fallback reach = %q", got)
-	}
-}
-
 func execSecretTool(t *testing.T, reg *tools.DefaultRegistry, name string, args map[string]any, tctx tools.ToolContext) (string, error) {
 	t.Helper()
 	def, ok := reg.Definition(name)

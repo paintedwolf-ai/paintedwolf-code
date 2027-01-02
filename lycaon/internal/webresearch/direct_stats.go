@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,6 +80,10 @@ type searchStats struct {
 	residualMu   sync.Mutex
 	residualURLs []string
 
+	// unaskedMu guards unasked: seed providers whose turn did not come.
+	unaskedMu sync.Mutex
+	unasked   []string
+
 	directMu           sync.Mutex
 	directStrongHits   int
 	directMaxResults   int
@@ -103,6 +108,22 @@ func (s *searchStats) residuals() []string {
 	s.residualMu.Lock()
 	defer s.residualMu.Unlock()
 	return append([]string(nil), s.residualURLs...)
+}
+
+// noteUnasked records a seed provider that this search did not get to ask.
+func (s *searchStats) noteUnasked(providerID string) {
+	if s == nil {
+		return
+	}
+	s.unaskedMu.Lock()
+	defer s.unaskedMu.Unlock()
+	s.unasked = append(s.unasked, providerID)
+}
+
+func (s *searchStats) unaskedProviders() []string {
+	s.unaskedMu.Lock()
+	defer s.unaskedMu.Unlock()
+	return slices.Sorted(slices.Values(s.unasked))
 }
 
 // setDirectOutcome records Direct frontier strong-hit shape for post-search seed.

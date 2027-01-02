@@ -4,10 +4,11 @@
 package checkpoint
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -16,22 +17,28 @@ import (
 // FormatVersion is the durable checkpoint manifest schema version.
 const FormatVersion = 1
 
-var (
-	ErrCheckpointNotFound            = errors.New("checkpoint: checkpoint not found")
-	ErrInvalidManifest               = errors.New("checkpoint: invalid or unsupported manifest")
-	ErrMissingBaseBlob               = errors.New("checkpoint: missing exact base blob")
-	ErrCorruptBlob                   = errors.New("checkpoint: blob digest or size mismatch")
-	ErrOverlayFileLimitExceeded      = errors.New("checkpoint: overlay file count limit exceeded")
-	ErrOverlayByteLimitExceeded      = errors.New("checkpoint: overlay byte limit exceeded")
-	ErrContentChanged                = errors.New("checkpoint: view no longer holds the checkpoint's content")
-	ErrRetentionFailed               = errors.New("checkpoint: retention reference commit failed")
-	ErrOwnershipMismatch             = errors.New("checkpoint: checkpoint worker/task/project ownership mismatch")
-	ErrGenerationMismatch            = errors.New("checkpoint: source generation mismatch")
-	ErrStalePreviewTargetChanged     = errors.New("checkpoint: integration target changed since preview")
-	ErrStalePreviewCheckpointChanged = errors.New("checkpoint: worker published a newer checkpoint since preview")
-	ErrUnresolvedConflict            = errors.New("checkpoint: unresolved promotion conflict")
-	ErrCheckpointRefConflict         = errors.New("checkpoint: destination git ref conflict")
-	ErrUnauthorizedGitDir            = errors.New("checkpoint: gitdir or commondir outside authorized roots")
+// Error identifies a sentinel error owned by the checkpoint package so callers
+// can detect checkpoint failures by type without matching error prose.
+type Error string
+
+func (e Error) Error() string { return string(e) }
+
+const (
+	ErrCheckpointNotFound            Error = "checkpoint: checkpoint not found"
+	ErrInvalidManifest               Error = "checkpoint: invalid or unsupported manifest"
+	ErrMissingBaseBlob               Error = "checkpoint: missing exact base blob"
+	ErrCorruptBlob                   Error = "checkpoint: blob digest or size mismatch"
+	ErrOverlayFileLimitExceeded      Error = "checkpoint: overlay file count limit exceeded"
+	ErrOverlayByteLimitExceeded      Error = "checkpoint: overlay byte limit exceeded"
+	ErrContentChanged                Error = "checkpoint: view no longer holds the checkpoint's content"
+	ErrRetentionFailed               Error = "checkpoint: retention reference commit failed"
+	ErrOwnershipMismatch             Error = "checkpoint: checkpoint worker/task/project ownership mismatch"
+	ErrGenerationMismatch            Error = "checkpoint: source generation mismatch"
+	ErrStalePreviewTargetChanged     Error = "checkpoint: integration target changed since preview"
+	ErrStalePreviewCheckpointChanged Error = "checkpoint: worker published a newer checkpoint since preview"
+	ErrUnresolvedConflict            Error = "checkpoint: unresolved promotion conflict"
+	ErrCheckpointRefConflict         Error = "checkpoint: destination git ref conflict"
+	ErrUnauthorizedGitDir            Error = "checkpoint: gitdir or commondir outside authorized roots"
 )
 
 // TriggerKind identifies the boundary that requested checkpoint publication.
@@ -69,16 +76,33 @@ type PrivateGitSnapshot struct {
 	IndexDigest         string            `json:"index_digest,omitempty"`
 	RetainedObjects     []string          `json:"retained_objects,omitempty"`
 	RetainedObjectBytes int64             `json:"retained_object_bytes,omitempty"`
-	// Roots holds the refs of each non-primary root's own private repository, by root ID.
+	// Roots holds the refs of every private repository but the primary root's own, by RepositoryKey.
 	Roots map[string]RootGitRefs `json:"roots,omitempty"`
 	// ObjectCheckpoints names further checkpoints whose exported objects these refs reach.
 	ObjectCheckpoints []string `json:"object_checkpoints,omitempty"`
+	// Unsaved names repositories of the worker's own whose commits this checkpoint does not hold.
+	Unsaved []UnsavedRepository `json:"unsaved,omitempty"`
+	// PriorLandedRefs maps ref names to the OID already landed by an earlier
+	// checkpoint of the same worker, allowing a later round to advance the
+	// worker ref via compare-and-swap.
+	PriorLandedRefs map[string]string `json:"-"`
 }
 
-// RootGitRefs records one non-primary root's private refs.
+// UnsavedRepository is a repository of the worker's own whose commits the checkpoint does not hold, or a
+// folder with several. Reason is a privategit.UnsavedReason.
+type UnsavedRepository struct {
+	Path   layeredfs.QualifiedPath `json:"path"`
+	Reason string                  `json:"reason"`
+}
+
+// RootGitRefs records the private refs of one repository.
 type RootGitRefs struct {
-	HeadRef string            `json:"head_ref,omitempty"`
-	Refs    map[string]string `json:"refs,omitempty"`
+	// Made is a repository the worker made. The project has none there, so its commits never land in one.
+	Made            bool              `json:"made,omitempty"`
+	HeadRef         string            `json:"head_ref,omitempty"`
+	Refs            map[string]string `json:"refs,omitempty"`
+	IndexDigest     string            `json:"index_digest,omitempty"`
+	PriorLandedRefs map[string]string `json:"-"`
 }
 
 // HasRefs reports whether any root of this snapshot has refs to import.
@@ -92,6 +116,39 @@ func (g PrivateGitSnapshot) HasRefs() bool {
 		}
 	}
 	return false
+}
+
+// AffectedRootIDs returns every root ID that receives file changes or Git ref
+// imports from this manifest, sorted and deduplicated.
+func (m Manifest) AffectedRootIDs(primaryRoot string) []string {
+	seen := map[string]struct{}{}
+	for _, e := range m.Entries {
+		if id := strings.TrimSpace(e.Path.RootID); id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	if len(m.PrivateGit.Refs) > 0 {
+		if id := strings.TrimSpace(primaryRoot); id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	for key, rgit := range m.PrivateGit.Roots {
+		if len(rgit.Refs) > 0 {
+			rootID, _, _ := strings.Cut(key, "/")
+			if id := strings.TrimSpace(rootID); id != "" {
+				seen[id] = struct{}{}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ResourceAccounting tracks explicit overlay file, content, metadata, and retained object budgets.

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +27,7 @@ func TestExecutionPermitRejectsChangedIdentityWithoutConsumingOriginal(t *testin
 			tc.Effects.CanonicalArgs = map[string]any{"argv": []string{"fixture", "changed"}}
 		}},
 		{"root", func(_ *ToolContext, req *confine.Request) { req.Roots = []string{"/different"} }},
-		{"capability", func(_ *ToolContext, req *confine.Request) { req.HostExecution = false; req.ProcessControl = true }},
+		{"capability", func(_ *ToolContext, req *confine.Request) { req.ProcessControl = false; req.HostExecution = true }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			tc, req := reviewedPermitFixture()
@@ -42,7 +43,7 @@ func TestExecutionPermitRejectsChangedIdentityWithoutConsumingOriginal(t *testin
 				if tc.CurrentActionReview(tc.Effects.CanonicalArgs, req) == nil {
 					t.Fatal("inspection lost original reviewed reasons")
 				}
-				if covered := tc.AuthorizedExecutionCapabilities(tc.Effects.CanonicalArgs, req); !slices.Equal(covered, []string{"host_execution"}) {
+				if covered := tc.AuthorizedExecutionCapabilities(tc.Effects.CanonicalArgs, req); !slices.Equal(covered, []string{"process_control"}) {
 					t.Fatalf("inspection lost or expanded original coverage: %v", covered)
 				}
 			}
@@ -88,15 +89,15 @@ func TestExecutionPermitCopiesHaveOneSuccessfulConsumer(t *testing.T) {
 }
 
 func reviewedPermitFixture() (ToolContext, confine.Request) {
-	req := confine.Request{HostExecution: true, Roots: []string{"/project"}}
+	req := confine.Request{ProcessControl: true, Roots: []string{"/project"}}
 	args := map[string]any{"argv": []string{"fixture", "original"}}
 	tc := ToolContext{
 		Identity:   InvocationIdentity{SessionID: "task", ToolCallID: "call"},
 		Invocation: Invocation{ID: "child"},
-		Execution:  InvocationExecution{HostExecution: true},
+		Execution:  InvocationExecution{ProcessControl: true},
 		Effects:    InvocationEffects{CanonicalArgs: args},
 	}
-	tc.StampExecutionApproval(args, hitl.ProposedAction{Execution: hitl.ActionExecution{ExecutionBoundaryDigest: ExecutionBoundaryDigest(req)}})
+	tc.StampExecutionApproval(args, req)
 	tc.RecordCurrentActionReview(args, req, hitl.ProposedAction{
 		Scope:      hitl.ActionScope{SessionID: tc.Identity.SessionID},
 		Invocation: hitl.ActionInvocation{Tool: "command", ActionID: tc.EffectActionID(), Args: args},
@@ -105,6 +106,21 @@ func reviewedPermitFixture() (ToolContext, confine.Request) {
 		Cited:   []gate.Fact{{Gate: api.GateUserRule, Key: "fixture.rule", Value: "reviewed", Source: "fixture"}},
 	}})
 	return tc, req
+}
+
+// A path that the person gave after the card widens the launch, but not beyond
+// the person's answers, so the reasons on the card are not asked again.
+func TestReviewedReasonsHoldForAPathThePersonGaveSince(t *testing.T) {
+	tc, req := reviewedPermitFixture()
+	wider := req
+	wider.GrantedReadRoots = []string{"/given"}
+	if tc.CurrentActionReview(tc.Effects.CanonicalArgs, wider) != nil {
+		t.Fatal("an unanswered path borrowed reviewed policy reasons")
+	}
+	tc.Files.AnsweredPaths = []pathgrant.Path{{Path: "/given", Access: pathgrant.AccessRead, Tree: true}}
+	if tc.CurrentActionReview(tc.Effects.CanonicalArgs, wider) == nil {
+		t.Fatal("a path the person gave lost the reviewed policy reasons")
+	}
 }
 
 func TestExecutionPermitInspectionDoesNotAuthorizeUnreviewedRequest(t *testing.T) {
@@ -122,7 +138,7 @@ func TestExecutionPermitInspectionDoesNotAuthorizeUnreviewedRequest(t *testing.T
 		t.Fatalf("changed proposed arguments borrowed coverage: %v", covered)
 	}
 	ordinary := req
-	ordinary.HostExecution = false
+	ordinary.ProcessControl = false
 	if covered := tc.AuthorizedExecutionCapabilities(tc.Effects.CanonicalArgs, ordinary); len(covered) != 0 {
 		t.Fatalf("ordinary action acquired an execution capability: %v", covered)
 	}

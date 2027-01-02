@@ -12,7 +12,9 @@ import (
 // types (nil, bool, int, float64, *big.Int, json.Number, string, []any, and
 // *OrderedObject).
 func TypeOf(v any) string {
-	switch v.(type) {
+	switch v := v.(type) {
+	case valueKind:
+		return string(v)
 	case nil:
 		return "null"
 	case bool:

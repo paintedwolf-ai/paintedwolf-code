@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // EndpointKind is what one side of a file step holds.
@@ -53,7 +55,8 @@ type StepView struct {
 	// OneEntry means both names lead to the same directory entry, as on a disk
 	// that ignores case. Removing either name would remove the only copy.
 	OneEntry bool
-	// Reason says what was found when State is StepUnexpected.
+	// Reason says what was found when State is StepUnexpected. It holds an
+	// fspath.UnreadError when the disk would not say.
 	Reason error
 }
 
@@ -132,7 +135,8 @@ func lookAtOneName(before, after Endpoint) StepView {
 	return StepView{Reason: errors.Join(beforeErr, afterErr)}
 }
 
-// Check reports how the disk differs from this endpoint.
+// Check reports how the disk differs from this endpoint. An fspath.UnreadError
+// means that it may not differ at all.
 func (e Endpoint) Check() error {
 	info, err := e.lstat()
 	if err != nil {
@@ -148,18 +152,28 @@ func (e Endpoint) lstat() (os.FileInfo, error) {
 		return nil, err
 	}
 	root, err := os.OpenRoot(loc.Root)
-	if errors.Is(err, os.ErrNotExist) {
+	if fspath.Gone(err) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, unread(loc, err)
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(loc.Rel)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if fspath.Gone(err) {
 		return nil, nil
 	}
-	return info, err
+	return info, unread(loc, err)
+}
+
+// unread marks a read that the system refused. What a refused read would have
+// shown is not known, unlike a path that is gone or leads out of its root.
+func unread(loc Location, err error) error {
+	var refused syscall.Errno
+	if !errors.As(err, &refused) || fspath.Gone(err) {
+		return err
+	}
+	return &fspath.UnreadError{Path: filepath.Join(loc.Root, loc.Rel), Cause: err}
 }
 
 func (e Endpoint) check(info os.FileInfo) error {
@@ -196,7 +210,7 @@ func (e Endpoint) check(info os.FileInfo) error {
 func (e Endpoint) fileDigest(observed os.FileInfo) (string, error) {
 	file, err := OpenRead(e.Location)
 	if err != nil {
-		return "", err
+		return "", unread(e.Location, err)
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
@@ -208,7 +222,7 @@ func (e Endpoint) fileDigest(observed os.FileInfo) (string, error) {
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
+		return "", unread(e.Location, err)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -216,12 +230,12 @@ func (e Endpoint) fileDigest(observed os.FileInfo) (string, error) {
 func (e Endpoint) linkDigest() (string, error) {
 	root, err := os.OpenRoot(e.Root)
 	if err != nil {
-		return "", err
+		return "", unread(e.Location, err)
 	}
 	defer func() { _ = root.Close() }()
 	text, err := root.Readlink(e.Rel)
 	if err != nil {
-		return "", err
+		return "", unread(e.Location, err)
 	}
 	digest := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(digest[:]), nil
@@ -232,18 +246,18 @@ func (e Endpoint) linkDigest() (string, error) {
 func exactEntryListed(loc Location) (bool, error) {
 	root, err := os.OpenRoot(loc.Root)
 	if err != nil {
-		return false, err
+		return false, unread(loc, err)
 	}
 	defer func() { _ = root.Close() }()
 	folder := "."
 	for _, name := range strings.Split(loc.Rel, string(filepath.Separator)) {
 		dir, err := root.Open(folder)
 		if err != nil {
-			return false, err
+			return false, unread(loc, err)
 		}
 		names, err := dir.Readdirnames(-1)
 		if err := errors.Join(err, dir.Close()); err != nil {
-			return false, err
+			return false, unread(loc, err)
 		}
 		if !slices.Contains(names, name) {
 			return false, nil

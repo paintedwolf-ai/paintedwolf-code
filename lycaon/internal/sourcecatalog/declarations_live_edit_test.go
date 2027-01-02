@@ -23,7 +23,8 @@ type countingDeclExtractor struct {
 	counts map[string]int
 }
 
-func (e *countingDeclExtractor) ParserVersion() string { return "live-edit-v1" }
+func (e *countingDeclExtractor) ParserVersion() string                         { return "live-edit-v1" }
+func (e *countingDeclExtractor) Provides(context.Context, string, []byte) bool { return true }
 
 func (e *countingDeclExtractor) ExtractDeclarations(_ context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.mu.Lock()
@@ -237,7 +238,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	}
 	listDone := make(chan error, 1)
 	go func() {
-		_, _, err := catalog.ObserveWithin(t.Context(), "proj-listing", []Root{root}, time.Minute)
+		_, err := catalog.Snapshot(t.Context(), "proj-listing", []Root{root})
 		listDone <- err
 	}()
 	<-inListing

@@ -64,7 +64,7 @@ func TestParseIgnoresRetiredKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	for _, line := range []string{"exec_mode: none\n", "exec_mode: allowlisted\n", "exec_mode:\n"} {
+	for _, line := range []string{"exec_mode: none\n", "exec_mode: allowlisted\n", "exec_mode:\n", "spawn:\n  misconfigure_code: ANY\n", "dispatch_lanes: [read]\n", "dispatch_lanes: [another]\n"} {
 		got, err := Parse([]byte(body + line))
 		if err != nil {
 			t.Fatalf("parse with %q: %v", line, err)
@@ -82,7 +82,6 @@ func TestParseRejectsPaddedClosedValues(t *testing.T) {
 		value string
 	}{
 		{field: "topology_roles", value: " worker "},
-		{field: "dispatch_lanes", value: " read "},
 		{field: "capabilities", value: " write "},
 	} {
 		t.Run(tc.field, func(t *testing.T) {

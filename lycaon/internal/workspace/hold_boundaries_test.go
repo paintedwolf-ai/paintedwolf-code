@@ -51,7 +51,7 @@ func TestRemoveBranchLocksBoundary(t *testing.T) {
 func TestDestroyWorkerWorkspaceBoundaries(t *testing.T) {
 	ctx := context.Background()
 	stateRoot := t.TempDir()
-	mgr := &Manager{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}
+	mgr := &Manager{placement: branchPlacement{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}}
 
 	// Negative: nil or empty binding is a safe no-op.
 	testutil.FailErr(t, "destroy nil binding", mgr.DestroyWorkerWorkspace(ctx, nil))
@@ -224,9 +224,9 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				testutil.FailErr(t, "restart before sweep", err)
 				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 				if variant == "attached" || variant == "completed attached" {
-					_, err = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, none)
+					_, err = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, testutil.AllBut(none))
 				} else {
-					_, err = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, none)
+					_, err = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, testutil.AllBut(none))
 				}
 				got, readErr := os.ReadFile(filepath.Join(metaDir, "saved"))
 				if err != nil || readErr != nil || string(got) != "work" {
@@ -266,9 +266,9 @@ func checkLastPlacement(t *testing.T, variant, state, branches, project, root, s
 	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 	sweep := func() (int, error) {
 		if variant == "physical detached" {
-			return ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, none)
+			return ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, testutil.AllBut(none))
 		}
-		return ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, none)
+		return ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, testutil.AllBut(none))
 	}
 	if variant == "physical direct" {
 		testutil.FailErr(t, "end placed worker", m.DestroyWorkerWorkspace(ctx, &Binding{ID: job, Root: root}))
@@ -357,9 +357,9 @@ func TestSweepResumesWithdrawalAfterTheLastRecord(t *testing.T) {
 					t.Helper()
 					var err error
 					if scope == "attached" {
-						_, err = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, read)
+						_, err = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, testutil.AllBut(read))
 					} else {
-						_, err = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, read)
+						_, err = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, testutil.AllBut(read))
 					}
 					testutil.FailErr(t, "sweep", err)
 				}
@@ -382,9 +382,9 @@ func TestSweepResumesWithdrawalAfterTheLastRecord(t *testing.T) {
 					if os.Geteuid() != 0 {
 						var sweepErr error
 						if scope == "attached" {
-							_, sweepErr = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, read)
+							_, sweepErr = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, testutil.AllBut(read))
 						} else {
-							_, sweepErr = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, read)
+							_, sweepErr = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, testutil.AllBut(read))
 						}
 						if !errors.Is(sweepErr, os.ErrPermission) {
 							t.Errorf("unreadable project answered: %v", sweepErr)
@@ -463,9 +463,9 @@ func TestRetainedChildKeepsItsParentsAfterRestore(t *testing.T) {
 	check()
 	root := registerTestPlacement(t, state, enginepaths.ProjectKey(project), "child")
 	testutil.FailErr(t, "empty placement project", os.MkdirAll(filepath.Dir(root), 0o700))
-	removed, err := ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"base": {}, "child": {}}, nil
-	})
+	}))
 	testutil.FailErr(t, "reconcile", err)
 	check()
 	if removed != 0 {

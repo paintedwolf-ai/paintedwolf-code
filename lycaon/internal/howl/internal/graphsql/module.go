@@ -38,7 +38,8 @@ type tableKey struct{ alias, name string }
 type scan struct {
 	projection, digest string
 	rows               [][]any
-	indexes            map[int]map[string][]int
+	indexes            map[int][]int32
+	lease              *imageLease
 }
 
 func Register(d *sqlite.Driver) (*Module, error) {
@@ -89,12 +90,12 @@ func (m *Module) End() {
 // Load validates an entire relation before publishing even its first row.
 // A source can include extra evidence in the returned snapshot. SQL can
 // only open relations observed by the statement authorizer.
-func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
+func (m *Module) Load(ctx context.Context, alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
 	root := m.aliases[alias]
 	if root == nil || m.statement == nil {
 		return relation.Snapshot{}, errors.New("unbound graph scope")
 	}
-	if err := m.statement.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
 	names = slices.Clone(names)
@@ -112,20 +113,10 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	key := strings.Join(names, "/")
 	load := root.source.Load
 	if len(names) == 1 && alias == "main" {
-		switch {
-		case relation.PathLocal(names[0]):
-			if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" {
-				key += "\x00path\x00" + scope.Path
-				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
-					return v.LoadPath(ctx, names, scope.Path)
-				}
-			}
-		case names[0] == "calls":
-			if v, ok := root.source.(relation.CalleeSource); ok && scope.Callee != "" {
-				key += "\x00callee\x00" + scope.Callee
-				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
-					return v.LoadCallee(ctx, names, scope.Callee)
-				}
+		if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" && relation.PathLocal(names[0]) {
+			key += "\x00path\x00" + scope.Path
+			load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+				return v.LoadPath(ctx, names, scope.Path)
 			}
 		}
 		if v, ok := root.source.(relation.PrefixSource); ok && scope.Prefix != "" && key == names[0] {
@@ -135,6 +126,12 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 			}
 		}
 	}
+	questions, direct := root.source.(relation.QuestionSource)
+	var asked relation.Question
+	if direct && len(names) == 1 && alias == "main" {
+		asked = relation.Question{Path: scope.Path, Prefix: scope.Prefix, Callee: scope.Callee, Name: scope.Name, Qualified: scope.Qualified, Module: scope.Module}
+		key = fmt.Sprintf("%s\x00%q", key, asked)
+	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
 			m.scans[tableKey{alias, name}] = scan
@@ -143,32 +140,58 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 		return root.cache.snapshot, nil
 	}
 	root.clear()
-	snapshot, err := load(m.statement, names)
-	if err != nil {
-		return relation.Snapshot{}, err
+	m.yield(alias)
+	var snapshot relation.Snapshot
+	var err error
+	if direct {
+		snapshot, direct, err = questions.LoadQuestion(ctx, names, asked)
 	}
-	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
-		return relation.Snapshot{}, ErrGeneration
-	}
-	release, err := m.reserve(m.statement, root, snapshot)
-	if errors.Is(err, graph.ErrLimit) {
-		snapshot, release, err = m.shed(root, load, names, snapshot)
+	if !direct && err == nil {
+		snapshot, err = load(ctx, names)
 	}
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
+	var snapRelease func()
+	if snapshot.Retain != nil {
+		snapRelease = snapshot.Retain()
+	}
+	var release func()
 	defer func() {
 		if release != nil {
 			release()
 		}
+		if snapRelease != nil {
+			snapRelease()
+		}
 	}()
+	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
+		return relation.Snapshot{}, ErrGeneration
+	}
+	release, err = m.reserve(ctx, root, snapshot)
+	if errors.Is(err, graph.ErrLimit) {
+		if snapRelease != nil {
+			snapRelease()
+			snapRelease = nil
+		}
+		if direct {
+			return relation.Snapshot{}, questions.TooLarge()
+		}
+		snapshot, release, err = m.shed(ctx, root, load, names, snapshot)
+		if err == nil && snapshot.Retain != nil {
+			snapRelease = snapshot.Retain()
+		}
+	}
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
 	for name, rows := range snapshot.Tables {
 		m.work.Validated += int64(len(rows))
 		o, ok := m.objects[name]
 		if !ok {
 			return relation.Snapshot{}, fmt.Errorf("unknown graph relation %s", name)
 		}
-		if err := o.Validate(m.statement, rows); err != nil {
+		if err := o.Validate(ctx, rows); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
@@ -181,14 +204,15 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 			return relation.Snapshot{}, fmt.Errorf("missing graph relation %s", name)
 		}
 	}
-	if err := m.statement.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
+	lease := &imageLease{refs: 1, release: release, snapRelease: snapRelease}
+	release, snapRelease = nil, nil
 	root.id = snapshot.ID
-	root.cache = cached{names: key, release: release, scans: map[string]*scan{}, snapshot: snapshot}
-	release = nil
+	root.cache = cached{names: key, lease: lease, scans: map[string]*scan{}, snapshot: snapshot}
 	for _, name := range names {
-		entry := &scan{rows: snapshot.Tables[name]}
+		entry := &scan{rows: snapshot.Tables[name], lease: lease}
 		m.scans[tableKey{alias, name}] = entry
 		root.cache.scans[name] = entry
 	}

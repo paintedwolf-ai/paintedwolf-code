@@ -8,29 +8,12 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-func awaitOutcomeProjection(domain string) invariants.Exemption {
-	members := []string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "refused", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"}
-	return invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
-		Reason: "TestEveryOutcomeDeclaresWhetherItFailed checks the complete await.Outcome table across tool, turn and approval events.",
-	}
-}
-
 // paddedVocabExemptions lists concrete, justified exemptions for literal sets
 // that strictly contain a declared vocabulary alongside additional entries.
 // A stale row fails the contract.
 var paddedVocabExemptions = []invariants.Exemption{
-	{Call: "check", Finding: "violation", Key: copyIdentity(
-		"lycaon/config/packs/painted-wolf/platform/tools/schemas/scan_pack.yaml",
-		"/schema/properties/categories/items/enum",
-		"sequence",
-		"ScanCategory",
-		[]string{"all", "container", "custom", "license", "lint", "sast", "sca", "secret", "security", "style", "types"},
-	),
-		Reason: "Pinned to api.AllScanCategoryValues() plus \"all\" by catalog-load/scan-tool-catalog-enums-match-the-wire.",
-	},
-	awaitOutcomeProjection("TurnOutcomeKind"),
-	awaitOutcomeProjection("InvocationStatus"),
-	awaitOutcomeProjection("ToolResultOutcome"),
+	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/questionledgers/catalog.go", "RequirementStates", "slice", "TransitionCheckState", []string{"blocked", "met", "open", "unknown", "void"}), Reason: "Requirements also cover questions and promotions, which end as void when they are withdrawn. A transition check is never withdrawn."},
+
 	{Call: "check", Finding: "violation", Key: copyIdentity(
 		"lycaon/internal/logoutline/template.go",
 		"=templateStopwords",

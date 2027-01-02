@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // ReversibilityTier classifies how hard an action is to undo.
@@ -46,6 +47,10 @@ func ClassifyTier(action hitl.ProposedAction) ReversibilityTier {
 	// Writes outside the execution roots are irreversible.
 	if PathEscapesWorkspace(action) {
 		return TierIrreversible
+	}
+
+	if row := action.Invocation.Row; row != nil {
+		return tierOfRow(row.Tier)
 	}
 
 	tool := strings.TrimSpace(action.Invocation.Tool)
@@ -92,15 +97,26 @@ func baseToolTier(tool string) (ReversibilityTier, bool) {
 	return 0, false
 }
 
+func tierOfRow(tier recordrelations.ApprovalTier) ReversibilityTier {
+	switch tier {
+	case recordrelations.TierReversible:
+		return TierReversible
+	case recordrelations.TierRecoverable:
+		return TierRecoverable
+	case recordrelations.TierIrreversible:
+	}
+	return TierIrreversible
+}
+
 // workspaceRoots combines confinement and project roots for escape checks.
 func workspaceRoots(action hitl.ProposedAction) []string {
 	roots := make([]string, 0, len(action.Execution.Contained.Roots)+1)
 	for _, raw := range action.Execution.Contained.Roots {
-		if root := normalizeApprovalPath(strings.TrimSpace(raw)); root != "" {
+		if root := normalizeApprovalPath(raw); root != "" {
 			roots = append(roots, root)
 		}
 	}
-	if root := normalizeApprovalPath(strings.TrimSpace(action.Scope.ProjectDir)); root != "" {
+	if root := normalizeApprovalPath(action.Scope.ProjectDir); root != "" {
 		roots = append(roots, root)
 	}
 	return roots
@@ -132,7 +148,7 @@ func PathEscapesWorkspace(action hitl.ProposedAction) bool {
 
 // PathEscapesRoots reports whether one path leaves every execution root.
 func PathEscapesRoots(roots []string, raw string) bool {
-	file := normalizeApprovalPath(strings.TrimSpace(raw))
+	file := normalizeApprovalPath(raw)
 	if file == "" {
 		return false
 	}
@@ -178,7 +194,10 @@ func relPathEscapes(rel string) bool {
 }
 
 func normalizeApprovalPath(path string) string {
-	path = filepath.ToSlash(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	path = filepath.ToSlash(path)
 	return strings.TrimSuffix(path, "/")
 }
 

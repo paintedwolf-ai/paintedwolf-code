@@ -14,11 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// TestLinuxRepeatedRootReturnRebindsAndRetires verifies that repeated real
-// move-away-and-back (IN_MOVE_SELF) on a watched Linux root transitions the
-// watcher out of false-live into faulted, rebinds a single fresh inotify watch
-// without resource growth when the same-inode root returns, delivers post-return
-// writes, and retires the watch cleanly on CloseRoot.
+// The consumer keeps the attached name even when the directory returns through a link.
 func TestLinuxRepeatedRootReturnRebindsAndRetires(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve parent", err)
@@ -50,14 +46,20 @@ func TestLinuxRepeatedRootReturnRebindsAndRetires(t *testing.T) {
 	origInfo, err := os.Stat(root)
 	testutil.FailErr(t, "stat original root", err)
 
-	for round := 1; round <= 3; round++ {
+	for round := 1; round <= 4; round++ {
 		ResetDebouncerForTest(t.Context())
 		mu.Lock()
 		changes = nil
 		mu.Unlock()
 		moved := filepath.Join(parent, fmt.Sprintf("root0-moved-%d", round))
 		testutil.FailErr(t, "move root away", os.Rename(root, moved))
-		testutil.FailErr(t, "move root back", os.Rename(moved, root))
+		writeRoot := root
+		if round == 4 {
+			testutil.FailErr(t, "link moved root at attached path", os.Symlink(moved, root))
+			writeRoot = moved
+		} else {
+			testutil.FailErr(t, "move root back", os.Rename(moved, root))
+		}
 		// Observe the loss before asking Coverage or Ensure, even when the
 		// path already resolves to the original directory again.
 		testutil.WaitFor(t, fmt.Sprintf("round %d publishes the outage", round), func() bool {
@@ -89,7 +91,7 @@ func TestLinuxRepeatedRootReturnRebindsAndRetires(t *testing.T) {
 		changes = nil
 		mu.Unlock()
 		rel := fmt.Sprintf("edit_%d.txt", round)
-		testutil.FailErr(t, "write post-return file", os.WriteFile(filepath.Join(root, rel), []byte("ok\n"), 0o644))
+		testutil.FailErr(t, "write post-return file", os.WriteFile(filepath.Join(writeRoot, rel), []byte("ok\n"), 0o644))
 		testutil.WaitFor(t, fmt.Sprintf("round %d delivers %s", round, rel), func() bool {
 			ResetDebouncerForTest(t.Context())
 			mu.Lock()

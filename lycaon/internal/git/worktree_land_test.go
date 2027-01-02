@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func landFixture(t *testing.T) (*Manager, WorktreeLandRequest) {
@@ -71,6 +72,12 @@ func TestLandWorktreeRevalidatesUnderRepositoryLease(t *testing.T) {
 			}
 			release()
 			err = <-result
+			if switched, ok := errors.AsType[*WorktreeBranchError](err); ok && change == "source_branch" {
+				if switched.Current != "intervening" || switched.Want != req.Branch {
+					t.Fatalf("land error = %v, want the branch it found and the one it needs", err)
+				}
+				return
+			}
 			var blocked *WorktreeLandError
 			if !errors.As(err, &blocked) || blocked.Reason != want {
 				t.Fatalf("land error = %v, want typed %s", err, want)
@@ -150,5 +157,25 @@ func TestLandWorktreeRefusesEachBlockedState(t *testing.T) {
 				t.Fatalf("a blocked land moved the base from %s to %s", before, after)
 			}
 		})
+	}
+}
+
+func TestLandWorktreeReportsAMergeThatFailsWithoutConflicts(t *testing.T) {
+	t.Parallel()
+	mgr, req := landFixture(t)
+	gittest.Run(t, req.WorktreePath, "checkout", "--orphan", "unrelated")
+	gittest.CommitAll(t, req.WorktreePath, "Unrelated history")
+	req.Branch = "unrelated"
+	before, err := ReadHeadSHA(req.BaseDir)
+	testutil.FailErr(t, "base head before", err)
+	_, err = mgr.LandWorktree(t.Context(), req)
+	var conflict *MergeConflictError
+	if err == nil || errors.As(err, &conflict) {
+		t.Fatalf("land unrelated history = %v, want the merge failure", err)
+	}
+	after, err := ReadHeadSHA(req.BaseDir)
+	testutil.FailErr(t, "base head after", err)
+	if before != after {
+		t.Fatalf("refused merge moved base from %s to %s", before, after)
 	}
 }

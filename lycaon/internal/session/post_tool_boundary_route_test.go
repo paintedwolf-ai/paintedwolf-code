@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/indexwatch"
@@ -26,8 +27,8 @@ import (
 )
 
 // A write the kernel refused gets the grant to declare when the invocation
-// failed or is still running; a refusal a successful command absorbed raises
-// no card. The retry is what asks.
+// failed; a refusal that a running or successful command absorbed raises no
+// card. The retry is what asks.
 func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	project := t.TempDir()
@@ -47,7 +48,7 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 		fires   bool
 	}{
 		{"swallowed failure", []string{"touch -f AGENTS.md"}, false, true},
-		{"still running", nil, true, true},
+		{"still running", nil, true, false},
 		{"success", nil, false, false},
 	} {
 		mgr := newPostToolGuidanceManager(t)
@@ -56,6 +57,7 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 		}).Observation
 		out, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "sess-route"}, "command",
 			map[string]any{"command": "touch -f AGENTS.md || true"}, `{"exit_code":0}`, 1, guidance.ToolResultFacts{Confine: obs})
+		out += facts.HostNote
 		fired := strings.Contains(out, "Code: "+policycode.SandboxTryWriteRoot.String())
 		if fired != tc.fires {
 			t.Fatalf("%s: guidance fired=%v, want %v:\n%s", tc.name, fired, tc.fires, out)
@@ -69,23 +71,23 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 	}
 }
 
-// An operation no capability admits routes to host execution, and a running
-// job is told to stop before the retry.
+// An operation no capability admits routes to host execution.
 func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	boundary := confine.BoundaryOf(&confine.Confinement{Roots: []string{t.TempDir()}})
 	socket := "/Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock"
 	obs := confine.StampRefusal("command", "sess-host", boundary, confine.RefusalContext{
-		Running: true,
+		FailedStages: []string{"colima start"}, Program: "colima",
 		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{
 			Operation: "network-bind", Target: socket, Process: "limactl", Count: 3,
 			Recovery: confine.RecoverHostExecution,
 		}}},
 	}).Observation
 	mgr := newPostToolGuidanceManager(t)
-	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "command_stop"})), &api.Session{ID: "sess-host"}, "command",
-		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
-	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "command_stop", "capability_request.host_execution"} {
+	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})), &api.Session{ID: "sess-host"}, "command",
+		map[string]any{"command": "colima start"}, `{"exit_code":1}`, 1, guidance.ToolResultFacts{Confine: obs})
+	out += facts.HostNote
+	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "capability_request.host_execution"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("guidance lacks %q:\n%s", want, out)
 		}
@@ -121,6 +123,7 @@ func TestWorktreeBehindIndexRoutesToNativeTools(t *testing.T) {
 			Confine:    confine.Observation{Applied: true},
 			IndexWatch: snapshot,
 		})
+	out += facts.HostNote
 	if !strings.Contains(out, "Code: "+policycode.SandboxWorktreeBehindIndex.String()) || !strings.Contains(out, "docs/AGENTS.md") {
 		t.Fatalf("worktree divergence carried no route:\n%s", out)
 	}
@@ -134,20 +137,19 @@ func TestWorktreeBehindIndexRoutesToNativeTools(t *testing.T) {
 
 func TestUnsuccessfulCommandWithoutRefusalAddsNoSandboxGuidance(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	for _, tool := range []string{"command", "verify", "command_output"} {
-		for _, reason := range []string{"timed_out", "stopped", "stopped_by_user", "exited", "", "future_reason"} {
-			t.Run(tool+"/"+reason, func(t *testing.T) {
-				for _, running := range []bool{false, true} {
-					obs := confine.StampRefusal(tool, "session", confine.Boundary{Applied: true}, confine.RefusalContext{TerminationReason: reason, Running: running, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}}).Observation
-					obs.FailedStages = []string{"fixture"}
-					const content = `{"exit_code":1,"stderr":"permission denied; timed out; stopped"}`
-					out, _ := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, tool, nil, content, 1, guidance.ToolResultFacts{Confine: obs})
-					if out != content {
-						t.Fatalf("ordinary failure acquired sandbox guidance: %s", out)
-					}
+	for _, reason := range []string{"timed_out", "stopped", "stopped_by_user", "exited", "", "future_reason"} {
+		t.Run(reason, func(t *testing.T) {
+			for _, running := range []bool{false, true} {
+				obs := confine.StampRefusal("command", "session", confine.Boundary{Applied: true}, confine.RefusalContext{TerminationReason: reason, Running: running, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}}).Observation
+				obs.FailedStages = []string{"fixture"}
+				const content = `{"exit_code":1,"stderr":"permission denied; timed out; stopped"}`
+				out, outFacts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", nil, content, 1, guidance.ToolResultFacts{Confine: obs})
+				out += outFacts.HostNote
+				if out != content {
+					t.Fatalf("ordinary failure acquired sandbox guidance: %s", out)
 				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -247,22 +249,22 @@ func TestWorkerDecisionUsesBoundJobInsteadOfRenderedPreamble(t *testing.T) {
 	mgr.SetWorkerQueue(decisionWorkerJobs{job: job}, nil, nil)
 	history := []api.Message{{ID: "opening", WorkerID: job.ID, Content: strings.Repeat("host instructions ", 200)}}
 	for _, jobID := range []string{job.ID, ""} {
-		text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, jobID, "opening", history)
-		if !ok || text != job.Brief {
+		text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, jobID, "opening", history)
+		if err != nil || !ok || text != job.Brief {
 			t.Fatalf("worker request = %q, %v", text, ok)
 		}
 	}
 	job.LegID = "leg"
 	job.Prompt = "Add a Dockerfile and run the container"
-	if text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); !ok || text != job.Prompt {
+	if text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || !ok || text != job.Prompt {
 		t.Fatalf("delegation request = %q, %v", text, ok)
 	}
 	job.ChildSessionID = "another child"
-	if text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); ok || text != "" {
+	if text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || ok || text != "" {
 		t.Fatalf("mismatched job supplied request = %q, %v", text, ok)
 	}
 	mgr.Coordinator.Loading.SetWorkers(nil)
-	if _, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); ok {
+	if _, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || ok {
 		t.Fatal("missing job ledger supplied a request")
 	}
 }

@@ -7,7 +7,7 @@ import (
 func (b *serveBuilder) wireBoardAndResearch() error {
 	b.boards = boards.New(boards.Dependencies{
 		WebResearchExchange:      b.startup.cfg.WebResearchExchange,
-		Storage:                  b.storage,
+		Storage:                  &b.storage,
 		Sessions:                 b.sessions,
 		Workers:                  b.workerRuntime,
 		Workflows:                b.workflows,
@@ -24,7 +24,6 @@ func (b *serveBuilder) wireBoardAndResearch() error {
 		GitRepoSets:              b.git.repoSets,
 		WorkersCfg:               b.worker.cfg,
 		TestSecretMatcher:        b.startup.cfg.TestSecretMatcher,
-		DecodeCompleteLeg:        decodeCompleteLeg(b),
 		EnsureSecretCapabilities: b.wireSecretCapabilities,
 	})
 	return b.boards.WireBoardAndResearch(b.startup.ctx)

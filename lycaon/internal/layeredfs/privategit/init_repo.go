@@ -23,6 +23,8 @@ type initializedRepo struct {
 	submoduleRels  []string
 	metrics        InitMetrics
 	noSourceRepo   bool
+	// failure is why the last start failed.
+	failure error
 	// keptTips are the tips whose objects leaseID retains.
 	keptTips []string
 	// verified means this process established or checked the repository, so later Git access
@@ -259,6 +261,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 		PrivateGitDir:  repo.privateGitDir,
 		LeaseID:        newLeaseID,
 		InitialHeadOID: repo.initialHeadOID,
+		InitialRefs:    repo.initialRefs,
 	}); err != nil {
 		_ = mgr.store.ReleaseLease(newLeaseID)
 		return because(CauseStoreFailed, err)

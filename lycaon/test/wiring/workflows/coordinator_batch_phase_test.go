@@ -15,12 +15,8 @@ import (
 func TestCoordinatorBatchPhaseAdvancesOnTaskDispatch(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
-			Pattern: "implementer patch",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "t1",
-				Name: "task",
-				Args: wiring.TaskToolArgs("implementer", "Add a comment to main.go"),
-			}},
+			Pattern:      "implementer patch",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("t1", wiring.TaskToolArgs("implementer", "Add a comment to main.go"))},
 			FollowUpText: "Dispatched implementer.",
 		},
 	}})
@@ -55,12 +51,8 @@ func TestCoordinatorBatchPhaseAdvancesOnTaskDispatch(t *testing.T) {
 func TestCoordinatorBatchPhaseIntegrateAfterWorkerDrain(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
-			Pattern: "TODO comment",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "t1",
-				Name: "task",
-				Args: wiring.TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"),
-			}},
+			Pattern:      "TODO comment",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("t1", wiring.TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"))},
 			FollowUpText: "Queued implementer.",
 		},
 		{
@@ -94,10 +86,5 @@ func TestCoordinatorBatchPhaseIntegrateAfterWorkerDrain(t *testing.T) {
 	}
 
 	// Worker completion wakes integration asynchronously.
-	state := h.Sessions.Manager.Workers.State.ForSession(ctx, sess)
-	testutil.WaitFor(t, "the batch reaches integrate", func() bool {
-		wiring.FailOnEndedWorker(t, h, ctx, sess.ProjectID)
-		state = h.Sessions.Manager.Workers.State.ForSession(ctx, sess)
-		return state.BatchPhase == batch.PhaseIntegrate
-	})
+	wiring.WaitForIntegrate(ctx, t, h, sess)
 }

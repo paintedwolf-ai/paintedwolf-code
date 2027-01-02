@@ -15,11 +15,11 @@ WHERE canonical_path = sqlc.arg(canonical_path)
 ORDER BY requested_at DESC, rowid DESC
 LIMIT sqlc.arg(max_passes);
 
--- The one definition of which passes a project or folder has, and of their order,
--- newest first. No project selects every pass. A pass recorded without its roots
--- belongs to its folder. A scan id selects through the indexes of that scan alone.
+-- Every pass, newest first, or with a scan id those that hold that scan, found
+-- through its indexes alone. Which project or folder a pass belongs to is decided
+-- where its roots are read.
 -- name: ListFullPassesInOrder :many
-SELECT p.id, p.scanners_json, p.required_roots_json, p.start_order,
+SELECT p.id, p.canonical_path, p.scanners_json, p.required_roots_json, p.start_order,
        CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
 FROM security_full_passes AS p
 WHERE p.id IN (
@@ -28,17 +28,7 @@ WHERE p.id IN (
     SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
     UNION
     SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
-  )
-  AND (sqlc.narg(project_id) IS NULL
-    OR (json_valid(p.required_roots_json)
-      AND json_type(p.required_roots_json) = 'array'
-      AND EXISTS (
-        SELECT 1 FROM json_each(p.required_roots_json) AS root
-        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = sqlc.narg(project_id)
-          AND (CAST(sqlc.arg(root_id) AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(sqlc.arg(root_id) AS TEXT))
-          AND (CAST(sqlc.arg(incarnation) AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(sqlc.arg(incarnation) AS TEXT))
-      ))
-    OR p.canonical_path = sqlc.arg(canonical_path) AND p.required_roots_json = '[]')
+)
 ORDER BY effective_at DESC, p.start_order DESC, p.id DESC;
 
 -- Scans of one folder, or one scan by id, each with the first of the given passes
@@ -85,11 +75,6 @@ WHERE passes.id IS NOT NULL
 ORDER BY COALESCE(passes.effective_at, selected.created_at) DESC, passes.place IS NULL, passes.place,
          selected.created_at DESC, selected.id DESC
 LIMIT sqlc.arg(max_scans);
-
--- name: ListFullPassIDsWithoutRoots :many
-SELECT id FROM security_full_passes
-WHERE canonical_path = sqlc.arg(canonical_path) AND required_roots_json = '[]'
-ORDER BY id;
 
 -- name: ListFullPassesForWorkflowRun :many
 SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order

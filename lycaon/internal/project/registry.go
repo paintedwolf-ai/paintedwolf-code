@@ -172,6 +172,10 @@ type Project struct {
 	LastActivityAt     *time.Time
 	LastOpenedAt       time.Time
 	CreatedAt          time.Time
+	// Fault is why the stored project cannot be opened. Only List and
+	// GetForRemoval return such a project: its folders still count as attached,
+	// and it can still be removed.
+	Fault string
 }
 
 // CreateParams materializes a project on first user submit.
@@ -212,7 +216,7 @@ type Registry interface {
 	UpdateNameIfUnset(ctx context.Context, id, name string) (bool, error)
 	CreatePromotion(ctx context.Context, projectID, destPath string, initGit bool) (*Promotion, error)
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
-	ListPromotions(ctx context.Context) ([]Promotion, error)
+	PromotingProjects(ctx context.Context) ([]string, error)
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
 	RequestPromotionCancel(ctx context.Context, projectID string) (*Promotion, error)
 	RecordPromotionStop(ctx context.Context, projectID string, phase PromotionPhase, recoveryCode PromotionRecoveryCode) (*Promotion, error)

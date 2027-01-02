@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -23,8 +25,10 @@ type readerSourceExpectation struct {
 	hasGit                bool
 	hasAnyGitRoot         bool
 	onWorkerBranch        bool
+	workerLeg             bool
 	reviewsConfinedWrites bool
 	commandExternalHidden bool
+	closedPersonalPlaces  []string
 	vision                bool
 	rootCount             int
 	sessionMode           string
@@ -41,100 +45,92 @@ var readerScalarBehavioralFamily = map[string]string{
 	"has_git":                 "session_observation",
 	"has_any_git_root":        "session_observation",
 	"on_worker_branch":        "session_observation",
+	"worker_leg":              "session_observation",
 	"reviews_confined_writes": "session_observation",
 	"command_external_hidden": "session_observation",
+	"closed_personal_places":  "session_observation",
 	"session_mode":            "session_observation",
 	"session_scratch_dir":     "session_observation",
 	"root_count":              "session_observation",
 	"caps.vision":             "session_observation",
 
 	// Derived workspace, turn, and capability scalars.
-	"has_workspace_roots":           "derived_capability",
-	"multi_root":                    "derived_capability",
-	"command_external_shown":        "derived_capability",
-	"is_coordinator":                "derived_capability",
-	"execution_mode":                "derived_capability",
-	"command_on_floor":              "derived_capability",
-	"has_file_tools":                "derived_capability",
-	"more_tools_loadable":           "derived_capability",
-	"recall_may_widen":              "derived_capability",
-	"can_orient":                    "derived_capability",
-	"can_ask_user_secret":           "derived_capability",
-	"can_name_secret_variable":      "derived_capability",
-	"can_command_external_selector": "derived_capability",
-	"can_command_verify":            "derived_capability",
-	"can_request_command_verify":    "derived_capability",
-	"can_git_read":                  "derived_capability",
-	"can_any_git_read":              "derived_capability",
-	"can_git_commit":                "derived_capability",
-	"can_git_bisect":                "derived_capability",
-	"can_request_git_read":          "derived_capability",
-	"can_request_git_commit":        "derived_capability",
-	"can_request_git_bisect":        "derived_capability",
-	"can_spawn_implementer":         "derived_capability",
-	"can_spawn_web_research":        "derived_capability",
-	"can_spawn_workers":             "derived_capability",
-	"private_tmp_programs":          "derived_capability",
+	"has_workspace_roots":                 "derived_capability",
+	"multi_root":                          "derived_capability",
+	"command_external_shown":              "derived_capability",
+	"is_coordinator":                      "derived_capability",
+	"execution_mode":                      "derived_capability",
+	"command_on_floor":                    "derived_capability",
+	"has_file_tools":                      "derived_capability",
+	"can_orient":                          "derived_capability",
+	"can_name_secret_variable":            "derived_capability",
+	"can_command_external_selector":       "derived_capability",
+	"can_command_verify":                  "derived_capability",
+	"can_request_command_verify":          "derived_capability",
+	"can_git_read":                        "derived_capability",
+	"can_any_git_read":                    "derived_capability",
+	"can_git_commit":                      "derived_capability",
+	"can_git_bisect":                      "derived_capability",
+	"can_command_file_search":             "derived_capability",
+	"can_request_git_read":                "derived_capability",
+	"can_request_git_commit":              "derived_capability",
+	"can_request_git_bisect":              "derived_capability",
+	"can_spawn_implementer":               "derived_capability",
+	"can_spawn_workers":                   "derived_capability",
+	"private_tmp_programs":                "derived_capability",
+	"session_records":                     "derived_capability",
+	"coordination_records":                "derived_capability",
+	"token_session_owned_process_control": "catalog_and_runner",
 
 	// Catalog, profile, runner, and tool-check scalars.
-	"tool_profile":                     "catalog_and_runner",
-	"surface_id":                       "catalog_and_runner",
-	"native_edit_limit_mib":            "catalog_and_runner",
-	"runner_inline_wait_seconds":       "catalog_and_runner",
-	"runner_park_seconds":              "catalog_and_runner",
-	"profile_can_park_command":         "catalog_and_runner",
-	"profile_command_external_exec":    "catalog_and_runner",
-	"profile_command_mutation":         "catalog_and_runner",
-	"profile_command_network_egress":   "catalog_and_runner",
-	"profile_has_code_rewrite":         "catalog_and_runner",
-	"profile_has_managed_secrets":      "catalog_and_runner",
-	"profile_has_page_controls":        "catalog_and_runner",
-	"profile_has_retrieval":            "catalog_and_runner",
-	"profile_has_scan_drilldown":       "catalog_and_runner",
-	"profile_has_summarize":            "catalog_and_runner",
-	"profile_has_survey_repo":          "catalog_and_runner",
-	"profile_has_terminal_capture":     "catalog_and_runner",
-	"profile_has_write_tools":          "catalog_and_runner",
-	"profile_mutation_capable":         "catalog_and_runner",
-	"progress_gated_tools":             "catalog_and_runner",
-	"progress_ungated_lifecycle_tools": "catalog_and_runner",
-	"python_resolves_secrets":          "catalog_and_runner",
-	"runner_capability_request_tools":  "catalog_and_runner",
-	"runner_direct_ip_tools":           "catalog_and_runner",
-	"runner_host_resources_tools":      "catalog_and_runner",
-	"program_local_listen":             "catalog_and_runner",
-	"program_loopback_connect":         "catalog_and_runner",
-	"profile_produces_visual":          "catalog_and_runner",
-	"runner_local_listen_tools":        "catalog_and_runner",
-	"runner_loopback_connect_tools":    "catalog_and_runner",
-	"runner_secret_use_tools":          "catalog_and_runner",
-	"runner_secret_variable_tools":     "catalog_and_runner",
-	"runner_socket_tools":              "catalog_and_runner",
-	"runner_socks_proxy_tools":         "catalog_and_runner",
-	"runner_write_root_tools":          "catalog_and_runner",
-	"secret_process_env_admitted":      "catalog_and_runner",
-	"tool_check_scan_drilldown_tools":  "catalog_and_runner",
-	"tool_check_survey_tools":          "catalog_and_runner",
-	"tool_check_verify_tools":          "catalog_and_runner",
-	"tool_check_write_tools":           "catalog_and_runner",
+	"tool_profile":                    "catalog_and_runner",
+	"surface_id":                      "catalog_and_runner",
+	"runner_inline_wait_seconds":      "catalog_and_runner",
+	"runner_park_seconds":             "catalog_and_runner",
+	"finding_summary_characters":      "catalog_and_runner",
+	"finding_body_bytes":              "catalog_and_runner",
+	"plan_research_depths":            "catalog_and_runner",
+	"worker_start_limits":             "catalog_and_runner",
+	"plan_stub_headings":              "catalog_and_runner",
+	"profile_can_park_command":        "catalog_and_runner",
+	"command_runs_programs":           "catalog_and_runner",
+	"profile_command_external_exec":   "catalog_and_runner",
+	"profile_command_mutation":        "catalog_and_runner",
+	"profile_command_network_egress":  "catalog_and_runner",
+	"profile_has_managed_secrets":     "catalog_and_runner",
+	"profile_has_page_controls":       "catalog_and_runner",
+	"profile_has_retrieval":           "catalog_and_runner",
+	"profile_has_terminal_capture":    "catalog_and_runner",
+	"profile_has_write_tools":         "catalog_and_runner",
+	"profile_mutation_capable":        "catalog_and_runner",
+	"progress_gated_tools":            "catalog_and_runner",
+	"python_resolves_secrets":         "catalog_and_runner",
+	"runner_capability_request_tools": "catalog_and_runner",
+	"runner_direct_ip_tools":          "catalog_and_runner",
+	"runner_host_resources_tools":     "catalog_and_runner",
+	"program_local_listen":            "catalog_and_runner",
+	"program_loopback_connect":        "catalog_and_runner",
+	"profile_produces_visual":         "catalog_and_runner",
+	"runner_local_listen_tools":       "catalog_and_runner",
+	"runner_loopback_connect_tools":   "catalog_and_runner",
+	"runner_secret_use_tools":         "catalog_and_runner",
+	"runner_secret_variable_tools":    "catalog_and_runner",
+	"runner_socket_tools":             "catalog_and_runner",
+	"runner_socks_proxy_tools":        "catalog_and_runner",
+	"runner_write_root_tools":         "catalog_and_runner",
+	"secret_process_env_admitted":     "catalog_and_runner",
 
 	// Role-disjoint coordinator/worker scalars.
 	"read_globs":               "role_specific",
 	"write_globs":              "role_specific",
-	"lane_s_sync_tools":        "role_specific",
+	"read_scope_set":           "role_specific",
 	"visual_review_cadence":    "role_specific",
 	"requestable_capabilities": "role_specific",
 	"surface_card_label":       "role_specific",
 	"surface_card_rule":        "role_specific",
 	"surface_publishes_text":   "role_specific",
-	"card_may_edit":            "role_specific",
-	"card_may_run":             "role_specific",
+	"step_writes":              "role_specific",
 	"card_may_dispatch":        "role_specific",
-	"card_edit_deferred":       "role_specific",
-	"card_only_tools":          "role_specific",
-	"agent_tools":              "role_specific",
-	"worker_check_ins":         "role_specific",
-	"reject_codes":             "role_specific",
 
 	// Visual-show scalars.
 	"visual_show_page":                   "visual_show",
@@ -177,10 +173,15 @@ func buildControlledObservation(
 	if exp.sessionMode == string(api.SessionModeAsk) {
 		mode = api.SessionModeAsk
 	}
+	parentID := ""
+	if exp.workerLeg {
+		parentID = sessionID + "-parent"
+	}
 	return readerfacts.Observation{
 		Session: &api.Session{
-			ID:   sessionID,
-			Mode: mode,
+			ID:              sessionID,
+			ParentSessionID: parentID,
+			Mode:            mode,
 		},
 		Catalog:               eff,
 		Profiles:              profiles,
@@ -190,6 +191,7 @@ func buildControlledObservation(
 		WebSearch:             exp.webSearch,
 		ApprovalPosture:       posture,
 		CommandExternalHidden: exp.commandExternalHidden,
+		ClosedPersonalPlaces:  exp.closedPersonalPlaces,
 		SessionScratchDir:     exp.scratchDir,
 		IsRepo:                func(path string) bool { return gitPaths[path] },
 	}
@@ -201,8 +203,12 @@ func assertReaderExpectations(t *testing.T, label string, vars map[string]any, e
 	assertScalar(t, label, vars, prompts.ReaderFactHasGit, exp.hasGit)
 	assertScalar(t, label, vars, prompts.ReaderFactHasAnyGitRoot, exp.hasAnyGitRoot || exp.hasGit)
 	assertScalar(t, label, vars, prompts.ReaderFactOnWorkerBranch, exp.onWorkerBranch)
+	assertScalar(t, label, vars, prompts.ReaderFactWorkerLeg, exp.workerLeg)
 	assertScalar(t, label, vars, prompts.ReaderFactReviewsConfinedWrites, exp.reviewsConfinedWrites)
 	assertScalar(t, label, vars, prompts.ReaderFactCommandExternalHidden, exp.commandExternalHidden)
+	if got, _ := prompts.ReaderFactClosedPersonalPlaces.Read(vars); !slices.Equal(got, exp.closedPersonalPlaces) {
+		t.Fatalf("%s: closed personal places = %v, want %v", label, got, exp.closedPersonalPlaces)
+	}
 	assertScalar(t, label, vars, prompts.ReaderFactCommandExternalShown, !exp.commandExternalHidden)
 	assertScalar(t, label, vars, prompts.ReaderFactCapsVision, exp.vision)
 	assertScalar(t, label, vars, prompts.ReaderFactRootCount, exp.rootCount)
@@ -308,10 +314,11 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 	// Independent cross-role behavioral assertions.
 	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactIsCoordinator, true)
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactIsCoordinator, false)
-	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactRecallMayWiden, true)
-	assertScalar(t, "worker", workerVars, prompts.ReaderFactRecallMayWiden, false)
-	if v, ok := prompts.ReaderFactNativeEditLimitMiB.Read(coordVars); !ok || v <= 0 {
-		t.Errorf("native_edit_limit_mib = %d (ok=%v), want > 0", v, ok)
+	for _, role := range []prompts.TurnProjection{
+		{ProfileID: prompts.CoordinatorProfileID, SurfaceID: exp.surfaceID, Declared: true},
+		{ProfileID: "explore_readonly", Declared: true},
+	} {
+		assertRecordFactsFollowTheirKind(t, hostFacts, role)
 	}
 	if v, ok := prompts.ReaderFactRunnerInlineWaitSeconds.Read(coordVars); !ok || v <= 0 {
 		t.Errorf("runner_inline_wait_seconds = %d (ok=%v), want > 0", v, ok)
@@ -322,6 +329,38 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 
 	t.Logf("reconciled all %d declared reader scalars across %d behavioral families: %v",
 		len(scalarNames), len(familyCounts), familyCounts)
+}
+
+// assertRecordFactsFollowTheirKind withholds one kind of records at a time:
+// only the fact that addresses that kind becomes empty.
+func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role prompts.TurnProjection) {
+	t.Helper()
+	facts := []struct {
+		fact prompts.ReaderScalarKey[string]
+		kind recordrelations.Kind
+	}{
+		{prompts.ReaderFactSessionRecords, recordrelations.SessionKind},
+		{prompts.ReaderFactCoordinationRecords, recordrelations.CoordinationKind},
+	}
+	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind} {
+		host.Profiles = slices.Clone(host.Profiles)
+		for i := range host.Profiles {
+			if host.Profiles[i].ID == role.ProfileID {
+				host.Profiles[i].Records = slices.DeleteFunc(slices.Sorted(maps.Keys(recordrelations.AllKinds())), func(k recordrelations.Kind) bool { return k == withheld })
+			}
+		}
+		reader, err := prompts.NewReader(host, role)
+		contractcheck.FailErr(t, "build a reader with withheld records", err)
+		vars, err := prompts.Vars(reader, nil)
+		contractcheck.FailErr(t, "read its facts", err)
+		for _, f := range facts {
+			want := `"$db/records.db"`
+			if f.kind == withheld {
+				want = ""
+			}
+			assertScalar(t, fmt.Sprintf("%s without %q records", role.ProfileID, withheld), vars, f.fact, want)
+		}
+	}
 }
 
 func assertReaderValueType(t *testing.T, role string, vars map[string]any, name, declaredType string) {
@@ -403,8 +442,10 @@ func TestReaderFactIndependentSourcesAndSiblingSwapPrevention(t *testing.T) {
 		{name: "only_primary_git", mutate: func(e *readerSourceExpectation) { e.hasGit = true }, basename: "gamma"},
 		{name: "only_secondary_git_root", mutate: func(e *readerSourceExpectation) { e.hasAnyGitRoot = true }, basename: "delta"},
 		{name: "only_worker_branch", mutate: func(e *readerSourceExpectation) { e.onWorkerBranch = true }, basename: "epsilon"},
+		{name: "only_worker_leg", mutate: func(e *readerSourceExpectation) { e.workerLeg = true }, basename: "nu"},
 		{name: "only_reviews_confined_writes", mutate: func(e *readerSourceExpectation) { e.reviewsConfinedWrites = true }, basename: "zeta"},
 		{name: "only_command_external_hidden", mutate: func(e *readerSourceExpectation) { e.commandExternalHidden = true }, basename: "eta"},
+		{name: "only_closed_personal_places", mutate: func(e *readerSourceExpectation) { e.closedPersonalPlaces = []string{"~/Documents"} }, basename: "xi"},
 		{name: "only_caps_vision", mutate: func(e *readerSourceExpectation) { e.vision = true }, basename: "theta"},
 		{name: "zero_workspace_roots", mutate: func(e *readerSourceExpectation) { e.rootCount = 0 }, basename: "iota"},
 		{name: "single_workspace_root", mutate: func(e *readerSourceExpectation) { e.rootCount = 1 }, basename: "kappa"},
@@ -439,7 +480,7 @@ func TestReaderFactIndependentSourcesAndSiblingSwapPrevention(t *testing.T) {
 			assertReaderExpectations(t, tc.name, vars, exp)
 		})
 	}
-	t.Logf("exercised %d independent reader source variants over 16 derived/session scalars", len(variants))
+	t.Logf("exercised %d independent reader source variants over 17 derived/session scalars", len(variants))
 }
 
 // TestReaderCrossSessionAndCatalogReloadIsolation verifies that interleaved
@@ -471,6 +512,7 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 		hasGit:                false,
 		hasAnyGitRoot:         false,
 		onWorkerBranch:        true,
+		workerLeg:             true,
 		reviewsConfinedWrites: false,
 		commandExternalHidden: true,
 		vision:                false,
@@ -564,7 +606,7 @@ func cloneCatalogWithExtensionSkill(base *extpacks.EffectiveCatalog, packID, ski
 }
 
 // The two network capabilities share a tool but can be projected independently.
-// A visual producer can be offered alongside either capability or neither.
+// A visual comes from a program of command's, or from a tool of its own.
 func TestReaderProjectedProgramCapabilitiesAndVisualProducer(t *testing.T) {
 	t.Parallel()
 	eff, err := extpacks.CatalogForConsumers()
@@ -575,38 +617,36 @@ func TestReaderProjectedProgramCapabilitiesAndVisualProducer(t *testing.T) {
 	host, err := readerfacts.Derive(buildControlledObservation(t, eff, profiles, exp, "projection", "repo"))
 	contractcheck.FailErr(t, "derive host facts", err)
 
+	read := func(label string, offered []string, schemas map[string]map[string]any) map[string]any {
+		reader, err := prompts.NewReader(host, prompts.TurnProjection{
+			ProfileID: "implement", Declared: true, Offered: offered, ProjectedSchemas: schemas,
+		})
+		contractcheck.FailErr(t, label, err)
+		vars, err := prompts.Vars(reader, nil)
+		contractcheck.FailErr(t, label, err)
+		return vars
+	}
 	for _, listen := range []bool{false, true} {
 		for _, connect := range []bool{false, true} {
-			for _, visual := range []bool{false, true} {
-				label := fmt.Sprintf("listen=%t/connect=%t/visual=%t", listen, connect, visual)
-				fields := make(map[string]any)
-				if listen {
-					fields["local_listen"] = map[string]any{"type": "object"}
-				}
-				if connect {
-					fields["loopback_connect"] = map[string]any{"type": "object"}
-				}
-				offered := []string{"verify"}
-				if visual {
-					offered = append(offered, "render_view")
-				}
-				reader, err := prompts.NewReader(host, prompts.TurnProjection{
-					ProfileID: "implement",
-					Declared:  true,
-					Offered:   offered,
-					ProjectedSchemas: map[string]map[string]any{
-						"verify": {"type": "object", "properties": map[string]any{
-							"capability_request": map[string]any{"type": "object", "properties": fields},
-						}},
-					},
-				})
-				contractcheck.FailErr(t, label, err)
-				vars, err := prompts.Vars(reader, nil)
-				contractcheck.FailErr(t, label, err)
-				assertScalar(t, label, vars, prompts.ReaderFactProgramLocalListen, listen)
-				assertScalar(t, label, vars, prompts.ReaderFactProgramLoopbackConnect, connect)
-				assertScalar(t, label, vars, prompts.ReaderFactProfileProducesVisual, visual)
+			label := fmt.Sprintf("listen=%t/connect=%t", listen, connect)
+			fields := make(map[string]any)
+			if listen {
+				fields["local_listen"] = map[string]any{"type": "object"}
 			}
+			if connect {
+				fields["loopback_connect"] = map[string]any{"type": "object"}
+			}
+			vars := read(label, []string{"command"}, map[string]map[string]any{
+				"command": {"type": "object", "properties": map[string]any{
+					"capability_request": map[string]any{"type": "object", "properties": fields},
+				}},
+			})
+			assertScalar(t, label, vars, prompts.ReaderFactProgramLocalListen, listen)
+			assertScalar(t, label, vars, prompts.ReaderFactProgramLoopbackConnect, connect)
+			assertScalar(t, label, vars, prompts.ReaderFactProfileProducesVisual, true)
 		}
+	}
+	for visual, offered := range map[bool][]string{false: {"list_dir"}, true: {"list_dir", "render_view"}} {
+		assertScalar(t, fmt.Sprint(offered), read(fmt.Sprint(offered), offered, map[string]map[string]any{}), prompts.ReaderFactProfileProducesVisual, visual)
 	}
 }

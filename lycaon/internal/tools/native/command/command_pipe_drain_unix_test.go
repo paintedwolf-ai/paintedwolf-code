@@ -74,7 +74,11 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		if holderInc, ok = osprocess.IncarnationOf(pid); !ok {
 			t.Fatalf("detached holder pid %d unavailable before cancellation", pid)
 		}
-		t.Cleanup(func() { _ = osprocess.Signal(holderInc, syscall.SIGKILL) })
+		t.Cleanup(func() {
+			if holderInc.Alive() {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		})
 	}
 	cancelAt := time.Now()
 	cancel()
@@ -90,8 +94,8 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		t.Fatalf("cancelled command settled in %v, want <= %v", elapsed, maxElapsed)
 	}
 	if hostPID {
-		if got := osprocess.StateOf(holderInc); got != osprocess.StateExited {
-			t.Fatalf("detached holder state at settlement = %v, want StateExited", got)
+		if phase := holderInc.Phase(); phase.MayRun() {
+			t.Fatalf("detached holder phase at settlement = %v, want it ended", phase)
 		}
 	}
 	if jobs := f.Background.ActiveJobs(f.Session); len(jobs) != 0 {

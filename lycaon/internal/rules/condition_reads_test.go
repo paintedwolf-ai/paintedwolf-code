@@ -151,15 +151,17 @@ func conditionIDs(reg *conditions.ConditionRegistry) map[string][]string {
 	for _, gate := range evidence.AllGateTypes() {
 		arguments = append(arguments, string(gate))
 	}
+	for _, p := range api.AllSessionPostureValues() {
+		arguments = append(arguments, string(p))
+	}
 	ids := map[string][]string{}
 	for _, entry := range vocabulary.ExportCatalog() {
 		if entry.Parameterized {
 			prefix := strings.TrimSuffix(entry.ID, "*")
-			if !reg.Has(prefix + "x") {
-				continue
-			}
 			for _, argument := range arguments {
-				ids[entry.ID] = append(ids[entry.ID], prefix+argument)
+				if reg.Has(prefix + argument) {
+					ids[entry.ID] = append(ids[entry.ID], prefix+argument)
+				}
 			}
 			continue
 		}

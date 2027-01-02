@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,9 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,7 +26,25 @@ var (
 	ErrRootDetached     = errors.New("editor document root is not attached")
 	// ErrOperationConflict rejects operation reuse with different input.
 	ErrOperationConflict = errors.New("editor save operation id was already used for different input")
+	errPlaceTaken        = errors.New("editor document path already has a document")
+	// errDocumentRemoved joins the refusal of a write whose document ended
+	// after it was read, as when another file moves to its path.
+	errDocumentRemoved = errors.New("editor document was removed")
 )
+
+// RevisionConflict reports a refused revision check together with the current
+// revision observed at refusal time.
+type RevisionConflict struct {
+	DocumentID string
+	Expected   int64
+	Current    int64
+}
+
+func (e *RevisionConflict) Error() string {
+	return fmt.Sprintf("%s: document %s expected revision %d, found %d", ErrRevisionConflict, e.DocumentID, e.Expected, e.Current)
+}
+
+func (e *RevisionConflict) Unwrap() error { return ErrRevisionConflict }
 
 type Document struct {
 	ID, ProjectID, FileID, RootID, Path string
@@ -82,20 +99,16 @@ type DocumentReplica struct {
 	replicaCommit       *replicaCommit
 }
 
-// HoldsDraft reports whether the document carries text the file does not.
+// HoldsDraft reports whether the document has typed text or an agent edit that
+// waits for a save. The file may hold the same text.
 func (d *Document) HoldsDraft() bool { return d.Dirty || d.HeldAgentVersionID != "" }
 
-// DraftSHA256 hashes the encoded draft or reuses the clean file's hash.
-func (d *Document) DraftSHA256() (string, error) {
-	if !d.Dirty {
-		return d.BaseSHA256, nil
-	}
-	encoded, err := textfile.EncodeBounded(textfile.SerializeEOL(d.Draft, d.EOL), d.Encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
-	if err != nil {
-		return "", err
-	}
-	return textfile.SHA256(encoded), nil
-}
+// holdsUnsavedText reports whether no file holds the document's text. In SQL it
+// is db.UnsavedEditorText.
+func (d *Document) holdsUnsavedText() bool { return d.Dirty || d.Absent && d.HoldsDraft() }
+
+// IsItsFile reports whether the document's text is the file on disk as saved.
+func (d *Document) IsItsFile() bool { return !d.Dirty && !d.Diverged && !d.Absent }
 
 // MutationStatus is the journal state of one editor_mutations row.
 type MutationStatus string

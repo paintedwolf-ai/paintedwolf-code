@@ -2,7 +2,6 @@ package secretcap
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -26,30 +25,45 @@ func ReferenceURL(raw string, rewrite func(string) string) string {
 func (s *EchoScreen) ReferenceEchoes(text string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.rewriteField(text, nil)
+	return s.rewrite(text)
 }
 
-func (s *EchoScreen) rewriteField(text string, found map[string]bool) string {
-	if len(s.known) == 0 || text == "" {
-		return text
+// ScreenableEnd returns where text, which was cut off at its end, has to stop: at
+// end, or before a binding that end would split or the cut left unfinished.
+func (s *EchoScreen) ScreenableEnd(text string, end int) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.exact) == 0 {
+		return end
 	}
-	original := text
-	text = base64Run.ReplaceAllStringFunc(text, func(run string) string {
-		return rewriteBase64Matches(run, found, func(yield func(string, string) bool) {
-			for binding := range s.known {
-				if !yield(binding.id, binding.value) {
-					return
-				}
-			}
-		})
-	})
-	for _, p := range s.exact {
-		if found != nil && strings.Contains(original, p.text) {
-			found[p.reference] = true
+	buf := []byte(text)
+	for at := 0; at < end; {
+		literal, step := s.next(buf, at, end-at, false)
+		switch {
+		case literal > 0:
+			at += literal
+		case step == moreInput || at+step.size > end:
+			return at
+		default:
+			at += step.size
 		}
-		text = strings.ReplaceAll(text, p.text, p.reference)
 	}
-	return text
+	return end
+}
+
+// attribute adds to found every binding that text holds, also one that another
+// binding hides in the rewritten text.
+func (s *EchoScreen) attribute(text string, found map[string]bool) {
+	for key := range s.known {
+		if ref := secretmatch.ReferenceToken(key.id); !found[ref] {
+			var one echoSet
+			one.add(key)
+			one.ready()
+			if len(one.hidden(text)) > 0 {
+				found[ref] = true
+			}
+		}
+	}
 }
 
 // ReviewURL identifies the bindings responsible for a refused destination.
@@ -57,16 +71,19 @@ func (s *EchoScreen) ReviewURL(raw string) (string, []string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	found := make(map[string]bool)
-	safe := ReferenceURL(raw, func(field string) string { return s.rewriteField(field, found) })
+	safe := ReferenceURL(raw, func(field string) string {
+		s.attribute(field, found)
+		return s.rewrite(field)
+	})
 	// A raw plus can match one binding literally and another as a space.
 	// Rewriting the first match must not hide the second from the refusal.
 	if len(found) > 0 && len(found) < len(s.known) {
 		path := secretmatch.DecodeURLText(raw, false)
 		if path != raw {
-			s.rewriteField(path, found)
+			s.attribute(path, found)
 		}
 		if query := secretmatch.DecodeURLText(raw, true); query != path {
-			s.rewriteField(query, found)
+			s.attribute(query, found)
 		}
 	}
 	refs := make([]string, 0, len(found))

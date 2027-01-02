@@ -2,6 +2,10 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +27,15 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
 		return err
+	}
+	r.jobs.mu.Lock()
+	shown := !proc.silent
+	r.jobs.mu.Unlock()
+	if shown {
+		return nil
+	}
+	if err := r.runs.Background(ctx, proc.run); err != nil {
+		slog.ErrorContext(ctx, "record backgrounded process", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 	r.jobs.mu.Lock()
 	if !proc.silent {
@@ -71,6 +84,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	if emitStart && publishProject != nil {
 		publishProject(ctx, startEv)
 	}
+	r.notifyChanged(ctx, proc.SessionID, proc.Handle, true)
 	if running {
 		r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	}
@@ -98,12 +112,6 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 		}
 	}
 	r.publishTerminal(ctx, proc)
-	r.jobs.mu.Lock()
-	refused := len(proc.confinementLocked().Refusals().Refusals) > 0
-	r.jobs.mu.Unlock()
-	if running && refused {
-		r.refusalObserved(context.WithoutCancel(ctx), proc)
-	}
 	return refusal
 }
 
@@ -224,7 +232,8 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 }
 
 // DisposeAwaitedSession stops and removes unpromoted awaited commands for a
-// released turn while leaving background jobs running.
+// released turn while leaving background jobs running. Like every stop of
+// several jobs, it returns what their stops could not end.
 func (r *ProcessLifecycle) DisposeAwaitedSession(ctx context.Context, sessionID string, reason TerminationReason) error {
 	return r.settleTurnProcesses(ctx, sessionID, reason, false)
 }
@@ -242,34 +251,44 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 		return nil
 	}
 	if reason == "" {
-		reason = TerminationReasonFromContext(ctx, TerminationStoppedByUser)
+		reason = TerminationReasonFromContext(ctx, TerminationStopped)
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
-	var processes []*Process
-	var discard []string
+	var stopping, discard []*Process
 	for _, proc := range r.jobs.sessions[sessionID] {
 		if proc.silent {
 			proc.discarded = true
-			discard = append(discard, proc.Handle)
+			discard = append(discard, proc)
 		} else if !stopPromoted || (proc.mode != JobModeAwaited && !proc.continued) {
 			continue
 		}
-		processes = append(processes, proc)
-	}
-	r.jobs.mu.Unlock()
-	for _, proc := range processes {
-		r.killProcess(proc, reason)
-	}
-	for _, proc := range processes {
-		if err := r.awaitSettled(ctx, proc); err != nil {
-			return err
+		if !proc.settledLocked() {
+			stopping = append(stopping, proc)
 		}
 	}
-	for _, handle := range discard {
-		r.jobs.remove(sessionID, handle)
+	r.jobs.mu.Unlock()
+	left := r.stopAll(ctx, stopping, reason)
+	for _, proc := range discard {
+		r.jobs.mu.Lock()
+		settled := proc.settledLocked()
+		r.jobs.mu.Unlock()
+		if settled { // otherwise the wait was given up, and the next one finds it
+			r.jobs.remove(sessionID, proc.Handle)
+		}
 	}
-	return nil
+	return left
+}
+
+// ProgramsLeft reports whether the stop of any job of a session was incomplete. It
+// still says so once the session's jobs are gone.
+func (r *ProcessLifecycle) ProgramsLeft(sessionID string) bool {
+	if r == nil {
+		return false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	return r.jobs.leftPrograms[strings.TrimSpace(sessionID)]
 }
 
 // StopUnderRoot stops and awaits live background jobs matching handles or working in folder.
@@ -281,13 +300,32 @@ func (r *ProcessLifecycle) StopUnderRoot(
 	handles []RootProcess,
 	reason TerminationReason,
 ) error {
+	if folder.isZero() {
+		return errors.New("folder required to stop commands")
+	}
+	if reason == "" {
+		reason = TerminationReasonFromContext(ctx, TerminationRootDetached)
+	}
+	return r.stopCommands(ctx, projectID, sessionIDs, folder, handles, reason)
+}
+
+// StopForProjectDeletion ends commands even outside the attached folders.
+// DisposeProject handles the later removal of their completion records.
+func (r *ProcessLifecycle) StopForProjectDeletion(ctx context.Context, projectID string, sessionIDs map[string]struct{}) error {
+	if strings.TrimSpace(projectID) == "" {
+		return errors.New("project ID required to stop commands")
+	}
+	return r.stopCommands(ctx, projectID, sessionIDs, Folder{}, nil, TerminationProjectDeleted)
+}
+
+func (r *ProcessLifecycle) stopCommands(
+	ctx context.Context, projectID string, sessionIDs map[string]struct{},
+	folder Folder, handles []RootProcess, reason TerminationReason,
+) error {
 	ctx, cancel := withDefaultCloseTimeout(ctx)
 	defer cancel()
 	if r == nil || r.jobs == nil {
 		return nil
-	}
-	if reason == "" {
-		reason = TerminationReasonFromContext(ctx, TerminationRootDetached)
 	}
 	projectID = strings.TrimSpace(projectID)
 	seen := make(map[string]*Process)
@@ -333,15 +371,24 @@ func (r *ProcessLifecycle) StopUnderRoot(
 		}
 	}
 	r.jobs.mu.Unlock()
-	for _, proc := range seen {
+	return r.stopAll(ctx, slices.Collect(maps.Values(seen)), reason)
+}
+
+// stopAll stops every listed process and returns whatever any stop left running.
+func (r *ProcessLifecycle) stopAll(ctx context.Context, procs []*Process, reason TerminationReason) error {
+	for _, proc := range procs {
 		r.killProcess(proc, reason)
 	}
-	for _, proc := range seen {
+	var left []error
+	for _, proc := range procs {
 		if err := r.awaitSettled(ctx, proc); err != nil {
-			return err
+			return errors.Join(append(left, err)...)
 		}
+		r.jobs.mu.Lock()
+		left = append(left, proc.stopLeft)
+		r.jobs.mu.Unlock()
 	}
-	return nil
+	return errors.Join(left...)
 }
 
 // awaitSettled waits for process exit and output drain under the caller's deadline.
@@ -391,10 +438,9 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	endEv, emitEnd := r.jobs.finishProjectProcessLocked(proc)
 	publishProject := r.publishProject
 	completion := Completion{
-		ExitObservation: proc.exitObservationLocked(),
-		IsCheck:         proc.isCheck,
-		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, VerificationStart: proc.verificationStart, Cwd: proc.cwd,
-		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
+		IsCheck:        proc.isCheck,
+		SourceRevision: proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, VerificationStart: proc.verificationStart, Cwd: proc.cwd,
+		Handle: proc.Handle, Attempt: proc.run.Attempt, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
 		UserIntentID: proc.userIntentID, WorkflowRunID: proc.workflowRunID,
 		Mode: proc.mode, StartedAt: proc.startedAt, FinishedAt: proc.finishedAt, PersonWait: proc.personWaitedLocked(proc.finishedAt),
@@ -403,13 +449,13 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	}
 	owned := proc.resources.take()
 	completion.ProgramStop = owned.programStop
+	completion.Feedback = owned.feedback
 	completion.ProgramReceipt = proc.programReceipt
 	completion.ReleaseNotices = owned.releaseNotices
 	completion.IndexWatch = owned.indexWatch
 	exitCode := proc.exitCode
 	activity := proc.settledActivityLocked()
 	confinement := proc.confinementLocked()
-	shown := proc.refusalsShown
 	originTool := proc.originTool
 	sessionID := proc.SessionID
 	publish := r.publish
@@ -420,26 +466,21 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	if emitEnd && publishProject != nil {
 		publishProject(ctx, endEv)
 	}
-	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
+	r.notifyChanged(ctx, proc.SessionID, proc.Handle, true)
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
+		CommandLine:            hostcmd.CommandLine(completion.Stages),
 		FailedStages:           hostcmd.FailedStages(completion.Stages, exitCode),
 		TerminationReason:      string(completion.TerminationReason),
 		Refusals:               confinement.SettledRefusals(ctx),
 		GitTransports:          confinement.GitTransports(),
+		Programs:               confinement.Programs(),
 	})
 	stamped.Observation = confinement.MergedObservation(stamped.Observation)
 	completion.BoundaryRefusal = string(stamped.Attribution)
 	completion.GuidanceCodes = append([]policycode.Code(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
-	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
-	r.jobs.mu.Lock()
-	proc.terminalUnshownRefusals = &completion.UnshownRefusals
-	if proc.stopResultReported && completion.UnshownRefusals == 0 {
-		completion.ExitObservation.Observe()
-	}
-	r.jobs.mu.Unlock()
 	if publish != nil {
 		proc.publishMu.Lock()
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{

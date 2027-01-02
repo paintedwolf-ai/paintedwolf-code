@@ -10,7 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,10 +31,56 @@ func TestScratchWorkIsOneChatLocation(t *testing.T) {
 	}
 }
 
+// A chat clones a repository into its scratch, and every writing form of the
+// command catalog then works in the clone, without a question.
+func TestEveryWriterWorksInScratch(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	for name, forms := range changingCalls {
+		for _, form := range forms {
+			t.Run(name+"/"+form, func(t *testing.T) {
+				project := copyRefusalProject(t, template).project
+				for rel, body := range map[string]string{
+					"data/secrets/target.json": "{}\n", "AGENTS.md": "Guidance.\n",
+					"change.patch": "--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n",
+				} {
+					path := filepath.Join(project, filepath.FromSlash(rel))
+					testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
+					testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(body), 0o644))
+				}
+				gittest.CommitAll(t, project, "writers")
+				config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
+				s := host.withClientAt(t, project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+				s.h.SeedProgress(t, t.Context(), s.session)
+				run := func(id, program string, mayAsk bool) {
+					before := approvalCards(t, s)
+					config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": program}}}
+					promptDeciding(t, s, approveCard)
+					out := s.outcome(t, id)
+					if cards := approvalCards(t, s) - before; out.Refusal != nil || out.Status != 0 || cards != 0 && !mayAsk {
+						t.Fatalf("%s: %d approvals, outcome %+v", program, cards, out)
+					}
+				}
+				run("clone", `mkdir "$scratch/repos" && cd "$scratch/repos" && git clone -q '`+project+`' work && cat work/AGENTS.md`, false)
+				run("edit", `cd "$scratch/repos/work" && mkdir data/secrets/empty && cat data/secrets/target.json a.json && printf '%s\n' '`+outsideCanary+`' > data/secrets/target.json && cat data/secrets/target.json`, false)
+				work := filepath.Join(s.scratchDir(t), "repos", "work")
+				folder := filepath.Join(work, "data", "secrets")
+				program := strings.NewReplacer("{h}", work, "{d}", folder, "{f}", filepath.Join(folder, "target.json"), "{r}", "data/secrets/target.json").Replace(form)
+				if strings.HasPrefix(name, "git ") {
+					program = "git " + program
+				}
+				run("write", `cd "$scratch/repos/work" && `+program, asksAsDestructive(form))
+			})
+		}
+	}
+}
+
 func TestProgramTempStaysOutOfHistory(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
-	program := `sh -c 'i=0; while [ $i -lt 3000 ]; do : > "$TMPDIR/t$i"; i=$((i+1)); done; printf kept > "$SCRATCH_DIR/result.txt"; printf "%s" "$TMPDIR"'`
+	program := `sh -c 'i=0; while [ $i -lt 3000 ]; do : > "$TMPDIR/t$i"; i=$((i+1)); done; printf kept > "$scratch/result.txt"; printf "%s" "$TMPDIR"'`
 	s := newProgramHost(t).program(t, program, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 	outcome := s.outcome(t, "program-1")

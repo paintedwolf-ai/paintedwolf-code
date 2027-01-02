@@ -6,14 +6,16 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -36,16 +38,17 @@ type Evidence interface {
 	SessionUntrustedContentResult(ctx context.Context, sessionID string) (bool, error)
 }
 type Workspace interface {
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsRoots(context.Context, *api.Session) ([]string, error)
 }
 type Admission interface {
 	WithSessionTreeAdmission(context.Context, string, func() error) error
+	Know(sessionID, rootID string)
 }
 type Guidance interface {
 	EmitEager(context.Context, string, anchor.ID, map[string]string)
 }
 type Limits interface {
-	WorkerSummaryMaxChars(context.Context, *api.Session) int
+	WorkerSummaryMaxChars(context.Context, *api.Session) (int, error)
 }
 type Decisions interface {
 	Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
@@ -53,13 +56,12 @@ type Decisions interface {
 type Service struct {
 	Harness       *workerharness.Service
 	Workspaces    *workerworkspace.Service
-	Cancel        *workerresults.GracefulCancel
 	Cards         *workerresults.Cards
 	Cancellations *workeroutcomes.Cancellations
 	Delivery      *workeroutcomes.DeliveryPolicy
 	Summaries     *workeroutcomes.Summaries
 	Results       *workeroutcomes.Results
-	Digests       *workeroutcomes.Digests
+	Changed       *workeroutcomes.ChangedSummaries
 	State         *workeroutcomes.State
 	Notes         *workeroutcomes.Notes
 	Rejections    *workeroutcomes.PeerRejectionFeed
@@ -67,12 +69,12 @@ type Service struct {
 	sessionStore   Sessions
 	evidenceStore  Evidence
 	workspace      Workspace
+	deliveries     workerdeliveries.Reader
 	gate           Admission
 	guidance       Guidance
 	router         *llm.StaticModelRouter
 	limits         Limits
 	prompts        prompts.PromptTemplateEngine
-	workerContext  assembly.WorkerContextBuilder
 	workflowHints  *guidance.HintConfig
 	WorkspaceCheck workercompletion.WorkspaceChangeChecker
 	pipeline       *oar.GuardPipeline
@@ -81,10 +83,14 @@ type Service struct {
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gate Admission, guidance Guidance, limits Limits, router *llm.StaticModelRouter, peers PeerServices) *Service {
-	return &Service{Workspaces: peers.Workspaces, Cancel: peers.Cancel, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Digests: peers.Digests, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
+	return &Service{deliveries: peers.Deliveries, Workspaces: peers.Workspaces, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Changed: peers.Changed, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
 }
 func (m *Service) SessionByID(ctx context.Context, id string) (*api.Session, error) {
-	return m.sessionStore.Get(ctx, id)
+	sess, err := m.sessionStore.Get(ctx, id)
+	if err == nil {
+		m.gate.Know(id, tree.Root(sess))
+	}
+	return sess, err
 }
 func (m *Service) SetPromptEngine(engine prompts.PromptTemplateEngine) { m.prompts = engine }
 
@@ -100,6 +106,8 @@ func (m *Service) WorkerRequestReader(ctx context.Context, parentID, childSessio
 	if m == nil || m.requestReader == nil {
 		return prompts.Reader{}, fmt.Errorf("worker request reader not configured")
 	}
+	// Previewing a child's request must not inherit the caller's active worker job.
+	ctx = workercontext.WithoutJob(ctx)
 	if id := strings.TrimSpace(childSessionID); id != "" {
 		return m.NextRequestReader(ctx, id, nil)
 	}
@@ -121,8 +129,7 @@ func (m *Service) NextRequestReader(ctx context.Context, sessionID string, histo
 	}
 	return m.requestReader(ctx, sess, history)
 }
-func (m *Service) SetContext(context assembly.WorkerContextBuilder) { m.workerContext = context }
-func (m *Service) SetDecisions(decisions Decisions)                 { m.decisions = decisions }
+func (m *Service) SetDecisions(decisions Decisions) { m.decisions = decisions }
 func (m *Service) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.WorkspaceCheck = check
 	m.workflowHints = hints
@@ -130,14 +137,14 @@ func (m *Service) SetEvaluation(check workercompletion.WorkspaceChangeChecker, h
 }
 
 type PeerServices struct {
+	Deliveries    workerdeliveries.Reader
 	Workspaces    *workerworkspace.Service
-	Cancel        *workerresults.GracefulCancel
 	Cards         *workerresults.Cards
 	Cancellations *workeroutcomes.Cancellations
 	Delivery      *workeroutcomes.DeliveryPolicy
 	Summaries     *workeroutcomes.Summaries
 	Results       *workeroutcomes.Results
-	Digests       *workeroutcomes.Digests
+	Changed       *workeroutcomes.ChangedSummaries
 	State         *workeroutcomes.State
 	Notes         *workeroutcomes.Notes
 	Rejections    *workeroutcomes.PeerRejectionFeed

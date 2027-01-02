@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -35,13 +36,13 @@ func TestCommitOnlyWalkRecordsInvocationAndTurn(t *testing.T) {
 	for i := range 13 {
 		actor := Contributor{SessionID: "s1", Turn: 1, ToolCallID: fmt.Sprintf("call-%d", i), ToolName: "git_commit"}
 		invocation := store.Git.GitMutationContext(ctx, "p1", testRoots, actor)
-		finish, err := gitstate.BeginMutation(invocation, root.Path, gitstate.MutationPaths{})
+		_, finish, err := gitstate.BeginMutation(invocation, root.Path, gitstate.MutationPaths{})
 		testutil.FailErr(t, "begin commit", err)
 		previous := reader.states[root.Path].HeadCommit
 		next := fmt.Sprintf("commit-%d", i)
 		reader.states[root.Path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: next, HeadRef: "main"}
 		reader.logs = map[string][]gitstate.RefLogEntry{root.Path: {{Commit: next, Subject: "commit: Logical group"}, {Commit: previous, Subject: "commit: Earlier"}}}
-		testutil.FailErr(t, "finish commit", finish(ctx))
+		finish()
 	}
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{Kind: BaselineSession, SessionID: "s1"}, 500, 0, CommitLens{})
 	testutil.FailErr(t, "read commit-only walk", err)
@@ -155,17 +156,16 @@ func TestGitMutationSerializesObservationAndSettlesAfterCancellation(t *testing.
 	reader := &fakeGitReader{states: map[string]gitstate.State{root.Path: {Repo: gitstate.RepoPresent, HeadCommit: "before"}}}
 	store.Git.SetGitReader(reader)
 	invocation, cancel := context.WithCancel(store.Git.GitMutationContext(ctx, "p1", testRoots, Contributor{SessionID: "s1", Turn: 1}))
-	finish, err := gitstate.BeginMutation(invocation, root.Path, gitstate.MutationPaths{})
+	_, finish, err := gitstate.BeginMutation(invocation, root.Path, gitstate.MutationPaths{})
 	testutil.FailErr(t, "begin mutation", err)
 	probe, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer stop()
-	_, err = store.Git.ObserveGitState(probe, "p1", testRoots)
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := store.Git.ObserveGitState(probe, "p1", testRoots); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("watcher consumed active mutation: %v", err)
 	}
 	reader.states[root.Path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
 	cancel()
-	testutil.FailErr(t, "settle canceled mutation", finish(invocation))
+	finish()
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{Kind: BaselineSession, SessionID: "s1"}, 10, 0, CommitLens{})
 	testutil.FailErr(t, "read canceled effect", err)
 	if len(page.GitChanges) != 1 || page.GitChanges[0].ToCommit != "after" {
@@ -179,6 +179,7 @@ func TestCommandWindowRetainsGitOnlyHistoryAfterSettlementAndRecovery(t *testing
 	store.Git.SetGitReader(reader)
 	window := openTestWindow(t, store, ctx, root, "git reset --soft HEAD^")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
+	reader.logs = map[string][]gitstate.RefLogEntry{root: {{Commit: "after", When: time.Now(), Subject: "reset: moving to HEAD^"}}}
 	// No file changed and no watcher pass ran: settlement must observe HEAD.
 	err := store.Commands.settleCommandWindow(ctx, window.window, time.Now())
 	testutil.FailErr(t, "settle command ref movement", err)
@@ -192,6 +193,22 @@ func TestCommandWindowRetainsGitOnlyHistoryAfterSettlementAndRecovery(t *testing
 	testutil.FailErr(t, "read retained command", err)
 	if row.State != "ended" {
 		t.Fatalf("command state = %s", row.State)
+	}
+}
+
+func TestCommandIsNotNamedForAnEarlierMovement(t *testing.T) {
+	store, ctx, root := openLedgerOnDisk(t)
+	reader := &fakeGitReader{states: map[string]gitstate.State{root: {Repo: gitstate.RepoPresent, HeadCommit: "before"}}}
+	store.Git.SetGitReader(reader)
+	window := openTestWindow(t, store, ctx, root, "make")
+	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
+	reader.logs = map[string][]gitstate.RefLogEntry{root: {{Commit: "after", When: time.Now().Add(-time.Hour), Subject: "commit: Earlier"}}}
+	err := store.Commands.settleCommandWindow(ctx, window.window, time.Now())
+	testutil.FailErr(t, "settle command", err)
+	changes, err := store.Git.GitTransitionsBetween(ctx, "p1", 0, 0, 10)
+	testutil.FailErr(t, "read movements", err)
+	if len(changes) != 1 || changes[0].ToCommit != "after" || changes[0].SessionID != "" || changes[0].CommandWindowID != "" {
+		t.Fatalf("movements = %+v, want one that names nobody", changes)
 	}
 }
 
@@ -209,11 +226,11 @@ func TestGitMutationSeparatesPriorDriftAndPagesLinkedEffects(t *testing.T) {
 	invocation := store.Git.GitMutationContext(ctx, "p1", onDiskRoots(root), Contributor{
 		Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1, ToolCallID: "switch", ToolName: "git_checkout",
 	})
-	finish, err := gitstate.BeginMutation(invocation, root, gitstate.MutationPaths{Known: []string{"a.txt"}})
+	_, finish, err := gitstate.BeginMutation(invocation, root, gitstate.MutationPaths{Known: []string{"a.txt"}})
 	testutil.FailErr(t, "begin checkout", err)
 	writeRootFile(t, root, "a.txt", "new branch")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "checkout"}
-	testutil.FailErr(t, "finish checkout", finish(ctx))
+	finish()
 	baseline := Baseline{Kind: BaselineTurn, SessionID: "s1", Turn: 1}
 	first, err := store.Walk.QueryWalk(ctx, "p1", baseline, 1, 0, CommitLens{})
 	testutil.FailErr(t, "read file page", err)
@@ -264,7 +281,7 @@ func TestCommandSettlementCannotDropAnActiveObservationWindow(t *testing.T) {
 	if row.State != "running" {
 		t.Fatalf("observation window was finalized: %+v", row)
 	}
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("failed settlement left window %s attributing future changes", claimant.id)
 	}
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 1 || !listed[0].Incomplete {

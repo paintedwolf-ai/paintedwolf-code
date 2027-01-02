@@ -1,6 +1,7 @@
 package policyfacts
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -37,6 +38,7 @@ type Service struct {
 	ignoredCredentialCandidate func(context.Context, string, string) bool
 	credentialSlots            func(context.Context, *api.Session) *secretmint.Inspector
 	socketResources            func(ctx context.Context, projectID string, paths []string) []string
+	approvedSockets            func(chatSessionID, projectID string, paths []string) []string
 	scratchAvailable           func(ctx context.Context, sess *api.Session) bool
 	credentialDecisions        credentialDecisions
 	authorship                 touchedpaths.AuthoredSource
@@ -57,6 +59,21 @@ func (m *Service) observeSocketResources(ctx context.Context, gc *oar.GuardConte
 func (m *Service) SetSocketResources(source func(ctx context.Context, projectID string, paths []string) []string) {
 	if m != nil {
 		m.socketResources = source
+	}
+}
+
+// observeApprovedSockets names the refused sockets a saved approval still covers.
+func (m *Service) observeApprovedSockets(gc *oar.GuardContext, sess *api.Session) {
+	if paths := gc.Refusals.RefusedSocketPaths; len(paths) > 0 && m.approvedSockets != nil {
+		gc.Refusals.ApprovedSocketPaths = m.approvedSockets(cmp.Or(sess.RootSessionID, sess.ID), sess.ProjectID, paths)
+	}
+}
+
+// SetApprovedSockets reports which of the paths a saved approval covers for a
+// chat.
+func (m *Service) SetApprovedSockets(source func(chatSessionID, projectID string, paths []string) []string) {
+	if m != nil {
+		m.approvedSockets = source
 	}
 }
 
@@ -114,7 +131,7 @@ type Evidence interface {
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 }
 type Workspace interface {
-	SettingsPath(context.Context, *api.Session) string
+	SettingsPath(context.Context, *api.Session) (string, error)
 	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 type Feedback interface {

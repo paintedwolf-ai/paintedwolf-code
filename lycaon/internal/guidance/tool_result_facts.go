@@ -3,17 +3,31 @@ package guidance
 import (
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RedactionReceipt comes from the outbound screen for this invocation.
+type RedactionReceipt struct {
+	Token string
+	Count int
+}
+
 // ToolResultFacts records an invocation outcome and feedback.
 type ToolResultFacts struct {
+	Redaction *RedactionReceipt
+	QueryYear string
+	// HostNote includes the separator for the message. It never enters evidence.
+	HostNote string
 	// WorkflowAdvanced is the handler-stated advancement for this invocation.
 	WorkflowAdvanced *bool
 	// ContentReplaced prevents parallel captures from exposing content policy replaced or withheld.
@@ -28,6 +42,12 @@ type ToolResultFacts struct {
 	Feedback []api.ToolFeedback
 	// Rendered lists raised codes whose copy the output already carries.
 	Rendered []policycode.Code
+	// SystemRefusal is the first operating system refusal across native stages.
+	SystemRefusal *osrefusal.Refusal
+	// LeftOut are the first files that a path rule kept a walk from reading.
+	LeftOut []LeftOutPath
+	// LeftOutMore reports files left out beyond those LeftOut names.
+	LeftOutMore bool
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
@@ -36,9 +56,115 @@ type ToolResultFacts struct {
 	// PythonOutsidePaths records post-activation outside-path denials observed
 	// across one or more Portable Python executions within this tool call.
 	PythonOutsidePaths *PythonOutsidePaths
+	// LostVersion is the first version file that this call asked for and
+	// that is not kept. The program itself sees a missing file.
+	LostVersion *LostVersion
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// RecordOutcomeNotices are record outcomes that the relation's catalog entry
+	// has a notice for.
+	RecordOutcomeNotices []RecordOutcomeNotice
+	// RecordOutcomesUnknown is set when records were written and their outcomes
+	// could not be read. RecordOutcomeUnknownRelations names the relations known.
+	RecordOutcomesUnknown         bool
+	RecordOutcomeUnknownRelations []recordrelations.Name
+	// RowWrites are the writes in record relations that this call settled.
+	RowWrites []RowWrites
+	// RowSecrets are the columns of rows that this call wrote in which the host
+	// replaced a secret value.
+	RowSecrets rowsecrets.Found
+	// ResultWorkers are the workers whose results these rows were about, where
+	// one has stopped with work left or could not be read.
+	ResultWorkers []api.ResultWorkerState
+	// ScratchWorkers are workers that this call started to write only in their
+	// own scratch, which their coordinator cannot open.
+	ScratchWorkers []string
+}
+
+// WithRowSecrets adds the columns in which the host replaced a secret value.
+func (f ToolResultFacts) WithRowSecrets(found rowsecrets.Found) ToolResultFacts {
+	f.RowSecrets = f.RowSecrets.With(found)
+	return f
+}
+
+// RecordOutcomeNotice names the outcome that one record of a relation had, and
+// the row of somebody else that caused it when that is another one.
+type RecordOutcomeNotice struct {
+	Relation recordrelations.Name
+	RowID    string
+	Outcome  string
+	Other    string
+}
+
+// WithRecordOutcomeNotices appends unique record outcome notices in order.
+func (f ToolResultFacts) WithRecordOutcomeNotices(notices ...RecordOutcomeNotice) ToolResultFacts {
+	if len(notices) == 0 {
+		return f
+	}
+	out := slices.Clone(f.RecordOutcomeNotices)
+	for _, notice := range notices {
+		if !slices.Contains(out, notice) {
+			out = append(out, notice)
+		}
+	}
+	f.RecordOutcomeNotices = out
+	return f
+}
+
+// WithRecordOutcomesUnknown marks that the outcomes of written records could not
+// be read.
+func (f ToolResultFacts) WithRecordOutcomesUnknown(relations ...recordrelations.Name) ToolResultFacts {
+	f.RecordOutcomesUnknown = true
+	out := slices.Clone(f.RecordOutcomeUnknownRelations)
+	for _, rel := range relations {
+		if rel != "" && !slices.Contains(out, rel) {
+			out = append(out, rel)
+		}
+	}
+	f.RecordOutcomeUnknownRelations = out
+	return f
+}
+
+// RenderRecordOutcomeNotices writes each notice in its relation's own words.
+func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
+	var lines []string
+	for _, n := range notices {
+		rel, ok := recordrelations.Lookup(string(n.Relation))
+		if !ok {
+			continue
+		}
+		if text := rel.Write.OutcomeNotice(n.Outcome, n.Other); text != "" {
+			row := strings.TrimSuffix(string(n.Relation)+" "+n.RowID, " ")
+			lines = append(lines, row+": "+text)
+		}
+	}
+	return lines
+}
+
+// shownNames bounds the names one sentence lists.
+const shownNames = 20
+
+// ShownNames returns the names a sentence lists and how many it leaves out.
+func ShownNames(names []string) (shown []string, more int) {
+	shown = names[:min(len(names), shownNames)]
+	return shown, len(names) - len(shown)
+}
+
+// RenderRecordOutcomeUnknown writes the catalog's notice for records whose
+// outcomes could not be read.
+func RenderRecordOutcomeUnknown(facts ToolResultFacts) string {
+	if !facts.RecordOutcomesUnknown {
+		return ""
+	}
+	if len(facts.RecordOutcomeUnknownRelations) == 0 {
+		return recordrelations.OutcomeNoticesUnknown
+	}
+	names := make([]string, len(facts.RecordOutcomeUnknownRelations))
+	for i, name := range facts.RecordOutcomeUnknownRelations {
+		names[i] = string(name)
+	}
+	return strings.Join(names, ", ") + ": " + recordrelations.OutcomeNoticesUnknown
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -56,6 +182,20 @@ func (f ToolResultFacts) WithPythonReferencePlaces(observations ...PythonReferen
 		if !slices.ContainsFunc(f.PythonUnresolvedPlaces, func(old PythonReferencePlaces) bool { return old.ExecutionID == observation.ExecutionID }) {
 			f.PythonUnresolvedPlaces = append(slices.Clone(f.PythonUnresolvedPlaces), observation)
 		}
+	}
+	return f
+}
+
+// LostVersion names a version of a source file whose bytes are not kept.
+type LostVersion struct {
+	Path        string
+	VersionPath string
+}
+
+// WithLostVersion keeps the first one of the call.
+func (f ToolResultFacts) WithLostVersion(lost *LostVersion) ToolResultFacts {
+	if f.LostVersion == nil {
+		f.LostVersion = lost
 	}
 	return f
 }
@@ -94,6 +234,40 @@ func (f ToolResultFacts) WithPythonOutsidePaths(obs *PythonOutsidePaths) ToolRes
 	f.PythonOutsidePaths = &PythonOutsidePaths{
 		Summary:    mergedSummary,
 		FolderVars: folderVars,
+	}
+	return f
+}
+
+// WithSystemRefusal keeps a bounded observation even if a walk fails at every entry.
+func (f ToolResultFacts) WithSystemRefusal(ref *osrefusal.Refusal) ToolResultFacts {
+	if f.SystemRefusal == nil {
+		f.SystemRefusal = ref
+	}
+	return f
+}
+
+// maxLeftOutPaths bounds the files a result names.
+const maxLeftOutPaths = 20
+
+// LeftOutPath is a file that a built-in command did not read because of a path rule.
+type LeftOutPath struct {
+	Path string
+	// Rule is the pattern as the person wrote it.
+	Rule string
+	// Asks reports that the person can approve the file.
+	Asks bool
+}
+
+// WithLeftOut adds files that a path rule kept closed.
+func (f ToolResultFacts) WithLeftOut(paths ...LeftOutPath) ToolResultFacts {
+	for _, path := range paths {
+		switch {
+		case slices.Contains(f.LeftOut, path):
+		case len(f.LeftOut) == maxLeftOutPaths:
+			f.LeftOutMore = true
+		default:
+			f.LeftOut = append(slices.Clip(f.LeftOut), path)
+		}
 	}
 	return f
 }
@@ -209,6 +383,13 @@ func (f ToolResultFacts) WithOutcome(outcome api.ToolResultOutcome) ToolResultFa
 // Merge combines outcome and feedback.
 func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next := f.WithOutcome(other.Outcome)
+	next.HostNote += other.HostNote
+	if other.Redaction != nil {
+		next.Redaction = other.Redaction
+	}
+	if other.QueryYear != "" {
+		next.QueryYear = other.QueryYear
+	}
 	next.ContentReplaced = f.ContentReplaced || other.ContentReplaced
 	if other.WorkflowAdvanced != nil {
 		advanced := *other.WorkflowAdvanced
@@ -227,6 +408,18 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
+	next = next.WithLostVersion(other.LostVersion)
+	next = next.WithSystemRefusal(other.SystemRefusal)
+	next = next.WithLeftOut(other.LeftOut...)
+	next.LeftOutMore = next.LeftOutMore || other.LeftOutMore
+	next = next.WithRowSecrets(other.RowSecrets)
+	next = next.WithRowWrites(other.RowWrites...)
+	next = next.WithResultWorkers(other.ResultWorkers...)
+	next = next.WithScratchWorkers(other.ScratchWorkers...)
+	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
+	if other.RecordOutcomesUnknown {
+		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)
+	}
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {
@@ -253,6 +446,17 @@ func (f ToolResultFacts) FeedbackFor(code policycode.Code) api.ToolFeedback {
 		}
 	}
 	return api.ToolFeedback{Code: code.String()}
+}
+
+// FeedbackAll returns every observation recorded for code in raise order.
+func (f ToolResultFacts) FeedbackAll(code policycode.Code) []api.ToolFeedback {
+	var out []api.ToolFeedback
+	for _, item := range f.Feedback {
+		if item.Code == code.String() {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func cloneDetails(in map[string]any) map[string]any {

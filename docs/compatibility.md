@@ -38,8 +38,6 @@ The main store persists sessions, messages, workflows, evidence, authorization h
 
 `TestSchemaShapeMatchesItsRecordedIdentity` fails when `schema.sql` differs from its recorded identity and says which case applies. Only steps that reach a listed revision are sealed: registration refuses them unless their ID and checksum match the list.
 
-Revision 5 preserves each session entry’s identity, order, creation time and message attachment when it retires the released resource columns. Rewinds follow `model_outputs.message_id` through the session-message index.
-
 Startup refuses an unknown or newer store into recovery without mutation, before opening a writer: guessing risks rewriting history the reader does not understand. Users may skip releases; all intermediate steps, ledger records and the revision stamp commit in one transaction, and the final shape, data invariants and foreign keys must pass before commit. A failure leaves the original intact.
 
 Before any live schema transformation, the application holds the installation lease and durably captures a complete recovery snapshot of the database, retained bodies and backed-up device configuration. Restoring is explicit and says history returns to the capture point.
@@ -64,11 +62,11 @@ Deleting bytes produces an explainable unavailable state; a durable id never loo
 
 ## Portable command records
 
-Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The owners are `lycaon/internal/toolcontract`, `lycaon/internal/oar` and the command catalog.
+Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values.
 
 ## Layered worker workspaces, checkpoints, and retention
 
-A worker's private changes are published as immutable checkpoints: a change set with its bases, repository state and retention references, published only after the worker's writes are quiesced and flushed, so later writes cannot alter a published result. Checkpoints and the transition journals for publication and promotion are persistent recovery state; startup recovery loads the last fully published checkpoint, and releasing a mount, changing adapters or failing a promotion never deletes the only copy of a worker's result. Runtime mounts (Linux FUSE, macOS loopback NFS), connections, handles and disposable caches are ephemeral and are reconstructed from validated metadata and retained checkpoints. The machine sources are `lycaon/internal/layeredfs` (including its `recovery` package), `lycaon/internal/workspace` and `lycaon/internal/workspacebaseline`.
+A worker's private changes are published as immutable checkpoints: a change set with its bases, repository state and retention references, published only after everything it captured has been copied and flushed, so later writes cannot alter a published result. Checkpoints and the transition journals for publication and promotion are persistent recovery state; startup recovery loads the last fully published checkpoint, and releasing a mount, changing adapters or failing a promotion never deletes the only copy of a worker's result. Runtime mounts (Linux FUSE, macOS loopback NFS), connections, handles and disposable caches are ephemeral and are reconstructed from validated metadata and retained checkpoints. The machine sources are `lycaon/internal/layeredfs` (including its `recovery` package), `lycaon/internal/workspace` and `lycaon/internal/workspacebaseline`.
 
 ## Workflow definitions
 
@@ -86,17 +84,13 @@ docs/openapi/** -> bundled OpenAPI -> generated Den/Go types and operation bindi
 
 A deliberate breaking change updates Den in the same release; diffs are retained for release review ([OpenAPI release review](dev-tasks.md#openapi-release-review)). Responses stay additive-friendly because Den ignores unknown properties. Request schemas are closed so an unknown field cannot silently change intent. Build no multi-version adapters between co-shipped components: the shared release rules out the mismatch.
 
-The co-shipped `ProjectRoot` wire drops `admitted` and `admission_code`. Files presents every attached folder, and the host decides protected operations using the invocation’s own approval.
+A removed request selector is refused, never ignored: an older caller that still names a worker must not be answered from the project tree. Each operation's OpenAPI description states its fields, selectors and refusals.
 
-Co-shipped worker activity and workspace wire changes move together across OpenAPI, Go, and Den:
-- **Removed selectors, fields, and tree filter.** `SourceViewFrame.outside_start` is removed in favor of `SourceViewFrame.sections` (covering project, outside-project, and worker sections). The Files tree filter (`SourceTreeIntent.filter`, `SourceTreeFilter`) is removed; the Files tree has no filter input or server-side tree filter. The `worker_id` query selector is removed from `GET /v1/projects/{id}/source` and `/source/raw`; requests still carrying `worker_id` fail with `400 invalid_request` (`details.field: worker_id`) rather than falling back to the project tree. File briefings drop it the same way: `GET /v1/projects/{id}/source/file-briefings` refuses a `worker_id` query parameter with `400 invalid_request`, and `FileBriefingRequest` no longer accepts `worker_id`, so a request body that carries it fails with `400 invalid_json`. A worker briefing names `workspace_key` and `expected_incarnation`, with the session in the `session_id` query parameter on both methods.
-- **Worker workspaces and source views.** Paged source views add `include_workers`, `SourceViewFrame.sections`, and worker workspace descriptors and entry change facts (`worker_change`, `renamed_from`, `contains_changes`, `changes_unavailable`). Worker reads use `workspace_key` and `incarnation` through the project read pipeline (always `writable: false`, refusing `include_deleted` with `400 invalid_request` and mutations/editor admission with `403 source_read_only`), with typed error codes `worker_workspace_not_found` (404), `worker_workspace_replaced` (409), `worker_workspace_cleared` (410), `worker_workspace_gone` (410), and `worker_workspace_volume_unavailable` (503). Explicit restore uses `POST /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore` returning `restored`, `incarnation`, `unavailable_files`, and `substituted_files`.
-- **Roster, actions, navigation, and view context.** `GET /v1/workers` adds `scope=family` and `parent_worker_name`; worker detail adds `rounds`. `ActionFact` (`kind: worker`) adds `state`. `NavigationReference` adds `workspace_key` and `unavailable_reason` (`workspace_cleared`, `workspace_gone`). Project view reports add `workspace_key` and `incarnation` on `ViewReportPath`, the `preview` facet on `ReplaceProjectViewRequest`, and `worker_files` plus `ViewPath.worker_name` on `ViewContext`.
-- **Additive persisted view fields (`durable-db`).** Persisted message navigation metadata (`source_context.view`) adds the optional `worker_files` list of `ViewWorkerFile` and optional `workspace_key` and `worker_name` fields on `ViewPath` (where `root_id` and `path` were already required). Existing stored rows decode unchanged without migration, and published builds ignore the new optional keys.
+View context stored with a message (`source_context.view`) is `durable-db` although it shares its schema with the wire. It grows by optional keys, so stored rows decode without migration and released builds ignore what they do not know.
 
 The Linux launch broker's descriptor-slot layout is co-shipped native `bundle` wire, outside the store and OpenAPI. The optional layout preserves explicitly closed inherited slots across descriptor transport; an omitted one keeps all supplied slots open. The engine relay and broker move together, with validation and actual-child descriptor invariants covering both sides.
 
-The packaged `generation/vulkan-drivers.json` is co-shipped `bundle` data. Format 1 declares the closure's Mesa ICD paths. The inference host validates the exact shape and prepares process-local NVIDIA driver selection when needed; its temporary ICD files are ephemeral, live until their reader exits, and hold no device settings or model state.
+The packaged `generation/vulkan-drivers.json` is co-shipped `bundle` data. The inference host validates its exact shape; the driver files it derives are `ephemeral` and hold no device settings or model state.
 
 Health reports product, store, and schema revisions separately. Neither product SemVer nor the Den cache revision stands in for the schema version.
 
@@ -112,7 +106,7 @@ Project overlays never hold device credentials or grants. `model-policy.yaml` na
 
 Every publication compares against the newest stable release, pinned to its source commit. Activation is a permanent boundary: a failed later step cannot make that version safe to redefine, and drafts, previews and unpublished tags cannot reset the baseline. Published preview database revisions remain upgrade sources.
 
-Retired agent-public names require named successors in [`agent-public-retirements.json`](../schemas/agent-public-retirements.json) and never return. Retired rejection codes are recorded once, with their successors, in the platform pack's [`retired-policy-codes.yaml`](../lycaon/config/packs/painted-wolf/platform/host/retired-policy-codes.yaml). A pack that needs a host fact absent from the baseline must raise its `extension_api` and platform floors. Changed pack or workflow bytes must advance their own release identity.
+Retired agent-public names require named successors in [`agent-public-retirements.json`](../schemas/agent-public-retirements.json) and never return. When a named successor is retired too, the record names what replaced it. Retired rejection codes are recorded once, with their successors, in the platform pack's [`retired-policy-codes.yaml`](../lycaon/config/packs/painted-wolf/platform/host/retired-policy-codes.yaml). A pack that needs a host fact absent from the baseline must raise its `extension_api` and platform floors. Changed pack or workflow bytes must advance their own release identity.
 
 These checks read structured contracts, never display copy. The release contract test (`lycaon/test/contract/release`) runs on every pull request against the newest stable tag and fails without release tags. Each identity (product, store revision, archive format, pack, workflow) advances only when its own contract changes.
 
@@ -136,11 +130,9 @@ For a durable artifact, qualify each supported writer against the reader that wi
 
 Structured tool names, `Code:` meanings, rule effects, theme tokens, and other model- or extension-authored ids are contracts because external content can name them.
 
-Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/path` (`@scratch`, `@output` host-owned) or host paths; command uses `$name` variables and direct Python uses `os.environ["name"]`, both treating `@` literally.
+Path addressing is agent-public too. Structured fields and `cwd` take `$name/path`, `@<label>/path` (`scratch` and `output` are host-owned) or host paths; command uses `$name` variables and direct Python uses `os.environ["name"]`, both treating `@` literally.
 
-Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
-
-`PYTHON_PATH_OUTSIDE_FOLDERS` is an additive `agent-public` post-invoke advisory; [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory) names its host facts.
+`PYTHON_PATH_OUTSIDE_FOLDERS`, `PYTHON_LOOK_OUTSIDE_FOLDERS`, `VERSION_FILE_NOT_RETAINED` and `ROW_SECRET_REPLACED` are additive `agent-public` post-invoke advisories; see [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;

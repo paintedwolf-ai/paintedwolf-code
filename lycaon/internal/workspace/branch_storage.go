@@ -155,13 +155,21 @@ type FolderRelease struct {
 func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (FolderRelease, error) {
 	root := binding.Root
 	release := FolderRelease{manager: m}
-	if err := m.settleBranchRuntime(ctx, root, binding, nil, &release.losses); err != nil {
+	if binding.SkipMaterializedSettle && RefuseMountedBranch(root) == nil {
+		leave, err := holdFolder(ctx, root, soleUse)
+		if err != nil {
+			return release, &SettlementError{Err: err}
+		}
+		m.views.forget(root)
+		forgetSettledBranchClaim(root)
+		leave()
+	} else if err := m.settleBranchRuntime(ctx, root, binding, nil, &release.losses); err != nil {
 		return release, &SettlementError{Err: err}
 	}
 	if err := RefuseMountedBranch(root); err != nil {
 		return release, &SettlementError{Err: err}
 	}
-	if m.branchRoot == "" {
+	if m.placement.branchRoot == "" {
 		return release, nil
 	}
 	services, err := m.layered() //nolint:contextcheck // The coordinator is shared across jobs.
@@ -171,7 +179,7 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	if services == nil || services.recovery == nil {
 		return release, ErrBranchRetained
 	}
-	release.proof, err = storageForBranch(m.branchRoot, root, services.recovery).checkStorage(ctx)
+	release.proof, err = storageForBranch(m.placement.branchRoot, root, services.recovery).checkStorage(ctx)
 	return release, err
 }
 
@@ -184,6 +192,9 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 	if err := checkProject(project); err != nil {
 		return metadataKept, err
 	}
+	if err := endBranchWriters(ctx, root); err != nil {
+		return metadataKept, err
+	}
 	var release FolderRelease
 	if settle != nil {
 		var err error
@@ -193,6 +204,11 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 			return metadataKept, err
 		}
 	}
+	leave, err := tryHoldFolder(root, soleUse)
+	if err != nil {
+		return metadataKept, err
+	}
+	defer leave()
 	if err := refuseMountedProject(project, BranchName(root)); err != nil {
 		return metadataKept, &SettlementError{Err: err}
 	}
@@ -202,13 +218,17 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 			return metadataUnchanged, err
 		}
 	}
-	if err := removeReleasedTree(ctx, stateRoot, project, root, release.manager, release.proof); err != nil {
+	if err := removeReleasedTree(ctx, stateRoot, project, root, release.manager, release.proof, binding.RetainedInRecovery); err != nil {
 		return metadataKept, err
 	}
-	return removeBranchMetadata(ctx, root, disposeMetadata, func() error {
+	result, err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
 		if release.manager == nil {
 			return nil
 		}
 		return release.manager.releaseBranchRetention(ctx, release.proof)
 	})
+	if err == nil && result == metadataGone {
+		releaseBranchClaimState(root)
+	}
+	return result, err
 }

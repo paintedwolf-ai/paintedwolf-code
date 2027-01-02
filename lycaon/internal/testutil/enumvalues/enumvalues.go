@@ -1,4 +1,4 @@
-// Package enumvalues enumerates typed string constants for catalog tests.
+// Package enumvalues enumerates typed string or integer constants for catalog tests.
 package enumvalues
 
 import (
@@ -13,7 +13,7 @@ import (
 )
 
 // Of returns the values of T's package-level constants in declaration order.
-func Of[T ~string]() ([]T, error) {
+func Of[T ~string | ~int]() ([]T, error) {
 	typ := reflect.TypeFor[T]()
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadSyntax}, typ.PkgPath())
 	if err != nil {
@@ -44,7 +44,19 @@ func Of[T ~string]() ([]T, error) {
 	slices.SortFunc(constants, func(a, b *types.Const) int { return cmp.Compare(a.Pos(), b.Pos()) })
 	values := make([]T, len(constants))
 	for i, c := range constants {
-		values[i] = T(constant.StringVal(c.Val()))
+		dst := reflect.ValueOf(&values[i]).Elem()
+		switch dst.Kind() {
+		case reflect.String:
+			dst.SetString(constant.StringVal(c.Val()))
+		case reflect.Int:
+			v, ok := constant.Int64Val(c.Val())
+			if !ok {
+				return nil, fmt.Errorf("constant %s is not an int64", c.Name())
+			}
+			dst.SetInt(v)
+		default:
+			return nil, fmt.Errorf("constants of %s are neither text nor int", typ)
+		}
 	}
 	return values, nil
 }

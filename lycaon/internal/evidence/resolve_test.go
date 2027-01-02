@@ -274,3 +274,20 @@ func TestResolveReanchorPrecedesOtherPathGuard(t *testing.T) {
 		t.Fatalf("LineCorrectedFrom = %d want 10", got.LineCorrectedFrom)
 	}
 }
+
+// A path alone rests on an observation of the file. The record of a check that names
+// the file is none, whether or not the citation points at that record.
+func TestResolvePathAloneNeverRestsOnACheck(t *testing.T) {
+	read := evidence.Record{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "pkg/a.go"}
+	check := evidence.Record{Handle: "verify#1", Kind: "verify", Path: "pkg/a.go", GateType: string(evidence.GateTypeVerify), GateVerdict: string(evidence.GateVerdictPassed)}
+	for _, hint := range []string{"", "verify#1"} {
+		alone := evidence.Resolve(evidence.CitationRoots{}, evidence.Triple{Path: "pkg/a.go"}, evidence.AssembleLedger([]evidence.Record{check}), hint)
+		if alone.Verdict.Grounded() || alone.Handle != "" {
+			t.Errorf("hint %q: a check alone gave %+v", hint, alone)
+		}
+		both := evidence.Resolve(evidence.CitationRoots{}, evidence.Triple{Path: "pkg/a.go"}, evidence.AssembleLedger([]evidence.Record{read, check}), hint)
+		if !both.Verdict.Grounded() || both.Handle != "read#1" {
+			t.Errorf("hint %q: a read and a check gave %+v", hint, both)
+		}
+	}
+}

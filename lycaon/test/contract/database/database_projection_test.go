@@ -78,7 +78,8 @@ func exerciseDatabaseProjection(t *testing.T, ctx context.Context, f *databaseFi
 		}
 		return vars["workspace_roots"].([]map[string]any), text
 	}
-	fresh, _, _, _ := svc.PromptRootRows(ctx, sess)
+	fresh, _, _, _, err := svc.PromptRootRows(ctx, sess)
+	testutil.FailErr(t, "PromptRootRows", err)
 	now, _ := render(fresh)
 	target, ok := now[1]["database"].(prompts.DatabaseClaim)
 	if !ok || target.Operand == "" {

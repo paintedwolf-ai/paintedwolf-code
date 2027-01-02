@@ -89,7 +89,7 @@ func TestGrantKeySeparatesAuthorityBearingArgs(t *testing.T) {
 		"env added":               {"command": "curl https://example.org", "env": map[string]any{"TOKEN": "x"}},
 		"background added":        {"command": "curl https://example.org", "background": true},
 		"socks proxy added":       {"command": "curl https://example.org", "socks_proxy": true},
-		"stdout redirect":         {"command": "curl https://example.org", "stdout_to": "out.txt"},
+		"stdout redirect":         {"command": "curl https://example.org > out.txt"},
 		"destination widened":     {"command": "curl https://example.org", "capability_request": map[string]any{"direct_ip": true}},
 	}
 	for name, args := range cases {

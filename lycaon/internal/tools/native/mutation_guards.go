@@ -49,6 +49,48 @@ func guardMutationContent(tool, path, content string) error {
 	}
 }
 
+// followedEntry names the entry one link leads to, for a change of its metadata.
+// The descriptor walk refuses links, so the change needs the destination itself;
+// a second link there stays refused.
+func followedEntry(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
+	link projectpaths.Resolved,
+	relPath, profileID, tool string,
+	escape policycode.Code,
+) (projectpaths.Resolved, error) {
+	target, err := os.Readlink(link.Abs)
+	if err != nil {
+		return projectpaths.Resolved{}, fmt.Errorf("%s %s: read symlink: %w", tool, relPath, err)
+	}
+	rel := sourceview.SymlinkTarget(link.Root.Path, link.ScopeRel, target)
+	if rel == "" {
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{
+			Code: escape,
+			Data: map[string]any{"path": filepath.ToSlash(relPath)},
+		}
+	}
+	if err := boundary.AssertWriteScope(ctx, link.Root.Path, rel, profileID); err != nil {
+		if reject := writeScopeReject(ctx, boundary, tctx, rel, profileID, tool, err); !errors.Is(reject, err) {
+			return projectpaths.Resolved{}, reject
+		}
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{
+			Code: escape,
+			Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": rel},
+		}
+	}
+	reached := link
+	if reached.Abs, err = boundary.ResolveAbs(link.Root.Path, rel); err != nil {
+		return projectpaths.Resolved{}, err
+	}
+	reached.ScopeRel = rel
+	if err := projectpaths.ReachedEntryReject(reached, link.DisplayPath); err != nil {
+		return projectpaths.Resolved{}, err
+	}
+	return reached, nil
+}
+
 func assertChmodTarget(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
@@ -70,33 +112,11 @@ func assertChmodTarget(
 		return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: %w", relPath, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, readErr := os.Readlink(resolved.Abs)
-		if readErr != nil {
-			return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: read symlink: %w", relPath, readErr)
+		resolved, err = followedEntry(ctx, boundary, tctx, resolved, relPath, profileID, "chmod", policycode.ChmodSymlinkEscape)
+		if err != nil {
+			return mutationTarget{}, projectpaths.Resolved{}, 0, err
 		}
-		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
-		if resolvedRel == "" {
-			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: policycode.ChmodSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath)},
-			}
-		}
-		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, "chmod", err); !errors.Is(reject, err) {
-				return mutationTarget{}, projectpaths.Resolved{}, 0, reject
-			}
-			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: policycode.ChmodSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
-			}
-		}
-		// The descriptor walk refuses symlinks, so the mutation targets the
-		// in-scope link destination the guard just approved.
-		fullPath, resolveErr := boundary.ResolveAbs(resolved.Root.Path, resolvedRel)
-		if resolveErr != nil {
-			return mutationTarget{}, projectpaths.Resolved{}, 0, resolveErr
-		}
-		info, err = os.Lstat(fullPath)
+		info, err = os.Lstat(resolved.Abs)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
@@ -106,7 +126,6 @@ func assertChmodTarget(
 			}
 			return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: %w", relPath, err)
 		}
-		resolved.Abs, resolved.ScopeRel = fullPath, resolvedRel
 	}
 	return resolvedMutationTarget(resolved), resolved, info.Mode(), nil
 }
@@ -132,31 +151,10 @@ func assertChownTarget(
 		return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: %w", relPath, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, readErr := os.Readlink(resolved.Abs)
-		if readErr != nil {
-			return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: read symlink: %w", relPath, readErr)
+		resolved, err = followedEntry(ctx, boundary, tctx, resolved, relPath, profileID, "chown", policycode.ChownSymlinkEscape)
+		if err != nil {
+			return mutationTarget{}, 0, 0, err
 		}
-		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
-		if resolvedRel == "" {
-			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: policycode.ChownSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath)},
-			}
-		}
-		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, "chown", err); !errors.Is(reject, err) {
-				return mutationTarget{}, 0, 0, reject
-			}
-			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: policycode.ChownSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
-			}
-		}
-		fullPath, resolveErr := boundary.ResolveAbs(resolved.Root.Path, resolvedRel)
-		if resolveErr != nil {
-			return mutationTarget{}, 0, 0, resolveErr
-		}
-		resolved.Abs, resolved.ScopeRel = fullPath, resolvedRel
 	}
 	uidBefore, gidBefore, err = fileOwnership(resolved.Abs)
 	if err != nil {
@@ -207,6 +205,17 @@ func assertCopyWritePath(
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "copy", func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.CopyPathDenied, Data: map[string]any{"path": path}}
 	})
+}
+
+// assertCopySourcePath resolves what a copy reads. The copy leaves it as it is,
+// so read access is enough.
+func assertCopySourcePath(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
+	path, _ string,
+) (projectpaths.Resolved, error) {
+	return projectpaths.ResolveRead(ctx, boundary, tctx, path)
 }
 
 func assertMoveWritePath(

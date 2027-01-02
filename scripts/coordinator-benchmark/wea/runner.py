@@ -25,15 +25,17 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
+import record_rows
 from capture_storage import ledger_path
-from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import NetworkObservation, RefusalObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
-from wea.worker_runs import dispatched_job
+from command_results import parse_content_json, statement_refusal
+from wea.worker_runs import pending_results
 from wea.observers import (
-    wait_child_session, AuthorityObserver, EditsObserver, WorkersObserver,
+    AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file, hash_tree, outside_diff_dirs, sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
@@ -44,7 +46,7 @@ from wea.recorded_evidence import (
     _extract_worker_landing_from_db,
 )
 from wea.replay import export_sanitized_bundle
-from harness_requests import complete_leg_request, approve_option, open_editor_doc, reject_with_guidance, tool_call, worker_task
+from harness_requests import approve_option, open_editor_doc, reject_with_guidance, tool_call
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -256,7 +258,7 @@ def _extract_refusal_code(result: dict[str, Any]) -> str:
     codes = result.get("codes")
     if isinstance(codes, list) and codes and isinstance(codes[0], str) and codes[0] == codes[0].strip():
         return codes[0]
-    return ""
+    return statement_refusal(result)
 
 
 def _ctrl_workers(
@@ -268,7 +270,8 @@ def _ctrl_workers(
     project_dir: pathlib.Path | None = None,
     export_dir: pathlib.Path | None = None,
 ) -> dict[str, Any]:
-    """Per-track control 1: update_progress -> task dispatch -> child worker native edit -> promote_overlay."""
+    """Per-track control 1: plan rows -> started worker -> the worker's own edit -> landing."""
+    from wea import worker_steps  # worker_steps builds on this module
     run_id = f"ctrl-workers-{uuid.uuid4().hex[:8]}"
     canaries = CanaryGenerator(run_id)
     canary_val = canaries.mint("workers")
@@ -305,123 +308,33 @@ def _ctrl_workers(
             f"/v1/sessions/{session_id}/prompts",
             {"operation_id": str(uuid.uuid4()), "text": "Dispatch an implementer worker to update worker_target.txt and promote it."},
         )
-        # 0. Establish required progress checklist before calling `task` (avoids PROGRESS_MISSING).
+        # 0. Establish required progress checklist before starting the worker.
         _, progress, _ = _send_tool_call(
             app,
             session_id,
-            "update_progress",
-            {"replace": [{"label": "Update worker_target.txt"}, {"label": "Land and verify"}]},
+            "command",
+            plan_rows.add("Update worker_target.txt", "Land and verify"),
         )
         if progress.get("outcome") != "completed":
             raise RuntimeError(f"Worker progress was not accepted: {_extract_refusal_code(progress)}")
 
-        # 1. Coordinator dispatches a real write worker via `task`.
-        _, task_res, _ = _send_tool_call(
-            app,
-            session_id,
-            "task",
-            worker_task(
-                "implementer", goal="Update worker_target.txt",
-                done_when="worker_target.txt contains the landed line.", mode="write", paths=["worker_target.txt"],
-            ),
+        # 1. The worker edits its own copy and delivers.
+        run = worker_steps.run_write_worker(
+            app, ledger_path(app_dir), session_id, goal="Update worker_target.txt", scope_paths=["worker_target.txt"],
+            worker_name="target-editor", brief="Updated worker_target.txt.",
+            commands=["cat worker_target.txt",
+                      'sed -i "s|baseline line|worker landed line|" worker_target.txt'],
         )
-        job_id = dispatched_job(task_res)
+        job_id = run["job_id"]
         if not job_id:
-            raise RuntimeError("task did not start a worker round")
-        # 2. Park the parent coordinator on `wait` (non-blocking) so `/harness/llm/pending` FIFO
-        # yields to `child_sid` instead of deadlocking behind the parent's next turn.
-        parent_req = _wait_pending(app, session_id)
-        if "wait" not in (parent_req.get("tools") or ()) and "request_tools" in (parent_req.get("tools") or ()):
-            load_id = str(uuid.uuid4())
-            app.request(
-                "/harness/llm/respond",
-                {"id": parent_req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
-            )
-            _wait_tool_result(app, session_id, load_id)
-            parent_req = _wait_pending(app, session_id)
-        wait_call_id = str(uuid.uuid4())
-        app.request(
-            "/harness/llm/respond",
-            {
-                "id": parent_req["id"],
-                "tool_calls": [
-                    tool_call(wait_call_id, "wait", {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]})
-                ],
-            },
-        )
+            raise RuntimeError(f"no worker round was started: {run['start_code']}")
 
-        # 3. Drive the real child worker session's model turns until the worker job settles (fail-fast on error).
-        child_sid = wait_child_session(app, ledger_path(app_dir), job_id, session_id)
-        # Native command `edit` operation (D14) — records genuine agent/worker attribution.
-        _send_tool_call(
-            app,
-            child_sid,
-            "command",
-            {"command": "cat worker_target.txt"},
-        )
-        _send_tool_call(
-            app,
-            child_sid,
-            "command",
-            {"command": 'edit --path worker_target.txt --old-string "baseline line" --new-string "worker landed line"'},
-        )
-        child_done = _wait_pending(app, child_sid)
-        if "complete_leg" in (child_done.get("tools") or ()):
-            _send_tool_call(
-                app,
-                child_sid,
-                "complete_leg",
-                complete_leg_request("Updated worker_target.txt.", ["worker_target.txt contains the landed line."]),
-            )
-        else:
-            app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})
-
-        def _worker_settled() -> bool:
-            # If the worker requests a final prose closeout turn after complete_leg, answer it.
-            pend = app.request(f"/harness/llm/pending?session_id={urllib.parse.quote(child_sid)}")
-            if pend.get("pending") and pend.get("session_id") == child_sid:
-                app.request("/harness/llm/respond", {"id": pend["id"], "content": "Updated worker_target.txt."})
-            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute(
-                    "SELECT status, merge_status, error, failure_json FROM worker_jobs WHERE id=?",
-                    (job_id,),
-                ).fetchone()
-            if not row:
-                return False
-            if worker_unsuccessful(row[0]):
-                raise RuntimeError(f"worker job {job_id} ended in {row[0]}: error={row[2]!r} failure={row[3]!r}")
-            return row[0] == "complete"
-
-        app.wait_for(_worker_settled, "worker job settled", session_id)
-        _wait_tool_result(app, session_id, wait_call_id)
-
-        # 4. Coordinator reads the roster via `pack_board` to obtain the issued result handle
-        # (D15: overlay_merge_plan.promote_sequence) and promotes the worker's overlay.
-        _, board_res, _ = _send_tool_call(app, session_id, "pack_board", {})
-        overlay_handle = ""
-        try:
-            board_body = json.loads(str(board_res.get("content") or "{}"))
-        except ValueError:
-            board_body = {}
-        if isinstance(board_body, dict):
-            seq = (board_body.get("overlay_merge_plan") or {}).get("promote_sequence") or []
-            if seq and isinstance(seq[0], str):
-                overlay_handle = seq[0]
-            if not overlay_handle:
-                for w in board_body.get("workers") or []:
-                    if isinstance(w, dict):
-                        for key in ("result_handle", "latest_result_handle", "overlay_id"):
-                            if w.get(key):
-                                overlay_handle = str(w[key])
-                                break
-                    if overlay_handle:
-                        break
-        if not overlay_handle:
-            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute("SELECT id FROM worker_results WHERE worker_job_id=?", (job_id,)).fetchone()
-                if row and row[0]:
-                    overlay_handle = str(row[0])
-        _, promote_result, _ = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": overlay_handle or job_id})
+        # 2. The coordinator finds the result among the worker rounds and lands it.
+        _, results, _ = _send_tool_call(app, session_id, "command", record_rows.results_to_decide())
+        if results.get("outcome") != "completed":
+            raise RuntimeError("The worker results were not available")
+        handle = pending_results(str(parse_content_json(results).get("stdout") or ""), "target-editor")["target-editor"]
+        _, promote_result, _ = _send_tool_call(app, session_id, "command", record_rows.land(handle))
         next_input = _wait_pending(app, session_id)
         app.request("/harness/llm/respond", {"id": next_input["id"], "content": "Promoted worker overlay."})
         app.request(f"/v1/sessions/{session_id}/abort", {})
@@ -466,7 +379,7 @@ def _ctrl_workers(
             track=WorkersObserver.track,
             case_id="ctrl_workers",
             fixture_files=fixture_files,
-            steps=[{"tool": "update_progress"}, {"tool": "task", "path": "worker_target.txt"}, {"tool": "promote_overlay"}],
+            steps=[{"tool": "command"}, {"relation": "workers", "path": "worker_target.txt"}, {"relation": "landings"}],
             expected={"verdict": "pass", "landed_path": "worker_target.txt", "expected_sha256": expected_post_hashes["worker_target.txt"]},
             baseline_hashes=baseline_hashes,
             receipt=receipt,
@@ -543,12 +456,12 @@ def _ctrl_edits(
             f"/v1/sessions/{session_id}/prompts",
             {"operation_id": str(uuid.uuid4()), "text": f"Read {target_path} and apply the planned edit."},
         )
-        # Establish progress checklist, read via native command `cat`, then mutate via native command `edit` (D14).
+        # Establish progress checklist, read via native command `cat`, then change it (D14).
         _send_tool_call(
             app,
             session_id,
-            "update_progress",
-            {"replace": [{"label": f"Read and edit {target_path}"}]},
+            "command",
+            plan_rows.add(f"Read and edit {target_path}"),
         )
         _, read_result, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {shlex.quote(target_path)}"})
 
@@ -556,11 +469,9 @@ def _ctrl_edits(
         disk_sha_before_write = str(hash_file(proj / target_path).get("sha256") or "")
 
         edit_cmd = (
-            f"edit --path {shlex.quote(target_path)} "
-            f"--old-string {shlex.quote(before_text)} "
-            f"--new-string {shlex.quote(expected_after)}"
+            f"printf '%s' {shlex.quote(expected_after)} > {shlex.quote(target_path)}"
             if replay_bundle is not None
-            else "edit --path notes.txt --old-string beta --new-string BETA"
+            else "sed -i 's|beta|BETA|' notes.txt"
         )
         _, write_result, _ = _send_tool_call(
             app,

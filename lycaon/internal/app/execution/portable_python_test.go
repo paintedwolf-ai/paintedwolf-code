@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
@@ -65,7 +65,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	})
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
@@ -111,12 +111,56 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	if !resp.CleanCompletion || resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "1" {
 		t.Fatalf("unexpected python tool response from app execution runtime: %+v", resp)
 	}
-	if resp.EvidenceSummary == nil || !resp.EvidenceSummary.Visible {
-		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", resp.EvidenceSummary)
-	}
+
+	checkInstalledReadRecords(t, rt, svc, wsSource)
 
 	checkInstalledRetainedStdout(t, rt, svc, wsSource)
 	checkInstalledSessionOutboundHTTP(t, rt, svc, wsSource)
+}
+
+type savedPythonReceipt struct{ saved pythonevidence.PythonReceipt }
+
+func (s *savedPythonReceipt) SavePythonReceipt(_ context.Context, receipt pythonevidence.PythonReceipt) error {
+	s.saved = receipt
+	return nil
+}
+
+func (s *savedPythonReceipt) LoadPythonReceipt(context.Context, string) (pythonevidence.PythonReceipt, string, error) {
+	return s.saved, "", nil
+}
+
+// checkInstalledReadRecords proves that a result does not grow with the files a
+// program read, while its receipt keeps each of them.
+func checkInstalledReadRecords(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
+	t.Helper()
+	const files = 40
+	for i := range files {
+		testutil.FailErr(t, "write note", os.WriteFile(filepath.Join(wsSource.Roots[0].Path, fmt.Sprintf("note-%02d.txt", i)), []byte("text\n"), 0o600))
+	}
+	receipts := &savedPythonReceipt{}
+	previous := svc.ReceiptStore()
+	svc.SetReceiptStore(receipts)
+	t.Cleanup(func() { svc.SetReceiptStore(previous) })
+	var out tools.ToolInvocationOut
+	tc := tools.ToolContext{Source: wsSource, Identity: tools.InvocationIdentity{
+		SessionID: "sess-installed-reads", Agent: "implement", ToolCallID: "call-installed-reads",
+	}}
+	tc.Effects.Out = &out
+	raw, err := rt.Host.Registry.Run(t.Context(), "python", map[string]any{
+		"code": `import glob; print(sum(len(open(name).read()) for name in glob.glob("note-*.txt")))`,
+	}, tc)
+	testutil.FailErr(t, "read many files through the registered python tool", err)
+	var resp portablepython.ToolResponse
+	testutil.FailErr(t, "decode python tool response", json.Unmarshal([]byte(raw), &resp))
+	if strings.TrimSpace(resp.Stdout) != "200" {
+		t.Fatalf("program read %q, want 200 bytes: %+v", resp.Stdout, resp)
+	}
+	if strings.Contains(raw, "note-") {
+		t.Fatalf("result lists the files the program read (%d bytes)", len(raw))
+	}
+	if out.PythonReceiptID == "" || len(receipts.saved.Reads) != files {
+		t.Fatalf("receipt %q keeps %d read files, want %d", out.PythonReceiptID, len(receipts.saved.Reads), files)
+	}
 }
 
 func checkInstalledSessionOutboundHTTP(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
@@ -230,18 +274,15 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	if !bigResp.StdoutTruncated || bigResp.RetainedStdoutArtifactID == "" {
 		t.Fatalf("expected truncated stdout with retained artifact ID, got %+v", bigResp)
 	}
-	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
+	data, err := svc.ReadRetainedOutputForSession(t.Context(), pythonevidence.ViewerScope{
 		Role:      pythonevidence.RoleCoordinator,
 		SessionID: "sess-installed-1",
 		Actor:     "implement",
 		View:      "workspace",
 	}, bigResp.RetainedStdoutArtifactID)
-	testutil.FailErr(t, "load disk-backed retained stdout artifact", err)
-	if art.StreamRef == nil || art.StreamRef.Blob.ID == "" {
-		t.Fatalf("expected real disk-backed StreamRef with Blob.ID, got %+v", art.StreamRef)
-	}
-	if len(art.Data) < 80000 {
-		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
+	testutil.FailErr(t, "read retained output through service", err)
+	if string(data) != strings.Repeat("B", 80000)+"\n" {
+		t.Fatalf("unexpected retained stdout, got %d bytes", len(data))
 	}
 }
 
@@ -262,7 +303,7 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "start host with missing image", err)
 	for range 2 {
 		if rt.Host.Commands.PortablePythonAvailable() {

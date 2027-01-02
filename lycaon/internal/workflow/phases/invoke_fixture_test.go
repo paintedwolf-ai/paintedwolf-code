@@ -9,6 +9,7 @@ import (
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +22,7 @@ func TerminalChildRunForTest(ctx context.Context, t *testing.T, mgr *workflow.Ru
 	child.Status = api.WorkflowRunStatusComplete
 	child.CompletedAt = &now
 	child.UpdatedAt = now
-	if err := mgr.Store.State.Update(ctx, child); err != nil {
+	if err := runstatetest.Save(ctx, mgr.Store, child); err != nil {
 		testutil.FailErr(t, "Update child run", err)
 	}
 	if _, err := mgr.Children.ReconcileRun(ctx, child.ID); err != nil {

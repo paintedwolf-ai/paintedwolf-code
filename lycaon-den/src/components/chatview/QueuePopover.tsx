@@ -15,17 +15,20 @@ type Props = {
   sending: boolean;
   /** Suppresses the paused state during drag or edit. */
   arranging: boolean;
+  unsavedText?: (itemId: string) => string | undefined;
+  onDraftText?: (itemId: string, text: string, savedText: string) => void;
+  onDiscardDraft?: (itemId: string) => void;
   onBeginArrange: () => void;
-  onEndArrange: (opts?: { discard?: boolean }) => void;
-  onSetPaused: (paused: boolean) => void;
-  onFireNow: (itemId: string) => void;
-  onRemove: (itemId: string) => void | Promise<boolean | void>;
-  onUpdate: (itemId: string, text: string) => void | Promise<boolean | void>;
-  onReorder: (orderedIds: string[]) => void;
-  onLink: (itemIds: string[]) => void;
-  onUnlink: (itemIds: string[]) => void;
-  onSend: () => void;
-  onCancelSend: () => void;
+  onEndArrange: () => void;
+  onSetPaused: (paused: boolean) => Promise<boolean> | void;
+  onFireNow: (itemId: string) => Promise<boolean> | void;
+  onRemove: (itemId: string) => Promise<boolean> | void;
+  onUpdate: (itemId: string, text: string) => Promise<boolean> | void;
+  onReorder: (orderedIds: string[]) => Promise<boolean> | void;
+  onLink: (itemIds: string[]) => Promise<boolean> | void;
+  onUnlink: (itemIds: string[]) => Promise<boolean> | void;
+  onSend: () => Promise<boolean> | void;
+  onCancelSend: () => Promise<boolean> | void;
   /** A tool approval is holding the queued send. */
   sendWaitingOnApproval: boolean;
 };
@@ -48,8 +51,6 @@ export function QueuePopover(props: Props) {
     setEditDraft(next);
   };
   let editSeq = 0;
-  let savingEditSeq: number | null = null;
-  let pendingEditId: string | null = null;
   const [dragIndex, setDragIndex] = createSignal<number | null>(null);
   const [dropIndex, setDropIndex] = createSignal<number | null>(null);
 
@@ -95,17 +96,16 @@ export function QueuePopover(props: Props) {
     return "idle";
   };
 
-  const closeEdit = (opts?: { discard?: boolean }) => {
+  const displayText = (item: QueueItem) => props.unsavedText?.(item.id) ?? item.text;
+
+  const closeEdit = () => {
     if (editingId() == null) return;
     const id = editingId();
     const restore = document.activeElement === editEl;
     editSeq += 1;
-    savingEditSeq = null;
-    pendingEditId = null;
     setEditingId(null);
     setDraft("");
-    if (opts?.discard) props.onEndArrange({ discard: true });
-    else props.onEndArrange();
+    props.onEndArrange();
     if (restore) restoreRow(id);
   };
 
@@ -122,19 +122,15 @@ export function QueuePopover(props: Props) {
 
   const startEdit = (item: QueueItem) => {
     if (props.sending) return;
-    if (editingId() === item.id) {
-      pendingEditId = null;
-      return;
+    const prevId = editingId();
+    if (prevId === item.id) return;
+    if (prevId != null) {
+      const prevItem = props.items.find((entry) => entry.id === prevId);
+      if (prevItem) saveEdit(prevItem, false);
+      closeEdit();
     }
-    if (editingId() != null && savingEditSeq === editSeq) {
-      pendingEditId = item.id;
-      return;
-    }
-    closeEdit();
     editSeq += 1;
-    savingEditSeq = null;
-    pendingEditId = null;
-    setDraft(item.text);
+    setDraft(displayText(item));
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -143,53 +139,22 @@ export function QueuePopover(props: Props) {
     });
   };
 
-  const finishEditResult = (
-    itemId: string,
-    seq: number,
-    savedValue: string,
-    result: void | Promise<boolean | void>,
-  ) => {
-    if (result && typeof (result as Promise<boolean | void>).then === "function") {
-      savingEditSeq = seq;
-      void (result as Promise<boolean | void>).then(
-        (ok) => {
-          if (savingEditSeq === seq) savingEditSeq = null;
-          if (ok === false) {
-            if (editSeq === seq) pendingEditId = null;
-            return;
-          }
-          if (editingId() !== itemId || editSeq !== seq) return;
-          if (draftText.trim() !== savedValue) {
-            pendingEditId = null;
-            return;
-          }
-          const nextId = pendingEditId;
-          pendingEditId = null;
-          const nextItem = nextId ? props.items.find((it) => it.id === nextId) : undefined;
-          if (nextItem) startEdit(nextItem);
-          else closeEdit();
-        },
-        () => {
-          if (savingEditSeq === seq) savingEditSeq = null;
-          if (editSeq === seq) pendingEditId = null;
-        },
-      );
-      return;
-    }
-    closeEdit();
-  };
-
-  const saveEdit = (item: QueueItem) => {
-    if (editingId() !== item.id || savingEditSeq === editSeq) return;
+  const saveEdit = (item: QueueItem, closeOnSuccess = true) => {
+    if (editingId() !== item.id) return;
     const seq = editSeq;
     const value = draftText.trim();
-    if (!value) {
-      finishEditResult(item.id, seq, value, props.onRemove(item.id));
-    } else if (value !== item.text) {
-      finishEditResult(item.id, seq, value, props.onUpdate(item.id, value));
-    } else {
+    const result = value ? props.onUpdate(item.id, value) : props.onRemove(item.id);
+    if (!closeOnSuccess) return;
+    if (!result) {
       closeEdit();
+      return;
     }
+    void result.then(
+      (ok) => {
+        if (ok && editSeq === seq && draftText.trim() === value) closeEdit();
+      },
+      () => {},
+    );
   };
 
   const moveByKeyboard = (index: number, delta: number) => {
@@ -200,7 +165,7 @@ export function QueuePopover(props: Props) {
     const [moved] = order.splice(index, 1);
     if (moved === undefined) return;
     order.splice(target, 0, moved);
-    props.onReorder(order);
+    void props.onReorder(order);
   };
 
   const insertionIndexFromPointer = (clientY: number): number => {
@@ -239,7 +204,7 @@ export function QueuePopover(props: Props) {
         const [moved] = order.splice(from, 1);
         if (moved !== undefined) {
           order.splice(to > from ? to - 1 : to, 0, moved);
-          props.onReorder(order);
+          void props.onReorder(order);
         }
       }
       props.onEndArrange();
@@ -302,7 +267,7 @@ export function QueuePopover(props: Props) {
                       : "Pause — keep messages queued"
                   }
                   data-tip-pos="below"
-                  onClick={() => props.onSetPaused(!props.paused)}
+                  onClick={() => void props.onSetPaused(!props.paused)}
                 >
                   <Show when={props.paused} fallback={<ThemeIcon slot="pause" size={14} />}>
                     <ThemeIcon slot="play" size={14} />
@@ -319,7 +284,7 @@ export function QueuePopover(props: Props) {
                         props.running ? "Send to the current turn" : "Send the queue now"
                       }
                       disabled={props.arranging || props.items.length === 0}
-                      onClick={() => props.onSend()}
+                      onClick={() => void props.onSend()}
                     >
                       Send
                     </button>
@@ -334,7 +299,7 @@ export function QueuePopover(props: Props) {
                         ? "Answer the approval to let it through, or take it back"
                         : "Take the message back before the turn picks it up"
                     }
-                    onClick={() => props.onCancelSend()}
+                    onClick={() => void props.onCancelSend()}
                   >
                     Cancel send
                   </button>
@@ -401,7 +366,7 @@ export function QueuePopover(props: Props) {
                               onClick={() => startEdit(item())}
                             >
                               {/* The inner span supplies the clamp box. */}
-                              <span class="queue-row__label">{item().text}</span>
+                              <span class="queue-row__label">{displayText(item())}</span>
                             </button>
                           }
                         >
@@ -412,7 +377,10 @@ export function QueuePopover(props: Props) {
                             aria-label={`Queued message ${i() + 1}`}
                             rows={3}
                             value={editDraft()}
-                            onInput={(e) => setDraft(e.currentTarget.value)}
+                            onInput={(e) => {
+                              setDraft(e.currentTarget.value);
+                              props.onDraftText?.(item().id, e.currentTarget.value, item().text);
+                            }}
                             onKeyDown={(e) => {
                               if (isImeComposition(e)) return;
                               if (e.key === "Enter" && !e.shiftKey) {
@@ -420,7 +388,8 @@ export function QueuePopover(props: Props) {
                                 saveEdit(item());
                               } else if (e.key === "Escape") {
                                 e.preventDefault();
-                                closeEdit({ discard: true });
+                                props.onDiscardDraft?.(item().id);
+                                closeEdit();
                               }
                             }}
                             onBlur={() => saveEdit(item())}
@@ -434,7 +403,7 @@ export function QueuePopover(props: Props) {
                               aria-label="Move to the front"
                               data-testid="queue-fire-now"
                               disabled={props.sending}
-                              onClick={() => props.onFireNow(item().id)}
+                              onClick={() => void props.onFireNow(item().id)}
                             >
                               <ThemeIcon slot="send-next" size={14} />
                             </button>
@@ -485,9 +454,9 @@ export function QueuePopover(props: Props) {
                                     : "Link with the next message — they send as one"
                                 }
                                 onClick={() =>
-                                  isLinked()
+                                  void (isLinked()
                                     ? props.onUnlink([next().id])
-                                    : props.onLink([item().id, next().id])
+                                    : props.onLink([item().id, next().id]))
                                 }
                               >
                                 <ThemeIcon slot="chain" size={12} />

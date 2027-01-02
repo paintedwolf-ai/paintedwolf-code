@@ -10,13 +10,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -54,6 +58,7 @@ func TestHarnessPreservesWorkerRuntimeCancellation(t *testing.T) {
 
 type scriptedHarness struct {
 	t         *testing.T
+	database  *db.Store
 	root      string
 	projects  *project.SQLRegistry
 	attached  *project.Project
@@ -76,7 +81,7 @@ func newScriptedHarness(t *testing.T, files map[string]string) *scriptedHarness 
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
 	database := testdbfixture.Open(t, "scripted.db")
-	h := &scriptedHarness{t: t, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}}
+	h := &scriptedHarness{t: t, database: database, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}}
 	for name, body := range files {
 		testutil.FailErr(t, "write baseline", os.WriteFile(filepath.Join(h.root, name), []byte(body), 0o600))
 	}
@@ -127,6 +132,7 @@ func (h *scriptedHarness) dispatch(childID string, scope api.TaskScope, files []
 	if claimed.ID != id {
 		h.t.Fatal("claimed a different job")
 	}
+	testdbseed.InsertWorkerRound(h.t, h.database, id)
 	return claimed
 }
 
@@ -292,7 +298,7 @@ func TestScriptedDecisionSuspendsThenDeliversTheAnsweredOutcome(t *testing.T) {
 	if result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
 		t.Fatal("replayed execution lost its pending decision")
 	}
-	testutil.FailErr(t, "answer", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, worker.DecisionAnswerMessage(decision, "three", worker.DecisionResolvedByCoordinator)))
+	testutil.FailErr(t, "answer", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, answerMessage(t, decision, "three", worker.DecisionResolvedByCoordinator)))
 	result, err = h.workers().Execute(t.Context(), *claimed, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "deliver answered outcome", err)
 	if result.Status != "complete" {
@@ -331,4 +337,12 @@ func TestWorkerScriptsAreValidatedAsClosedShapes(t *testing.T) {
 	if (Setup{Policy: "live"}).Validate() == nil {
 		t.Fatal("an unknown worker policy was accepted")
 	}
+}
+
+func answerMessage(t *testing.T, decision api.WorkerDecisionRequest, chosen, by string) api.Message {
+	t.Helper()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	message, err := worker.DecisionAnswerMessage(t.Context(), decision, chosen, by)
+	testutil.FailErr(t, "render the answer", err)
+	return message
 }

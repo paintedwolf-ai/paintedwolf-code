@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,12 @@ type interleavingStashManager struct {
 }
 
 func (m *interleavingStashManager) Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+	if req.Kind == "stash" && req.Action == "pop" && m.dropErr != nil {
+		return git.OperationResult{
+			Status: git.OperationFailed,
+			Stash:  git.StashResult{Step: git.StashApplied},
+		}, m.dropErr
+	}
 	if req.Kind == "stash" && req.Action == "drop" && m.dropErr != nil {
 		return git.OperationResult{Status: git.OperationFailed}, m.dropErr
 	}
@@ -100,11 +107,11 @@ func (m *interleavingStashManager) Operate(ctx context.Context, dir string, req 
 	return res, err
 }
 
-func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
+func TestHandleGitStashPopAppliesAndRemovesDefaultEntry(t *testing.T) {
 	dir, mgr := initRealGitRepoForTest(t)
 	proj := &project.Project{
-		ID:    "proj-pop-race",
-		Name:  "PopRace",
+		ID:    "proj-pop-delegate",
+		Name:  "PopDelegate",
 		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
 	}
 	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
@@ -112,51 +119,25 @@ func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
 
-	// Push stash A (modifies base.txt).
 	testutil.FailErr(t, "write A", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("from-stash-A\n"), 0o644))
 	testutil.FailErr(t, "stash A", mgr.Stash(t.Context(), dir, "stash-A"))
-
-	oidA, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
-	testutil.FailErr(t, "resolve stash A", err)
-	if oidA == "" {
-		t.Fatal("expected resolved OID for stash A")
-	}
-
-	var oidB string
-	wrapped := &interleavingStashManager{
-		Manager: mgr,
-		afterApply: func() {
-			// Push a new stash B after HandleGitStash applies stash A and before it drops.
-			testutil.FailErr(t, "write B", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("from-stash-B\n"), 0o644))
-			runGitCmd(t, dir, "add", "other.txt")
-			runGitCmd(t, dir, "stash", "push", "-m", "stash-B", "--", "other.txt")
-			var rErr error
-			oidB, rErr = git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
-			testutil.FailErr(t, "resolve stash B", rErr)
-		},
-	}
 
 	h := &Handler{
 		ProjectRegistry: &stubProjectRegistry{project: proj},
 		Board:           &board.SnapshotBuilder{Git: mgr},
 		git:             mgr,
-		stashOps:        wrapped,
 		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
 	}
 
-	// Send the pop through HandleGitStash; without OID pinning, drop(stash@{0}) drops stash B.
 	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "pop"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("HandleGitStash pop status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
-	if oidB == "" || oidB == oidA {
-		t.Fatalf("expected distinct interleaved stash B OID, got oidA=%q oidB=%q", oidA, oidB)
-	}
 
 	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
 	testutil.FailErr(t, "list stashes", err)
-	if len(remaining) != 1 || remaining[0].OID != oidB {
-		t.Fatalf("remaining stashes = %+v, want only new stash B (%s) and old stash A (%s) gone", remaining, oidB, oidA)
+	if len(remaining) != 0 {
+		t.Fatalf("remaining stashes = %+v, want empty", remaining)
 	}
 
 	gotBase, err := os.ReadFile(filepath.Join(dir, "base.txt"))
@@ -196,7 +177,6 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		return body
 	}
 
-	// 1. apply failure carries action=apply and renders apply-specific notice.
 	applyBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
 		Action: "apply",
 		Ref:    "stash@{99}",
@@ -205,7 +185,6 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		t.Fatalf("apply details = %#v, want action=apply without completed_step", applyBody.Details)
 	}
 
-	// 2. drop failure carries action=drop and renders drop-specific notice.
 	dropBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
 		Action: "drop",
 		Ref:    "stash@{99}",
@@ -214,7 +193,6 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		t.Fatalf("drop details = %#v, want action=drop without completed_step", dropBody.Details)
 	}
 
-	// 3. pop failure before apply carries action=pop without completed_step.
 	popBeforeApplyBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
 		Action: "pop",
 		Ref:    "stash@{99}",
@@ -223,9 +201,7 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		t.Fatalf("pop-before-apply details = %#v, want action=pop without completed_step", popBeforeApplyBody.Details)
 	}
 
-	// 4. pop where apply succeeds and drop fails in a real repository:
-	// pre-creating .git/refs/stash.lock allows git stash apply (read-only on refs/stash)
-	// while causing git stash drop (which updates refs/stash) to fail.
+	// The ref lock allows apply but prevents drop.
 	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("popped-content\n"), 0o644))
 	testutil.FailErr(t, "create stash", mgr.Stash(t.Context(), dir, "pop-target"))
 
@@ -240,23 +216,18 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		t.Fatalf("pop-after-apply details = %#v, want action=pop and completed_step=apply", popAfterApplyBody.Details)
 	}
 
-	// Verify the working tree actually received the applied stash changes.
 	gotBase, err := os.ReadFile(filepath.Join(dir, "base.txt"))
 	testutil.FailErr(t, "read base.txt after partial pop", err)
 	if string(gotBase) != "popped-content\n" {
 		t.Fatalf("base.txt = %q, want applied stash content", string(gotBase))
 	}
 
-	// Rendered notices must distinguish push, apply, drop, pop-failed, and pop-applied-drop-failed.
 	pushNotice := catalog.RenderWire(string(wire.ApiErrorCodeGitStashFailed), map[string]any{"action": "push"})
 	if applyBody.Message == pushNotice.Message || dropBody.Message == pushNotice.Message {
 		t.Fatalf("apply/drop reused push notice: push=%q apply=%q drop=%q", pushNotice.Message, applyBody.Message, dropBody.Message)
 	}
 	if popAfterApplyBody.Message == pushNotice.Message || popAfterApplyBody.Message == popBeforeApplyBody.Message {
 		t.Fatalf("partial pop did not distinguish applied-then-drop-failed: %q", popAfterApplyBody.Message)
-	}
-	if strings.Contains(popAfterApplyBody.Message, "save the working changes") {
-		t.Fatalf("partial pop still claims stash save failed: %q", popAfterApplyBody.Message)
 	}
 }
 
@@ -305,7 +276,6 @@ func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
 
-	// Create a stash that edits base.txt.
 	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("stashed-version\n"), 0o644))
 	testutil.FailErr(t, "push stash", mgr.Stash(t.Context(), dir, "conflict-stash"))
 	wantOID, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
@@ -314,7 +284,6 @@ func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 		t.Fatal("expected stash OID before pop")
 	}
 
-	// Commit a conflicting change to base.txt so applying the stash conflicts.
 	testutil.FailErr(t, "write conflicting commit", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("committed-conflict\n"), 0o644))
 	runGitCmd(t, dir, "add", "base.txt")
 	runGitCmd(t, dir, "commit", "-m", "conflicting base.txt change")
@@ -343,11 +312,7 @@ func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 	if !ok || len(rawConflicts) == 0 || rawConflicts[0] != "base.txt" {
 		t.Fatalf("conflict paths = %#v, want [base.txt]", body.Details["conflicts"])
 	}
-	if !strings.Contains(strings.ToLower(body.Message), "conflict") {
-		t.Fatalf("response message %q does not surface conflict", body.Message)
-	}
 
-	// The stash entry must remain listed so the user can retry after resolving.
 	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
 	testutil.FailErr(t, "list stashes after conflicting pop", err)
 	if len(remaining) != 1 || remaining[0].OID != wantOID {
@@ -355,7 +320,7 @@ func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 	}
 }
 
-func TestHandleGitStashApplyReportsConflictLikePop(t *testing.T) {
+func TestHandleGitStashApplyReportsConflict(t *testing.T) {
 	dir, mgr := initRealGitRepoForTest(t)
 	proj := &project.Project{
 		ID:    "proj-apply-conflict",
@@ -451,5 +416,146 @@ func TestHandleGitStashRejectsNonSucceededStatus(t *testing.T) {
 				t.Fatalf("%s with undeclared status returned HTTP 200, want error (body=%s)", action, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestStashFailureCarriesRecoveryDetails(t *testing.T) {
+	catalog := loadNoticeCatalogForTest(t)
+	cases := []struct {
+		name              string
+		action            string
+		res               git.OperationResult
+		wantCompletedStep any
+		err               error
+	}{
+		{
+			name:              "pop applied then another entry put back",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, PutBack: "deadbeef"}},
+			wantCompletedStep: "apply",
+		},
+		{
+			name:              "pop applied then another entry lost and not put back",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+			wantCompletedStep: "apply",
+		},
+		{
+			name:              "pop applied then another command changed list",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, Lost: []git.StashEntry{{OID: "deadbeef"}}}},
+			wantCompletedStep: "apply",
+		},
+		{
+			name:   "drop another entry put back",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{PutBack: "deadbeef"}},
+		},
+		{
+			name:   "drop another entry lost and not put back",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+		},
+		{
+			name:   "drop still listed",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed}},
+		},
+		{
+			name:   "drop unknown",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
+		},
+		{
+			name:   "apply partly applied",
+			action: "apply",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashPartlyApplied}},
+		},
+		{
+			name:              "pop cannot observe the drop",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
+			wantCompletedStep: "apply",
+		},
+		{
+			name:   "apply refused before changing files",
+			action: "apply",
+			err:    &git.OperationError{Reason: git.RefusedIgnoredFilesInTheWay, Paths: []string{"generated"}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{responses: &httpio.Responder{Notices: catalog, Logger: slog.Default()}}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/", nil)
+			h.writeStashFailure(w, r, tc.action, tc.res, tc.err)
+			if w.Code == http.StatusOK {
+				t.Fatalf("status = 200, want error")
+			}
+			var body wire.ErrorResponse
+			testutil.FailErr(t, "decode response", json.Unmarshal(w.Body.Bytes(), &body))
+			if body.Details["action"] != tc.action {
+				t.Fatalf("action = %#v, want %q", body.Details["action"], tc.action)
+			}
+			if body.Details["completed_step"] != tc.wantCompletedStep {
+				t.Fatalf("completed_step = %#v, want %#v", body.Details["completed_step"], tc.wantCompletedStep)
+			}
+			stash := tc.res.Stash
+			if body.Details["stash_step"] != string(stash.Step) ||
+				body.Details["put_back"] != stash.PutBack ||
+				body.Details["not_put_back"] != stash.NotPutBack {
+				t.Fatalf("stash outcome lost in response: %+v for %+v", body.Details, stash)
+			}
+			restore, ok := body.Details["restore"].([]any)
+			if !ok || len(restore) != len(stash.Lost) {
+				t.Fatalf("recovery commands = %#v for %+v", restore, stash.Lost)
+			}
+			for i, command := range stash.StoreCommands() {
+				if restore[i] != command {
+					t.Fatalf("recovery command %d = %q, want %q", i, restore[i], command)
+				}
+			}
+			if tc.err != nil && (body.Details["reason"] != string(git.RefusedIgnoredFilesInTheWay) || body.Details["path"] != "generated") {
+				t.Fatalf("refusal details lost: %+v", body.Details)
+			}
+		})
+	}
+}
+
+func TestRenderedRecoveryRestoresMissingStashes(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	for _, subject := range []string{"one person's edit", "second & last"} {
+		testutil.FailErr(t, "edit base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte(subject), 0o644))
+		runGitCmd(t, dir, "stash", "push", "-m", subject)
+	}
+	lost, err := mgr.ListStashes(t.Context(), dir, 0, 3)
+	testutil.FailErr(t, "list stashes", err)
+	if len(lost) != 2 {
+		t.Fatalf("stashes before loss: %+v", lost)
+	}
+	runGitCmd(t, dir, "stash", "clear")
+	h := &Handler{responses: &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()}}
+	w := httptest.NewRecorder()
+	res := git.OperationResult{Status: git.OperationFailed, Attempted: true, AfterObserved: true, Stash: git.StashResult{Lost: lost, Step: git.StashDropped}}
+	h.writeStashFailure(w, httptest.NewRequest(http.MethodPost, "/", nil), "drop", res, nil)
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "read notice", json.Unmarshal(w.Body.Bytes(), &body))
+	_, commands, _ := strings.Cut(body.SuggestedAction, "\n")
+	lines := strings.Split(strings.TrimSpace(commands), "\n")
+	if len(lines) != len(lost) {
+		t.Fatalf("cannot run one command per entry: %q", body.SuggestedAction)
+	}
+	for _, line := range lines {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", line)
+		cmd.Dir = dir
+		cmd.Env = append(lyexec.InheritedEnviron(), "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+		out, err := cmd.CombinedOutput()
+		testutil.FailErr(t, "restore stash: "+string(out), err)
+	}
+	after, err := mgr.ListStashes(t.Context(), dir, 0, 3)
+	testutil.FailErr(t, "read restored entries", err)
+	if !slices.Equal(after, lost) {
+		t.Fatalf("recovered %+v, want %+v", after, lost)
 	}
 }

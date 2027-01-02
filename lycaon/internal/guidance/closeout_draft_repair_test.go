@@ -15,12 +15,12 @@ func repairOptions() citationmd.Options {
 // retainedFor is a cycle refused once on draft.
 func retainedFor(content string, reportPhase bool, forcedBy ...string) RetainedCloseout {
 	retained := RetainedCloseout{Active: true, ForcedBy: forcedBy}
-	retained.Retain(ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, repairOptions()).Draft)
+	retained.Retain(ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, repairOptions(), nil).Draft)
 	return retained
 }
 
 func repair(retained RetainedCloseout, raw string, reportPhase bool) CloseoutRead {
-	return ReadCloseoutReport(raw, retained, reportPhase, repairOptions())
+	return ReadCloseoutReport(raw, retained, reportPhase, repairOptions(), nil)
 }
 
 func TestCitationRepairDirectives(t *testing.T) {
@@ -91,6 +91,12 @@ func TestCitationRepairDirectives(t *testing.T) {
 			want: "One, two [read#5:2].",
 		},
 		{
+			name:  "a full correction may put a record in place of a displayed location",
+			draft: "One [a_b.go:3-14](a_b.go#L3-L14), two [LICENSE].",
+			raw:   "One [read#5], two [LICENSE](LICENSE).",
+			want:  "One [read#5], two [LICENSE](LICENSE).",
+		},
+		{
 			name:  "a full correction keeps an artifact directive it left out",
 			draft: "One [read#9:1].\n[artifact:11111111-1111-1111-1111-111111111111]", raw: "One [read#5:1].",
 			want: "One [read#5:1].\n\n[artifact:11111111-1111-1111-1111-111111111111]",
@@ -108,6 +114,17 @@ func TestCitationRepairDirectives(t *testing.T) {
 				tc.check(t, read.Draft)
 			}
 		})
+	}
+}
+
+// An answer sent back word for word is no changed conclusion, even when a path it
+// mentions has been observed since.
+func TestUnchangedAnswerStaysUnchangedAsEvidenceGrows(t *testing.T) {
+	const draft = "One [read#9:1], and [src/late.go] follows."
+	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())
+	later := citationmd.Options{KnownPath: func(name string) bool { return name == "src/late.go" }}
+	if read := ReadCloseoutReport(draft, retained, false, later, nil); len(read.RepairDefects) != 0 {
+		t.Fatalf("defects = %+v", read.RepairDefects)
 	}
 }
 
@@ -130,7 +147,7 @@ func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 		{"link for a citation", "[cite: c1 => <https://example.test/new>]", retained, RepairWrongKind, 1},
 		{"one bad target of two applies neither", "[cite: c1 => read#5:1]\n[cite: c9 => read#5:2]", retained, RepairUnknownTarget, 1},
 		{"a bag of citations has no mapping", "[read#5:1] [read#5:2]", retained, RepairCitationBag, 1},
-		{"a changed conclusion", "One [read#5:1], two [read#5:2], and it was fine.", retained, RepairNarrativeChange, 1},
+		{"a changed conclusion", "One [read#5:1], two [read#5:2], and it was fine.", retained, RepairNothingObserved, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := repair(tc.retained, tc.raw, false)
@@ -145,7 +162,7 @@ func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 }
 
 func TestRepairOutsideACycleIsRefused(t *testing.T) {
-	read := ReadCloseoutReport("Done.\n[cite: c1 => read#5:1]", RetainedCloseout{}, false, repairOptions())
+	read := ReadCloseoutReport("Done.\n[cite: c1 => read#5:1]", RetainedCloseout{}, false, repairOptions(), nil)
 	if len(read.RepairDefects) != 1 || read.RepairDefects[0].Reason != RepairOutsideCycle {
 		t.Fatalf("defects = %+v", read.RepairDefects)
 	}
@@ -375,6 +392,39 @@ func TestCitationRepairDirectiveShapeInvariants(t *testing.T) {
 			repairKey := GroundingOffenderKey(policycode.CitationRepairInvalid.String(), data)
 			if repairKey == priorKey {
 				t.Fatalf("repair refusal key %q collided with prior refusal key %q", repairKey, priorKey)
+			}
+		})
+	}
+}
+
+// Taking a rejected link's destination away is a citation change, whichever way the
+// answer then shows the address. Every other word stays pinned, and so does an
+// address the reader is told to open.
+func TestALinkWrittenAsCodeKeepsTheNarrative(t *testing.T) {
+	const draft = "Built it. See https://example.test/guide, then open http://localhost:8080."
+	for _, tc := range []struct {
+		name, draft, raw string
+		refused          bool
+	}{
+		{name: "code", draft: draft, raw: "Built it. See `https://example.test/guide`, then open http://localhost:8080."},
+		{name: "both as code", draft: draft, raw: "Built it. See `https://example.test/guide`, then open `http://localhost:8080`."},
+		{name: "left out", draft: draft, raw: "Built it. See, then open http://localhost:8080."},
+		{name: "label and code", draft: "Built it per [the guide](https://example.test/guide).", raw: "Built it per the guide `https://example.test/guide`."},
+		{name: "label alone", draft: "Built it per [the guide](https://example.test/guide).", raw: "Built it per the guide."},
+		{name: "another address as code", draft: draft, raw: "Built it. See `https://example.test/other`, then open http://localhost:8080.", refused: true},
+		{name: "another port", draft: draft, raw: "Built it. See `https://example.test/guide`, then open http://localhost:9090.", refused: true},
+		{name: "a remark before it", draft: draft, raw: "Now as code. Built it. See `https://example.test/guide`, then open http://localhost:8080.", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := repair(retainedFor(tc.draft, false), tc.raw, false)
+			if tc.refused {
+				if len(got.RepairDefects) != 1 || got.RepairDefects[0].Reason != RepairNothingObserved || got.Draft.Synthesis != tc.draft {
+					t.Fatalf("read = %+v, want the retained answer", got)
+				}
+				return
+			}
+			if len(got.RepairDefects) > 0 || got.Draft.Synthesis != tc.raw {
+				t.Fatalf("defects = %+v, answer %q, want %q", got.RepairDefects, got.Draft.Synthesis, tc.raw)
 			}
 		})
 	}

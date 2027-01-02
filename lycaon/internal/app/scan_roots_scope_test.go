@@ -98,13 +98,6 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 		ID: "pass-part", CanonicalPath: canonicalPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(time.Minute), RequiredRoots: reqRoots, StartOrder: 2,
 	}))
-	for _, link := range []struct{ passID, scanID string }{
-		{"pass-base", "scan-base"},
-		{"pass-part", "scan-part"},
-		{"pass-part", "scan-zero"},
-	} {
-		testutil.FailErr(t, "bind "+link.scanID, sqlStore.FullPasses.BindFullPassScan(ctx, link.passID, link.scanID))
-	}
 }
 
 func pruneAppScopeTestScan(t *testing.T, ctx context.Context, store *db.Store, projID, scanID string, at time.Time) {
@@ -149,7 +142,8 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: "sess-app", ProjectID: proj.ID, Agent: profileID},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: root.ID, Path: root.Path}}},
 		}
-		scope, ok := roots.scope(ctx, tctx, root.ID, "")
+		scope, ok, err := roots.scope(ctx, tctx, root.ID, "")
+		testutil.FailErr(t, "read the scan scope", err)
 		if !ok {
 			t.Fatalf("scanRoots.scope(%q) = false, want true", profileID)
 		}
@@ -310,7 +304,6 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 			ID: passID, CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
 			Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: order,
 		}))
-		testutil.FailErr(t, "bind "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 	}
 
 	ordinary := api.SecurityFinding{
@@ -339,7 +332,8 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-unlim", ProjectID: proj.ID, Agent: "unlimited"},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: root.ID, Path: root.Path}}},
 	}
-	scope, ok := roots.scope(ctx, tctx, root.ID, "")
+	scope, ok, err := roots.scope(ctx, tctx, root.ID, "")
+	testutil.FailErr(t, "read the scan scope", err)
 	if !ok {
 		t.Fatal("scanRoots.scope(unlimited) = false, want true")
 	}

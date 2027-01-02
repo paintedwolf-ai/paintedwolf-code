@@ -20,7 +20,7 @@ func TestDisallowedAgentRule(t *testing.T) {
 		},
 		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
-	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "task", ToolArgs: map[string]any{"agent_type": "sentinel"}, AllowedAgents: []string{
+	outcome, err := evaluateOrderedRules(t.Context(), reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "workers.insert", ToolArgs: map[string]any{"agent_type": "sentinel"}, AllowedAgents: []string{
 		"plan-writer", "repo-researcher",
 	}}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
@@ -31,7 +31,7 @@ func TestDisallowedAgentRule(t *testing.T) {
 		t.Fatalf("code = %q", outcome.Code)
 	}
 
-	outcome, err = evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "task", ToolArgs: map[string]any{"agent_type": "plan-writer"}, AllowedAgents: []string{
+	outcome, err = evaluateOrderedRules(t.Context(), reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "workers.insert", ToolArgs: map[string]any{"agent_type": "plan-writer"}, AllowedAgents: []string{
 		"plan-writer", "repo-researcher",
 	}}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
@@ -40,7 +40,7 @@ func TestDisallowedAgentRule(t *testing.T) {
 	}
 }
 
-// Changing a worker's agent with instruct_worker meets the same roster;
+// Changing a worker's agent with an instruction meets the same roster;
 // instructing it without naming an agent changes nothing to check.
 func TestDisallowedAgentCoversAgentChanges(t *testing.T) {
 	reg := ruleTestRegistry(t)
@@ -50,12 +50,12 @@ func TestDisallowedAgentCoversAgentChanges(t *testing.T) {
 		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
 	roster := []string{"repo-researcher"}
-	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instruct_worker", ToolArgs: map[string]any{"worker": "scout", "agent_type": "implementer"}, AllowedAgents: roster}})
+	outcome, err := evaluateOrderedRules(t.Context(), reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instructions.insert", ToolArgs: map[string]any{"worker_id": "scout", "agent_type": "implementer"}, AllowedAgents: roster}})
 	testutil.FailErr(t, "evaluate agent change", err)
 	if outcome.Allowed || outcome.Code != policycode.DisallowedAgent {
 		t.Fatalf("agent change outside the roster = %+v", outcome)
 	}
-	outcome, err = evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instruct_worker", ToolArgs: map[string]any{"worker": "scout"}, AllowedAgents: roster}})
+	outcome, err = evaluateOrderedRules(t.Context(), reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instructions.insert", ToolArgs: map[string]any{"worker_id": "scout"}, AllowedAgents: roster}})
 	testutil.FailErr(t, "evaluate instruction", err)
 	if !outcome.Allowed {
 		t.Fatalf("instruction without an agent = %+v", outcome)
@@ -71,7 +71,7 @@ func TestDisallowedAgentIgnoredWithoutAllowlist(t *testing.T) {
 		},
 		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
-	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureOrchestrate, ToolName: "task", ToolArgs: map[string]any{"agent_type": "implementer"}}})
+	outcome, err := evaluateOrderedRules(t.Context(), reg, rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureOrchestrate, ToolName: "workers.insert", ToolArgs: map[string]any{"agent_type": "implementer"}}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if !outcome.Allowed {
 		t.Fatal("expected allow when workflow allowlist is empty")
@@ -90,8 +90,8 @@ func TestDisallowedAgentEmptyEffectiveRosterDeniesAll(t *testing.T) {
 		},
 		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
-	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{
-		ToolName: "task", ToolArgs: map[string]any{"agent_type": "implementer"},
+	outcome, err := evaluateOrderedRules(t.Context(), reg, rules, EvalContext{EvalContext: conditions.EvalContext{
+		ToolName: "workers.insert", ToolArgs: map[string]any{"agent_type": "implementer"},
 		AllowedAgents: []string{},
 	}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)

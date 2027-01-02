@@ -147,12 +147,13 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 		scan.eventTables[table] = true
 	}
 	byObj := map[*types.Func]*outboxFunc{}
+	enqueues := isNamedIn(tree.enqueue)
 	scan.byObj = byObj
 	for _, pkg := range prog.scanned {
 		syntax := pkg.Syntax()
 		for i, file := range pkg.Files {
 			rel := file.Rel
-			if isOutboxTestSupport(rel) {
+			if isOutboxTestSupport(rel) || importsTesting(pkg.Types) {
 				continue
 			}
 			for _, decl := range syntax[i].Decls {
@@ -177,7 +178,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					}
 					for _, target := range prog.callTargets(r, file, pkg.Info, call) {
 						info.targets = append(info.targets, target)
-						if tree.enqueue[target.FullName()] {
+						if enqueues(target) {
 							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(info.key, call, pkg.Info, fn))
 						}
 						if tree.isQuery(target) {
@@ -226,6 +227,11 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 // Any other helper is covered only when every caller in its package reaches one.
 func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*outboxFunc]bool) {
 	reaches, covered = map[*outboxFunc]bool{}, map[*outboxFunc]bool{}
+	for _, fn := range scan.funcs {
+		if slices.ContainsFunc(fn.targets, isNamedIn(doors)) {
+			reaches[fn] = true
+		}
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, fn := range scan.funcs {
@@ -233,7 +239,7 @@ func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*out
 				continue
 			}
 			for _, target := range fn.targets {
-				if callee := scan.byObj[target]; doors[target.FullName()] || callee != nil && reaches[callee] && fn.shares(callee) {
+				if callee := scan.byObj[target]; callee != nil && reaches[callee] && fn.shares(callee) {
 					reaches[fn] = true
 					changed = true
 					break
@@ -265,6 +271,16 @@ func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*out
 		}
 	}
 	return reaches, covered
+}
+
+// isNamedIn reports whether types.Func.FullName gives one of names. Writing that
+// name out is most of the work, so only a function with a listed last name has it.
+func isNamedIn(names map[string]bool) func(*types.Func) bool {
+	last := map[string]bool{}
+	for name := range names {
+		last[name[strings.LastIndexByte(name, '.')+1:]] = true
+	}
+	return func(fn *types.Func) bool { return last[fn.Name()] && names[fn.FullName()] }
 }
 
 // charge adds what a covered helper writes to every function that hands it a
@@ -447,6 +463,12 @@ func (prog *outboxProgram) implementations(iface *types.Interface, method string
 	}
 	prog.impls[key] = out
 	return out
+}
+
+// importsTesting reports a package that only tests use: the product never
+// imports testing.
+func importsTesting(pkg *types.Package) bool {
+	return slices.ContainsFunc(pkg.Imports(), func(imported *types.Package) bool { return imported.Path() == "testing" })
 }
 
 // isOutboxTestSupport drops fixture seeding, which writes the same tables to

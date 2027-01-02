@@ -100,6 +100,7 @@ func TestRecursiveWatchObservesWritesInUnseededDirectories(t *testing.T) {
 	reg := newBudgetedRegistry(0)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)
+	testutil.WaitFor(t, "the watch has opened", func() bool { return reg.Coverage(root).Complete })
 	AwaitReport(t, "a write three directories below an unseeded root reaches the epoch", func(attempt int) {
 		testutil.FailErr(t, "write artifact",
 			os.WriteFile(filepath.Join(deep, fmt.Sprintf("artifact-%d.bin", attempt)), []byte("x"), 0o644))

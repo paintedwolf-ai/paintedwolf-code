@@ -1,8 +1,6 @@
 package textfile
 
 import (
-	"errors"
-	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -166,31 +164,38 @@ func splitRawLines(s string) []rawLine {
 	return out
 }
 
-// ErrMixedEOLAlignmentUnresolved is returned when a mixed-EOL interior gap
-// exceeds both bounded alignment caps while surviving original line bodies
-// remain, so untouched line terminators cannot be preserved safely.
-var ErrMixedEOLAlignmentUnresolved = errors.New("mixed-eol interior alignment exceeded bounded budget with surviving lines")
-
 // SerializePreservingMixedEOL serializes LF-normalized draft text while keeping
-// the exact original per-line terminators ("\r\n" vs "\n") of untouched lines
-// from beforeRawText. Modified or newly inserted lines take fallbackEOL.
-// Among equal lines, another one than the author left alone can count as untouched.
-// If an interior gap exceeds both bounded alignment caps while surviving
-// original lines remain, it fails closed with ErrMixedEOLAlignmentUnresolved.
-func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (string, bool, error) {
-	serialized, mixed, _, err := serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL)
-	return serialized, mixed, err
+// the original terminators ("\r\n" vs "\n") of untouched lines from
+// beforeRawText. Changed and new lines take fallbackEOL. In a rewrite too large
+// to align, a line that beforeRawText has somewhere takes its commonest ending.
+func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) string {
+	content, _ := serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL)
+	return content
 }
 
-func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL string) (string, bool, int, error) {
+// WithLineEndingsOf gives LF-normalized text the line endings of finished, the
+// text it was taken from, and names finished's line ending, "lf" or "crlf".
+// Unchanged text is finished itself.
+func WithLineEndingsOf(finished, text string) (content, eol string) {
+	normalized := strings.ReplaceAll(finished, "\r\n", "\n")
+	eol = "lf"
+	if normalized != finished && !HasMixedEOL(finished) {
+		eol = "crlf"
+	}
+	if text == normalized {
+		return finished, eol
+	}
+	return SerializePreservingMixedEOL(finished, text, eol), eol
+}
+
+func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL string) (string, int) {
 	if beforeRawText == "" || !HasMixedEOL(beforeRawText) {
-		serialized := SerializeEOL(draft, fallbackEOL)
-		return serialized, false, 0, nil
+		return SerializeEOL(draft, fallbackEOL), 0
 	}
 	beforeLines := splitRawLines(beforeRawText)
 	draftLines := splitRawLines(strings.ReplaceAll(draft, "\r\n", "\n"))
 	if len(draftLines) == 0 {
-		return "", false, 0, nil
+		return "", 0
 	}
 	fallbackTerm := "\n"
 	if fallbackEOL == "crlf" {
@@ -198,12 +203,15 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 	}
 
 	alignment := AlignLines(lineBodies(beforeLines), lineBodies(draftLines))
+	undecided := make([]bool, len(draftLines))
 	for _, gap := range alignment.Unresolved {
-		if linesSurvive(beforeLines[gap.BeforeStart:gap.BeforeEnd], draftLines[gap.AfterStart:gap.AfterEnd]) {
-			return "", false, alignment.Steps, ErrMixedEOLAlignmentUnresolved
-		}
+		markSurviving(beforeLines[gap.BeforeStart:gap.BeforeEnd], draftLines[gap.AfterStart:gap.AfterEnd], undecided[gap.AfterStart:gap.AfterEnd])
 	}
 
+	commonest := "\n"
+	if crlf := strings.Count(beforeRawText, "\r\n"); 2*crlf > strings.Count(beforeRawText, "\n") {
+		commonest = "\r\n"
+	}
 	var b strings.Builder
 	b.Grow(len(draft) + len(draftLines))
 	for j, dl := range draftLines {
@@ -212,14 +220,16 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 			continue
 		}
 		origIdx := alignment.Before[j]
-		if origIdx >= 0 && beforeLines[origIdx].eol != "" {
+		switch {
+		case undecided[j]:
+			b.WriteString(commonest)
+		case origIdx >= 0 && beforeLines[origIdx].eol != "":
 			b.WriteString(beforeLines[origIdx].eol)
-		} else {
+		default:
 			b.WriteString(fallbackTerm)
 		}
 	}
-	serialized := b.String()
-	return serialized, HasMixedEOL(serialized), alignment.Steps, nil
+	return b.String(), alignment.Steps
 }
 
 func lineBodies(lines []rawLine) []string {
@@ -230,20 +240,14 @@ func lineBodies(lines []rawLine) []string {
 	return bodies
 }
 
-// linesSurvive reports whether a gap's draft still holds one of its original lines.
-func linesSurvive(before, draft []rawLine) bool {
+// markSurviving marks the draft lines of a gap that the original has somewhere
+// in it, at a place the bounded alignment did not find.
+func markSurviving(before, draft []rawLine, marked []bool) {
 	bodies := make(map[string]struct{}, len(before))
 	for _, line := range before {
 		bodies[line.body] = struct{}{}
 	}
-	return slices.ContainsFunc(draft, func(line rawLine) bool {
-		_, held := bodies[line.body]
-		return held
-	})
-}
-
-// EncodeDocument returns the bytes a save of LF-normalized text writes in its
-// recorded line ending and encoding.
-func EncodeDocument(content, eol, encoding string, limits Limits) ([]byte, error) {
-	return EncodeBounded(SerializeEOL(content, eol), encoding, limits)
+	for i, line := range draft {
+		_, marked[i] = bodies[line.body]
+	}
 }

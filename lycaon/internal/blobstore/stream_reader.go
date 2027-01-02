@@ -15,6 +15,21 @@ import (
 // lease until Close. Generic Open consumers retain their existing profile.
 func (s Store) OpenStream(b Blob) (io.ReadCloser, error) { return s.openReader(b, true) }
 
+type ioErrReader struct {
+	r       io.Reader
+	readAny bool
+	err     error
+}
+
+func (r *ioErrReader) Read(p []byte) (int, error) {
+	r.readAny = true
+	n, err := r.r.Read(p)
+	if err != nil && err != io.EOF && r.err == nil {
+		r.err = err
+	}
+	return n, err
+}
+
 func (s Store) openReader(b Blob, bounded bool) (io.ReadCloser, error) {
 	if !s.Available() {
 		return nil, ErrNoStore
@@ -27,15 +42,19 @@ func (s Store) openReader(b Blob, bounded bool) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	src := &ioErrReader{r: f}
 	var dec *zstd.Decoder
 	if bounded {
-		dec, err = zstdcodec.NewStreamDecoder(f)
+		dec, err = zstdcodec.NewStreamDecoder(src)
 	} else {
-		dec, err = zstd.NewReader(f)
+		dec, err = zstd.NewReader(src)
 	}
 	if err != nil {
 		_ = f.Close()
+		if src.err != nil {
+			return nil, src.err
+		}
 		return nil, fmt.Errorf("blobstore: open blob decoder: %w", err)
 	}
-	return &decompressingBlob{file: f, dec: dec}, nil
+	return &decompressingBlob{file: f, src: src, dec: dec}, nil
 }

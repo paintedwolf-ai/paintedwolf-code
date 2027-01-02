@@ -18,7 +18,7 @@ SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != '';
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -29,7 +29,7 @@ WHERE s.id = ?;
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -60,12 +60,21 @@ FROM sessions
 WHERE status = 'preparing'
 ORDER BY created_at, id;
 
--- name: ListBusySessionIDs :many
+-- A turn or an attempt that still runs was not recovered, so its chat is not
+-- listed. A recovering turn runs again later and holds no chat until then.
+-- name: ListSessionsLeftBusy :many
 SELECT id
 FROM sessions
-WHERE status = 'busy'
+WHERE sessions.status = 'busy' AND sessions.id > sqlc.arg(after)
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
 ORDER BY id
-LIMIT ?;
+LIMIT sqlc.arg(page_size);
 
 -- name: GetSessionProjectID :one
 SELECT project_id FROM sessions WHERE id = ?;
@@ -94,7 +103,8 @@ UPDATE sessions SET activity_at = sqlc.arg(at), updated_at = sqlc.arg(at) WHERE 
 UPDATE sessions SET
     project_id = sqlc.arg(project_id), posture = sqlc.arg(posture), agent_type = sqlc.arg(agent_type),
     provider_id = sqlc.arg(provider_id), model = sqlc.arg(model),
-    title = sqlc.arg(title), status = sqlc.arg(status), compaction_generation = sqlc.arg(compaction_generation),
+    title = sqlc.arg(title), status = sqlc.arg(status),
+    idle_disposition = sqlc.narg(idle_disposition), compaction_generation = sqlc.arg(compaction_generation),
     archived_at = sqlc.narg(archived_at), updated_at = sqlc.arg(updated_at),
     status_changed_at = CASE
         WHEN status = sqlc.arg(status) THEN status_changed_at ELSE sqlc.arg(updated_at)
@@ -141,6 +151,9 @@ UPDATE sessions SET pin_rank = NULL WHERE project_id = ? AND pin_rank IS NOT NUL
 -- name: UpdateSessionTitleIfUnset :execrows
 UPDATE sessions SET title = ?, updated_at = ?
 WHERE id = ? AND (title IS NULL OR TRIM(title) = '');
+
+-- name: ClearSessionIdleDisposition :exec
+UPDATE sessions SET idle_disposition = NULL WHERE id = ?;
 
 -- Permanent opener identities survive earlier rewinds.
 -- name: GetSessionUserTurnOrdinal :one
@@ -373,24 +386,11 @@ WHERE session_id = ? AND id = ?;
 -- name: PatchMessageNavigation :exec
 UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND id = ?;
 
--- Content always. NULL tool_calls_json leaves the column.
--- name: PatchLiveProjection :execrows
-UPDATE messages SET content = ?, tool_calls_json = COALESCE(?, tool_calls_json)
-WHERE session_id = ? AND id = ?;
-
--- name: GetMessageOrdAndDraftStatus :one
-SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?;
-
 -- name: GetSessionTailMessageOrd :one
 SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
 
--- name: SetMessageSeq :exec
-UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?;
-
--- GetMessageOrdAndTS also returns tool_result_json so an update can carry
--- forward a settled checkpoint decision the updating producer never saw.
--- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?;
+-- name: GetMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? AND id = ?;
 
 -- name: GetMessageOrigin :one
 SELECT origin FROM messages
@@ -405,6 +405,18 @@ SELECT id FROM messages
 WHERE session_id = sqlc.arg(session_id) AND tool_result_call_id = sqlc.arg(tool_call_id)
 ORDER BY ord
 LIMIT 1;
+
+-- name: SessionHoldsToolCall :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM messages result
+    WHERE result.session_id = sqlc.arg(session_id) AND result.tool_result_call_id = sqlc.arg(tool_call_id)
+) OR EXISTS (
+    SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+    WHERE assistant.session_id = sqlc.arg(session_id)
+      AND assistant.role = 'assistant'
+      AND assistant.tool_calls_json <> ''
+      AND json_extract(call.value, '$.id') = sqlc.arg(tool_call_id)
+) AS INTEGER) AS held;
 
 -- name: UpsertCompactionView :exec
 INSERT INTO compaction_views (session_id, generation, view_json, covered_through_ord, covered_through_message_id, source_seq, tokens_before, tokens_after, created_at)
@@ -542,6 +554,27 @@ DELETE FROM compaction_spill_refs WHERE session_id = ?;
 -- name: DeleteCompactionView :exec
 DELETE FROM compaction_views WHERE session_id = ?;
 
+-- A write that changes nothing a summary reads moves the revision its view was
+-- built from, unless another covered row has changed since. It runs after the
+-- write, so the written row is the one newer row it allows.
+-- name: AdvanceCompactionViewSource :exec
+UPDATE compaction_views SET source_seq = sqlc.arg(seq)
+WHERE compaction_views.session_id = sqlc.arg(session_id)
+  AND compaction_views.covered_through_ord >= sqlc.arg(ord)
+  AND compaction_views.source_seq >= sqlc.arg(previous_seq)
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = compaction_views.session_id AND messages.seq > 0
+      AND messages.seq > compaction_views.source_seq
+      AND messages.ord <= compaction_views.covered_through_ord
+  ) <= 1;
+
+-- name: ListCompactionSourceMutations :many
+SELECT id
+FROM messages INDEXED BY idx_messages_session_seq_unique
+WHERE session_id = ? AND ord <= ? AND seq > ? AND seq > 0
+ORDER BY ord;
+
 -- name: InvalidateMessageCompactionView :exec
 DELETE FROM compaction_views
 WHERE compaction_views.session_id = sqlc.arg(session_id)
@@ -637,6 +670,21 @@ FROM prompt_submissions
 WHERE session_id = ? AND status = 'queued' AND origin = 'user'
 ORDER BY admission_seq;
 
+-- What the session's queue runs next: person prompts and host wakes.
+-- name: ListRunnablePromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE session_id = ? AND status = 'queued' AND origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY admission_seq;
+
 -- Human prompts admitted and not yet terminal, whether waiting or claimed.
 -- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
@@ -665,6 +713,11 @@ UPDATE prompt_submissions
 SET input_json = ?
 WHERE id = ? AND status = 'queued';
 
+-- name: CancelQueuedHostPromptSubmissionsBySession :execrows
+UPDATE prompt_submissions
+SET status = 'canceled', error = 'session stopped before the host turn ran', completed_at = ?
+WHERE session_id = ? AND status = 'queued' AND origin != 'user';
+
 -- name: CancelQueuedPromptSubmission :execrows
 UPDATE prompt_submissions
 SET status = 'canceled', error = 'removed from the next-turn queue before it ran', completed_at = ?
@@ -685,12 +738,23 @@ UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL
 WHERE id = ? AND status = 'running';
 
--- name: RequeueRunningUserPromptSubmissions :exec
+-- The prompts of a turn that recovery left to the person do not run again.
+-- name: InterruptLostTurnSubmissions :exec
 UPDATE prompt_submissions
-SET status = 'queued', claim_token = NULL, started_at = NULL,
-    error = '', completed_at = NULL
-WHERE status = 'running' AND origin = 'user';
+SET status = 'interrupted', completed_at = ?, error = 'host stopped during prompt execution'
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+);
 
+-- Host prompts that do not run again. A wake runs again when its turn recovers,
+-- or when it never opened one, since nothing of it has happened yet. The
+-- recovery of a watch run or of a worker's round decides about theirs.
 -- name: InterruptRecoveringHostPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
@@ -699,12 +763,40 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:start
     'queued', 'running'
     -- codegen:PromptSubmissionStatus.pending:end
-) AND origin != 'user';
+) AND origin != 'user' AND NOT (origin = 'loop_wake' AND (EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+) OR (NOT EXISTS (
+    SELECT 1 FROM turn_submissions link WHERE link.submission_id = prompt_submissions.id
+) AND NOT EXISTS (
+    SELECT 1 FROM watch_runs run WHERE run.run_id = prompt_submissions.id
+) AND EXISTS (
+    SELECT 1 FROM sessions chat WHERE chat.id = prompt_submissions.session_id AND chat.parent_session_id IS NULL
+))));
 
--- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq;
+-- What recovery left running waits again, and so does the prompt of a recovering
+-- host turn whose receipt had already ended.
+-- name: RequeueRecoveredPromptSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL,
+    error = '', error_code = '', completed_at = NULL
+WHERE status = 'running' OR (origin = 'loop_wake' AND status = 'interrupted' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+));
+
+-- Person prompts and host wakes that wait to run, each with its chat.
+-- name: ListRunnablePrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY p.session_id, p.admission_seq;
 
 -- name: PrepareRewindOperation :execrows
 INSERT INTO rewind_operations(
@@ -861,3 +953,23 @@ SELECT EXISTS(
         )
       )
 ) AS active;
+
+-- A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+-- preceding the bounded tail and return one row per surviving run.
+-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord;
+
+-- name: ListEarlierWorkerReportOrds :many
+SELECT ord FROM messages
+WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+  AND worker_summary_json IS NOT NULL AND worker_summary_json != ''
+ORDER BY ord;

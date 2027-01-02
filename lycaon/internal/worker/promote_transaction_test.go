@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -75,8 +75,8 @@ func TestPromoteTransactionRecoversCommittedTargets(t *testing.T) {
 	testutil.FailErr(t, "stat held fd", err)
 
 	plans := []promoteMutation{{
-		path: "script.sh", original: []byte("old\n"), originalExists: true, originalMode: 0o755,
-		target: []byte("new\n"), targetExists: true,
+		path: "script.sh", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o755,
+		target: checkpoint.HeldContent([]byte("new\n")), targetExists: true,
 	}}
 	tx, err := beginPromoteTransaction(dataDir, task.ID, plans)
 	testutil.FailErr(t, "begin transaction", err)
@@ -150,8 +150,8 @@ func TestPromoteTransactionRecoversUnstartedAndPartialRetentionPreparation(t *te
 	testutil.FailErr(t, "stat b.sh", err)
 
 	plans := []promoteMutation{
-		{path: "a.sh", original: []byte("old-a\n"), originalExists: true, originalMode: 0o755, target: []byte("new-a\n"), targetExists: true},
-		{path: "b.sh", original: []byte("old-b\n"), originalExists: true, originalMode: 0o640, target: []byte("new-b\n"), targetExists: true},
+		{path: "a.sh", original: checkpoint.HeldContent([]byte("old-a\n")), originalExists: true, originalMode: 0o755, target: checkpoint.HeldContent([]byte("new-a\n")), targetExists: true},
+		{path: "b.sh", original: checkpoint.HeldContent([]byte("old-b\n")), originalExists: true, originalMode: 0o640, target: checkpoint.HeldContent([]byte("new-b\n")), targetExists: true},
 	}
 	promote := PromoteRootsForTask(task, nil)
 
@@ -199,8 +199,8 @@ func TestPromoteTransactionRefusesToOverwriteDivergentPrimary(t *testing.T) {
 	primary := filepath.Join(root, "a.txt")
 	testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o644))
 	plans := []promoteMutation{{
-		path: "a.txt", original: []byte("old\n"), originalExists: true, originalMode: 0o644,
-		target: []byte("new\n"), targetExists: true,
+		path: "a.txt", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o644,
+		target: checkpoint.HeldContent([]byte("new\n")), targetExists: true,
 	}}
 	tx, err := beginPromoteTransaction(dataDir, task.ID, plans)
 	testutil.FailErr(t, "begin transaction", err)
@@ -227,8 +227,8 @@ func TestPromoteTransactionValidatesWholeReadSetBeforeFirstWrite(t *testing.T) {
 		testutil.FailErr(t, "seed "+path, os.WriteFile(filepath.Join(root, path), []byte("old\n"), 0o644))
 	}
 	plans := []promoteMutation{
-		{path: "a.txt", original: []byte("old\n"), originalExists: true, originalMode: 0o644, target: []byte("new-a\n"), targetExists: true},
-		{path: "b.txt", original: []byte("old\n"), originalExists: true, originalMode: 0o644, target: []byte("new-b\n"), targetExists: true},
+		{path: "a.txt", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o644, target: checkpoint.HeldContent([]byte("new-a\n")), targetExists: true},
+		{path: "b.txt", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o644, target: checkpoint.HeldContent([]byte("new-b\n")), targetExists: true},
 	}
 	tx, err := beginPromoteTransaction(dataDir, task.ID, plans)
 	testutil.FailErr(t, "begin transaction", err)
@@ -322,7 +322,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, testbaseline.Durable(t, "root", sqlDB, jobID, primary))
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
 	previewOut, err := svc.PreviewForSession(ctx, "parent-cp-conf", jobID, "full", nil)
@@ -330,18 +330,12 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	if len(previewOut.Conflicts) != 2 {
 		t.Fatalf("preview Conflicts = %+v, want 2 conflicts", previewOut.Conflicts)
 	}
-	var sawAmbiguous, sawThreeWay bool
-	for _, c := range previewOut.Conflicts {
-		joined := strings.Join(c.Summary, " ")
-		if strings.Contains(joined, string(checkpoint.ConflictAmbiguousBase)) {
-			sawAmbiguous = true
+	for _, cause := range []checkpoint.ConflictCause{checkpoint.CauseSeveralBases, checkpoint.CauseEditsOverlap} {
+		want, err := PromoteConflict{why: []conflictWhy{{Cause: cause}}}.whyText(ctx)
+		testutil.FailErr(t, "word cause", err)
+		if !slices.ContainsFunc(previewOut.Conflicts, func(c api.WorkerMergeConflict) bool { return slices.Equal(c.Summary, want) }) {
+			t.Fatalf("no conflict names %s: %+v", cause, previewOut.Conflicts)
 		}
-		if strings.Contains(joined, string(checkpoint.ConflictContentOverlap)) {
-			sawThreeWay = true
-		}
-	}
-	if !sawAmbiguous || !sawThreeWay {
-		t.Fatalf("expected ConflictAmbiguousBase and ConflictContentOverlap in summaries, got %+v", previewOut.Conflicts)
 	}
 }
 
@@ -363,19 +357,19 @@ func TestPromoteTransactionRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 		{
 			path:           "a.txt",
 			rootID:         "primary",
-			original:       []byte("base-a\n"),
+			original:       checkpoint.HeldContent([]byte("base-a\n")),
 			originalExists: true,
 			originalMode:   0o644,
-			target:         []byte("worker-a\n"),
+			target:         checkpoint.HeldContent([]byte("worker-a\n")),
 			targetExists:   true,
 		},
 		{
 			path:           "b.txt",
 			rootID:         "primary",
-			original:       []byte("base-b\n"),
+			original:       checkpoint.HeldContent([]byte("base-b\n")),
 			originalExists: true,
 			originalMode:   0o644,
-			target:         []byte("worker-b\n"),
+			target:         checkpoint.HeldContent([]byte("worker-b\n")),
 			targetExists:   true,
 		},
 	}
@@ -438,8 +432,8 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 		{name: "absent_everywhere", inBase: false, inProject: false, inWorker: false, want: outNoop},
 		{name: "new_worker_empty", inBase: false, inProject: false, inWorker: true, worker: "", want: outMerge, wantMerged: ""},
 		{name: "new_worker_nonempty", inBase: false, inProject: false, inWorker: true, worker: "new\n", want: outMerge, wantMerged: "new\n"},
-		{name: "new_project_empty_absent_worker", inBase: false, inProject: true, project: "", inWorker: false, want: outConflict},
-		{name: "new_project_nonempty_absent_worker", inBase: false, inProject: true, project: "proj\n", inWorker: false, want: outConflict},
+		{name: "new_project_empty_absent_worker", inBase: false, inProject: true, project: "", inWorker: false, want: outNoop},
+		{name: "new_project_nonempty_absent_worker", inBase: false, inProject: true, project: "proj\n", inWorker: false, want: outNoop},
 		{name: "new_both_empty", inBase: false, inProject: true, project: "", inWorker: true, worker: "", want: outNoop},
 		{name: "new_both_same", inBase: false, inProject: true, project: "same\n", inWorker: true, worker: "same\n", want: outNoop},
 		{name: "new_both_project_empty_worker_filled", inBase: false, inProject: true, project: "", inWorker: true, worker: "w\n", want: outMerge, wantMerged: "w\n"},
@@ -500,12 +494,12 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 			if tc.inProject && !tc.projectModeSet && projMode == 0 {
 				projMode = 0o644
 			}
-			project := promotePrimarySnapshot{exists: tc.inProject, content: projBytes, mode: projMode}
+			project := promotePrimarySnapshot{exists: tc.inProject, content: checkpoint.HeldContent(projBytes), mode: projMode}
 			var live *liveLanding
 			if tc.workerModeSet || tc.workerMode != 0 {
-				live = &liveLanding{worker: promotePrimarySnapshot{exists: tc.inWorker, content: workerBytes, mode: tc.workerMode}}
+				live = &liveLanding{worker: promotePrimarySnapshot{exists: tc.inWorker, content: checkpoint.HeldContent(workerBytes), mode: tc.workerMode}}
 			}
-			v := assessFileContent(ctx, "f.txt", baseline, project, live, workerBytes, tc.inWorker)
+			v := assessFileContent(ctx, "f.txt", baseline, project, live, checkpoint.HeldContent(workerBytes), tc.inWorker)
 
 			var got outcome
 			switch {
@@ -521,8 +515,8 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("outcome = %s (verdict=%+v), want %s", got, v, tc.want)
 			}
-			if tc.want == outMerge && v.merged != tc.wantMerged {
-				t.Fatalf("merged = %q, want %q", v.merged, tc.wantMerged)
+			if tc.want == outMerge && string(v.landed.Body) != tc.wantMerged {
+				t.Fatalf("landed = %q, want %q", v.landed.Body, tc.wantMerged)
 			}
 		})
 	}

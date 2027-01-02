@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -292,7 +293,6 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationPromoteProject, s.Admin.Project.Promotion.HandlePromoteProject)
 	s.registerV1Operation(r, operationCancelProjectPromotion, s.Admin.Project.Promotion.HandleCancelProjectPromotion)
 	s.registerV1Operation(r, operationAttachProjectRoot, s.Admin.Project.Roots.HandleAttachProjectRoot)
-	s.registerV1Operation(r, operationDetachProjectRoot, s.Admin.Project.Roots.HandleDetachProjectRoot)
 	s.registerV1Operation(r, operationUpdateProjectRoot, s.Admin.Project.Roots.HandleUpdateProjectRoot)
 	s.registerV1Operation(r, operationGetProjectSource, s.Sources.Workspace.HandleGetProjectSource)
 	s.registerV1Operation(r, operationGetSourceWorkspace, s.Sources.Workspace.HandleGetSourceWorkspace)
@@ -491,7 +491,7 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationUpdateLimitsSettings, s.Admin.Settings.HandleUpdateLimits)
 	s.registerV1Operation(r, operationGetReviewSettings, s.Admin.Settings.HandleGetReview)
 	s.registerV1Operation(r, operationUpdateReviewSettings, s.Admin.Settings.HandleUpdateReview)
-	s.registerV1Operation(r, operationSkipReviewPath, s.Admin.Settings.HandleSkipReviewPath)
+	s.registerV1Operation(r, operationDeleteReviewSkip, s.Admin.Settings.HandleDeleteReviewSkip)
 	s.registerV1Operation(r, operationGetFileSummariesSettings, s.Admin.Settings.HandleGetFileSummariesSettings)
 	s.registerV1Operation(r, operationUpdateFileSummariesSettings, s.Admin.Settings.HandleUpdateFileSummariesSettings)
 	s.registerV1Operation(r, operationGetPowerSettings, s.Admin.Settings.HandleGetPowerSettings)

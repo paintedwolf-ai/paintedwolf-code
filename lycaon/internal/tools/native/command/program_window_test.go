@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -45,6 +47,7 @@ type windowFixture struct {
 	*programtest.Fixture
 	ledger             *sourceledger.Store
 	opener             *countingOpener
+	clock              programtest.HeldClock
 	continuousCoverage atomic.Bool
 }
 
@@ -71,6 +74,10 @@ func (o *countingOpener) OpenCommandWindow(ctx context.Context, in sourceledger.
 	return win, err
 }
 
+func (o *countingOpener) PlaceScratch(ctx context.Context, projectID, sessionID, dir string) error {
+	return o.inner.PlaceScratch(ctx, projectID, sessionID, dir)
+}
+
 func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 	t.Helper()
 	repochangetest.Acquire(t)
@@ -82,8 +89,9 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 		configure(tc)
 		tc.Source.Commands = opener
 	}
-	f.Runtime.ParkThreshold = time.Hour
-	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener}
+	clock := programtest.NewHeldClock()
+	f.Runtime.Clock, f.Runtime.ParkThreshold = clock, time.Hour
+	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener, clock: clock}
 	// Retire each observed stream to exercise settlement without coverage.
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
 		if event.ProjectDir == f.Dir && slices.Contains(event.Sources(), repochange.SourceWatcher) && !fixture.continuousCoverage.Load() {
@@ -133,17 +141,36 @@ func (f *windowFixture) forcePass(t *testing.T, paths ...string) {
 	var generation int
 	testutil.FailErr(t, "read roots generation", f.Database.QueryRowContext(t.Context(), `SELECT roots_generation FROM projects WHERE id = ?`, testdbseed.DefaultProjectID).Scan(&generation))
 	testutil.FailErr(t, "force inventory pass", f.ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
-		ProjectID: testdbseed.DefaultProjectID, RootsGeneration: generation, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true, Wait: true,
+		ProjectID: testdbseed.DefaultProjectID, RootsGeneration: generation, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true,
 	}))
 }
 
 func TestProgramWindowACCW01UntrustedTokenSettlesBeforeTheResult(t *testing.T) {
 	f := newWindowFixture(t, sourceledger.Timing{})
+	out := &tools.ToolInvocationOut{}
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Effects.Out = out
+	}
+	if outcome := f.run(t, `external -- /bin/sh -c true`); outcome.Status != 0 || out.FilesChanged() {
+		t.Fatalf("outcome = %+v, files changed = %t after a program that wrote nothing", outcome, out.FilesChanged())
+	}
 	outcome := f.run(t, writeGen)
 	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || !outcome.SourceWindow.Settled {
 		t.Fatalf("outcome = %+v, want a settled source window", outcome)
 	}
+	if !out.FilesChanged() {
+		t.Fatal("the program's write does not count as a change of its call")
+	}
 	f.wantWindowEffect(t, "gen.txt", outcome.SourceWindow.ID)
+}
+
+// lateEffects passes on what a program adds to its call after the result.
+type lateEffects struct{ arrived chan tools.ProgramEffects }
+
+func (e lateEffects) AppendProgramEffects(_ context.Context, _, _ string, effects tools.ProgramEffects) {
+	e.arrived <- effects
 }
 
 func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
@@ -155,6 +182,8 @@ func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
 		configure(tc)
 		tc.Effects.Out = out
 	}
+	late := lateEffects{arrived: make(chan tools.ProgramEffects, 1)}
+	f.Runtime.Effects = late
 	f.continuousCoverage.Store(true)
 	repochangetest.Watch(t, f.Dir)
 	t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
@@ -173,6 +202,9 @@ func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: f.Dir, Kind: repochange.WorktreeChanged, Paths: []string{"gen.txt"}, Source: repochange.SourceWatcher})
 	close(gate)
 	testutil.AwaitClosed(t, "window settles", listed[0].Settled)
+	if effects := testutil.Receive(t, "the settled window's change", late.arrived); !effects.FilesChanged {
+		t.Fatalf("late effects = %+v, want a change", effects)
+	}
 	if listed := f.ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session); len(listed) != 0 {
 		t.Fatalf("settled window still listed: %+v", listed)
 	}
@@ -288,11 +320,63 @@ func TestProgramWindowACCW04WorkerBranchOpensNone(t *testing.T) {
 	}
 }
 
+// Open views re-read a chat's places when the project signals a change, so a
+// scratch folder that a command filled is listed by the time of that signal.
+func TestCommandListsTheScratchItFilled(t *testing.T) {
+	lead := func(*testing.T, *windowFixture) {}
+	cases := []struct {
+		name    string
+		prepare func(t *testing.T, f *windowFixture)
+		file    string
+		want    bool
+	}{
+		{"the chat's command", lead, "notes.md", true},
+		{"no window could open", func(_ *testing.T, f *windowFixture) {
+			f.opener.before = func(context.Context) error { return errors.New("reconcile unavailable") }
+		}, "notes.md", true},
+		{"a worker's command", func(t *testing.T, f *windowFixture) {
+			testdbseed.InsertChildSession(t, f.Database, "worker-session", f.Session)
+			f.Session = "worker-session"
+			configure := f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+				tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, validBranchWorkspace{}
+			}
+		}, "notes.md", true},
+		{"program temp only", lead, enginepaths.ProgramTempDirName + "/a.o", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWindowFixture(t, sourceledger.Timing{})
+			chat := f.Session
+			tc.prepare(t, f)
+			anchor, _ := projectroot.OutsideRel(f.ScratchDir)
+			listed := func() bool {
+				locations, err := f.ledger.ChatLocations(t.Context(), chat)
+				return err == nil && slices.ContainsFunc(locations, func(l sourceledger.ChatLocation) bool { return l.Anchor == anchor && l.Available() })
+			}
+			var signaled atomic.Bool
+			t.Cleanup(sourcefeed.SubscribeAll(func(string, string, sourcefeed.Notice) {
+				if listed() {
+					signaled.Store(true)
+				}
+			}))
+			if outcome := f.run(t, fmt.Sprintf(`external -- /bin/sh -c 'echo notes > %q'`, filepath.Join(f.ScratchDir, tc.file))); outcome.Status != 0 {
+				t.Fatalf("outcome = %+v", outcome)
+			}
+			if listed() != tc.want || signaled.Load() != tc.want {
+				t.Fatalf("listed = %t, signaled = %t, want %t", listed(), signaled.Load(), tc.want)
+			}
+		})
+	}
+}
+
 type validBranchWorkspace struct{}
 
 func (validBranchWorkspace) ValidateMeta(context.Context) error { return nil }
 
-func (validBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (validBranchWorkspace) Watch(func()) func() { return func() {} }
 
 func (f *windowFixture) windowRows(t *testing.T) int {
 	t.Helper()
@@ -662,7 +746,7 @@ func TestProgramWindowSpansAPark(t *testing.T) {
 	if len(listed) != 1 || listed[0].Closing {
 		t.Fatalf("open windows while parked = %+v", listed)
 	}
-	final := parked.park.Interrupt(t.Context())
+	final := parked.park.Interrupt(t.Context()).Result
 	testutil.FailErr(t, "settle parked program", testutil.Receive(t, "parked program settles", parked.settled).err)
 	outcome := decodeOutcome(t, final)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != listed[0].ID || !outcome.SourceWindow.Settled {
@@ -693,7 +777,7 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 	}
 	f.forcePass(t, "notes.md", "gen.txt")
 
-	final := parked.park.Interrupt(t.Context())
+	final := parked.park.Interrupt(t.Context()).Result
 	testutil.FailErr(t, "settle parked program", testutil.Receive(t, "parked program settles", parked.settled).err)
 	outcome := decodeOutcome(t, final)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != windowID || !outcome.SourceWindow.Settled {
@@ -812,11 +896,6 @@ func TestPublishedNoChangeWindowSurvivesSettlementAndRestart(t *testing.T) {
 		if folder.State != api.SourceWindowCoverageComplete {
 			t.Fatalf("unexpected observation gap %+v", folder)
 		}
-	}
-	var objects int
-	testutil.FailErr(t, "count pinned objects", reopened.QueryRowContext(ctx, "SELECT count(*) FROM source_command_window_objects WHERE window_id = ?", window).Scan(&objects))
-	if objects != 0 {
-		t.Fatalf("pinned objects = %d", objects)
 	}
 	testutil.FailErr(t, "delete chat", chat.Sessions.Delete(ctx, f.Session))
 	collected, err := db.New(reopened).DeleteUnreferencedEndedSourceCommandWindows(ctx)

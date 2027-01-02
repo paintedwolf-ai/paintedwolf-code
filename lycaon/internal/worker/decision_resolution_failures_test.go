@@ -20,21 +20,22 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 	t.Helper()
 	database := testdbfixture.Open(t, "decision.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child", "parent")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at)
 		VALUES ('job', ?, 'parent', 'child', 'implementer', 'held', 'decision', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed held job", err)
+	testdbseed.InsertWorkerRound(t, database, "job")
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read normalized decision", err)
-	testutil.FailErr(t, "record delivered outcome", db.New(database).MarkWorkerOutcomeDelivered(t.Context(), db.MarkWorkerOutcomeDeliveredParams{
-		WorkerJobID: "job", DeliveredAt: time.Now().UTC().Format(time.RFC3339Nano),
-	}))
-	messages := sessionstore.NewSQL(database)
 	queue := NewSQLServices(database, 1).Queue
+	testutil.FailErr(t, "record delivered outcome", queue.MarkOutcomeDelivered(t.Context(), "job"))
+	messages := sessionstore.NewSQL(database)
 	outbox := eventoutbox.New(database, nil)
 	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)
@@ -42,7 +43,7 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 }
 
 func TestDecisionResolutionPersistenceFailuresPreserveRetry(t *testing.T) {
-	for _, operation := range []string{"UPDATE ON worker_jobs", "DELETE ON worker_outcome_deliveries", "INSERT ON event_outbox", "DELETE ON worker_decisions"} {
+	for _, operation := range []string{"UPDATE ON worker_jobs", "INSERT ON event_outbox", "DELETE ON worker_decisions"} {
 		t.Run(operation, func(t *testing.T) {
 			database, resolver, decision := decisionFailureFixture(t)
 			_, err := database.ExecContext(t.Context(), "CREATE TRIGGER reject_resolution BEFORE "+operation+" BEGIN SELECT RAISE(ABORT, 'injected decision failure'); END")
@@ -56,7 +57,7 @@ func TestDecisionResolutionPersistenceFailuresPreserveRetry(t *testing.T) {
 			if status != "held" {
 				t.Fatalf("failed answer resumed job: %s", status)
 			}
-			for table, want := range map[string]int{"worker_decisions": 1, "worker_outcome_deliveries": 1, "messages": 0, "event_outbox": 0} {
+			for table, want := range map[string]int{"worker_decisions": 1, "messages": 0, "event_outbox": 0} {
 				var count int
 				testutil.FailErr(t, "read rolled-back "+table, database.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&count))
 				if count != want {

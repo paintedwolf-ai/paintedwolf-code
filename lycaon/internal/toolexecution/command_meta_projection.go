@@ -18,6 +18,7 @@ var (
 	commandEffectMutation     = mustCommandEffect(toolcontract.CommandMutation)
 	commandEffectExternalExec = mustCommandEffect(toolcontract.CommandExternalExec)
 	commandEffectNetwork      = mustCommandEffect(toolcontract.CommandNetworkEgress)
+	readOnlyEffects           = mustCommandEffect(toolcontract.CommandReadOnly)
 )
 
 func mustCommandEffect(classes ...toolcontract.CommandEffectClass) toolcontract.CommandEffects {

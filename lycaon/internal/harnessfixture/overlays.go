@@ -212,13 +212,8 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, tasks worker.
 			return PreparedOverlay{}, fmt.Errorf("prepared worker did not reach its declared validation outcome")
 		}
 	}
-	// Fixture results arrive with the initial prompt. Acknowledge their delivery
-	// before settlement so the live poller cannot wake an unprompted coordinator.
-	if err := queue.MarkOutcomeDelivered(ctx, id); err != nil {
-		return PreparedOverlay{}, err
-	}
 	branch.ClaimToken = claimed.ClaimToken
-	completed, err := queue.Complete(ctx, branch, api.WorkerResult{
+	completed, err := queue.CompleteDelivered(ctx, branch, api.WorkerResult{
 		Status: string(status), Summary: overlay.Label,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: status, FilesModified: paths,
 			RemainingRisk: []string{"Changes have not been integrated."}},
@@ -230,8 +225,11 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, tasks worker.
 		return PreparedOverlay{}, fmt.Errorf("fixture lost its worker claim")
 	}
 	settled, ok := tasks.Get(id)
-	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
-		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result and pending overlay")
+	if !ok || settled.Status != api.WorkerStatusComplete || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
+		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result")
+	}
+	if settled.MergeStatus != api.WorkerMergeStatusPending {
+		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its pending overlay")
 	}
 
 	base, err := baseDigest(ctx, branch)

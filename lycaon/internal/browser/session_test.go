@@ -174,8 +174,8 @@ func readPIDFile(t *testing.T, path string) int {
 }
 
 func TestSessionAndPoolHelpers(t *testing.T) {
-	if got := profileParent(""); got == "" {
-		t.Fatal("expected fallback temp dir")
+	if got, ok := profileParent(""); ok || got == "" {
+		t.Fatalf("expected fallback temp dir, got (%q, %v)", got, ok)
 	}
 	if got := trimBuf(strings.Repeat("x", 2500)); len(got) != 2000 {
 		t.Fatalf("expected truncated buffer of 2000 bytes, got %d", len(got))

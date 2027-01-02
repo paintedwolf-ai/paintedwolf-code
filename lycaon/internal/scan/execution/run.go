@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -37,18 +38,13 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		r.failWithCode(ctx, job, scanbase.FailurePathsUnavailable, err)
 		return
 	}
-	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.CanonicalPath, job.ScannerID, job.Categories...)
+	worker, err := r.workerSource(ctx, job)
 	if err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+		r.fail(ctx, job, err)
 		return
 	}
-	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)
-	strictManifest := job.ExecutionManifest != nil && job.ExecutionManifest.DefinitionFingerprint != ""
-	if err != nil || (strictManifest && (job.ExecutionFingerprint == "" || currentFingerprint != job.ExecutionFingerprint)) {
-		if err == nil {
-			err = fmt.Errorf("captured scanner definition no longer matches selected definition")
-		}
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+	contract, ok := r.capturedContract(ctx, job, worker)
+	if !ok {
 		return
 	}
 	policy := contract.Runtime.Normalized()
@@ -81,8 +77,9 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	job.Runtime = runtimePolicyAPI(policy)
 	job.StartedAt = &startedAt
-	source, ok := r.resolveScanSource(ctx, job, contract, livePaths)
-	if !ok {
+	listsDeletions := len(job.DeletedPaths) > 0
+	source, resolved := r.resolveScanSource(ctx, job, contract, livePaths)
+	if !resolved {
 		return
 	}
 	defer func() { _ = os.RemoveAll(source.ProjectDir) }()
@@ -97,7 +94,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	defer stopScan()
 	var result *scanoutput.Result
 	engineRan := false
-	if job.TargetKind == api.ScanTargetPaths && len(livePaths) == 0 && len(job.DeletedPaths) > 0 {
+	if job.TargetKind == api.ScanTargetPaths && len(source.Paths) == 0 && listsDeletions {
 		result = &scanoutput.Result{Categories: append([]api.ScanCategory(nil), job.Categories...)}
 	} else {
 		result, err = r.runInChunks(scanCtx, job, req)
@@ -106,13 +103,16 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	r.reconcileSoftRuntime(ctx, job, policy, startedAt)
 	if ctx.Err() != nil || errors.Is(scanCtx.Err(), context.Canceled) {
 		reason := "scan interrupted"
+		code := scanbase.FailureInterrupted
 		if preempted := r.preemptionReason(job.ID); preempted != "" {
 			reason = preempted
+			code = "SCAN_CANCELED"
 		}
 		if r.Settings != nil && !r.Settings.Effective().Enabled {
 			reason = scannersDisabledReason
+			code = "SCAN_CANCELED"
 		}
-		r.cancel(ctx, job, reason)
+		r.cancelWithCode(ctx, job, code, reason)
 		return
 	}
 	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
@@ -132,23 +132,18 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		return
 	}
 	scanoutput.NormalizeResultPaths(result, source.ProjectDir)
-	if engineRan {
+	if engineRan && worker == nil {
 		r.cacheCurrentFindings(scanCtx, job, contract, result)
 	}
+	// What the capture could not read is a gap of the scan like any other.
+	result.Warnings = append(result.Warnings, source.Unread...)
 	coverage := scanoutput.CoverageForResult(result, job.SourceCaptureQuality, job.SourceAdmissionMode)
-	baseDelta := r.compareWithBase(scanCtx, job, contract, result)
-	if !r.ingestScanResult(ctx, job, result, contract) {
+	baseDelta := r.compareWithBase(scanCtx, job, contract, result, scanbase.AbsenceOf(job, coverage, filesReadInFull(job, result)))
+	findings, ok := r.ingestScanResult(ctx, job, worker, result, contract)
+	if !ok {
 		return
 	}
-	ingested, err := r.reads.Get(ctx, job.ID)
-	if err != nil || ingested == nil {
-		if err == nil {
-			err = fmt.Errorf("scan disappeared before terminal commit")
-		}
-		r.failWithCode(ctx, job, scanbase.FailureCommit, err)
-		return
-	}
-	won, err := r.markCompleteWithAuthority(ctx, job, result, ingested.Findings, result.Warnings, coverage)
+	won, err := r.markCompleteWithAuthority(ctx, job, result, findings, result.Warnings, coverage)
 	if err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureCommit, err)
 		return
@@ -161,16 +156,38 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	// Finish history and notification with the bounded terminal lifetime.
 	ctx, stopTerminal := terminalCallbackContext(ctx)
 	defer stopTerminal()
-	updated, _ := r.reads.Get(ctx, job.ID)
-	if updated == nil {
-		job.Status = api.CodeScanStatusComplete
-		if result != nil {
-			job.FindingsCount = result.FindingsCount
-		}
+	r.recordFindingHistoryWithBase(ctx, job, result, worker, baseDelta)
+	updated, err := r.reads.Get(ctx, job.ID)
+	if err != nil || updated == nil {
+		slog.WarnContext(ctx, "read completed scan", "scan_id", job.ID, "error", err)
 		updated = job
 	}
-	r.recordFindingHistoryWithBase(ctx, updated, baseDelta)
-	r.notifyTerminal(ctx, updated)
+	r.notifyTerminalForWorker(ctx, updated, worker)
+}
+
+// capturedContract returns the scanner definition of the job. It fails the job
+// where the definition cannot be read or is not the one that the job captured.
+func (r *Runner) capturedContract(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource) (scancatalog.ScannerContract, bool) {
+	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, scanbase.PolicyRoot(job.CanonicalPath, worker), job.ScannerID, job.Categories...)
+	if err != nil {
+		code := scanbase.FailureDefinitionChanged
+		var unread *scancatalog.UnreadSelectionError
+		if errors.As(err, &unread) {
+			code = scanbase.FailureSelectionUnread
+		}
+		r.failWithCode(ctx, job, code, err)
+		return contract, false
+	}
+	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)
+	strictManifest := job.ExecutionManifest != nil && job.ExecutionManifest.DefinitionFingerprint != ""
+	if err != nil || (strictManifest && (job.ExecutionFingerprint == "" || currentFingerprint != job.ExecutionFingerprint)) {
+		if err == nil {
+			err = fmt.Errorf("captured scanner definition no longer matches selected definition")
+		}
+		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+		return contract, false
+	}
+	return contract, true
 }
 
 func runtimePolicyAPI(policy scancatalog.RuntimePolicy) *api.ScanRuntimePolicy {

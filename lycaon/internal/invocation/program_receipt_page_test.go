@@ -50,9 +50,8 @@ func TestProgramPageCarriesChildOutputsJobsAndConflicts(t *testing.T) {
 	writeID, backgroundID := conflictedWrite(t, f)
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore empty output set", lifetime.Restore(t.Context()))
 	attachStream(t, f, lifetime, store, quota, backgroundID, "stdout", "output:first-stdout", "first run", 16)
 	attachStream(t, f, lifetime, store, quota, backgroundID, "stdout", "output:latest-stdout", "x"+strings.Repeat("é", 3000), 16<<10)
 	attachStream(t, f, lifetime, store, quota, backgroundID, "stderr", "output:stderr", "warning: slow", 64)

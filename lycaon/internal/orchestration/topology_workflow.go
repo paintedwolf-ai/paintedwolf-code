@@ -71,7 +71,6 @@ func workflowFieldsFromState(wf *workflowRunContext) (workflowID, workflowVersio
 	}
 	return strings.TrimSpace(wf.id), strings.TrimSpace(wf.version), strings.TrimSpace(wf.runID)
 }
-
 func settledWorkerIDs(units []*TopologyUnit) []string {
 	ids := make([]string, 0, len(units))
 	for _, u := range units {
@@ -103,7 +102,7 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if runID == "" {
 		return nil
 	}
-	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, map[string][]string{stage: workerIDs}, designForkCriterion); err != nil {
+	if err := o.recordTopologyStages(ctx, runID, map[string]string{stage: output}, map[string][]string{stage: workerIDs}, designForkCriterion); err != nil {
 		return err
 	}
 	if len(state.stagePhases) > 0 {

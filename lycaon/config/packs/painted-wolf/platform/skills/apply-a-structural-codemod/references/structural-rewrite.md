@@ -1,39 +1,32 @@
 # Structural rewrite reference
 
-Maintained sources of truth: command help for text-search syntax and the `code_rewrite` schema for structural patterns, replacements, and supported grammars, and the project's own verification policy for completion. Tool confinement, write scope, mutation receipts, and structured rejection `Code:` values remain authoritative.
+Take search and `sed` syntax from the help of the command, and the checks that finish the work from the project's own rules.
 
-## Pattern shape
+## Match shape
 
-A structural pattern is example syntax representing one complete parser node. `$VALUE` captures one node and `$$$ARGS` captures a sequence. Reuse the same capture names in the replacement when their source text must survive.
+Match enough surrounding syntax to name one construct: the receiver, the call name and its opening delimiter, not a bare identifier. Capture the text that must survive and use it again in the replacement.
 
 ```text
-old_api($VALUE)
-new_api($VALUE)
-
-old_api($$$ARGS)
-new_api($$$ARGS)
+sed -E 's/\bold_api\(([^()]*)\)/new_api(\1)/g' PATH | diff -u PATH -
 ```
 
-Use the singular capture when arity is part of the claim and the sequence capture when arguments should pass through unchanged. Include required receivers, declaration bodies, return forms, delimiters, and surrounding syntax rather than supplying a keyword or node prefix. {% if profile_can_request.command %}Load `command` with `request_tools(need="command")` and use{% else %}Use{% endif %} `command` with `rg PATTERN PATH` when the target is a name, literal, comment, or formatting token rather than syntax shape.
+A regular expression does not balance nested delimiters and does not tell code from strings and comments. When an argument can contain a call, a string with a delimiter, or a line break, {% if profile_has_python %}use a Python program that scans to the matching delimiter; for Python source, locate the nodes with the `ast` module and replace their exact spans.{% else %}do not use one expression for all sites: change those sites one at a time.{% endif %}
 
 ## Safe rewrite loop
 
 1. Bound candidate paths with text search.
-2. Inspect representative source and choose one complete syntax pattern.
-3. Preview that pattern, replacement, paths, recursion setting, and language with `code_rewrite` and `dry_run`.
-4. Inspect structural matches, affected paths, and proposed changes.
-5. Apply exactly the reviewed call.
+2. Inspect representative source and choose one match.
+3. Preview the program's output against each path with `diff -u`.
+4. Compare the changed sites with the search result; explain every site in one and not the other.
+5. Apply exactly the reviewed program to exactly the reviewed paths.
 6. Inspect the resulting diff and verify behavior.
-
-Text-search counts are not structural match counts. Resolve failed or unrenderable replacements in the preview before applying.
 
 ## Stop using one codemod when
 
 - identical syntax has different meanings at different sites;
-- the replacement needs type, import, data-flow, or runtime knowledge the syntax match does not establish;
+- the replacement needs type, import, data-flow, or runtime knowledge the match does not establish;
 - generated or vendored material dominates the matches;
-- one capture would need a different replacement depending on its contents;
-- parsing is unsupported or structurally incomplete for material in scope; or
-- the preview touches any path or node outside the stated change.
+- one capture would need a different replacement depending on its contents; or
+- the preview touches any path or site outside the stated change.
 
-Split along real semantic variants or use targeted edits. Do not compensate with a broader pattern.
+Split along real semantic variants or use targeted edits. Do not compensate with a broader match.

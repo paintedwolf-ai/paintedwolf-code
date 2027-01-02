@@ -3,9 +3,11 @@ package projectcontrol
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -24,13 +26,8 @@ func (m *Service) resolveOwningSessionMeta(
 	cache map[string]hydratedSessionMeta,
 ) hydratedSessionMeta {
 	ownerID := strings.TrimSpace(rootSessionID)
-	if ownerID == "" {
-		ownerID = strings.TrimSpace(sessionID)
-	}
-	if m != nil && (m.sessionStore != nil) && sessionID != "" {
-		if resolved := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sessionID)); resolved != "" {
-			ownerID = resolved
-		}
+	if ownerID == "" && m != nil {
+		ownerID, _ = sessiontree.RootOf(ctx, m.sessionStore, sessionID)
 	}
 	if ownerID == "" {
 		return hydratedSessionMeta{}
@@ -108,7 +105,8 @@ func (m *Service) ListProjectBackground(
 	if projectID == "" {
 		return api.ProjectBackgroundProcessListResponse{}, project.ErrNotFound
 	}
-	p, err := m.projects.Get(ctx, projectID)
+	// A removal can leave a project without folders while its commands still run.
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
 	if err != nil {
 		return api.ProjectBackgroundProcessListResponse{}, err
 	}
@@ -170,7 +168,7 @@ func (m *Service) StopProjectBackgroundProcess(
 	if projectID == "" {
 		return nil, project.ErrNotFound
 	}
-	if _, err := m.projects.Get(ctx, projectID); err != nil {
+	if _, err := project.GetForRemoval(ctx, m.projects, projectID); err != nil {
 		return nil, err
 	}
 	if m.processes == nil {
@@ -196,12 +194,23 @@ func (m *Service) FenceRootBackground(projectID string, folder bgprocess.Folder)
 	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), folder)
 }
 
+// settledStop logs what an otherwise settled stop could not end. Nobody who deletes a
+// project or removes a folder from it can do anything about such a program.
+func settledStop(ctx context.Context, projectID string, err error) error {
+	if !exec.OnlyProgramsLeft(err) {
+		return err
+	}
+	slog.WarnContext(ctx, "a program of a project may still run", "project_id", projectID, "err", err)
+	return nil
+}
+
 // StopProjectBackground stops and removes all background processes in projectID for project deletion.
 func (m *Service) StopProjectBackground(ctx context.Context, projectID string) error {
 	if m == nil || m.processes == nil {
 		return nil
 	}
-	return m.processes.Lifecycle.DisposeProject(ctx, strings.TrimSpace(projectID), bgprocess.TerminationProjectDeleted)
+	err := m.processes.Lifecycle.DisposeProject(ctx, strings.TrimSpace(projectID), bgprocess.TerminationProjectDeleted)
+	return settledStop(ctx, projectID, err)
 }
 
 // AllRunningBackgroundProcesses returns every live background command across all active projects.

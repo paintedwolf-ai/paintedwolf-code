@@ -5,370 +5,353 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
-	rootDetachCancelReason = "folder removed"
+	rootDetachReason       = "folder removal"
+	projectDeleteReason    = "project deletion"
 	forceStopSettleTimeout = 30 * time.Second
 	forceStopPollInterval  = 100 * time.Millisecond
 )
 
-// ForceCancelHooks lets callers supply live document checks and record
-// already-applied side effects for cancellation reporting.
-type ForceCancelHooks struct {
-	ReadDocuments      func(context.Context) ([]RootDependentDocument, error)
-	OnWorkStopped      func()
-	OnOverlayDiscarded func()
-}
-
-// DependentsChangedError reports that new dependents appeared after the caller's
-// confirmed list, so the caller should re-confirm the refreshed set.
-type DependentsChangedError struct {
+// StillInUseError reports work that a forced removal could not end. The folder
+// or project stays until a later attempt ends it.
+type StillInUseError struct {
 	Dependents RootDependents
+	// Unconfirmed is set when work or documents appeared that the person had not
+	// agreed to end.
+	Unconfirmed bool
+	// LeftFiles are the files that the attempt found an interrupted merge to
+	// leave changed, whether or not it then closed the change.
+	LeftFiles []string
+	Err       error
 }
 
-func (e *DependentsChangedError) Error() string {
-	return "in-flight dependents changed while stopping"
+// MergedFiles names the files that interrupted merges leave changed, those of
+// the attempt and those of the changes still open.
+func (e *StillInUseError) MergedFiles() []string {
+	return projectroot.UnionPaths(e.LeftFiles, e.Dependents.MergedFiles())
 }
 
-// ForceStopError reports that one or more dependents could not be stopped or
-// discarded and remain active.
-type ForceStopError struct {
-	Message string
-	Err     error
+func (e *StillInUseError) Error() string {
+	message := "project work did not end"
+	if e.Unconfirmed {
+		message = "project work changed while it was being stopped"
+	} else if running := e.Dependents.Running(); len(running) > 0 {
+		message = "could not stop " + strings.Join(running, ", ")
+	}
+	if e.Err != nil {
+		message += ": " + e.Err.Error()
+	}
+	return message
 }
 
-func (e *ForceStopError) Error() string { return e.Message }
-func (e *ForceStopError) Unwrap() error { return e.Err }
+func (e *StillInUseError) Unwrap() error { return e.Err }
 
-// ForceCancelForRootDetach cleanly stops every dependent before the root row is removed.
-func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootID string, dependents RootDependents, detachedPath string, hooks ...ForceCancelHooks) error {
+// ForceCancelHooks connects a forced removal with what its caller keeps.
+type ForceCancelHooks struct {
+	// ReadDocuments lists the open documents, which can change while work stops.
+	ReadDocuments func(context.Context) ([]RootDependentDocument, error)
+	// OnWorkStopped runs before anything is asked to stop.
+	OnWorkStopped func()
+	// OnOverlayDiscarded runs after each change that was given up.
+	OnOverlayDiscarded func()
+	// LeavesChanged records files that interrupted merges leave changed, before
+	// the changes that name them are closed.
+	LeavesChanged func([]string) error
+}
+
+func (h ForceCancelHooks) withDefaults() ForceCancelHooks {
+	nothing := func() {}
+	if h.OnWorkStopped == nil {
+		h.OnWorkStopped = nothing
+	}
+	if h.OnOverlayDiscarded == nil {
+		h.OnOverlayDiscarded = nothing
+	}
+	if h.LeavesChanged == nil {
+		h.LeavesChanged = func([]string) error { return nil }
+	}
+	return h
+}
+
+// ForceCancelForRootDetach ends the confirmed dependents of a root and returns
+// the ended work. An error leaves the root to stay.
+func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootID string, confirmed RootDependents, hooks ForceCancelHooks) (RootDependents, error) {
 	if m == nil {
-		return fmt.Errorf("session manager not configured")
+		return RootDependents{}, fmt.Errorf("session manager not configured")
 	}
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
 	if projectID == "" || rootID == "" {
-		return fmt.Errorf("project_id and root_id required")
+		return RootDependents{}, fmt.Errorf("project_id and root_id required")
 	}
-	reason := rootDetachCancelReason
-	if path := strings.TrimSpace(detachedPath); path != "" {
-		reason = fmt.Sprintf("%s: %s", rootDetachCancelReason, path)
+	roots, err := m.projectRoots(ctx, projectID)
+	if err != nil {
+		return RootDependents{}, err
 	}
-	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationRootDetached)
-	var h ForceCancelHooks
-	if len(hooks) > 0 {
-		h = hooks[0]
+	detached, ok := projectroot.RootRefByID(roots, rootID)
+	if !ok {
+		return RootDependents{}, fmt.Errorf("%w: %s", project.ErrRootNotFound, rootID)
 	}
-	return m.forceCancelDependents(ctx, projectID, rootID, dependents, reason, detachedPath, h)
+	return m.forceCancelDependents(ctx, forcedRemoval{
+		projectID: projectID, folder: bgprocess.Folder{RootID: rootID, Dir: detached.Path},
+		reason:      fmt.Sprintf("%s: %s", rootDetachReason, detached.Path),
+		termination: bgprocess.TerminationRootDetached,
+		hooks:       hooks.withDefaults(),
+	}, confirmed)
 }
 
-// ForceCancelForProjectDelete stops dependents across every root before project delete.
-func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID string, dependents RootDependents, hooks ...ForceCancelHooks) error {
+// ForceCancelForProjectDelete ends the confirmed dependents of a project before
+// it is deleted and returns the ended work. An error leaves the project to stay.
+func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID string, confirmed RootDependents, hooks ForceCancelHooks) (RootDependents, error) {
 	if m == nil {
-		return fmt.Errorf("session manager not configured")
+		return RootDependents{}, fmt.Errorf("session manager not configured")
 	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return fmt.Errorf("project_id required")
+		return RootDependents{}, fmt.Errorf("project_id required")
 	}
-	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationProjectDeleted)
-	var h ForceCancelHooks
-	if len(hooks) > 0 {
-		h = hooks[0]
-	}
-	return m.forceCancelDependents(ctx, projectID, "", dependents, "project deleted", "", h)
+	return m.forceCancelDependents(ctx, forcedRemoval{
+		projectID: projectID, reason: projectDeleteReason,
+		termination: bgprocess.TerminationProjectDeleted,
+		hooks:       hooks.withDefaults(),
+	}, confirmed)
 }
 
-func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID string, dependents RootDependents, reason, detachedPath string, hooks ForceCancelHooks) error {
-	var roots []projectroot.RootRef
-	if m.projects != nil {
-		if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-			roots = p.SourceRoots()
-		}
+func (m *Service) projectRoots(ctx context.Context, projectID string) ([]projectroot.RootRef, error) {
+	if m.projects == nil {
+		return nil, fmt.Errorf("project registry not configured")
 	}
-	detachedLabel := ""
-	if rootID != "" {
-		if detached, ok := projectroot.RootRefByID(roots, rootID); ok {
-			if strings.TrimSpace(detachedPath) == "" {
-				detachedPath = detached.Path
-			}
-			detachedLabel = detached.Label
-		}
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
+	if err != nil {
+		return nil, err
 	}
+	return p.SourceRoots(), nil
+}
 
-	// Phase 1: stop all running items (commands, confirmed workers, chats),
-	// continuing past errors and leaving unmerged overlays untouched.
-	var stopErrs []error
-	recordStop := func() {
-		if hooks.OnWorkStopped != nil {
-			hooks.OnWorkStopped()
-		}
-	}
-	if m.processes != nil && len(dependents.BackgroundProcesses) > 0 {
-		stopReason := bgprocess.TerminationRootDetached
-		if rootID == "" {
-			stopReason = bgprocess.TerminationProjectDeleted
-		}
-		handles := make([]bgprocess.RootProcess, 0, len(dependents.BackgroundProcesses))
-		for _, proc := range dependents.BackgroundProcesses {
-			handles = append(handles, bgprocess.RootProcess{
-				Handle:    proc.Handle,
-				SessionID: proc.SessionID,
-			})
-		}
-		recordStop()
-		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), bgprocess.Folder{RootID: rootID, Dir: detachedPath}, handles, stopReason); err != nil {
-			stopErrs = append(stopErrs, err)
-		}
-	}
-	if m.workerAbort != nil && len(dependents.Workers) > 0 {
-		jobIDs := make([]string, 0, len(dependents.Workers))
-		for _, w := range dependents.Workers {
-			if id := strings.TrimSpace(w.JobID); id != "" {
-				jobIDs = append(jobIDs, id)
-			}
-		}
-		if len(jobIDs) > 0 {
-			recordStop()
-			if err := m.workerAbort.AbortWorkerJobs(ctx, projectID, jobIDs, reason); err != nil {
-				stopErrs = append(stopErrs, err)
-			}
-		}
-	}
-	for _, sess := range dependents.Sessions {
-		sessionID := strings.TrimSpace(sess.SessionID)
-		if sessionID == "" {
-			continue
-		}
-		recordStop()
-		if err := m.stops.Abort(ctx, sessionID, reason); err != nil {
-			stopErrs = append(stopErrs, fmt.Errorf("abort session %s: %w", sessionID, err))
-			continue
-		}
-		m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionTurnError)
-	}
+// forcedRemoval is a removal that ends the work of what it takes away. Without
+// a rootID it takes the project.
+type forcedRemoval struct {
+	projectID   string
+	folder      bgprocess.Folder
+	reason      string
+	termination bgprocess.TerminationReason
+	hooks       ForceCancelHooks
+}
 
-	// Phase 2: poll the live dependents list until everything confirmed is gone
-	// (up to 30 seconds, cancellable). Items already gone are done, new or
-	// changed items (including open documents) require re-confirmation, and any
-	// item still running after the deadline fails with its name before any
-	// overlay is discarded.
-	var live RootDependents
+// forceCancelDependents stops everything that runs before it gives up a change,
+// so that a stop that fails costs no result of a worker.
+func (m *Service) forceCancelDependents(ctx context.Context, removal forcedRemoval, confirmed RootDependents) (RootDependents, error) {
+	ctx = bgprocess.WithTerminationReason(ctx, removal.termination)
+	stopErr := m.stopConfirmed(ctx, removal, confirmed)
+	open, err := m.awaitStopped(ctx, removal, confirmed, stopErr)
+	if err != nil {
+		return RootDependents{}, err
+	}
+	// Closing a change also closes the ones built on it, whose files only this list names.
+	if err := removal.hooks.LeavesChanged(open.MergedFiles()); err != nil {
+		return RootDependents{}, err
+	}
+	givenUp, leftFiles, giveUpErr := m.giveUpChanges(ctx, open.Overlays, removal)
+	left, err := m.CurrentDependents(ctx, removal.projectID, removal.folder.RootID, nil)
+	if err := errors.Join(giveUpErr, err); left.HasAny() || err != nil {
+		if left.HasAny() || len(leftFiles) > 0 {
+			left.Documents = open.Documents
+			err = &StillInUseError{Dependents: left, LeftFiles: leftFiles, Err: err}
+		}
+		return RootDependents{}, err
+	}
+	stopped, err := m.stoppedWorkers(ctx, removal.projectID, confirmed.Workers)
+	if err != nil {
+		return RootDependents{}, err
+	}
+	ended := confirmed
+	ended.Workers, ended.Overlays = stopped, givenUp
+	return ended, nil
+}
+
+func (m *Service) stopConfirmed(ctx context.Context, removal forcedRemoval, confirmed RootDependents) error {
+	if len(confirmed.Sessions)+len(confirmed.Workers)+len(confirmed.BackgroundProcesses) > 0 {
+		removal.hooks.OnWorkStopped()
+	}
+	// Turns end first, since they start workers and merge changes.
+	errs := []error{m.stopTurns(ctx, confirmed.Sessions, removal.reason)}
+	if m.workerAbort != nil && len(confirmed.Workers) > 0 {
+		jobs := make([]string, 0, len(confirmed.Workers))
+		for _, w := range confirmed.Workers {
+			jobs = append(jobs, w.JobID)
+		}
+		errs = append(errs, m.workerAbort.AbortWorkerJobs(ctx, removal.projectID, jobs, removal.reason))
+	}
+	if len(confirmed.BackgroundProcesses) > 0 {
+		errs = append(errs, m.stopCommands(ctx, removal.projectID, removal.folder, removal.termination, confirmed.BackgroundProcesses))
+	}
+	return errors.Join(errs...)
+}
+
+// awaitStopped waits until nothing runs any more and returns the open changes
+// and documents. What a stop reported does not matter once its work is gone.
+func (m *Service) awaitStopped(ctx context.Context, removal forcedRemoval, confirmed RootDependents, stopErr error) (RootDependents, error) {
 	deadline := time.Now().Add(forceStopSettleTimeout)
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return RootDependents{}, err
 		}
-		var err error
-		live, err = m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
+		live, err := m.CurrentDependents(ctx, removal.projectID, removal.folder.RootID, removal.hooks.ReadDocuments)
 		if err != nil {
-			return err
+			return RootDependents{}, errors.Join(stopErr, err)
 		}
-		if hasUnconfirmedDependents(dependents, live) {
-			return &DependentsChangedError{Dependents: live}
+		if confirmed.Adds(live) {
+			return RootDependents{}, &StillInUseError{Dependents: live, Unconfirmed: true}
 		}
-		names := stillRunningDependentNames(live)
-		if len(names) == 0 {
-			break
+		if len(live.Running()) == 0 {
+			return live, nil
 		}
 		if !time.Now().Before(deadline) {
-			joined := errors.Join(stopErrs...)
-			msg := fmt.Sprintf("could not stop %s", strings.Join(names, ", "))
-			if joined != nil {
-				msg = fmt.Sprintf("%s: %v", msg, joined)
-			}
-			return &ForceStopError{Message: msg, Err: joined}
+			return RootDependents{}, &StillInUseError{Dependents: live, Err: stopErr}
 		}
 		timer := time.NewTimer(forceStopPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return RootDependents{}, ctx.Err()
 		case <-timer.C:
 		}
 	}
-
-	// Phase 3: discard unmerged overlays last, only after all running items are gone.
-	for _, overlay := range live.Overlays {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		sessionID := strings.TrimSpace(overlay.SessionID)
-		overlayID := strings.TrimSpace(overlay.OverlayID)
-		var err error
-		switch {
-		case overlay.Unreadable:
-			if m.overlayPromoter == nil {
-				return errors.New("worker results are not configured")
-			}
-			err = m.overlayPromoter.GiveUpChanges(ctx, overlay.SessionID, overlay.JobID)
-		case sessionID == "" || overlayID == "":
-			continue
-		default:
-			_, err = m.RejectOverlay(ctx, sessionID, overlayID, reason)
-			if err != nil && overlay.Landing && m.overlayPromoter != nil {
-				err = m.overlayPromoter.GiveUpChanges(ctx, sessionID, overlay.JobID)
-			}
-		}
-		if err != nil {
-			after, recheckErr := m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
-			if recheckErr != nil {
-				return recheckErr
-			}
-			if containsOverlay(after.Overlays, overlayID) {
-				return &ForceStopError{
-					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", cmp.Or(overlay.Worker, overlayID), err),
-					Err:     err,
-				}
-			}
-			continue
-		}
-		if hooks.OnOverlayDiscarded != nil {
-			hooks.OnOverlayDiscarded()
-		}
-	}
-	if rootID != "" {
-		m.enqueueRootDetachCanceledKick(ctx, projectID, rootID, detachedLabel, dependents)
-	}
-	return nil
 }
 
-// RecheckProjectDependents reads live dependents across the whole project,
-// including open documents from readDocuments when provided.
-func (m *Service) RecheckProjectDependents(ctx context.Context, projectID string, readDocuments func(context.Context) ([]RootDependentDocument, error)) (RootDependents, error) {
-	return m.recheckDependents(ctx, strings.TrimSpace(projectID), "", readDocuments)
-}
-
-// HasUnconfirmedDependents reports whether live contains any dependent that was
-// not part of confirmed.
-func HasUnconfirmedDependents(confirmed, live RootDependents) bool {
-	return hasUnconfirmedDependents(confirmed, live)
-}
-
-func (m *Service) recheckDependents(ctx context.Context, projectID, rootID string, readDocuments func(context.Context) ([]RootDependentDocument, error)) (RootDependents, error) {
-	var (
-		live RootDependents
-		err  error
-	)
+// CurrentDependents reads what uses the folder, or the whole project without a
+// rootID, with the open documents that readDocuments lists.
+func (m *Service) CurrentDependents(ctx context.Context, projectID, rootID string, readDocuments func(context.Context) ([]RootDependentDocument, error)) (RootDependents, error) {
+	var live RootDependents
+	var err error
 	if rootID != "" {
 		live, err = m.RootDependents(ctx, projectID, rootID)
 	} else {
 		live, err = m.ProjectDependents(ctx, projectID)
 	}
+	if err != nil || readDocuments == nil {
+		return live, err
+	}
+	live.Documents, err = readDocuments(ctx)
+	return live, err
+}
+
+// stoppedWorkers leaves out workers that finished before the stop reached them.
+func (m *Service) stoppedWorkers(ctx context.Context, projectID string, workers []RootDependentWorker) ([]RootDependentWorker, error) {
+	if m.workers == nil || len(workers) == 0 {
+		return nil, nil
+	}
+	canceled, err := m.workers.List(ctx, projectID, api.WorkerStatusCanceled)
 	if err != nil {
-		return RootDependents{}, err
+		return nil, err
 	}
-	if readDocuments != nil {
-		docs, docErr := readDocuments(ctx)
-		if docErr != nil {
-			return RootDependents{}, docErr
-		}
-		live.Documents = docs
-	}
-	return live, nil
+	return slices.DeleteFunc(slices.Clone(workers), func(w RootDependentWorker) bool {
+		return !slices.ContainsFunc(canceled, func(task api.WorkerTask) bool { return task.ID == w.JobID })
+	}), nil
 }
 
-func hasUnconfirmedDependents(confirmed, live RootDependents) bool {
-	workers := make(map[string]struct{}, len(confirmed.Workers))
-	for _, w := range confirmed.Workers {
-		workers[w.JobID] = struct{}{}
-	}
-	for _, w := range live.Workers {
-		if _, ok := workers[w.JobID]; !ok {
-			return true
+func (m *Service) stopTurns(ctx context.Context, sessions []RootDependentSession, reason string) error {
+	var errs []error
+	for _, sess := range sessions {
+		if err := m.stops.Abort(ctx, sess.SessionID, reason); err != nil {
+			errs = append(errs, fmt.Errorf("stop chat %s: %w", sess.SessionID, err))
+			continue
 		}
-	}
-	sessions := make(map[string]struct{}, len(confirmed.Sessions))
-	for _, s := range confirmed.Sessions {
-		sessions[s.SessionID] = struct{}{}
-	}
-	for _, s := range live.Sessions {
-		if _, ok := sessions[s.SessionID]; !ok {
-			return true
+		// The person did not stop this turn; it lost its folder.
+		if err := m.sessionStore.UpdateSession(ctx, sess.SessionID, func(stopped *api.Session) {
+			if stopped.Status == api.SessionStatusIdle {
+				stopped.IdleDisposition = api.SessionIdleDispositionTurnError
+			}
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("record how chat %s ended: %w", sess.SessionID, err))
+			continue
 		}
+		m.status.PublishIdle(ctx, sess.SessionID)
 	}
-	procs := make(map[string]struct{}, len(confirmed.BackgroundProcesses))
-	for _, p := range confirmed.BackgroundProcesses {
-		procs[p.SessionID+"/"+p.Handle] = struct{}{}
-	}
-	for _, p := range live.BackgroundProcesses {
-		if _, ok := procs[p.SessionID+"/"+p.Handle]; !ok {
-			return true
-		}
-	}
-	overlays := make(map[string]struct{}, len(confirmed.Overlays))
-	for _, o := range confirmed.Overlays {
-		overlays[o.OverlayID] = struct{}{}
-	}
-	for _, o := range live.Overlays {
-		if _, ok := overlays[o.OverlayID]; !ok {
-			return true
-		}
-	}
-	docs := make(map[string]struct{}, len(confirmed.Documents))
-	for _, d := range confirmed.Documents {
-		docs[d.DocumentID+"\x00"+d.Path] = struct{}{}
-	}
-	for _, d := range live.Documents {
-		if _, ok := docs[d.DocumentID+"\x00"+d.Path]; !ok {
-			return true
-		}
-	}
-	return false
+	return errors.Join(errs...)
 }
 
-func stillRunningDependentNames(live RootDependents) []string {
-	var names []string
-	for _, s := range live.Sessions {
-		label := strings.TrimSpace(s.Title)
-		if label == "" {
-			label = strings.TrimSpace(s.SessionID)
+// giveUpChanges rejects open changes up to the first that cannot be closed, and
+// returns the closed ones and the files that interrupted merges leave changed.
+// Rejecting one also closes the changes built on it.
+func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay, removal forcedRemoval) ([]RootDependentOverlay, []string, error) {
+	var closed []RootDependentOverlay
+	var leftFiles []string
+	withAnother := map[string]bool{}
+	for _, change := range open {
+		if !withAnother[change.JobID] {
+			if err := ctx.Err(); err != nil {
+				return closed, leftFiles, err
+			}
+			out, err := m.giveUp(ctx, change, removal)
+			change.MergedFiles = out.MergedFiles
+			leftFiles = append(leftFiles, change.MergedFiles...)
+			for _, id := range slices.Concat(out.Orphaned, out.Later) {
+				withAnother[id] = true
+			}
+			if err != nil {
+				if out.OverlayID == "" {
+					return closed, leftFiles, fmt.Errorf("give up change %s: %w", cmp.Or(change.Worker, change.OverlayID), err)
+				}
+				slog.WarnContext(ctx, "chat did not hear of a change that a removal closed", "session_id", change.SessionID, "overlay_id", change.OverlayID, "err", err)
+			}
+		} else {
+			leftFiles = append(leftFiles, change.MergedFiles...)
 		}
-		if label != "" {
-			names = append(names, fmt.Sprintf("chat %s", label))
-		}
+		removal.hooks.OnOverlayDiscarded()
+		closed = append(closed, change)
 	}
-	for _, w := range live.Workers {
-		if id := strings.TrimSpace(w.JobID); id != "" {
-			names = append(names, fmt.Sprintf("worker %s", id))
-		}
-	}
-	for _, p := range live.BackgroundProcesses {
-		label := strings.TrimSpace(p.Command)
-		if label == "" {
-			label = strings.TrimSpace(p.Handle)
-		}
-		if label != "" {
-			names = append(names, fmt.Sprintf("command %s", label))
-		}
-	}
-	return names
+	return closed, leftFiles, nil
 }
 
-func containsOverlay(overlays []RootDependentOverlay, overlayID string) bool {
-	for _, o := range overlays {
-		if strings.TrimSpace(o.OverlayID) == overlayID {
-			return true
-		}
+// giveUp rejects a change, or gives it up without a review when its job cannot
+// be read.
+func (m *Service) giveUp(ctx context.Context, change RootDependentOverlay, removal forcedRemoval) (api.OverlayRejectOutcome, error) {
+	if !change.Unreadable {
+		return m.GiveUpChange(ctx, change.SessionID, change.OverlayID, removal.reason, removal.hooks.LeavesChanged)
 	}
-	return false
+	if m.changes == nil {
+		return api.OverlayRejectOutcome{}, errors.New("giving up changes not configured")
+	}
+	return api.OverlayRejectOutcome{}, m.changes.DiscardUnreadable(ctx, change.SessionID, change.JobID)
 }
 
-func (m *Service) projectSessionIDs(ctx context.Context, projectID string) map[string]struct{} {
-	if m == nil || (m.sessionStore == nil) {
+func (m *Service) stopCommands(ctx context.Context, projectID string, folder bgprocess.Folder, reason bgprocess.TerminationReason, commands []RootDependentBackgroundProcess) error {
+	if m.processes == nil {
 		return nil
+	}
+	sessions, err := m.projectSessionIDs(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if reason == bgprocess.TerminationProjectDeleted {
+		return settledStop(ctx, projectID, m.processes.Lifecycle.StopForProjectDeletion(ctx, projectID, sessions))
+	}
+	handles := make([]bgprocess.RootProcess, 0, len(commands))
+	for _, proc := range commands {
+		handles = append(handles, bgprocess.RootProcess{Handle: proc.ProjectBackgroundProcess.ProcessID, SessionID: proc.ProjectBackgroundProcess.SessionID})
+	}
+	return settledStop(ctx, projectID, m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, folder, handles, reason))
+}
+
+func (m *Service) projectSessionIDs(ctx context.Context, projectID string) (map[string]struct{}, error) {
+	if m == nil || m.sessionStore == nil {
+		return nil, nil
 	}
 	sessions, err := m.sessionStore.List(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make(map[string]struct{}, len(sessions))
 	for _, sess := range sessions {
@@ -376,45 +359,5 @@ func (m *Service) projectSessionIDs(ctx context.Context, projectID string) map[s
 			out[sess.ID] = struct{}{}
 		}
 	}
-	return out
-}
-
-func (m *Service) enqueueRootDetachCanceledKick(ctx context.Context, projectID, rootID, detachedLabel string, dependents RootDependents) {
-	if m == nil || rootID == "" || (m.sessionStore == nil) || (len(dependents.Workers) == 0 && len(dependents.Overlays) == 0 && len(dependents.Sessions) == 0) {
-		return
-	}
-	sessions, err := m.sessionStore.List(ctx)
-	if err != nil {
-		return
-	}
-	workers := make([]map[string]any, 0, len(dependents.Workers))
-	for _, w := range dependents.Workers {
-		workers = append(workers, map[string]any{
-			"worker":     m.names.Name(ctx, w.JobID),
-			"session_id": w.SessionID,
-			"agent_type": w.AgentType,
-			"reason":     rootDetachCancelReason,
-		})
-	}
-	overlays := make([]map[string]any, 0, len(dependents.Overlays))
-	for _, o := range dependents.Overlays {
-		overlays = append(overlays, map[string]any{
-			"worker":     m.names.Name(ctx, o.JobID),
-			"session_id": o.SessionID,
-		})
-	}
-	data := map[string]any{
-		"root_id":  rootID,
-		"label":    detachedLabel,
-		"workers":  workers,
-		"overlays": overlays,
-		"reason":   rootDetachCancelReason,
-	}
-	anchors := m.anchors
-	for _, sess := range sessions {
-		if sess == nil || sess.ProjectID != projectID {
-			continue
-		}
-		anchors.Emit(ctx, sess.ID, anchor.ProjectRootDetachCanceled, anchor.Envelope{Vars: data})
-	}
+	return out, nil
 }

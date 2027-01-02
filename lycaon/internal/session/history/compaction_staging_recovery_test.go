@@ -140,7 +140,6 @@ func openDurableHistoryHarness(t *testing.T, dataDir, dbPath, projectDir string,
 
 func (h *durableHistoryHarness) close(t *testing.T) {
 	t.Helper()
-	h.svc.Wait()
 	testutil.FailErr(t, "wait synthesis before close", h.svc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "close sqlite db", h.sqlDB.Close())
 }
@@ -188,7 +187,7 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 200)),
-					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("stage-prog-%03d", i), ParentReceiptID: fmt.Sprintf("stage-rcpt-%03d", i), State: "completed", StatusCode: &exitZero},
 				},
 			},
@@ -203,7 +202,6 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 func runPassAndWait(t *testing.T, svc *Service, sessionID string) {
 	t.Helper()
 	svc.runBackgroundCompaction(t.Context(), sessionID)
-	svc.Wait()
 	testutil.FailErr(t, "wait synthesis pass", svc.Runner.WaitContext(t.Context()))
 }
 
@@ -231,7 +229,6 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 	callsBeforeCapture := h.summarizer.synthCalls()
 	loaded, err := h.svc.Load(ctx, sess)
 	testutil.FailErr(t, "load session for outcome", err)
-	h.svc.Wait()
 	testutil.FailErr(t, "wait after outcome load", h.svc.Runner.WaitContext(ctx))
 	if gotCalls := h.summarizer.synthCalls(); gotCalls != callsBeforeCapture {
 		t.Fatalf("outcome Load scheduled %d unexpected synthesis calls", gotCalls-callsBeforeCapture)
@@ -403,7 +400,6 @@ func buildMultiPassReferencesBaseline(t *testing.T, h *durableHistoryHarness, se
 	for step := 0; step < 6; step++ {
 		_, err := h.svc.ForceCompact(t.Context(), sessID)
 		testutil.FailErr(t, fmt.Sprintf("baseline force compact step %d", step+1), err)
-		h.svc.Wait()
 		testutil.FailErr(t, "wait baseline step", h.svc.Runner.WaitContext(t.Context()))
 		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
 		if cont.ThroughOrd >= wantThroughOrd {
@@ -457,6 +453,8 @@ func (f stagingRecoveryFixture) prepareHeldBaseline(t *testing.T) (*durableHisto
 	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "store.db"), t.TempDir(), f.cfg, true)
 	sess, _ := seedMultiPassCompactionSession(t, h, f.pairCount)
 	buildMultiPassReferencesBaseline(t, h, sess.ID, 140)
+	// The first summary is adopted at once; only then is there a prefix to hold.
+	runPassAndWait(t, h.svc, sess.ID)
 	reloadedSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload session", err)
 	_, err = h.svc.Load(t.Context(), reloadedSess)
@@ -570,11 +568,12 @@ func postReopenCanonicalRows() []api.Message {
 func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *testing.T) {
 	newRows := postReopenCanonicalRows()
 
-	// Uninterrupted equivalent control with the same appended rows after Pass 1.
+	// Uninterrupted equivalent control with the same appended rows after the same two passes.
 	ctrlDir := t.TempDir()
 	ctrlH := openDurableHistoryHarness(t, ctrlDir, filepath.Join(ctrlDir, "ctrl.db"), t.TempDir(), f.cfg, true)
 	ctrlSess, _ := seedMultiPassCompactionSession(t, ctrlH, f.pairCount)
 	buildMultiPassReferencesBaseline(t, ctrlH, ctrlSess.ID, 140)
+	runPassAndWait(t, ctrlH.svc, ctrlSess.ID)
 	runPassAndWait(t, ctrlH.svc, ctrlSess.ID)
 	testutil.FailErr(t, "append equivalent control rows", ctrlH.store.Transcript.AppendMessages(t.Context(), ctrlSess.ID, newRows...))
 	for pass := 0; pass < f.maxPasses; pass++ {
@@ -589,7 +588,7 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *tes
 	ctrlOutcome := capturePublicOutcome(t, ctrlH, ctrlSess.ID, f.cfg)
 	ctrlH.close(t)
 
-	// Interrupted path: stage Pass 1 behind held prefix, reopen, append the same rows, and recover.
+	// Interrupted path: stage the second pass behind the held prefix, reopen, append the same rows, and recover.
 	h, sessID, _, summaryBefore := f.prepareHeldBaseline(t)
 	runPassAndWait(t, h.svc, sessID)
 	callsAfterStage := h.summarizer.synthCalls()

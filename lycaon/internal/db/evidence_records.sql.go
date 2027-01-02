@@ -184,6 +184,88 @@ func (q *Queries) ListEvidenceRecords(ctx context.Context, sessionID string) ([]
 	return items, nil
 }
 
+const listSourceDeliveries = `-- name: ListSourceDeliveries :many
+SELECT line_ranges
+FROM evidence_records
+WHERE session_id = ? AND path = ? AND root_id = ?
+  AND json_valid(line_ranges)
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+GROUP BY CASE WHEN json_valid(line_ranges) THEN json_extract(line_ranges, '$.source_delivery.source.SourceID') END,
+  CASE WHEN json_valid(line_ranges) THEN json_extract(line_ranges, '$.source_delivery.source.SHA256') END
+ORDER BY MAX(ordinal) DESC
+`
+
+type ListSourceDeliveriesParams struct {
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+	RootID    string `json:"root_id"`
+}
+
+// ListSourceDeliveries returns one source window for each content of one file
+// that the session read, newest first, whether or not a later record replaced it.
+func (q *Queries) ListSourceDeliveries(ctx context.Context, arg ListSourceDeliveriesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceDeliveries, arg.SessionID, arg.Path, arg.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var line_ranges string
+		if err := rows.Scan(&line_ranges); err != nil {
+			return nil, err
+		}
+		items = append(items, line_ranges)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSourceDeliveryPathsUnder = `-- name: ListSourceDeliveryPathsUnder :many
+SELECT DISTINCT path
+FROM evidence_records
+WHERE session_id = ?1 AND root_id = ?2
+  AND (?3 = '' OR substr(path, 1, length(?3) + 1) = ?3 || '/')
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+ORDER BY path
+`
+
+type ListSourceDeliveryPathsUnderParams struct {
+	SessionID string      `json:"session_id"`
+	RootID    string      `json:"root_id"`
+	Folder    interface{} `json:"folder"`
+}
+
+// ListSourceDeliveryPathsUnder names the files in one folder of which the
+// session read a source window. An empty folder is the whole root.
+func (q *Queries) ListSourceDeliveryPathsUnder(ctx context.Context, arg ListSourceDeliveryPathsUnderParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceDeliveryPathsUnder, arg.SessionID, arg.RootID, arg.Folder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markEvidenceRecordSuperseded = `-- name: MarkEvidenceRecordSuperseded :exec
 UPDATE evidence_records
 SET superseded_by = ?
@@ -205,6 +287,21 @@ func (q *Queries) MarkEvidenceRecordSuperseded(ctx context.Context, arg MarkEvid
 		arg.Handle_2,
 	)
 	return err
+}
+
+const maxCustodySeq = `-- name: MaxCustodySeq :one
+SELECT CAST(COALESCE(MAX(CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER)), 0) AS INTEGER) AS max_custody_seq
+FROM evidence_records
+WHERE session_id = ? AND json_extract(line_ranges, '$.custody_seq') IS NOT NULL
+`
+
+// MaxCustodySeq returns the highest custody_seq recorded in a session's
+// evidence ledger via a single covering-index seek.
+func (q *Queries) MaxCustodySeq(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, maxCustodySeq, sessionID)
+	var max_custody_seq int64
+	err := row.Scan(&max_custody_seq)
+	return max_custody_seq, err
 }
 
 const nextEvidenceOrdinalForKind = `-- name: NextEvidenceOrdinalForKind :one

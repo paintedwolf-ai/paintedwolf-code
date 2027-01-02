@@ -34,9 +34,6 @@ type OutputTarget struct {
 type RedirectSpec struct {
 	// Commit reviews captured output before it replaces the destination.
 	Commit func(context.Context, fseffect.Location, io.Reader, bool) error
-	// Stdout and Stderr receive a copy of the call's output streams.
-	Stdout *OutputTarget
-	Stderr *OutputTarget
 	// Files resolves each stage redirection path, as written, to its location.
 	Files map[string]fseffect.Location
 }

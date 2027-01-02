@@ -6,14 +6,20 @@ import (
 	"time"
 )
 
-// Clock supplies the current UTC time so tests advance deadlines deterministically.
+// Clock supplies wall-clock UTC time and a monotonic reading so tests can step
+// wall and monotonic time independently (for example, suspended machine time).
 type Clock interface {
 	Now() time.Time
+	Mono() time.Duration
 }
+
+var realClockOrigin = time.Now()
 
 type RealClock struct{}
 
 func (RealClock) Now() time.Time { return time.Now().UTC() }
+
+func (RealClock) Mono() time.Duration { return time.Since(realClockOrigin) }
 
 // DeadlineKind says what a deadline fires; AdvanceDue dispatches on it alone.
 // Its order settles coinciding deadlines: handle expiry before timers, timers
@@ -40,11 +46,11 @@ const (
 	KindStandingRetention
 	KindSamplerProbe
 	KindProducerReplay
-	// KindSessionReplay replays producer facts for all live watches of a session; its ID is the session.
-	KindSessionReplay
-	// KindEventRetry retries a failed watch event delivery; its ID is the dedupe key.
-	KindEventRetry
 	KindWaitDeadline
+	KindSubscriptionDue
+	// KindSubscriptionDelivery retries deliveries the host did not take; its ID
+	// is the subscription.
+	KindSubscriptionDelivery
 )
 
 // DeadlineKey identifies one deadline: what it fires, and for which subject.

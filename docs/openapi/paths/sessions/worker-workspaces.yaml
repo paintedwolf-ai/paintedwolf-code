@@ -96,7 +96,8 @@ paths:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         '503':
-          description: Worker workspace volume unavailable or transient acquisition failure
+          description: Worker workspace volume is not connected (worker_workspace_volume_unavailable), the workspace is busy or temporarily unreadable (source_unavailable), or required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [worker_workspace_volume_unavailable, source_unavailable, confinement_unavailable]
           content:
             application/json:
               schema:

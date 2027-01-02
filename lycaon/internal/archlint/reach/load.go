@@ -46,7 +46,8 @@ func (m pkgImporter) Import(path string) (*types.Package, error) {
 // loadProgram loads package metadata without syntax or types, then parses,
 // type-checks, and builds SSA bottom-up one package at a time so ASTs and
 // types.Info maps for the entire dependency graph are never resident at once.
-func loadProgram(cfg Config, goos string) (*loadedProgram, error) {
+// Functions in named join the roots.
+func loadProgram(cfg Config, goos string, named namedFuncs) (*loadedProgram, error) {
 	lc := &packages.Config{
 		Dir: cfg.Dir,
 		Env: append(os.Environ(), "GOOS="+goos),
@@ -103,7 +104,13 @@ func loadProgram(cfg Config, goos string) (*loadedProgram, error) {
 		return nil, fmt.Errorf("no product main packages in %v", cfg.Product)
 	}
 
-	buildSet := collectClosure(append(append([]*packages.Package(nil), rootPkgs...), productPkgs...))
+	buildRoots := append(append([]*packages.Package(nil), rootPkgs...), productPkgs...)
+	for _, p := range initial {
+		if named.packages[p.PkgPath] && cfg.reported(p.PkgPath) {
+			buildRoots = append(buildRoots, p)
+		}
+	}
+	buildSet := collectClosure(buildRoots)
 	var orderRoots []*packages.Package
 	orderRoots = append(orderRoots, rootPkgs...)
 	orderRoots = append(orderRoots, productPkgs...)
@@ -176,6 +183,15 @@ func loadProgram(cfg Config, goos string) (*loadedProgram, error) {
 	for _, p := range rootPkgs {
 		if sp := ssaPkgs[p.PkgPath]; sp != nil {
 			out.roots = append(out.roots, sp.Func("init"), sp.Func("main"))
+		}
+	}
+	for _, s := range out.sources {
+		// Only instantiations of a generic function can be analyzed.
+		if sig := s.fn.Signature(); !named.has(s.fn) || sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 {
+			continue
+		}
+		if fn := prog.FuncValue(s.fn); fn != nil {
+			out.roots = append(out.roots, fn)
 		}
 	}
 	for _, p := range productPkgs {

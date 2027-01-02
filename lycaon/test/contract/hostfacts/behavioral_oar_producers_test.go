@@ -445,9 +445,8 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		rule := compileJSONRule(
 			t, loader, "INVOCATION_RECOVERY_RULE",
 			oar.AnchorToolRejected,
-			`paintedwolf.command_surface == true && paintedwolf.capability_contract_known == true && paintedwolf.supports_local_listen == true && paintedwolf.supports_loopback_connect == false && paintedwolf.supports_socket_paths == false`,
+			`paintedwolf.capability_contract_known == true && paintedwolf.supports_local_listen == true && paintedwolf.supports_loopback_connect == false && paintedwolf.supports_socket_paths == false`,
 			[]string{
-				"paintedwolf.command_surface",
 				"paintedwolf.capability_contract_known",
 				"paintedwolf.supports_local_listen",
 				"paintedwolf.supports_loopback_connect",
@@ -488,19 +487,18 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		ruleReadGrep := compileJSONRule(
 			t, loader, "RECOVERY_READ_GREP_RULE",
 			oar.AnchorToolRejected,
-			`paintedwolf.can_read == true && paintedwolf.can_grep == true && paintedwolf.can_write == false && paintedwolf.can_edit == false && "read" in paintedwolf.offered_tools`,
+			`paintedwolf.can_read == true && paintedwolf.can_grep == true && paintedwolf.can_write == false && "read" in paintedwolf.offered_tools`,
 			[]string{
 				"paintedwolf.can_read",
 				"paintedwolf.can_grep",
 				"paintedwolf.can_write",
-				"paintedwolf.can_edit",
 				"paintedwolf.offered_tools",
 			},
 		)
 		pipe := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{ruleReadGrep}), nil, oar.NewCounterStore())
 		pipe.EnableAnchor(oar.AnchorToolRejected)
 
-		// Snapshot A: read + grep offered (write/edit absent) -> fires.
+		// Snapshot A: read + grep offered (write absent) -> fires.
 		ctxA := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read", "grep"}))
 		gcA := oar.NewGuardContext()
 		tools.RegisterRecoveryFacts(ctxA, gcA)
@@ -510,14 +508,14 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 			t.Fatalf("expected recovery rule to fire for read+grep snapshot, got %+v", resA.Decision)
 		}
 
-		// Snapshot B: write + edit offered (read/grep absent) -> must not fire.
-		ctxB := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"write", "edit"}))
+		// Snapshot B: write offered (read/grep absent) -> must not fire.
+		ctxB := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"write"}))
 		gcB := oar.NewGuardContext()
 		tools.RegisterRecoveryFacts(ctxB, gcB)
 		resB, err := pipe.EvaluateBlock(ctxB, oar.AnchorToolRejected, gcB)
 		contractcheck.FailErr(t, "evaluate recovery snapshot B", err)
 		if resB.Decision != nil {
-			t.Fatalf("swapped recovery snapshot write+edit must not fire read+grep rule, got %+v", resB.Decision)
+			t.Fatalf("swapped recovery snapshot write must not fire read+grep rule, got %+v", resB.Decision)
 		}
 	})
 

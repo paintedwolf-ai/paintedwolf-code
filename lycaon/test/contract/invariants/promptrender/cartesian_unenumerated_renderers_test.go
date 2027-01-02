@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
+	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -119,7 +121,7 @@ func TestBlueprintInjectCartesianWitness(t *testing.T) {
 }
 
 // GAP-17: turnnudges.Service.SecretWithheld positive delivery (with & without user guidance)
-// and non-trigger negative cases (worker session, nil session, nil service).
+// for chats and workers, and non-trigger negative cases (nil session, nil service).
 func TestSecretWithheldNudgeCartesianWitness(t *testing.T) {
 	t.Parallel()
 	t.Cleanup(hoststate.HoldAuthorityMemos())
@@ -167,11 +169,13 @@ func TestSecretWithheldNudgeCartesianWitness(t *testing.T) {
 		t.Errorf("empty-guidance nudge should omit user-guidance clause:\n%s", noGuidance.Content)
 	}
 
-	// Negative non-triggers: worker child session, nil session, nil service.
+	// A worker's own request can be withheld, so it gets the same notice.
 	workerSess := &api.Session{ID: "worker-child", ParentSessionID: "coord-secret-withheld"}
-	if got := svc.SecretWithheld(t.Context(), workerSess, auth.Reader, "ignored"); !got.Empty() {
-		t.Errorf("worker session should not receive coordinator-scoped SecretWithheld nudge, got %+v", got)
+	if got := svc.SecretWithheld(t.Context(), workerSess, auth.Reader, "use a mock fixture token instead"); got.Content != withGuidance.Content {
+		t.Errorf("a worker's notice = %q, want the chat's %q", got.Content, withGuidance.Content)
 	}
+
+	// Negative non-triggers: nil session, nil service.
 	if got := svc.SecretWithheld(t.Context(), nil, auth.Reader, "ignored"); !got.Empty() {
 		t.Errorf("nil session should not receive SecretWithheld nudge, got %+v", got)
 	}
@@ -263,6 +267,12 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 		}
 		if len(ex.TaskPhrases) == 0 {
 			continue
+		}
+		// Words around what it asks for do not hide an example.
+		for _, query := range []string{ex.ID + " zz_unknown_word", "zz_unknown_word " + ex.TaskPhrases[0] + " zz_other_word"} {
+			if got := pythoncatalog.RenderTargetedHelp(manifest, query, false); !strings.Contains(got, "("+ex.ID+")") {
+				t.Errorf("RenderTargetedHelp(%q) does not lead to example %q:\n%s", query, ex.ID, got)
+			}
 		}
 		rendered, matched := pythoncatalog.RenderPackageExamples(manifest, ex.TaskPhrases[0])
 		if matched == 0 || !strings.Contains(rendered, ex.Title) {
@@ -549,5 +559,31 @@ func TestCompactionInputPreservationCartesianWitness(t *testing.T) {
 		nil,
 	); err == nil {
 		t.Errorf("EnrichContinuation(SummaryInputTokens=0) succeeded, want error")
+	}
+}
+
+// Every read of a web source says which part it holds, and calls it whole only
+// when it is: extent x cached x inline, mapped and ranged views.
+func TestFetchedPartCartesianWitness(t *testing.T) {
+	t.Parallel()
+	short, long := "one line", strings.Repeat("one line of a long source\n", 1000)
+	for _, extent := range []string{"", "pages 1-2 of 3", "the first 10 bytes of a longer source", "the first 10 bytes of the text of pages 1-2 of 3"} {
+		for _, text := range []string{short, long} {
+			for _, cached := range []bool{false, true} {
+				res := webresearch.FetchURLResult{URL: "https://example.org/report", Status: 200, ContentType: "application/pdf", Text: text, Extent: extent}
+				for view, got := range map[string]string{
+					"first view": webresearch.FormatFetchResult(res, fileoutline.Result{}, false, cached),
+					"range":      webresearch.FormatFetchRange(res, 1, 5),
+					"past end":   webresearch.FormatFetchRange(res, 5000, 5),
+				} {
+					if extent != "" && (!strings.Contains(got, extent) || strings.Contains(got, "Full body")) {
+						t.Errorf("%s of %q (cached %v) does not say its part:\n%s", view, extent, cached, got)
+					}
+					if extent == "" && (strings.Contains(got, "read: ") || strings.Contains(got, "The part that was read")) {
+						t.Errorf("%s of a whole source names a part:\n%s", view, got)
+					}
+				}
+			}
+		}
 	}
 }

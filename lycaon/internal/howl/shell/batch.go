@@ -19,13 +19,22 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read                                   int
+	read, lexed                            int
 	// line is the script line being read. The statement in text begins at
 	// byte start, on line first.
 	line, first, start int
+	// column counts the characters of the line that are read, and origin is where
+	// text begins.
+	column int
+	origin Place
+	onDot  func(line string) error
+	onStmt func(text string, toks []string) error
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
+	if err := s.store.usable(); err != nil {
+		return err
+	}
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
 	err := b.run(ctx, s)
 	if err != nil && b.hasSQL {
@@ -53,10 +62,17 @@ func (b *batch) push(ch byte) error {
 	if b.text.Len() >= sqlconn.MaxSQL {
 		return reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
+	if b.text.Len() == 0 {
+		b.origin = Place{Line: b.line, Column: b.column + 1}
+	}
 	b.text.WriteByte(ch)
+	if utf8.RuneStart(ch) {
+		b.column++
+	}
 	b.bol = ch == '\n'
 	if b.bol {
 		b.line++
+		b.column = 0
 	}
 	return nil
 }
@@ -77,17 +93,6 @@ func (b *batch) take(ch byte) (bool, error) {
 	}
 	return true, b.push(ch)
 }
-
-// A review and its command must describe the same text. JSON replaces
-// malformed bytes, so reject them before interpreting SQL or dot commands.
-func (b *batch) scriptText() (string, error) {
-	text := b.text.String()
-	if !utf8.ValidString(text) {
-		return "", fail(Syntax, "invalid UTF-8 in script")
-	}
-	return text, nil
-}
-
 func (b *batch) run(ctx context.Context, s *session) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -102,11 +107,11 @@ func (b *batch) run(ctx context.Context, s *session) error {
 		}
 		if b.bol && ch == '.' && !b.hasSQL && !b.blockComment && !b.lineComment && b.quote == 0 {
 			b.text.Reset()
+			b.hasSQL, b.first, b.start = true, b.line, 0
 			for {
 				if err := b.push(ch); err != nil {
 					return err
 				}
-				b.sql()
 				if ch == '\n' {
 					break
 				}
@@ -118,13 +123,19 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			}
-			text, err := b.scriptText()
-			if err != nil {
-				return err
+			text := b.text.String()
+			if !utf8.ValidString(text) {
+				return fail(Syntax, "invalid UTF-8 in script")
 			}
 			line := strings.TrimRight(text, "\r\n")
 			b.text.Reset()
 			b.hasSQL = false
+			if b.onDot != nil {
+				if err := b.onDot(line); err != nil {
+					return err
+				}
+				continue
+			}
 			s.begin(ctx, b.first, line)
 			if err := s.dot(ctx, line); err != nil {
 				return err
@@ -194,22 +205,31 @@ func (b *batch) run(ctx context.Context, s *session) error {
 	return nil
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
-	text, err := b.scriptText()
-	if err != nil {
-		return err
+	text := b.text.String()
+	if !utf8.ValidString(text) {
+		return fail(Syntax, "invalid UTF-8 in script")
 	}
+	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
 	}
+	// A terminator inside a trigger body does not end the statement.
 	if terminated && !complete {
-		return fail(Unsupported, "unsupported compound statement")
+		if b.lexed > sqlconn.MaxSQL*MaxStatements {
+			return reached(hardening.BoundScript, sqlconn.MaxSQL*MaxStatements)
+		}
+		return nil
 	}
 	b.text.Reset()
 	started := b.hasSQL
 	b.hasSQL = false
+	if b.onStmt != nil {
+		return b.onStmt(text, toks)
+	}
 	if started {
 		s.begin(ctx, b.first, text[b.start:])
 	}
+	s.origin = b.origin
 	return s.statement(ctx, text, toks)
 }

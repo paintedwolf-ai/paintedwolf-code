@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -39,12 +40,23 @@ func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (s
 	return dirs, nil
 }
 
-// ReclaimScratch keeps the entire chat while a member has a turn or live process.
+// ReclaimScratch keeps the entire chat while a member has a turn, a live process
+// or a program that could not be ended. ErrProgramsLeft reports the last.
 func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 	if m == nil || m.scratch == nil {
 		return nil
 	}
-	_, err := m.scratch.Reclaim(ctx, m.holdIdleScratch)
+	programsLeft := false
+	_, err := m.scratch.Reclaim(ctx, func(sessionID string) (func(), bool) {
+		if m.processes != nil && m.processes.Lifecycle.ProgramsLeft(sessionID) {
+			programsLeft = true
+			return nil, false
+		}
+		return m.holdIdleScratch(sessionID)
+	})
+	if programsLeft {
+		err = errors.Join(err, scratch.ErrProgramsLeft)
+	}
 	return err
 }
 

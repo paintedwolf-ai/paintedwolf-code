@@ -89,6 +89,18 @@ func (s *Set) Follow(paths []string) FollowResult {
 	return result
 }
 
+// Arm adds one path while a query walks a folder. A link is followed through
+// its parent, never through the object it names.
+func (s *Set) Arm(path string) error {
+	p := filepath.Clean(path)
+	info, err := os.Lstat(p)
+	if err != nil || !info.IsDir() && !info.Mode().IsRegular() {
+		return err
+	}
+	_, err = s.hub.arm(s, p, info)
+	return err
+}
+
 // Close drops every path. notify may still be running when it returns.
 func (s *Set) Close() {
 	if s != nil {

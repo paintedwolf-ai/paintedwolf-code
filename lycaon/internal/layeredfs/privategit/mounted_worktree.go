@@ -132,13 +132,9 @@ func registerMountedClaim(m *Manager, binding MountedViewBinding, authorizedGitD
 		workerID = viewID
 	}
 	kernelMounted := isKernelMountedWorktree(binding.MountPath)
-	canonWT := ""
-	if !kernelMounted && binding.MountPath != "" {
-		canonWT = canonicalCleanPath(binding.MountPath)
-	}
 	view := &managedView{
 		viewID: viewID, workerID: workerID, rootID: rootID, coreViewID: binding.CoreViewID,
-		trunkDir: binding.TrunkDir, worktreeDir: binding.MountPath, canonWorktreeDir: canonWT,
+		trunkDir: binding.TrunkDir, worktreeDir: binding.MountPath,
 		branchDir: strings.TrimSpace(binding.BranchDir), kernelMounted: kernelMounted,
 		core: core, syncer: core, authorizedGitDirs: append([]string(nil), authorizedGitDirs...),
 		accessOrigin: OriginFilesystem, repos: make(map[string]*initializedRepo),
@@ -226,7 +222,7 @@ func validateMountedWorktreeDir(trunkDir, mountWorktreeDir string) (string, erro
 		return "", fmt.Errorf("%w: %q is not an isolated mounted directory", ErrMountedWorktreeUnavailable, absWT)
 	}
 	cleanWT, cleanTrunk := canonicalCleanPath(absWT), canonicalCleanPath(absTrunk)
-	if cleanWT == "" || cleanTrunk == "" || cleanWT == cleanTrunk || isUnderAny(cleanWT, []string{filepath.Join(cleanTrunk, ".git")}) {
+	if cleanWT == "" || cleanTrunk == "" || cleanWT == cleanTrunk || isUnderAny(cleanWT, []string{canonicalCleanPath(filepath.Join(cleanTrunk, ".git"))}) {
 		return "", fmt.Errorf("%w: mounted worktree %q aliases canonical trunk %q", ErrMountedWorktreeUnavailable, absWT, trunkDir)
 	}
 	return absWT, nil

@@ -23,6 +23,8 @@ func (idx *echoIndex) entry(a, b byte) *echoPatterns {
 
 func indexEchoes(patterns echoPatterns) *echoIndex {
 	idx := &echoIndex{candidates: make(map[uint16]*echoPatterns)}
+	// A reference passes whole, so the walk has to stop at one.
+	idx.entry(referenceForm[2], referenceForm[3])
 	for _, p := range patterns.exact {
 		if len(p.text) < 4 {
 			return nil

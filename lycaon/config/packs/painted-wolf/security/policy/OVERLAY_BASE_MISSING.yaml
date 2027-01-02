@@ -3,17 +3,25 @@ id: OVERLAY_BASE_MISSING
 kind: policy
 on: coordinator.pre_invoke
 selector: {}
-requires_facts: [paintedwolf.base_overlay_checked, paintedwolf.base_overlay_id, paintedwolf.base_overlay_resolves, paintedwolf.rejection_reason, paintedwolf.tool_is_task]
+requires_facts: [paintedwolf.base_overlay_checked, paintedwolf.base_overlay_id, paintedwolf.base_overlay_resolves, paintedwolf.reason_cause, paintedwolf.rejection_reason, paintedwolf.tool_is_task]
 when: paintedwolf.tool_is_task && paintedwolf.base_overlay_checked && paintedwolf.base_overlay_id != "" && !paintedwolf.base_overlay_resolves
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '`task()` scope.base_overlay_id={{ paintedwolf.base_overlay_id }} names no live write overlay on this session{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
-what: 'Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}'
-cause: The requested base was not found as a write overlay owned by this session.
+message: 'scope.base_overlay_id={{ paintedwolf.base_overlay_id }} names no live write overlay on this session'
+what: 'Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The requested base was not found as a write overlay owned by this session.{% endif %}'
 why: A stacked worker must start from the intended base; silently substituting primary would change its inputs.
 fix: Check the current worker roster for an eligible write overlay and correct scope.base_overlay_id, or instruct the waiting worker that already owns the intended workspace. Drop the field only if the work should start from primary without the requested base.
 instead: Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [base_is_read_scope, wrong_parent_session]
+  words:
+    base_is_read_scope:
+      cause: That worker ran with a read scope and has no write overlay.
+    wrong_parent_session:
+      cause: That result belongs to another session.
 x-paintedwolf-scenarios:
   - id: default
     vars:

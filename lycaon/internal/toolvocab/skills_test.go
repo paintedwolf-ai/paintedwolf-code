@@ -1,6 +1,8 @@
 package toolvocab_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -21,7 +24,7 @@ import (
 func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	sk := skills.Skill{Name: "search", Body: "Use `source_history` to locate the definition."}
+	sk := skills.Skill{Name: "search", Body: "Use `restore_version` to locate the definition."}
 	// explore_readonly holds the tool, so the skill is offered and validates.
 	if err := toolvocab.ValidateSkills(catalog, []toolvocab.AgentSurface{{AgentID: "reader", ProfileID: "explore_readonly", Skills: skills.Selector{All: true}}}, []skills.Skill{sk}); err != nil {
 		t.Fatalf("profile=explore_readonly: %v", err)
@@ -37,12 +40,12 @@ func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 }
 
 func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
-	for _, retired := range []string{"list_dir", "grep", "read", "write", "edit", "replace_lines"} {
+	for _, retired := range []string{"list_dir", "grep", "read", "write"} {
 		t.Run(retired, func(t *testing.T) {
 			sk := skills.Skill{Name: "retired-" + retired, Body: "Run `" + retired + "` to inspect the tree."}
 			// A reader without command cannot reach the replacing forms, so
 			// the retired name gates the skill off that reader.
-			if skillOffered(t, sk, map[string]bool{"recall": true, "source_history": true}) {
+			if skillOffered(t, sk, map[string]bool{"recall": true, "restore_version": true}) {
 				t.Fatalf("retired operation %q escaped the offered-tools gate", retired)
 			}
 			// Retired names resolve through the forms that replaced them, so
@@ -104,20 +107,20 @@ func TestSkillToolsOfferedResolvesCoordinatorBranches(t *testing.T) {
 func TestSkillToolsOfferedAnyOfToolsDisjunction(t *testing.T) {
 	stock := skills.Skill{
 		Name: "mutate-a-tree",
-		Body: "Apply the change with `code_rewrite` or `jq_edit`.",
+		Body: "Apply the change with `restore_version` or `terminal_open`.",
 		Metadata: map[string]string{
-			"paintedwolf.any_of_tools": "code_rewrite, jq_edit",
+			"paintedwolf.any_of_tools": "restore_version, terminal_open",
 		},
 	}
 	if skillOffered(t, stock, map[string]bool{"command": true}) {
 		t.Fatal("disjunctive skill with no any_of member offered was accepted")
 	}
-	if !skillOffered(t, stock, map[string]bool{"command": true, "jq_edit": true}) {
+	if !skillOffered(t, stock, map[string]bool{"command": true, "terminal_open": true}) {
 		t.Fatal("disjunctive skill with one any_of member offered was rejected")
 	}
 	// any_of members are individually optional in the body scan: one offered
 	// member admits the skill even though the other is absent.
-	if !skillOffered(t, stock, map[string]bool{"code_rewrite": true}) {
+	if !skillOffered(t, stock, map[string]bool{"restore_version": true}) {
 		t.Fatal("disjunctive skill admitted by its only offered member was rejected")
 	}
 	empty := stock
@@ -185,9 +188,9 @@ func TestSkillResourceMentionsMustBeReachable(t *testing.T) {
 func TestSkillDescriptionsNameNoTools(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	body := "Use `source_history` to locate the definition."
+	body := "Use `restore_version` to locate the definition."
 	// The reader holds the tool, yet the roster line reaches surfaces that do not.
-	named := skills.Skill{Name: "search", Description: "Locate a definition with `source_history`.", Body: body}
+	named := skills.Skill{Name: "search", Description: "Locate a definition with `restore_version`.", Body: body}
 	if err := validateWith(t, catalog, "explore_readonly", named); err == nil {
 		t.Fatal("a skill description naming a tool was accepted")
 	}
@@ -212,7 +215,7 @@ func TestSkillGuardedMentionsResolvePerReader(t *testing.T) {
 	// An unguarded mention is a hard requirement, so the skill is not offered
 	// to a reader without the tool at all — validation stays silent because
 	// the runtime never renders it for that reader.
-	if skillOffered(t, unguarded, map[string]bool{"recall": true, "source_history": true}) {
+	if skillOffered(t, unguarded, map[string]bool{"recall": true, "restore_version": true}) {
 		t.Fatal("unguarded tool mention escaped the offered-tools gate")
 	}
 	if err := validateWith(t, catalog, "explore_readonly", unguarded); err != nil {
@@ -231,10 +234,10 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
 	// An unguarded mutating form is a hard requirement no profile's offered
-	// set satisfies (the form resolves through command mutation, not a tool
+	// set satisfies (the invocation resolves through command mutation, not a tool
 	// grant), so the skill is not offered to either reader and validation
 	// stays silent.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
+	for _, form := range []string{"sed -i s/OLD/NEW/ FILE", "yq -i '.key = 1' FILE"} {
 		t.Run("unguarded/"+form, func(t *testing.T) {
 			sk := skills.Skill{Name: "fixer", Body: "Run `" + form + "` to apply the change."}
 			if skillOffered(t, sk, map[string]bool{"command": true}) {
@@ -248,7 +251,7 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 	// Guarded on profile_command_mutation the skill is offered to both
 	// readers: the branch drops for the read-only profile and resolves
 	// through command mutation for the mutating one.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
+	for _, form := range []string{"sed -i s/OLD/NEW/ FILE", "yq -i '.key = 1' FILE"} {
 		t.Run("guarded/"+form, func(t *testing.T) {
 			sk := skills.Skill{
 				Name: "fixer",
@@ -266,18 +269,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `edit`, `replace-lines`, `repo-map`, `summarize`, and `code_rewrite`."
+	corpus := "Run `sed -i s/OLD/NEW/ FILE` and `restore_version`."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"code_rewrite", "edit", "replace-lines", "repo-map", "summarize"}},
-		{"command only", map[string]bool{"command": true}, []string{"code_rewrite", "edit", "replace-lines", "repo-map", "summarize"}},
-		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"code_rewrite", "repo-map", "summarize"}},
-		{"survey tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "survey_repo": true}, []string{"code_rewrite", "summarize"}},
-		{"rewrite tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "code_rewrite": true}, []string{"repo-map", "summarize"}},
-		{"summarize tool", map[string]bool{"summarize": true}, []string{"code_rewrite", "edit", "replace-lines", "repo-map"}},
+		{"nothing", nil, []string{"restore_version", "sed"}},
+		{"command only", map[string]bool{"command": true}, []string{"restore_version", "sed"}},
+		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"restore_version"}},
+		{"restore tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "restore_version": true}, nil},
+		{"restore tool without command", map[string]bool{"restore_version": true}, []string{"sed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)
@@ -290,28 +292,31 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 	if len(held) != 0 {
 		t.Fatalf("held tool reported unreachable: %v", held)
 	}
-	// The survey-repo alias of the repo-map form is gated on command and survey_repo.
-	alias := "Map the tree with `survey-repo` first."
+	// Live command-backed operations (grep) and aliases (egrep -> grep) stay gated on command reachability.
+	search := "Search the tree with `grep` first."
 	for _, tc := range []struct {
 		reachable map[string]bool
 		want      string
 	}{
-		{map[string]bool{"command": true, "survey_repo": true}, ""},
-		{map[string]bool{"command": true}, "survey-repo"},
-		{map[string]bool{"survey_repo": true}, "survey-repo"},
+		{map[string]bool{"command": true}, ""},
+		{nil, "grep"},
 	} {
-		if got := toolvocab.UnreachableNames(catalog, alias, tc.reachable); strings.Join(got, ",") != tc.want {
-			t.Fatalf("alias with %v: UnreachableNames = %v, want %q", tc.reachable, got, tc.want)
+		if got := toolvocab.UnreachableNames(catalog, search, tc.reachable); strings.Join(got, ",") != tc.want {
+			t.Fatalf("grep with %v: UnreachableNames = %v, want %q", tc.reachable, got, tc.want)
 		}
+	}
+	if !toolcontract.CommandLanguageReachable("egrep", map[string]bool{"command": true}) ||
+		toolcontract.CommandLanguageReachable("egrep", nil) {
+		t.Fatal("egrep alias must follow command reachability")
 	}
 }
 
 func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Write the key with `edit --path FILE --old-string OLD --new-string NEW`, or `jq-edit --path FILE --query '.k = $v' --arg v '<ref>'` for JSON."
+	corpus := "Write the key with `yq -i --arg v '<ref>' '.k = $v' FILE`."
 	nothing := toolvocab.UnreachableNames(catalog, corpus, nil)
-	if strings.Join(nothing, ",") != "edit,jq-edit" {
+	if strings.Join(nothing, ",") != "yq" {
 		t.Fatalf("nothing held: %v", nothing)
 	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})
@@ -362,7 +367,7 @@ func TestValidateSkillsSkipsUnofferedSkills(t *testing.T) {
 	// A skill the reader is not offered (its unguarded mutating invocation
 	// names tools the profile cannot supply) is skipped, matching the runtime
 	// and contract matrix, which never render it for that reader.
-	unoffered := skills.Skill{Name: "fixer", Body: "Run `edit --path FILE --old-string OLD --new-string NEW` to apply the change."}
+	unoffered := skills.Skill{Name: "fixer", Body: "Run `sed -i s/OLD/NEW/ FILE` to apply the change."}
 	if err := validateWith(t, catalog, "explore_readonly", unoffered); err != nil {
 		t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 	}
@@ -401,7 +406,7 @@ func TestSkillRejectsUnknownProfileHasIdentifier(t *testing.T) {
 	}
 	alias := skills.Skill{
 		Name: "writer",
-		Body: "{% if profile_has_write_tools %}Apply the change with `edit`.{% endif %}",
+		Body: "{% if profile_has_write_tools %}Apply the change with `write`.{% endif %}",
 	}
 	if err := validateWith(t, catalog, "explore_readonly", alias); err != nil {
 		t.Fatalf("write_tools alias was rejected: %v", err)
@@ -433,56 +438,46 @@ func TestSkillRejectsUnknownAnyOfToolsMember(t *testing.T) {
 func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 	profiles := []sandbox.ToolProfile{{
 		ID:    "worker",
-		Tools: map[string]bool{"ask_user": true, "verify": true},
+		Tools: map[string]bool{"secret_generate": true, "terminal_open": true},
 	}}
-	makeAskSchema := func(enumVals []any) map[string]any {
-		return map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"response_type": map[string]any{"type": "string", "enum": enumVals},
-				"secret":        map[string]any{"type": "object"},
-			},
-		}
+	mintSchema := func(properties map[string]any) map[string]map[string]any {
+		return map[string]map[string]any{"secret_generate": {"type": "object", "properties": properties}}
 	}
-	wideAsk, err := prompts.NewReader(prompts.HostFacts{
+	wideMint, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
-		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"ask_user"}, map[string]bool{"ask_user": true}),
-		ProjectedSchemas: map[string]map[string]any{
-			"ask_user": makeAskSchema([]any{"text", "secret"}),
-		},
-		Declared: true,
+		ProfileID:        "worker",
+		Offered:          readerDeclaredOffer(profiles, "worker", []string{"secret_generate"}, map[string]bool{"secret_generate": true}),
+		ProjectedSchemas: mintSchema(map[string]any{"variable": map[string]any{"type": "string"}}),
+		Declared:         true,
 	})
-	testutil.FailErr(t, "wideAsk reader", err)
-	narrowAsk, err := prompts.NewReader(prompts.HostFacts{
+	testutil.FailErr(t, "wideMint reader", err)
+	narrowMint, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
-		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"ask_user"}, map[string]bool{"ask_user": true}),
-		ProjectedSchemas: map[string]map[string]any{
-			"ask_user": makeAskSchema([]any{"text", "single_choice"}),
-		},
-		Declared: true,
+		ProfileID:        "worker",
+		Offered:          readerDeclaredOffer(profiles, "worker", []string{"secret_generate"}, map[string]bool{"secret_generate": true}),
+		ProjectedSchemas: mintSchema(map[string]any{}),
+		Declared:         true,
 	})
-	testutil.FailErr(t, "narrowAsk reader", err)
+	testutil.FailErr(t, "narrowMint reader", err)
 
-	wideVerify, err := prompts.NewReader(prompts.HostFacts{
+	wideTerminal, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"verify"}, map[string]bool{"verify": true}),
+		Offered:   readerDeclaredOffer(profiles, "worker", []string{"terminal_open"}, map[string]bool{"terminal_open": true}),
 		ProjectedSchemas: map[string]map[string]any{
-			"verify": {
+			"terminal_open": {
 				"type": "object",
 				"properties": map[string]any{
 					"capability_request": map[string]any{
@@ -494,21 +489,21 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 		},
 		Declared: true,
 	})
-	testutil.FailErr(t, "wideVerify reader", err)
-	narrowVerify, err := prompts.NewReader(prompts.HostFacts{
+	testutil.FailErr(t, "wideTerminal reader", err)
+	narrowTerminal, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"verify"}, map[string]bool{"verify": true}),
+		Offered:   readerDeclaredOffer(profiles, "worker", []string{"terminal_open"}, map[string]bool{"terminal_open": true}),
 		ProjectedSchemas: map[string]map[string]any{
-			"verify": {"type": "object", "properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}}},
+			"terminal_open": {"type": "object", "properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}}},
 		},
 		Declared: true,
 	})
-	testutil.FailErr(t, "narrowVerify reader", err)
+	testutil.FailErr(t, "narrowTerminal reader", err)
 
 	for _, order := range []struct {
 		name      string
@@ -520,7 +515,7 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 		t.Run(order.name, func(t *testing.T) {
 			branched := skills.Skill{
 				Name: "secret-branch-" + order.name,
-				Body: "{% if can_ask_user_secret %}Collect it via `ask_user`.{% else %}Load support via `request_tools`.{% endif %}",
+				Body: "{% if can_name_secret_variable %}Mint it via `secret_generate`.{% else %}Load support via `request_tools`.{% endif %}",
 			}
 			hostRes := skills.Skill{
 				Name:     "host-res-" + order.name,
@@ -528,11 +523,11 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 				Metadata: map[string]string{"host_resources": "cloud-cli"},
 			}
 			check := func(wide bool) {
-				askReader, verifyReader := narrowAsk, narrowVerify
+				mintReader, verifyReader := narrowMint, narrowTerminal
 				if wide {
-					askReader, verifyReader = wideAsk, wideVerify
+					mintReader, verifyReader = wideMint, wideTerminal
 				}
-				if got := toolvocab.SkillToolsOfferedForReader(branched, askReader); got != wide {
+				if got := toolvocab.SkillToolsOfferedForReader(branched, mintReader); got != wide {
 					t.Fatalf("branched offered(wide=%t) = %t, want %t", wide, got, wide)
 				}
 				if got := toolvocab.SkillToolsOfferedForReader(hostRes, verifyReader); got != wide {
@@ -730,5 +725,155 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A skill about tables is offered while one of its tables can be queried.
+func TestSkillAdmissionFollowsReadableTables(t *testing.T) {
+	t.Parallel()
+	reader := func(folderDatabase bool, records []recordrelations.Kind) prompts.Reader {
+		r, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:       []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
+			RootCount:      1,
+			FolderDatabase: folderDatabase,
+		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
+		testutil.FailErr(t, "reader", err)
+		return r
+	}
+	skill := func(tables string) skills.Skill {
+		return skills.Skill{Name: "read-records", Description: "Read back", Body: "Read back what was said.",
+			Metadata: map[string]string{"paintedwolf.any_of_relations": tables}}
+	}
+	open := reader(true, nil)
+	noFolder := reader(false, nil)
+	noSession := reader(true, []recordrelations.Kind{})
+	narrow := reader(true, []recordrelations.Kind{recordrelations.SandboxKind})
+	for _, tc := range []struct {
+		name   string
+		reader prompts.Reader
+		tables string
+		want   bool
+	}{
+		{"held", open, "messages", true},
+		{"empty grant", noSession, "messages", false},
+		{"neither left", noSession, "messages, grants", false},
+		{"outside the profile", narrow, "messages", false},
+		{"inside the profile", narrow, "messages, grants", true},
+		{"code of a folder", open, "calls", true},
+		{"code of a folder without a database", noFolder, "calls", false},
+		{"records beside such a folder", noFolder, "messages, calls", true},
+	} {
+		if got := toolvocab.SkillToolsOfferedForReader(skill(tc.tables), tc.reader); got != tc.want {
+			t.Errorf("%s: offered = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A skill about a record change is offered exactly where the texts may teach
+// that change.
+func TestSkillAdmissionFollowsRecordChanges(t *testing.T) {
+	t.Parallel()
+	var services []string
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			services = append(services, op.Service)
+		}
+	}
+	offered, withheld := 0, 0
+	for _, records := range [][]recordrelations.Kind{nil, {}, {recordrelations.SandboxKind}} {
+		for _, database := range []string{"", `"$db/records.db"`} {
+			for _, bound := range [][]string{nil, services} {
+				reader, err := prompts.NewReader(prompts.HostFacts{
+					Profiles:        []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records, RecordWriteOperations: recordrelations.WriteOperations()}},
+					RootCount:       1,
+					RecordsDatabase: database,
+					RecordServices:  bound,
+				}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
+				testutil.FailErr(t, "reader", err)
+				taught, ok := reader.Facts()["can_write"].(map[string]bool)
+				if !ok {
+					t.Fatal("the reader states no record changes")
+				}
+				for _, id := range recordrelations.WriteOperations() {
+					skill := skills.Skill{Name: "change-records", Description: "Change a record", Body: "Change it.",
+						Metadata: map[string]string{"paintedwolf.any_of_operations": id}}
+					got, want := toolvocab.SkillToolsOfferedForReader(skill, reader), taught[strings.ReplaceAll(id, ".", "_")]
+					if got != want {
+						t.Errorf("%s with records %v, database %q and %d services: offered = %t, want %t", id, records, database, len(bound), got, want)
+					}
+					if want {
+						offered++
+					} else {
+						withheld++
+					}
+				}
+			}
+		}
+	}
+	if offered == 0 || withheld == 0 {
+		t.Fatalf("the cases offered %d changes and withheld %d", offered, withheld)
+	}
+}
+
+// What a project's skill declares it needs decides whether a reader is offered
+// it. The tools its text names do not: that check is for stock skills.
+func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	declared := map[string]string{
+		"about-tables":    "  paintedwolf.any_of_relations: messages\n",
+		"about-tools":     "  paintedwolf.any_of_tools: capture_page, terminal_open\n",
+		"about-resources": "  host_resources: docker\n",
+		"about-nothing":   "  author: someone\n",
+	}
+	for name, metadata := range declared {
+		folder := filepath.Join(dir, skills.ProjectSkillDirs()[0], name)
+		testutil.FailErr(t, "create "+name, os.MkdirAll(folder, 0o700))
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+			[]byte("---\nname: "+name+"\ndescription: A procedure of this project.\nmetadata:\n"+metadata+"---\n\nThen call `measure_page`.\n"), 0o600))
+	}
+	found, notes := skills.DiscoverProject([]string{dir})
+	if len(found) != len(declared) || len(notes) > 0 {
+		t.Fatalf("discovered %d of %d skills: %v", len(found), len(declared), notes)
+	}
+	reader := func(tool string, properties map[string]any, records ...recordrelations.Kind) prompts.Reader {
+		r, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{tool: true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
+			RootCount: 1,
+		}, prompts.TurnProjection{
+			ProfileID: "worker", Declared: true, Offered: []string{tool},
+			ProjectedSchemas: map[string]map[string]any{tool: {"type": "object", "properties": properties}},
+		})
+		testutil.FailErr(t, "reader", err)
+		return r
+	}
+	command := map[string]any{"command": map[string]any{"type": "string"}}
+	resources := map[string]any{"capability_request": map[string]any{
+		"type": "object", "properties": map[string]any{"host_resources": map[string]any{"type": "array"}},
+	}}
+	for _, tc := range []struct {
+		name    string
+		reader  prompts.Reader
+		offered []string
+	}{
+		{"queries messages", reader("command", command), []string{"about-nothing", "about-tables"}},
+		{"no command field", reader("command", nil), []string{"about-nothing"}},
+		{"messages denied", reader("command", command, recordrelations.SandboxKind), []string{"about-nothing"}},
+		{"holds a named tool", reader("terminal_open", nil), []string{"about-nothing", "about-tools"}},
+		{"can ask for resources", reader("terminal_open", resources), []string{"about-nothing", "about-resources", "about-tools"}},
+	} {
+		var got []string
+		for _, skill := range found {
+			if toolvocab.SkillToolsOfferedForReader(skill, tc.reader) {
+				got = append(got, skill.Name)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.offered) {
+			t.Errorf("%s: offered %v, want %v", tc.name, got, tc.offered)
+		}
 	}
 }

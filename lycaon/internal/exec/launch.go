@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
@@ -51,19 +52,19 @@ type LaunchPlan struct {
 	CurrentAuthority   func(context.Context) error
 	// RecordStart durably names each started process while the launch helper still holds it, before
 	// its target runs. A failure kills the process, so nothing runs unrecorded.
-	RecordStart func(pid int) error
+	RecordStart func(osprocess.Incarnation) error
 }
 
-var viewProcessRecorders atomic.Pointer[func(dir string) func(pid int) error]
+var viewProcessRecorders atomic.Pointer[func(dir string) func(osprocess.Incarnation) error]
 
 // SetViewProcessRecorder installs the lookup naming the recorder for a working directory inside a
-// mounted view, so every process started there is recorded whatever launched it.
-func SetViewProcessRecorder(lookup func(dir string) func(pid int) error) {
+// worker's view, so every process started there is recorded whatever launched it.
+func SetViewProcessRecorder(lookup func(dir string) func(osprocess.Incarnation) error) {
 	viewProcessRecorders.Store(&lookup)
 }
 
 // startRecorder is the plan's own recorder, or the one for the view holding the working directory.
-func (p LaunchPlan) startRecorder(dir string) func(pid int) error {
+func (p LaunchPlan) startRecorder(dir string) func(osprocess.Incarnation) error {
 	if p.RecordStart != nil || dir == "" {
 		return p.RecordStart
 	}
@@ -118,6 +119,13 @@ func (p LaunchPlan) WithManagedGitSSHSocket(socket string) LaunchPlan {
 	return p
 }
 
+// leavesPrograms reports a command that a person let run without the sandbox. What
+// it starts belongs to that person's computer, as if it had been typed in a
+// terminal: once the command has ended by itself, it goes on.
+func (p LaunchPlan) leavesPrograms() bool {
+	return p.Confinement != nil && p.Confinement.HostExecution
+}
+
 // HostLaunch identifies a host-managed maintenance process.
 func HostLaunch(subject string) LaunchPlan {
 	return LaunchPlan{Kind: LaunchHostInternal, Subject: strings.TrimSpace(subject)}
@@ -143,14 +151,10 @@ func OCREngineLaunch(confinement *confine.Confinement) LaunchPlan {
 	return LaunchPlan{Kind: LaunchOCREngine, Subject: "ocr_engine", Confinement: confinement}
 }
 
-// ScratchDirEnv names the session scratch folder in an agent process's environment.
-const ScratchDirEnv = "SCRATCH_DIR"
-
-// ScratchEnv names a session's scratch folder and gives programs its private
-// temporary folder.
+// ScratchEnv gives programs the private temporary folder of a session.
 func ScratchEnv(sessionScratch string) []string {
 	temp := enginepaths.ProgramTempUnder(sessionScratch)
-	return []string{ScratchDirEnv + "=" + sessionScratch, "TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
+	return []string{"TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
 }
 
 // configuredCache keeps the person's own cache variable when it names a path

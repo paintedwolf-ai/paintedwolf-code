@@ -16,11 +16,12 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser/designkit"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // StaticOrigin is the synthetic HTTP origin for project captures.
-const StaticOrigin = "http://lycaon.capture/"
+const StaticOrigin = egress.StaticCaptureOrigin
 
 // fetchAnswer is how the page's fetch handler answers one paused request.
 type fetchAnswer struct {
@@ -45,12 +46,16 @@ type CaptureFetch struct {
 	cancel   context.CancelFunc
 	mu       sync.RWMutex
 	loopback LoopbackPolicy
+	admit    AdmitFile
 }
+
+// AdmitFile refuses a project file that the page may not have. Nil admits all.
+type AdmitFile func(path string) error
 
 // AttachCaptureFetch pauses every request the page makes so the host can answer it.
 //
 //nolint:contextcheck // Request interception follows the page lifetime.
-func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes *routeTable, evidence *pageEvidence, policy ...LoopbackPolicy) (*CaptureFetch, error) {
+func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes *routeTable, evidence *pageEvidence, admit AdmitFile, policy ...LoopbackPolicy) (*CaptureFetch, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -76,7 +81,7 @@ func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes
 	if len(policy) > 0 {
 		lb = policy[0]
 	}
-	m := &CaptureFetch{Root: root, Origin: origin, routes: routes, evidence: evidence, page: page.Context(fetchCtx), cancel: cancel, loopback: lb}
+	m := &CaptureFetch{Root: root, Origin: origin, routes: routes, evidence: evidence, page: page.Context(fetchCtx), cancel: cancel, loopback: lb, admit: admit}
 	enable := proto.FetchEnable{Patterns: []*proto.FetchRequestPattern{{URLPattern: "*", RequestStage: proto.FetchRequestStageRequest}}}
 	if err := enable.Call(m.page); err != nil {
 		cancel()
@@ -135,6 +140,23 @@ func (m *CaptureFetch) SetLoopbackPolicy(policy LoopbackPolicy) {
 	m.mu.Lock()
 	m.loopback = policy
 	m.mu.Unlock()
+}
+
+// SetAdmitFile updates which project files later requests may have.
+func (m *CaptureFetch) SetAdmitFile(admit AdmitFile) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.admit = admit
+	m.mu.Unlock()
+}
+
+func (m *CaptureFetch) admitsFile(path string) bool {
+	m.mu.RLock()
+	admit := m.admit
+	m.mu.RUnlock()
+	return admit == nil || admit(path) == nil
 }
 
 // LoopbackPolicy returns the currently active loopback port policy.
@@ -200,6 +222,9 @@ func (m *CaptureFetch) decide(method, rawURL string) fetchAnswer {
 	// Mounted files are served by path regardless of host. The parsed Path is decoded
 	// exactly once, so a literal "%" in a file name survives.
 	if full, ok := resolveStaticFile(m.Root, reqURL.Path); ok {
+		if !m.admitsFile(full) {
+			return fetchAnswer{status: http.StatusForbidden, body: []byte("forbidden"), servedBy: networkServedByProject}
+		}
 		return staticFileAnswer(full)
 	}
 	if m.Origin != "" && SameOrigin(m.Origin, reqURL.String()) {

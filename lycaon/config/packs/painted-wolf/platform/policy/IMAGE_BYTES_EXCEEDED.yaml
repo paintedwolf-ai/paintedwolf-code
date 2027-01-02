@@ -15,7 +15,7 @@ what: '{{ tool }} cannot view {{ paintedwolf.path }} because its {{ paintedwolf.
 cause: The file is larger than the image byte limit, checked before any bytes are read.
 why: An image a model views is stored as an artifact and sent to the provider; both carry the same byte limit.
 fix: Export a smaller copy of the image (lower resolution or stronger compression) and view that file.
-instead: Branch on Code IMAGE_BYTES_EXCEEDED; view a smaller copy of the image
+instead: View a smaller copy of the image
 x-paintedwolf-scenarios:
   - id: default
     vars:

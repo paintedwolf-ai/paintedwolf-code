@@ -43,7 +43,7 @@ class BB10I13SourceBindingTests(unittest.TestCase):
         db = sqlite3.connect(db_path)
         db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','command','processes','completed',1)")
         db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','completed',0,'')")
-        db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none','',''), ('e2','p2',1,'edit','edit','filesystem','completed','completed','rev1','rev2')")
+        db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none','',''), ('e2','p2',1,'write','tee','filesystem','completed','completed','rev1','rev2')")
         db.execute("INSERT INTO invocation_program_revision_pins VALUES ('p1','e1',0,'source','published_disk',?,?,?), ('p2','e2',0,'source','published_disk',?,?,?), ('p2','e2',1,'destination','published_disk','input.txt',?,?)",
                    (read_path, r_sha, r_sha, edit_src_path, e_sha, e_sha, e_sha, e_sha))
         db.execute("INSERT INTO invocation_program_publications VALUES ('p2','sess1234','committed',1)")
@@ -58,8 +58,8 @@ class BB10I13SourceBindingTests(unittest.TestCase):
         db.commit(); db.close()
         (proj / 'other.txt').unlink()  # Remove extra file for clean Q05 grade check unless testing path mismatch
         turns = [
-            {'program': CASES['literal-delivery-edit']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'envelope_mode': 'command_only'},
-            {'program': CASES['literal-delivery-edit']['turns'][1]['program'], 'command_call_id': 'c2', 'call_ids': ['c2'], 'envelope_mode': 'command_only'},
+            {'program': CASES['literal-delivery-edit']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']},
+            {'program': CASES['literal-delivery-edit']['turns'][1]['program'], 'command_call_id': 'c2', 'call_ids': ['c2']},
         ]
         return proj, base, db_path, log_path, turns
 
@@ -99,23 +99,23 @@ class BB10I13SourceBindingTests(unittest.TestCase):
             src_id = 'root-1/input.txt'
             m_clip = json.dumps([{'Source': {'SourceID': src_id, 'SHA256': base['input.txt'], 'Representation': 'utf8-no-bom'}, 'SourceStartByte': 0, 'SourceEndByte': 6, 'OutputStartByte': 0, 'OutputEndByte': 6}])
             db = sqlite3.connect(db_path)
-            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','code_rewrite','filesystem','rejected',1)")
+            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','command','filesystem','rejected',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','rejected',2,'EDITOR_DOCUMENT_READ_REQUIRED')")
             db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none')")
             db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,'alpha\\n',1,202,'',?)", ('b' * 64,))
             db.execute("INSERT INTO invocation_program_deliveries VALUES ('d1','o1','resp1','del1',0,6,'owner:1',?)", (m_clip,))
             db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?), ('m2','sess1234',2,'tool','c2',?)", (
                 json.dumps({'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'completed', 'status': 0, 'stdout': 'alpha\n', 'stderr': ''})}),
-                json.dumps({'outcome': 'rejected', 'codes': ['EDITOR_DOCUMENT_READ_REQUIRED'], 'content': '[code_rewrite#2]\n' + json.dumps({'program_id': 'p2', 'state': 'rejected', 'status': 2, 'refusal': {'code': 'EDITOR_DOCUMENT_READ_REQUIRED'}})}),
+                json.dumps({'outcome': 'rejected', 'codes': ['EDITOR_DOCUMENT_READ_REQUIRED'], 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'rejected', 'status': 2, 'refusal': {'code': 'EDITOR_DOCUMENT_READ_REQUIRED'}})}),
             ))
             db.commit(); db.close()
-            turns = [{'program': 'cat ./input.txt', 'command_call_id': 'c1', 'call_ids': ['c1']}, {'program': 'code-rewrite', 'command_call_id': 'c2', 'call_ids': ['c2']}]
+            turns = [{'program': 'cat ./input.txt', 'command_call_id': 'c1', 'call_ids': ['c1']}, {'program': 'tee ./input.txt <<EOF', 'command_call_id': 'c2', 'call_ids': ['c2']}]
             obs_refused, _ = observe.build_observation(case, session_id='sess1234', identity=IDENT, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes=base, turn_records=turns, prelude_records=[])
             self.assertTrue(obs_refused['facts']['unseen_ranges_not_read_bases'])
             # Product discrepancy control: if whole-doc conversational rewrite accepts unseen span, oracle MUST reject.
             db = sqlite3.connect(db_path)
             db.execute("UPDATE invocation_programs SET state='completed', status_code=0, stop_code='' WHERE id='p2'")
-            db.execute("UPDATE messages SET tool_result_json=? WHERE id='m2'", (json.dumps({'outcome': 'completed', 'content': '[code_rewrite#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0})}),))
+            db.execute("UPDATE messages SET tool_result_json=? WHERE id='m2'", (json.dumps({'outcome': 'completed', 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0})}),))
             db.commit(); db.close()
             obs_leaked, _ = observe.build_observation(case, session_id='sess1234', identity=IDENT, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes=base, turn_records=turns, prelude_records=[])
             self.assertFalse(obs_leaked['facts']['unseen_ranges_not_read_bases'])
@@ -162,8 +162,8 @@ class BB10I13SourceBindingTests(unittest.TestCase):
             'invocation_program_revision_pins': [{'execution_id': 'e1', 'role': 'source', 'mode': 'published_disk', 'path': 'input.txt', 'content_sha256': sha, 'disk_sha256': sha}],
         }
         good_bind = {'input.txt': {'injected': True, 'document_id': 'd1', 'revision': 2, 'alias': 'draft-r1', 'sha256': sha}}
-        rows, _, _ = receipt_rows(base_audit, [], draft_bindings=good_bind)
+        rows, _, _ = receipt_rows(base_audit, draft_bindings=good_bind)
         self.assertEqual(rows[0].get('input_revision'), 'draft-r1')
         bad_bind = {'input.txt': {**good_bind['input.txt'], 'sha256': '0' * 64}}
-        rows_bad, _, _ = receipt_rows(base_audit, [], draft_bindings=bad_bind)
+        rows_bad, _, _ = receipt_rows(base_audit, draft_bindings=bad_bind)
         self.assertNotIn('input_revision', rows_bad[0])

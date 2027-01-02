@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -24,6 +25,8 @@ const (
 	ReasonIgnored  = "ignored"
 	// ReasonOmitted marks a folder the caller observes elsewhere or never records.
 	ReasonOmitted = "omitted"
+
+	reasonUnavailable = "project policy unavailable"
 )
 
 // Scope applies one plane's admission policy and is safe for concurrent use.
@@ -44,7 +47,7 @@ type Scope struct {
 	controlPlane *confine.ControlPlane
 
 	mu   sync.Mutex
-	own  *scopedstore.LRU[[]gitignore.Pattern]
+	own  *scopedstore.LRU[directoryRules]
 	dirs map[string]dirDecision
 }
 
@@ -72,7 +75,7 @@ func New(root string, opts Options) *Scope {
 		root:     root,
 		plane:    opts.Plane,
 		identity: hex.EncodeToString(digest[:]),
-		own:      scopedstore.New[[]gitignore.Pattern](scopeIgnoreDirectoryLimit),
+		own:      scopedstore.New[directoryRules](scopeIgnoreDirectoryLimit),
 		dirs:     make(map[string]dirDecision),
 	}
 	s.floor = patternsAtAnyDepth(opts.Floor)
@@ -89,10 +92,10 @@ func New(root string, opts Options) *Scope {
 	s.boundaries = append([]string(nil), opts.Plane.BoundaryDirectories...)
 	s.rootBoundary, s.controlPlane = observationFacts(root)
 	for _, p := range opts.Declared.Include {
-		s.include = append(s.include, gitignore.ParsePattern(p, nil))
+		s.include = append(s.include, parsePattern(p, nil))
 	}
 	for _, p := range opts.Declared.Exclude {
-		s.exclude = append(s.exclude, gitignore.ParsePattern(p, nil))
+		s.exclude = append(s.exclude, parsePattern(p, nil))
 	}
 	return s
 }
@@ -108,7 +111,7 @@ func patternsAtAnyDepth(raw []string) []gitignore.Pattern {
 		if strings.Contains(p, "/") && !strings.HasPrefix(p, "**/") {
 			p = "**/" + p
 		}
-		out = append(out, gitignore.ParsePattern(p, nil))
+		out = append(out, parsePattern(p, nil))
 	}
 	return out
 }
@@ -135,7 +138,7 @@ func (s *Scope) SurveyOptions(base sandbox.SurveyOptions) sandbox.SurveyOptions 
 // PruneDir assumes all ancestor directories were admitted.
 func (s *Scope) PruneDir(rel, _ string) (string, bool) {
 	if s.unavailable != nil {
-		return "project policy unavailable", true
+		return reasonUnavailable, true
 	}
 	rel = cleanRel(rel)
 	if rel == "." {
@@ -176,17 +179,34 @@ func (s *Scope) matchesOrIgnored(rel string, patterns []gitignore.Pattern) bool 
 
 // AdmitFile assumes the parent directory was admitted.
 func (s *Scope) AdmitFile(rel, _ string) bool {
+	_, prune := s.pruneFile(rel)
+	return !prune
+}
+
+func (s *Scope) pruneFile(rel string) (string, bool) {
 	if s.unavailable != nil {
-		return false
+		return reasonUnavailable, true
 	}
 	rel = cleanRel(rel)
 	if rel == "." {
-		return false
+		return ReasonFloor, true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, prune := s.decideLocked(rel, false)
-	return !prune
+	return s.decideLocked(rel, false)
+}
+
+// Exclusion names the rule that leaves an entry out, or "" when none does. It
+// assumes the parent directory was admitted.
+func (s *Scope) Exclusion(rel string, isDir bool) string {
+	prune := s.pruneFile
+	if isDir {
+		prune = func(rel string) (string, bool) { return s.PruneDir(rel, "") }
+	}
+	if reason, out := prune(rel); out {
+		return reason
+	}
+	return ""
 }
 
 // AdmitPath checks the entry and every ancestor for paths received outside a directory walk.
@@ -250,20 +270,46 @@ func (s *Scope) decideLocked(rel string, isDir bool) (string, bool) {
 
 func (s *Scope) ignoredLocked(segments []string, isDir bool) bool {
 	stack := make([][]gitignore.Pattern, 0, len(segments))
-	stack = append(stack, s.ownLocked("."))
+	stack = append(stack, s.ownLocked(".").patterns)
 	for i := 1; i < len(segments); i++ {
-		stack = append(stack, s.ownLocked(strings.Join(segments[:i], "/")))
+		stack = append(stack, s.ownLocked(strings.Join(segments[:i], "/")).patterns)
 	}
 	return lastMatch(stack, segments, isDir) == gitignore.Exclude
 }
 
-func (s *Scope) ownLocked(relDir string) []gitignore.Pattern {
-	if patterns, ok := s.own.Load(relDir); ok {
-		return patterns
+func (s *Scope) ownLocked(relDir string) directoryRules {
+	if rules, ok := s.own.Load(relDir); ok {
+		return rules
 	}
-	patterns := directoryPatterns(s.root, relDir)
-	s.own.Store(relDir, patterns)
-	return patterns
+	rules := readDirectoryRules(s.root, relDir)
+	s.own.Store(relDir, rules)
+	return rules
+}
+
+// UnreadRules names the topmost folder at or above relDir whose ignore rules
+// apply here and could not be read, with the error; it returns no error when
+// every rule for relDir is known.
+func (s *Scope) UnreadRules(relDir string) (dir string, err error) {
+	if !s.plane.IgnoreFiles {
+		return "", nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ownLocked(".").err; err != nil {
+		return ".", err
+	}
+	relDir = cleanRel(relDir)
+	if relDir == "." {
+		return "", nil
+	}
+	segments := strings.Split(relDir, "/")
+	for i := range segments {
+		dir := strings.Join(segments[:i+1], "/")
+		if err := s.ownLocked(dir).err; err != nil {
+			return dir, err
+		}
+	}
+	return "", nil
 }
 
 // Any match counts, including negated patterns; the caller determines inclusion or exclusion.

@@ -187,9 +187,7 @@ export function FilesTree(props: FilesTreeProps) {
     requestWorkerWorkspacesRefresh();
     sourceView()?.invalidate();
   };
-  const openWorkerDetail = (workerId: string, section?: "changed-paths" | "restore-report") => {
-    props.onOpenWorkerDetail?.(workerId, section);
-  };
+  const openWorker = (workerId: string) => props.onOpenWorker?.(workerId);
   const workerWorkspace = (workspaceKey: string) => {
     return workerWorkspaceDescriptor(props.projectId, workspaceKey)
       ?? state()?.worker_workspaces?.find((ws) => ws.workspace_key === workspaceKey);
@@ -209,6 +207,7 @@ export function FilesTree(props: FilesTreeProps) {
     selection: FilesTreeSelection,
     intent: "transient" | "permanent",
   ) => {
+    if (selection.workspaceKey && !treeSource.canOpenWorkerFile(selection.workspaceKey, selection.incarnation)) return;
     props.onSelectEntry({
       rootId: selection.rootId,
       path: selection.path,
@@ -619,6 +618,7 @@ export function FilesTree(props: FilesTreeProps) {
       beginSourceNavigation();
       void disclose(rootId, dir, false, false, workspaceKey).catch(reportTreeError);
     },
+    restoreWorkspace: (workspaceKey) => void restoreWorkspace(workspaceKey),
     openRowMenuAt,
   });
   const activateStickyFolder = (
@@ -642,7 +642,7 @@ export function FilesTree(props: FilesTreeProps) {
     retryWorkspace,
     workersUnavailable,
     retryWorkers,
-    openWorkerDetail,
+    openWorker,
     workerWorkspace,
     startNaming: (...args) => startNaming(...args).catch(reportTreeError),
     cancelNaming,

@@ -59,7 +59,10 @@ const (
 const (
 	// C parser.c MAX_VERSION_COUNT / MAX_SUMMARY_DEPTH / MAX_COST_DIFFERENCE.
 	cRecoverMaxVersionCount = 6
-	cRecoverMaxSummaryDepth = 16
+	// cMaxVersionCountOverflow is how far reductions may exceed that count
+	// before the versions are sorted and cut again.
+	cMaxVersionCountOverflow = 4
+	cRecoverMaxSummaryDepth  = 16
 	// cRecoverMaxCostDifference: 18*ERROR_COST_PER_SKIPPED_TREE matches
 	// tree-sitter v0.25.0 (parser.c:83 — the oracle cgo_harness links and this
 	// port was verified against). Older tree-sitter releases (v0.24 and
@@ -592,19 +595,12 @@ func generatedCRecoveryDefaultSafe(lang *Language) bool {
 	if !langHasExternalRecoverySurface(lang) {
 		return true
 	}
-	if cRecoveryDefaultOptOut(lang.Name) {
+	// C's recovery calls a macro line without a semicolon in C++ a fault. The
+	// older recovery reads on, and such files are common.
+	if lang.Name == "cpp" {
 		return false
 	}
 	return lang.ExternalScanner != nil && externalLexStatesCRecoveryFailure(lang) == ""
-}
-
-func cRecoveryDefaultOptOut(name string) bool {
-	switch name {
-	case "cpp", "html", "javascript", "julia":
-		return true
-	default:
-		return false
-	}
 }
 
 func langHasExternalRecoverySurface(lang *Language) bool {
@@ -864,6 +860,7 @@ func (p *Parser) cRecoverResumeLookahead(ts TokenSource, source []byte, s *glrSt
 		// lexes something — or cleanly reaches EOF — C's pause lookahead is a
 		// normal-mode token and the source's token stands.
 		probe := Lexer{
+			work:            &p.work,
 			states:          lang.LexStates,
 			asciiTable:      lang.LexAsciiTable(),
 			source:          source,
@@ -908,6 +905,7 @@ func (p *Parser) cRecoverResumeLookahead(ts TokenSource, source []byte, s *glrSt
 	}
 	pt := cStackPosPoint(s)
 	lx := Lexer{
+		work:                &p.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,
@@ -1033,6 +1031,7 @@ func (p *Parser) cRecoverInternalErrorModeToken(ts TokenSource, stacks []glrStac
 		return Token{}, false
 	}
 	lx := Lexer{
+		work:                &p.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,
@@ -3418,6 +3417,15 @@ func (p *Parser) cAppendReductionVersion(versions []glrStack, candidate glrStack
 			return versions, false
 		}
 	}
+	live := 0
+	for i := range versions {
+		if !versions[i].dead {
+			live++
+		}
+	}
+	if live > cRecoverMaxVersionCount+cMaxVersionCountOverflow {
+		return versions, false
+	}
 	versions = append(versions, candidate)
 	return versions, true
 }
@@ -4140,6 +4148,7 @@ func (p *Parser) cRecoverElectionLookaheadSymbol(source []byte, member *glrStack
 		return tok.Symbol
 	}
 	lx := Lexer{
+		work:                &p.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,
@@ -5550,8 +5559,7 @@ func (p *Parser) newRecoveryParentNodeInArena(arena *nodeArena, sym Symbol, name
 // pauses instead of dying if the re-lex fails) and the plain multi-stack
 // dispatch loop (parser.go, ungated -- a no-action stack there is killed
 // instead of dying if the re-lex fails). Both callers restore the shared
-// token for every sibling stack via the same stackRelexRestoreTok /
-// stackRelexActive pair, so a re-lex never leaks sideways to a stack that
+// token for every sibling stack via the same stackToken, so a re-lex never leaks sideways to a stack that
 // does accept the original symbol.
 //
 // The re-lex is deliberately narrow, so it cannot disturb the lockstep token
@@ -5592,6 +5600,7 @@ func (p *Parser) relexTokenForStackLexState(source []byte, state StateID, tok To
 	// javascript allocate byte-identically with the probe in place.
 	probe := &p.relexProbeLexer
 	*probe = Lexer{
+		work:            &p.work,
 		states:          lang.LexStates,
 		asciiTable:      lang.LexAsciiTable(),
 		source:          source,

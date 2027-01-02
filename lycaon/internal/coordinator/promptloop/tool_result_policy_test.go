@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -31,7 +35,8 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
-			testutil.FailErr(t, "register captured tool", reg.Register("recall", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			testutil.FailErr(t, "register captured tool", reg.Register("skills_read", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				tctx.Effects.Out.AddShownFire(tools.ShownFire{ID: "fire"})
 				return "unreviewed-secret", nil
 			}))
 			seen := 0
@@ -42,7 +47,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 				Closeout: CloseoutDeps{
 					EvaluateContentAnchor: func(_ context.Context, _ *api.Session, anchor string, observation oar.ContentObservation, tool string, args map[string]any) (*guidance.Refusal, bool) {
 						seen++
-						if anchor != oar.AnchorContentToolResult || tool != "recall" || args["query"] != "observed-input" || len(observation.Segments) != 1 || !strings.Contains(observation.Segments[0].Content, "unreviewed-secret") {
+						if anchor != oar.AnchorContentToolResult || tool != "skills_read" || args["query"] != "observed-input" || len(observation.Segments) != 1 || !strings.Contains(observation.Segments[0].Content, "unreviewed-secret") {
 							t.Fatalf("[OAR-PROF-2] incomplete result occurrence: anchor=%s tool=%s args=%v segments=%v", anchor, tool, args, observation.Segments)
 						}
 						if block {
@@ -53,16 +58,20 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 				},
 			})
 			out := loop.Batch.executeOneToolCall(t.Context(), &api.Session{ID: "session"}, "session", "", nil,
-				api.ToolCall{ID: "call", Name: "recall", Args: map[string]any{"query": "observed-input"}},
+				api.ToolCall{ID: "call", Name: "skills_read", Args: map[string]any{"query": "observed-input"}},
 				tools.ToolContext{
 					Identity: tools.InvocationIdentity{SessionID: "session",
 						Agent: "coordinator"},
-				}, nil, "", api.CoordinatorRunContext{}, false)
+				}, nil, "", api.CoordinatorRunContext{}, settings.DefaultSessionLimits(), false)
 			testutil.FailErr(t, "execute tool delivery", out.endTurn)
 			encoded, err := json.Marshal(out.toolMsg)
 			testutil.FailErr(t, "encode delivered result", err)
 			if seen != 1 || strings.Contains(string(encoded), "unreviewed-secret") == block {
 				t.Fatalf("[OAR-OPS-6] result delivery ignored the policy decision: seen=%d result=%s", seen, encoded)
+			}
+			// A withheld result shows no subscription fire, so it closes none.
+			if shown := slices.Contains(out.toolMsg.ShownEnds, owedresults.KindWatchFire.End("fire")); shown == block {
+				t.Fatalf("message shows the fire = %v", shown)
 			}
 		})
 	}
@@ -116,7 +125,7 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 				return sqlStore.Transcript.AppendMessages(ctx, sessionID, msgs...)
 			},
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, updateErr := sqlStore.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, updateErr := storetest.ReplaceMessage(ctx, sqlStore.Transcript, sessionID, messageID, msg)
 				return updateErr
 			},
 		},
@@ -132,7 +141,7 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 	projected := loop.Tools.truncateToolResultForSession(
 		context.Background(), "read", projection, rawContent, maxBytes, 0, sess,
 	)
-	if !strings.Contains(projected.content, "Code: TOOL_OUTPUT_TRUNCATED") {
+	if !projected.facts.HasCode(policycode.ToolOutputTruncated) || projected.facts.HostNote == "" {
 		t.Fatalf("test does not exercise the inline cap: %q", projected.content[:min(len(projected.content), 200)])
 	}
 	assertNoSecretFragment(t, "model-visible tool result", projected.content)
@@ -152,11 +161,12 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 	_, err = loop.Batch.persistClassifiedToolOutcome(
 		context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName: "read", toolArgs: rawArgs, toolMsg: toolMsg,
+			presentation: toolPresentation{note: projected.facts.HostNote},
 		}, &last, &promptLoopTurnState{},
 	)
 	testutil.FailErr(t, "commit capped tool result", err)
-	if len(appended) == 0 {
-		t.Fatal("expected at least one appended transcript row before checking secret absence")
+	if len(appended) != 1 || appended[0].Content != projected.content+projected.facts.HostNote {
+		t.Fatal("delivery did not preserve the screened body and its notice")
 	}
 	for _, msg := range appended {
 		assertNoSecretFragment(t, "appended transcript row", msg.Content)
@@ -237,7 +247,7 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 		{policycode.ApprovalCanceled, api.ToolResultUiVisibilityNormal},
 		{policycode.ApprovalRuleDenied, api.ToolResultUiVisibilityNormal},
 	}
-	for _, name := range []string{"command", "verify", "summarize", "survey_repo", "code_rewrite"} {
+	for _, name := range []string{"command"} {
 		t.Run(name, func(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.code.String(), func(t *testing.T) {
@@ -250,7 +260,7 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 					out := &tools.ToolInvocationOut{ProgramRefusal: &tools.ProgramRefusalVisibility{Code: tc.code.String(), BeforeAdmission: true}}
 					assertVisibility := func(want api.ToolResultUiVisibility) {
 						t.Helper()
-						run := toolInvocation{content: content, captures: toolCapturesFrom(out)}
+						run := toolInvocation{content: content, captures: toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}})}
 						msg := loop.Tools.composeToolResultMessage(t.Context(), nil, "session", call, "assistant", api.MessageOriginTool, &run)
 						if msg.ToolResult.UiVisibility != want || msg.Content != content || len(msg.ToolResult.Codes) != 0 {
 							t.Fatalf("tool result = %+v, want visibility %s", msg.ToolResult, want)

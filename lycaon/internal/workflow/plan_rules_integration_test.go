@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,13 +22,13 @@ func TestSpecPostureBlocksStateWhenStubInvalid(t *testing.T) {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
 	engine := rulestest.BundledEngine(t, reg)
-	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: toolcontract.ToolStateStart}})
+	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "workflow_proposals.insert"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
-		t.Fatal("expected deny for state_start with invalid stub")
+		t.Fatal("expected deny for a workflow proposal with invalid stub")
 	}
-	if out.PhaseRequired != "1" {
-		t.Fatalf("phase_required = %q want 1", out.PhaseRequired)
+	if out.PhaseRequired != "4" {
+		t.Fatalf("phase_required = %q want 4, the handoff", out.PhaseRequired)
 	}
 }
 
@@ -40,10 +39,10 @@ func TestSpecPostureBlocksDelegateWithStubInvalid(t *testing.T) {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
 	engine := rulestest.BundledEngine(t, reg)
-	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint", PlanContent: ""}})
+	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "blueprint_plans.insert", PlanContent: ""}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
-		t.Fatal("expected deny for plan_from_blueprint with invalid stub")
+		t.Fatal("expected deny for a blueprint plan with invalid stub")
 	}
 	if out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", out.Code)

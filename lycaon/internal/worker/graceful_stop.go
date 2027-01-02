@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
@@ -17,7 +16,8 @@ type TerminalNotice interface {
 	Terminal(ctx context.Context, parentSessionID, jobID string)
 }
 
-// completeGracefulStop records the child closeout and parent cancellation.
+// completeGracefulStop closes out a stopped child and returns its result. The
+// parent hears of the stop once settlement has committed what follows it.
 func (e *LocalWorkerExecutor) completeGracefulStop(
 	ctx context.Context,
 	task api.WorkerTask,
@@ -27,10 +27,6 @@ func (e *LocalWorkerExecutor) completeGracefulStop(
 ) (api.WorkerResult, error) {
 	if e.Sessions == nil || child == nil {
 		return api.WorkerResult{}, fmt.Errorf("worker session not configured")
-	}
-	parentID := strings.TrimSpace(task.ParentSessionID)
-	if parentID == "" {
-		return api.WorkerResult{}, fmt.Errorf("worker task missing parent_session_id")
 	}
 
 	outcome, err := workercloseout.FinalizeWorkerSummaryForCanceled(ctx, e.Transcripts, e.Prompts, child.ID, cancelReason, finalizeOpts)
@@ -46,6 +42,7 @@ func (e *LocalWorkerExecutor) completeGracefulStop(
 	result := api.WorkerResult{
 		Status:          "canceled",
 		HintCode:        outcome.HintCode,
+		Provenance:      outcome.Provenance,
 		PolicyFeedback:  outcome.PolicyFeedback,
 		Grounding:       outcome.Grounding,
 		ReportEvaluated: outcome.ReportEvaluated,
@@ -65,18 +62,6 @@ func (e *LocalWorkerExecutor) completeGracefulStop(
 		result.CompletionReport = workercompletion.ReportWire(completionReport)
 	}
 
-	if err := e.WorkerCancellations.Append(ctx, parentID, workeroutcomes.CancellationInput{
-		JobID:            task.ID,
-		AgentType:        task.AgentType,
-		ChildSessionID:   child.ID,
-		Reason:           cancelReason,
-		Report:           report,
-		CompletionReport: completionReport,
-		Result:           result,
-	}); err != nil {
-		slog.WarnContext(ctx, "graceful stop cancellation append deferred", "job_id", task.ID, "parent_session_id", parentID, "err", err)
-	}
-
 	return result, nil
 }
 
@@ -84,6 +69,5 @@ type WorkerCancellationProjection interface {
 	Append(context.Context, string, workeroutcomes.CancellationInput) error
 }
 type WorkerCancellationRuntime interface {
-	WorkerCancellationProjection
 	StopRuntime(context.Context, string) error
 }

@@ -26,7 +26,7 @@ type programBranch struct{}
 
 func (programBranch) ValidateMeta(context.Context) error { return nil }
 
-func (programBranch) EnsureParents(context.Context, string) error { return nil }
+func (programBranch) Watch(func()) func() { return func() {} }
 
 type gitProgramFixture struct {
 	*programtest.Fixture
@@ -35,7 +35,7 @@ type gitProgramFixture struct {
 
 func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 	t.Helper()
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f := &gitProgramFixture{out: &tools.ToolInvocationOut{}}
@@ -46,7 +46,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}
 	}})
 	if workerBranch {
@@ -56,6 +56,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 		tc.Effects.Out = f.out
 		if workerBranch {
 			tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+			tc.Source.WorkerBranchID = "job-1"
 			tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, programBranch{}
 		}
 	}
@@ -208,7 +209,11 @@ func (parkedGitLease) Promote(context.Context, func() (tools.PromotedProgram, er
 
 func (parkedGitLease) LeaseID() string { return "lease" }
 
-func (parkedGitLease) Settle(context.Context, string, error) {}
+func (parkedGitLease) KeepResume(context.Context, json.RawMessage) error { return nil }
+
+func (parkedGitLease) HoldUntilTold(func()) {}
+
+func (parkedGitLease) Settle(context.Context, string, []api.ShownEnd, error) {}
 
 // A parked call's result is settled at the park, so what ran before it is
 // stated there and what runs after it never reaches the call.

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -40,7 +41,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
+		store, overlay, state.Posture, state.RootCount > 0, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -52,7 +53,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
+	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t|review=%t|no-folder-database=%t", state.PythonHost, state.EditorTurn, state.HoldsReview, state.FolderDatabaseUnlisted)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -72,13 +73,13 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		workerSess := workerFixtureSession(state)
 		policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       bundle.exec.Metadata,
-			ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
 		})
 		deps := promptloop.ContextDeps{
 			Tools:            bundle.reg,
 			Policy:           policy,
 			LoadedTools:      func(string) map[string]bool { return maps.Clone(state.Loaded) },
-			ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 				WebSearchEnabled: func() bool { return state.WebSearch },
 			},
@@ -91,7 +92,9 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 			return TurnAuthority{}, fmt.Errorf("worker ProjectTurnTools: %w", pErr)
 		}
 		offeredMetas, plan := turn.Metas, turn.Plan
-		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount}
+		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, RecordsDatabase: recordsOperand,
+			RecordTopology:  recordrelations.Topology{IsWorker: true, ReviewAssignments: heldReviews(state)},
+			RecordWriteMode: recordrelations.WriteModeFor(state.ParentSessionMode == api.SessionModeAsk)}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
 			return TurnAuthority{}, fmt.Errorf("worker Metadata.ProgramReach: %w", rErr)
@@ -137,10 +140,9 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	reader = reader.WithVision(state.Vision)
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
 	assembled.PythonRuntime = host.PythonServices.Runtime
+	assembled = store.shared(assembled, host, state.Posture)
 	store.frozenMu.Lock()
-	if len(store.frozenWorkers) < 1024 {
-		store.frozenWorkers[fullKey] = assembled
-	}
+	store.frozenWorkers[fullKey] = assembled
 	store.frozenMu.Unlock()
 	return assembled, nil
 }
@@ -152,6 +154,14 @@ const (
 	workerFixtureBranch    = "/tmp/fixture-worker-branch"
 )
 
+// heldReviews are the reviews of a worker that holds one.
+func heldReviews(state WorkerState) map[string]bool {
+	if !state.HoldsReview {
+		return nil
+	}
+	return map[string]bool{"review-fixture": true}
+}
+
 func workerFixtureSession(state WorkerState) *api.Session {
 	sess := &api.Session{
 		ID:              "worker-fixture",
@@ -160,6 +170,9 @@ func workerFixtureSession(state WorkerState) *api.Session {
 		Mode:            state.ParentSessionMode,
 		Posture:         state.Posture,
 		AgentType:       state.AgentID,
+	}
+	if state.EditorTurn {
+		sess.ParentSessionID, sess.AgentType = "", ""
 	}
 	if state.RootCount > 0 {
 		sess.WorkspacePath = workerFixturePrimary
@@ -183,6 +196,10 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 	}
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
+		RecordsDatabase:       recordsOperand,
+		RecordServices:        boundRecordServices(),
+		FolderDatabase:        state.RootCount > 0 && !state.FolderDatabaseUnlisted,
+		ReviewAssignments:     heldReviews(state),
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
@@ -191,8 +208,10 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
-		SessionScratchDir:     state.SessionScratchDir,
-		IsRepo:                func(path string) bool { return repos[path] },
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
+
+		SessionScratchDir: state.SessionScratchDir,
+		IsRepo:            func(path string) bool { return repos[path] },
 	}
 	if state.BranchView == BranchIsolatedWorker {
 		obs.BranchRoot, obs.OnWorkerBranch = workerFixtureBranch, true
@@ -249,13 +268,14 @@ func WorkerReaderForSession(ctx context.Context, sessionState CoordinatorState, 
 		WebSearch:             sessionState.WebSearch,
 		Vision:                sessionState.Vision,
 		CommandExternalHidden: sessionState.CommandExternalHidden,
-		ApprovalPosture:       sessionState.ApprovalPosture,
-		MutationCapable:       mutCapable,
-		HasGit:                sessionState.HasGit,
-		HasAnyGitRoot:         sessionState.HasAnyGitRoot,
-		OnWorkerBranch:        bv == BranchIsolatedWorker,
-		Loaded:                map[string]bool{},
-		Overlay:               overlay,
+
+		ApprovalPosture: sessionState.ApprovalPosture,
+		MutationCapable: mutCapable,
+		HasGit:          sessionState.HasGit,
+		HasAnyGitRoot:   sessionState.HasAnyGitRoot,
+		OnWorkerBranch:  bv == BranchIsolatedWorker,
+		Loaded:          map[string]bool{},
+		Overlay:         overlay,
 	}
 	auth, err := FreezeWorkerAuthority(ctx, ws)
 	if err != nil {

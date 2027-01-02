@@ -23,7 +23,7 @@ type Grounding interface {
 type Guidance interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 	QueueAdvisories(context.Context, string, []guidance.GuidanceNudge)
-	TakePolicy(context.Context, string) ([]api.Message, error)
+	TakeTurnPolicy(ctx context.Context, sessionID, answerID string) ([]api.Message, error)
 }
 type Progress interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)

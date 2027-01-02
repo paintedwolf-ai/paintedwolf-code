@@ -13,22 +13,38 @@ import (
 	"golang.org/x/net/html"
 )
 
-// fetchPageProbe GETs a bounded window of the page and extracts title, meta
-// description, headings, and a declared publish date.
+// fetchPageProbe reads a page of which nothing else is known. Other searches'
+// requests to its host delay it, but do not take its time.
 func (crawler *Crawler) fetchPageProbe(ctx context.Context, rawURL string) pageProbe {
+	fetchCtx, cancel := withWorkTime(ctx, verifyFetchTimeout)
+	defer cancel()
+	return crawler.readPageProbe(fetchCtx, rawURL)
+}
+
+// fetchDescribedPageProbe reads a page whose result a provider's snippet can
+// carry, so it does not wait long for the page's host.
+func (crawler *Crawler) fetchDescribedPageProbe(ctx context.Context, rawURL string) pageProbe {
+	fetchCtx, cancel := context.WithTimeout(ctx, verifyFetchTimeout)
+	defer cancel()
+	return crawler.readPageProbe(fetchCtx, rawURL)
+}
+
+// readPageProbe GETs a bounded window of the page and extracts title, meta
+// description, headings, and a declared publish date. The end of ctx bounds
+// the probe's I/O, not any approval wait before it.
+func (crawler *Crawler) readPageProbe(ctx context.Context, rawURL string) pageProbe {
 	u, err := normalizeFetchURL(rawURL)
 	if err != nil {
 		return pageProbe{}
 	}
-	// The deadline bounds the probe's I/O, not any approval wait before it.
-	fetchCtx, cancel := context.WithTimeout(ctx, verifyFetchTimeout)
-	defer cancel()
-	resp, finalURL, err := crawler.politeGuardedGet(fetchCtx, u, researchAcceptHeader, verifyBodyByteLimit, true)
+	resp, finalURL, err := crawler.politeGuardedGet(ctx, u, researchAcceptHeader, verifyBodyByteLimit, turnForPage, true)
 	if err != nil {
 		if errors.Is(err, errRobotsBlocked) {
-			return pageProbe{robotsBlocked: true}
+			return pageProbe{unasked: true}
 		}
-		return pageProbe{inconclusive: true}
+		// The host's pacing or cooldown kept the page from being asked for.
+		unasked := errors.Is(err, errHostBusy) || errors.Is(err, errHostCoolingDown)
+		return pageProbe{unasked: unasked, inconclusive: true}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

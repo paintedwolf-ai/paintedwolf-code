@@ -108,7 +108,7 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 		t.Fatalf("divergence paths=%v", changes.Paths())
 	}
 
-	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.stateRoot, binding.Root)
+	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.placement.stateRoot, binding.Root)
 	testutil.FailErr(t, "publish", err)
 	if publishedID == "" {
 		t.Fatal("a materialized branch must publish its own checkpoint")
@@ -237,7 +237,7 @@ func requireRestartReDerives(t *testing.T, rebuilt bool) {
 	root := binding.Root
 	if rebuilt {
 		testutil.FailErr(t, "draft", os.WriteFile(filepath.Join(root, "main.go"), []byte("package draft\n"), 0o644))
-		if sealed, err := PublishBranchCheckpoint(t.Context(), first.stateRoot, root); err != nil || sealed == "" {
+		if sealed, err := PublishBranchCheckpoint(t.Context(), first.placement.stateRoot, root); err != nil || sealed == "" {
 			t.Fatalf("seal the folder: sealed=%q err=%v", sealed, err)
 		}
 		preparePreviouslyEvictedCopy(t, first, root)
@@ -257,7 +257,7 @@ func requireRestartReDerives(t *testing.T, rebuilt bool) {
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
 
-	publishedID, err := PublishBranchCheckpoint(t.Context(), next.stateRoot, root)
+	publishedID, err := PublishBranchCheckpoint(t.Context(), next.placement.stateRoot, root)
 	testutil.FailErr(t, "publish after restart", err)
 	if publishedID == "" {
 		t.Fatal("recovery did not offer the branch")
@@ -307,7 +307,7 @@ func TestRestartKeepsTheFolderAsTheWorkerLeftIt(t *testing.T) {
 		write(name, "captured\n")
 	}
 	testutil.FailErr(t, "delete", os.Remove(path("gone.go")))
-	if _, err := PublishBranchCheckpoint(t.Context(), first.stateRoot, root); err != nil {
+	if _, err := PublishBranchCheckpoint(t.Context(), first.placement.stateRoot, root); err != nil {
 		t.Fatalf("capture: %v", err)
 	}
 	write("main.go", "latest!!\n")
@@ -344,7 +344,7 @@ func TestRestartKeepsTheFolderAsTheWorkerLeftIt(t *testing.T) {
 	requireFolder("after restart")
 	// The first capture reopens the view, which the Git operation then finds.
 	for _, when := range []string{"first capture", "second capture"} {
-		if _, err := PublishBranchCheckpoint(t.Context(), next.stateRoot, root); err != nil {
+		if _, err := PublishBranchCheckpoint(t.Context(), next.placement.stateRoot, root); err != nil {
 			t.Fatalf("%s: %v", when, err)
 		}
 		_, finish, managed, err := privategit.PrepareViewGitOperation(t.Context(), root, "job-restart")
@@ -425,7 +425,7 @@ func TestAWorkerReopensWhereDotGitIsAFile(t *testing.T) {
 			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 			_, err = next.RecoverWorkerViews(t.Context())
 			testutil.FailErr(t, "reopen the worker", err)
-			handled, err := PublishBranchCheckpoint(t.Context(), next.stateRoot, root)
+			handled, err := PublishBranchCheckpoint(t.Context(), next.placement.stateRoot, root)
 			testutil.FailErr(t, "publish after reopening", err)
 			storeDir, checkpointID, ok := BranchCheckpoint(root)
 			if handled == "" || !ok {
@@ -476,7 +476,7 @@ func TestALostCheckpointComesBackOnlyWithItsOwnContent(t *testing.T) {
 			testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "gone.go")))
 			gittest.Run(t, root, "add", "main.go")
 			gittest.Run(t, root, "commit", "-q", "-m", "worker commit")
-			if sealed, err := PublishBranchCheckpoint(t.Context(), first.stateRoot, root); err != nil || sealed == "" {
+			if sealed, err := PublishBranchCheckpoint(t.Context(), first.placement.stateRoot, root); err != nil || sealed == "" {
 				t.Fatalf("finish the round: sealed=%q err=%v", sealed, err)
 			}
 			storeDir, stored, ok := BranchCheckpoint(root)
@@ -549,7 +549,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, ErrBranchRetained) {
 		t.Fatalf("unsealed eviction: %v", err)
 	}
-	if _, err := PublishBranchCheckpoint(t.Context(), mgr.stateRoot, root); err != nil {
+	if _, err := PublishBranchCheckpoint(t.Context(), mgr.placement.stateRoot, root); err != nil {
 		testutil.FailErr(t, "publish", err)
 	}
 	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, ErrBranchRetained) {
@@ -570,7 +570,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		t.Fatal("the rebuilt branch has no manifest")
 	}
 	testutil.FailErr(t, "second edit", os.WriteFile(filepath.Join(root, "kept", "untouched.go"), []byte("package changed\n"), 0o644))
-	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.stateRoot, root)
+	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.placement.stateRoot, root)
 	testutil.FailErr(t, "publish rebuilt", err)
 	if publishedID == "" {
 		t.Fatal("the rebuilt view does not publish")
@@ -585,7 +585,8 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	testutil.FailErr(t, "retain", mgr.RetainCanceledWork(t.Context(), "job-cancel", binding.Root, "", projectroot.RootRef{ID: projectroot.SingleRootID}))
+	_, err = mgr.RetainCanceledWork(t.Context(), "job-cancel", binding.Root, "", projectroot.RootRef{ID: projectroot.SingleRootID})
+	testutil.FailErr(t, "retain", err)
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {
@@ -622,7 +623,7 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	dir, err := projectroot.BranchDirForID("s")
 	testutil.FailErr(t, "branch dir", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
-	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.stateRoot, binding.Root)
+	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.placement.stateRoot, binding.Root)
 	testutil.FailErr(t, "publish", err)
 	if publishedID == "" {
 		t.Fatal("not handled")
@@ -663,7 +664,7 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 	source := materializedSource(t)
 	project := "project-" + filepath.Base(source)
 	root := sourcecatalog.Root{ID: "primary", Path: source}
-	_, _, err := sourcecatalog.Process().ObserveWithin(t.Context(), project, []sourcecatalog.Root{root}, time.Minute)
+	_, err := sourcecatalog.Process().Snapshot(t.Context(), project, []sourcecatalog.Root{root})
 	testutil.FailErr(t, "observe", err)
 	grants := withIndexFacts(t.Context(), project, []adapter.RootGrant{{RootID: "primary", SourcePath: source, IsPrimary: true}})
 	if grants[0].Estimate == nil {
@@ -776,12 +777,12 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
 	var unreadable *BranchUnreadableError
-	if _, err := PublishBranchCheckpoint(t.Context(), next.stateRoot, root); !errors.Is(err, recovery.ErrIncompleteCheckpoint) || !errors.As(err, &unreadable) || unreadable.Root != root {
+	if _, err := PublishBranchCheckpoint(t.Context(), next.placement.stateRoot, root); !errors.Is(err, recovery.ErrIncompleteCheckpoint) || !errors.As(err, &unreadable) || unreadable.Root != root {
 		t.Fatalf("publishing with missing Git objects: err = %v, want ErrIncompleteCheckpoint naming %s", err, root)
 	}
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := PublishBranchCheckpoint(ended, next.stateRoot, root); err == nil || errors.As(err, &unreadable) {
+	if _, err := PublishBranchCheckpoint(ended, next.placement.stateRoot, root); err == nil || errors.As(err, &unreadable) {
 		t.Fatalf("a call that ended says the worker's files cannot be read back: %v", err)
 	}
 	afterMeta, err := LoadJobMeta(metaDir)
@@ -818,12 +819,12 @@ func TestReleaseNeedsCompleteRepository(t *testing.T) {
 			} else {
 				testutil.FailErr(t, "lock", os.WriteFile(path, []byte("unfinished"), 0o600))
 			}
-			evidence := BranchEvidence{StateRoot: mgr.stateRoot}
+			evidence := BranchEvidence{StateRoot: mgr.placement.stateRoot}
 			_, err = InspectBranch(t.Context(), root, ReleaseSavedBranch, evidence)
 			if !errors.Is(err, privategit.ErrUnstableRepository) {
 				t.Fatalf("expected refusal from repository inspection, got %v", err)
 			}
-			meta, err := ReadBranchMeta(mgr.stateRoot, root)
+			meta, err := ReadBranchMeta(mgr.placement.stateRoot, root)
 			testutil.FailErr(t, "read release", err)
 			if meta.Release != nil {
 				t.Fatal("recorded release")

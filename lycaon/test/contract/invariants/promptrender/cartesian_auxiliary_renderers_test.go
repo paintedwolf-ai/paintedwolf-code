@@ -17,8 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -100,14 +103,16 @@ func TestOverlayBannerRenderersCartesianWitness(t *testing.T) {
 	}
 }
 
-// GAP-27: guidance.RenderCommandOutputOmitted, RenderTodayLine, FormatSecretReceiptMarker, FormatPeriodHintMarker.
-func TestGuidanceCatalogAndHostMarkersCartesianWitness(t *testing.T) {
+// GAP-27: guidance.RenderCommandOutputOmitted, RenderTodayLine.
+func TestGuidanceCatalogCartesianWitness(t *testing.T) {
 	t.Parallel()
 	auth := stockAgentCoordinatorAuth(t)
 
 	omittedByComplete := map[bool]string{}
 	for _, complete := range []bool{false, true} {
-		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, "120", "48 KB", ".paintedwolf/out/cmd-1.log", 81, 200, 200, 64000, complete)
+		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, guidance.CommandOutputOmission{
+			Lines: 120, Bytes: 48000, OutputPath: ".paintedwolf/out/cmd-1.log", Complete: complete, TotalLines: 200, TotalBytes: 64000, NextLine: 81, EndLine: 200,
+		})
 		contractcheck.FailErr(t, "RenderCommandOutputOmitted", err)
 		if strings.TrimSpace(out) == "" || !strings.Contains(out, ".paintedwolf/out/cmd-1.log") {
 			t.Errorf("RenderCommandOutputOmitted(complete=%t) missing path or empty:\n%s", complete, out)
@@ -134,25 +139,6 @@ func TestGuidanceCatalogAndHostMarkersCartesianWitness(t *testing.T) {
 				t.Errorf("RenderTodayLine(%s) missing %q: %q", tc.name, want, out)
 			}
 		}
-	}
-
-	// Host markers round-trip and negative parse.
-	secLine := guidance.FormatSecretReceiptMarker("tok-alpha", 3)
-	tok, cnt, ok := guidance.ParseSecretReceiptMarker(secLine)
-	if !ok || tok != "tok-alpha" || cnt != 3 {
-		t.Errorf("ParseSecretReceiptMarker(%q) = (%q, %d, %t), want (tok-alpha, 3, true)", secLine, tok, cnt, ok)
-	}
-	if _, _, ok := guidance.ParseSecretReceiptMarker("plain non-marker line"); ok {
-		t.Errorf("ParseSecretReceiptMarker accepted non-marker line")
-	}
-
-	periodLine := guidance.FormatPeriodHintMarker("2024")
-	year, ok := guidance.ParsePeriodHintMarker(periodLine)
-	if !ok || year != "2024" {
-		t.Errorf("ParsePeriodHintMarker(%q) = (%q, %t), want (2024, true)", periodLine, year, ok)
-	}
-	if _, ok := guidance.ParsePeriodHintMarker("plain non-marker line"); ok {
-		t.Errorf("ParsePeriodHintMarker accepted non-marker line")
 	}
 }
 
@@ -200,7 +186,8 @@ func TestSpendNudgesCartesianWitness(t *testing.T) {
 	}
 }
 
-// GAP-29: compaction.RenderContinuation across levels/recall and toolfeedback.ProgramPolicyBlock.RenderSettled.
+// GAP-29: compaction.RenderContinuation across levels, with and without
+// readable records, and toolfeedback.ProgramPolicyBlock.RenderSettled.
 func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 	t.Parallel()
 
@@ -219,7 +206,11 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 		},
 	}
 
-	for _, recall := range []bool{false, true} {
+	for _, records := range []bool{false, true} {
+		ctx := t.Context()
+		if records {
+			ctx = toolreach.WithRequest(ctx, promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
+		}
 		for _, tc := range []struct {
 			name        string
 			window      int
@@ -245,16 +236,16 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 				Sources:     baseSources,
 				RemovedRows: len(baseSources),
 			}
-			out, err := compaction.RenderContinuation(t.Context(), rec, recall, tc.tokens)
+			out, err := compaction.RenderContinuation(ctx, rec, tc.tokens)
 			contractcheck.FailErr(t, "RenderContinuation "+tc.name, err)
 			if strings.TrimSpace(out) == "" {
-				t.Errorf("%s (recall=%t): rendered empty continuation", tc.name, recall)
+				t.Errorf("%s (records=%t): rendered empty continuation", tc.name, records)
 			}
 			if !slices.Contains(tc.wantLevels, rec.Level) {
-				t.Errorf("%s (recall=%t): level=%q, want one of %v", tc.name, recall, rec.Level, tc.wantLevels)
+				t.Errorf("%s (records=%t): level=%q, want one of %v", tc.name, records, rec.Level, tc.wantLevels)
 			}
 			if tc.wantContain != "" && !strings.Contains(out, tc.wantContain) {
-				t.Errorf("%s (recall=%t): missing %q:\n%s", tc.name, recall, tc.wantContain, out)
+				t.Errorf("%s (records=%t): missing %q:\n%s", tc.name, records, tc.wantContain, out)
 			}
 		}
 	}
@@ -287,10 +278,6 @@ fix: "Use the permitted route."
 	if !errors.As(evalErr, &block) || block == nil {
 		t.Fatalf("EvaluateProgram returned %v, want *toolfeedback.ProgramPolicyBlock", evalErr)
 	}
-	if !block.MatchesProgress() {
-		t.Errorf("MatchesProgress() = false for nil-operation block, want true")
-	}
-
 	settledErr := block.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{
 		Code: policycode.ApprovalRuleDenied,
 		Data: map[string]any{"detail": "admitted"},

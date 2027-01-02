@@ -3,6 +3,7 @@ package search
 import (
 	"errors"
 	"io/fs"
+	"math"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -32,17 +33,24 @@ type entry struct {
 func (e entry) dir() bool  { return e.stat.Mode.IsDir() }
 func (e entry) file() bool { return e.stat.Mode.IsRegular() }
 
+// leavesOut reports, and records, a found entry whose content stays out. An
+// operand was asked about by name.
+func (e entry) leavesOut() bool { return e.depth > 0 && e.bound.LeavesOut(e.link || e.followed) }
+
 // Every listed name charges traversal_visits before read filtering.
 type walker struct {
-	inv       *invocation
-	visited   int64
-	maximum   int64
-	filters   map[string]sandbox.ReadFilter
-	roots     map[string]*fseffect.ReadRoot
-	worktrees *worktreeIdentityMemo
-	lazy      bool
-	work      discoveryWork
-	held      int64
+	inv                   *invocation
+	visited               int64
+	logicalVisited        int64
+	maximum               int64
+	filters               map[string]sandbox.ReadFilter
+	roots                 map[string]*fseffect.ReadRoot
+	worktrees             *worktreeIdentityMemo
+	lazy                  bool
+	resumeAfter           traversalCursor
+	resumeSiblingsCharged bool
+	work                  discoveryWork
+	held                  int64
 }
 
 func newWalker(inv *invocation) *walker {
@@ -130,8 +138,46 @@ func (w *walker) readRootFor(e entry) *fseffect.ReadRoot {
 
 func (w *walker) visit() error {
 	w.visited++
-	if w.maximum > 0 && w.visited > w.maximum {
-		return tools.CommandLimitExceeded("traversal_visits", w.maximum, w.visited)
+	w.logicalVisited++
+	if w.maximum > 0 && w.logicalVisited > w.maximum {
+		return tools.CommandLimitExceeded("traversal_visits", w.maximum, w.logicalVisited)
+	}
+	return nil
+}
+
+// visitPhysical records a physically inspected candidate from an indexed plan
+// whose logical traversal_visits budget is accounted for separately.
+func (w *walker) visitPhysical() {
+	w.visited++
+}
+
+// wouldExceedLogical reports whether charging n additional logical visits would
+// exceed w.maximum without risking signed int64 overflow.
+func (w *walker) wouldExceedLogical(n int64) bool {
+	if w.maximum <= 0 || n <= 0 {
+		return false
+	}
+	return w.logicalVisited >= w.maximum || n > w.maximum-w.logicalVisited
+}
+
+// chargeLogical accounts for logical traversal_visits consumed by an indexed
+// subtree without inflating physical entry telemetry.
+func (w *walker) chargeLogical(n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	if w.maximum > 0 && w.wouldExceedLogical(n) {
+		observed := int64(math.MaxInt64)
+		if w.logicalVisited <= math.MaxInt64-n {
+			observed = w.logicalVisited + n
+		}
+		w.logicalVisited = observed
+		return tools.CommandLimitExceeded("traversal_visits", w.maximum, observed)
+	}
+	if w.logicalVisited > math.MaxInt64-n {
+		w.logicalVisited = math.MaxInt64
+	} else {
+		w.logicalVisited += n
 	}
 	return nil
 }
@@ -203,6 +249,9 @@ func (w *walker) directoryNames(dir entry) ([]string, error) {
 
 // children keeps admitted, byte-ordered membership alive until the caller releases it.
 func (w *walker) children(dir entry, follow bool) ([]entry, func(), error) {
+	if dir.depth > 0 && dir.bound.StaysClosed() {
+		return nil, func() {}, nil
+	}
 	opened, err := w.openDirectory(dir)
 	if err != nil {
 		return nil, func() {}, err
@@ -248,14 +297,14 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 	}
 
 	maximum := 0
-	if w.maximum > 0 {
-		maximum = int(max(1, w.maximum-w.visited))
+	if w.maximum > 0 && w.resumeAfter.empty() {
+		maximum = int(max(1, w.maximum-w.logicalVisited))
 	}
 	names, err := opened.Names(projectpaths.DirectoryNames{Maximum: maximum, IncludeHidden: true})
 	if err != nil {
 		var exceeded *projectpaths.DirectoryEntriesLimitError
 		if errors.As(err, &exceeded) {
-			w.visited = w.maximum
+			w.logicalVisited = w.maximum
 			return nil, w.visit()
 		}
 		return nil, err
@@ -265,17 +314,29 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 	if err != nil {
 		return nil, err
 	}
+	dirRel := normalizeCatalogRel(dir.bound.Resolved.ScopeRel)
 	out := make([]entry, 0, len(names))
 	for _, name := range names {
 		if err := w.inv.ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := w.visit(); err != nil {
+		if !w.resumeAfter.empty() {
+			childRel := joinCatalogRel(dirRel, name)
+			if w.resumeAfter.alreadyVisited(childRel) {
+				if !w.resumeAfter.shouldDescend(childRel) {
+					continue
+				}
+			} else if !w.resumeSiblingsCharged {
+				if err := w.visit(); err != nil {
+					return nil, err
+				}
+			}
+		} else if err := w.visit(); err != nil {
 			return nil, err
 		}
 		child, err := opened.BindChild(name)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, joinDisplay(dir.display, name), err); ok {
 				continue
 			}
 			return nil, err
@@ -287,7 +348,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 		w.work.relative++
 		st, err := opened.StatBoundChild(child, name)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, joinDisplay(dir.display, name), err); ok {
 				continue // removed between listing and inspection
 			}
 			return nil, err
@@ -301,7 +362,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 			w.work.metadata++
 			target, found, err := opened.LookupChildFollowed(child)
 			if err != nil {
-				if reason, ok := ordinary(err); ok {
+				if reason, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, display, err); ok {
 					w.inv.fail(false, "'%s': %s", display, reason)
 					continue
 				}
@@ -332,12 +393,18 @@ func (w *walker) filter(bound projectpaths.BoundPath) (sandbox.ReadFilter, error
 	if f, ok := w.filters[root]; ok {
 		return f, nil
 	}
-	f, err := boundary.CompileReadFilter(w.inv.ctx, root, w.inv.tc.ProfileID())
+	scope, err := boundary.CompileReadScope(w.inv.ctx, root, w.inv.tc.ProfileID())
 	if err != nil {
 		return nil, err
 	}
-	w.filters[root] = f
-	return f, nil
+	filter := scope.Filter
+	// A walk for content decides about a held file when it would read it, after
+	// its own options; here it would report files that those pass over.
+	if files := sandbox.LeftOutFilesFrom(w.inv.ctx); files != nil && !files.NamesOnly() {
+		filter = scope.Profile
+	}
+	w.filters[root] = filter
+	return filter, nil
 }
 
 // identity names a followed directory for cycle detection.

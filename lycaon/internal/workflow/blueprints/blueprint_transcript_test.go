@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -104,7 +106,7 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 		t.Fatal("options select must be a human approval phase")
 	}
 	run.CurrentPhase = approvalPhase.ID
-	testutil.FailErr(t, "Store.Update select phase", mgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "Store.Update select phase", runstatetest.Save(ctx, mgr.Store, run))
 	vars := runstate.StampHumanApprovalPhase(nil, approvalPhase.HumanApproval, run.BlueprintPath)
 	testutil.FailErr(t, "Store.UpdateVars approval phase", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
 
@@ -147,12 +149,12 @@ type failOnceUpdateTranscriptStore struct {
 	err               error
 }
 
-func (f *failOnceUpdateTranscriptStore) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+func (f *failOnceUpdateTranscriptStore) ChangeMessage(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) (api.Message, bool, error) {
 	if f.remainingFailures > 0 {
 		f.remainingFailures--
-		return api.Message{}, f.err
+		return api.Message{}, false, f.err
 	}
-	return f.TranscriptStore.UpdateMessage(ctx, sessionID, messageID, msg)
+	return f.TranscriptStore.ChangeMessage(ctx, sessionID, messageID, change)
 }
 
 func TestRetargetTranscriptUpdateFailurePreservesMoveAndSelfHealsOnNextWrite(t *testing.T) {
@@ -291,7 +293,7 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 	// Another run's card at the same path stays as it is while this run repairs its own.
 	stale := healed
 	stale.Blueprint = initialCard.Blueprint
-	_, err = sessStore.Transcript.UpdateMessage(ctx, run.SessionID, healed.ID, stale)
+	_, err = storetest.ReplaceMessage(ctx, sessStore.Transcript, run.SessionID, healed.ID, stale)
 	testutil.FailErr(t, "return the card to its old path", err)
 	ended := time.Now().UTC()
 	earlier := &api.WorkflowRun{
@@ -299,7 +301,7 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 		WorkflowVersion: run.WorkflowVersion, Status: api.WorkflowRunStatusComplete, CurrentPhase: run.CurrentPhase,
 		Revision: 1, CreatedAt: ended, UpdatedAt: ended, CompletedAt: &ended,
 	}
-	testutil.FailErr(t, "create the earlier run", mgr.Store.State.CreateState(ctx, earlier, "", nil))
+	testutil.FailErr(t, "create the earlier run", runstatetest.Start(ctx, mgr.Store, earlier, "", nil))
 	foreignMeta := *healed.Blueprint
 	foreign := api.Message{
 		ID: "foreign-card", Role: api.MessageRoleAssistant, Kind: api.MessageKindBlueprint, Visibility: api.MessageVisibilityTranscript,

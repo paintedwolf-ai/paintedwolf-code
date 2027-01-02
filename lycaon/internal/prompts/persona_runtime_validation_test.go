@@ -94,15 +94,12 @@ func TestRenderPersonaHandlesDisabledWebSearchAndWithheldTools(t *testing.T) {
 		WebSearch: false,
 	}, TurnProjection{
 		ProfileID: "implement",
-		Offered:   []string{"command", "fetch_url", "complete_leg", "update_progress"},
+		Offered:   []string{"command", "fetch_url", "update_progress"},
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader implementer web=false", err)
 	rendered, err := RenderPersona(context.Background(), engine, "implementer", reader, nil)
 	testutil.FailErr(t, "RenderPersona implementer web=false", err)
-	if !strings.Contains(rendered, "External facts:") {
-		t.Fatalf("expected External facts fallback when WebSearch=false, got:\n%s", rendered)
-	}
 	if strings.Contains(rendered, "web_search") {
 		t.Fatalf("implementer rendered unoffered web_search when WebSearch=false:\n%s", rendered)
 	}

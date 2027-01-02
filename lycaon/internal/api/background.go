@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -33,117 +35,133 @@ func (s *Server) StopBackground(ctx context.Context) {
 	}
 }
 
+// backgroundParticipant is one kind of background work. Its epoch grows with
+// every admission, so a pass that changes none of them admitted nothing.
+type backgroundParticipant struct {
+	name  string
+	epoch func() uint64
+	busy  func() bool
+}
+
+func (s *Server) backgroundParticipants() []backgroundParticipant {
+	participants := []backgroundParticipant{
+		{"source watches", s.Sources.Watch.Epoch, s.Sources.Watch.Busy},
+		{"file briefings", s.fileBriefings.Epoch, s.fileBriefings.Busy},
+		{"server work", s.background.Epoch, s.background.Busy},
+	}
+	if s.sessions != nil {
+		participants = append(participants, backgroundParticipant{"chat turns", s.sessions.Coordinator.TurnEpoch, s.sessions.Coordinator.TurnBusy})
+		if s.sessions.Runner != nil {
+			participants = append(participants, backgroundParticipant{"chat curation", s.sessions.Runner.Curation.Epoch, s.sessions.Runner.Curation.Busy})
+		}
+	}
+	if s.repoProvider != nil {
+		participants = append(participants, backgroundParticipant{"repository analysis", s.repoProvider.Epoch, s.repoProvider.Busy})
+	}
+	if s.eventOutbox != nil {
+		participants = append(participants, backgroundParticipant{"event delivery", s.eventOutbox.Epoch, s.eventOutbox.Busy})
+	}
+	if s.eventPublisher != nil {
+		participants = append(participants, backgroundParticipant{"attention rebuild", s.eventPublisher.AttentionEpoch, s.eventPublisher.AttentionBusy})
+	}
+	return participants
+}
+
 // WaitForBackground drains every host background participant until a pass
-// admits no new work, or returns ctx's error.
+// admits no new work. When ctx ends first, its error names the work that had not
+// ended.
 func (s *Server) WaitForBackground(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	participants := s.backgroundParticipants()
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
+		before := make([]uint64, len(participants))
+		for i, participant := range participants {
+			before[i] = participant.epoch()
 		}
-		watchBefore := s.Sources.Watch.Epoch()
-		briefingBefore := s.fileBriefings.Epoch()
-		bgBefore := s.background.Epoch()
-		var coordBefore, curationBefore uint64
-		if s.sessions != nil {
-			coordBefore = s.sessions.Coordinator.TurnEpoch()
-			if s.sessions.Runner != nil {
-				curationBefore = s.sessions.Runner.Curation.Epoch()
-			}
-		}
-		var repoBefore uint64
-		if s.repoProvider != nil {
-			repoBefore = s.repoProvider.Epoch()
-		}
-		var outboxBefore uint64
-		if s.eventOutbox != nil {
-			outboxBefore = s.eventOutbox.Epoch()
-		}
-		var attentionBefore uint64
-		if s.eventPublisher != nil {
-			attentionBefore = s.eventPublisher.AttentionEpoch()
-		}
-
-		var wg sync.WaitGroup
-		var watchErr error
-		wg.Add(1)
-		go func() { defer wg.Done(); watchErr = s.Sources.Watch.Wait(ctx) }()
-		if s.fileBriefings != nil {
-			wg.Add(1)
-			go func() { defer wg.Done(); s.fileBriefings.Wait(ctx) }()
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.background.Wait(ctx)
-		}()
-		if s.sessions != nil {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				s.sessions.Coordinator.WaitForTurns(ctx)
-			}()
-			if s.sessions.Runner != nil {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					s.sessions.Runner.Curation.Wait(ctx)
-				}()
-			}
-		}
-		wg.Wait()
-		if watchErr != nil {
-			return watchErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// Producers above can admit repository analysis. Its settled callback can
-		// publish a board before outbox and attention settlement.
-		if s.repoProvider != nil {
-			if err := s.repoProvider.Wait(ctx); err != nil {
-				return err
-			}
-		}
-		// Drain outbox deliveries (and their DELETE commits + OnDelivered hooks)
-		// before settling attention rebuilds they may have scheduled.
-		if s.eventOutbox != nil {
-			if err := s.eventOutbox.Wait(ctx); err != nil {
-				return err
-			}
-		}
-		// Detached work and outbox OnDelivered hooks may have scheduled an attention rebuild.
-		s.eventPublisher.SettleAttention(ctx)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+		err := s.backgroundPass(ctx)
 		// Check idle states before epochs so a handoff landing after an idle
 		// check still shows up as an epoch change.
-		curationBusy := s.sessions != nil && s.sessions.Runner != nil && s.sessions.Runner.Curation.Busy()
-		busy := s.Sources.Watch.Busy() ||
-			s.fileBriefings.Busy() ||
-			s.background.Busy() ||
-			(s.sessions != nil && s.sessions.Coordinator.TurnBusy()) ||
-			curationBusy ||
-			(s.repoProvider != nil && s.repoProvider.Busy()) ||
-			(s.eventOutbox != nil && s.eventOutbox.Busy()) ||
-			(s.eventPublisher != nil && s.eventPublisher.AttentionBusy())
-		if busy {
+		var busy []string
+		for _, participant := range participants {
+			if participant.busy() {
+				busy = append(busy, participant.name)
+			}
+		}
+		if err != nil {
+			if len(busy) > 0 {
+				return fmt.Errorf("background work still active: %s: %w", strings.Join(busy, ", "), err)
+			}
+			return err
+		}
+		if len(busy) > 0 {
 			continue
 		}
-		curationMoved := s.sessions != nil && s.sessions.Runner != nil && s.sessions.Runner.Curation.Epoch() != curationBefore
-		moved := s.Sources.Watch.Epoch() != watchBefore ||
-			s.fileBriefings.Epoch() != briefingBefore ||
-			s.background.Epoch() != bgBefore ||
-			(s.sessions != nil && s.sessions.Coordinator.TurnEpoch() != coordBefore) ||
-			curationMoved ||
-			(s.repoProvider != nil && s.repoProvider.Epoch() != repoBefore) ||
-			(s.eventOutbox != nil && s.eventOutbox.Epoch() != outboxBefore) ||
-			(s.eventPublisher != nil && s.eventPublisher.AttentionEpoch() != attentionBefore)
+		moved := false
+		for i, participant := range participants {
+			moved = moved || participant.epoch() != before[i]
+		}
 		if !moved {
 			return nil
 		}
 	}
+}
+
+// backgroundPass waits once for every participant, producers first.
+func (s *Server) backgroundPass(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	var watchErr error
+	wg.Add(1)
+	go func() { defer wg.Done(); watchErr = s.Sources.Watch.Wait(ctx) }()
+	if s.fileBriefings != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.fileBriefings.Wait(ctx) }()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.background.Wait(ctx)
+	}()
+	if s.sessions != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.sessions.Coordinator.WaitForTurns(ctx)
+		}()
+		if s.sessions.Runner != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.sessions.Runner.Curation.Wait(ctx)
+			}()
+		}
+	}
+	wg.Wait()
+	if watchErr != nil {
+		return watchErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Producers above can admit repository analysis. Its settled callback can
+	// publish a board before outbox and attention settlement.
+	if s.repoProvider != nil {
+		if err := s.repoProvider.Wait(ctx); err != nil {
+			return err
+		}
+	}
+	// Drain outbox deliveries (and their DELETE commits + OnDelivered hooks)
+	// before settling attention rebuilds they may have scheduled.
+	if s.eventOutbox != nil {
+		if err := s.eventOutbox.Wait(ctx); err != nil {
+			return err
+		}
+	}
+	// Detached work and outbox OnDelivered hooks may have scheduled an attention rebuild.
+	s.eventPublisher.SettleAttention(ctx)
+	return ctx.Err()
 }

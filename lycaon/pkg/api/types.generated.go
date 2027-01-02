@@ -38,6 +38,8 @@ type ActionDescriptor struct {
 	// Fact kinds whose compact form makes the row's outcome text, in order.
 	Row     []ActionFactKind `json:"row"`
 	Preview *ActionPreview   `json:"preview,omitempty"`
+	// What the host says about the result, apart from the result's own text in the preview.
+	HostNote string `json:"host_note,omitempty"`
 	// Records the action has, in the order Input, Output, Receipt; absent kinds are omitted.
 	Links  []ActionLink  `json:"links"`
 	Opener *ActionOpener `json:"opener,omitempty"`
@@ -120,7 +122,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
+	// worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`
@@ -1174,7 +1176,7 @@ type BackgroundProcessEvent struct {
 	SessionID string `json:"session_id"`
 	Stream    string `json:"stream"`
 	Text      string `json:"text,omitempty"`
-	// Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+	// Byte offset just past the process output this event reflects.
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
 	Liveness          JobLiveness                        `json:"liveness,omitempty"`
@@ -1520,22 +1522,21 @@ type BoardView struct {
 	// Open workers in the session, needing the coordinator and most recent first.
 	Workers []BoardWorker `json:"workers,omitempty"`
 	// Opaque cursor for the next page of workers when workers_has_more is true.
-	WorkersNextCursor string                       `json:"workers_next_cursor,omitempty"`
-	WorkersHasMore    bool                         `json:"workers_has_more,omitempty"`
-	WorkersOmitted    int                          `json:"workers_omitted,omitempty"`
-	PromotePaths      []WorkerPromoteJobPathStatus `json:"promote_paths,omitempty"`
-	OverlayMergePlan  *OverlayMergePlan            `json:"overlay_merge_plan,omitempty"`
-	ActiveWorkflowRun *WorkflowRun                 `json:"active_workflow_run,omitempty"`
-	ForensicWorkers   *BoardForensicWorkers        `json:"forensic_workers,omitempty"`
-	Cost              *CostSummary                 `json:"cost"`
-	PackContentHash   string                       `json:"pack_content_hash"`
-	DetailLevel       BoardDetailLevel             `json:"detail_level"`
-	Board             string                       `json:"board"`
-	BoardChars        int                          `json:"board_chars"`
-	Truncated         bool                         `json:"truncated"`
-	TruncatedSections []string                     `json:"truncated_sections,omitempty"`
-	GeneratedAt       string                       `json:"generated_at"`
-	NowLine           string                       `json:"now_line"`
+	WorkersNextCursor string                `json:"workers_next_cursor,omitempty"`
+	WorkersHasMore    bool                  `json:"workers_has_more,omitempty"`
+	WorkersOmitted    int                   `json:"workers_omitted,omitempty"`
+	OverlayMergePlan  *OverlayMergePlan     `json:"overlay_merge_plan,omitempty"`
+	ActiveWorkflowRun *WorkflowRun          `json:"active_workflow_run,omitempty"`
+	ForensicWorkers   *BoardForensicWorkers `json:"forensic_workers,omitempty"`
+	Cost              *CostSummary          `json:"cost"`
+	PackContentHash   string                `json:"pack_content_hash"`
+	DetailLevel       BoardDetailLevel      `json:"detail_level"`
+	Board             string                `json:"board"`
+	BoardChars        int                   `json:"board_chars"`
+	Truncated         bool                  `json:"truncated"`
+	TruncatedSections []string              `json:"truncated_sections,omitempty"`
+	GeneratedAt       string                `json:"generated_at"`
+	NowLine           string                `json:"now_line"`
 }
 
 // BoardWorker One worker as its coordinator sees it, with the state admission reads.
@@ -1573,15 +1574,20 @@ type BoardWorker struct {
 	DispositionLabel string `json:"disposition_label,omitempty"`
 	// Derived display label for workspace_state.
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
-	// Worker messages not yet delivered to a coordinator turn.
+	// Worker messages not yet read by the coordinator.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
+	// Open worker reply requests waiting for a coordinator answer.
+	RepliesWaiting int `json:"replies_waiting,omitempty"`
+	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
-	UpdatedAt      string   `json:"updated_at,omitempty"`
-	ReadPaths      []string `json:"read_paths,omitempty"`
-	ReadOmitted    int      `json:"read_omitted,omitempty"`
-	ChangedPaths   []string `json:"changed_paths,omitempty"`
-	ChangedOmitted int      `json:"changed_omitted,omitempty"`
-	// Repo-relative paths the worker's live round holds with handoff_reserve.
+	UpdatedAt      string             `json:"updated_at,omitempty"`
+	ReadPaths      []string           `json:"read_paths,omitempty"`
+	ReadOmitted    int                `json:"read_omitted,omitempty"`
+	ChangedPaths   []string           `json:"changed_paths,omitempty"`
+	ChangedOmitted int                `json:"changed_omitted,omitempty"`
+	MissingWork    *WorkerMissingWork `json:"missing_work,omitempty"`
+	// Repo-relative paths held in path_reservations by the worker's live round.
 	Reservations []string `json:"reservations,omitempty"`
 }
 
@@ -2172,8 +2178,10 @@ type CommandActivity struct {
 	// All executions represented by this activity.
 	ExecutionCount int `json:"execution_count,omitempty"`
 	// Executions reporting failure, refusal or interruption, independent of the enclosing outcome.
-	FailedCount      int                   `json:"failed_count,omitempty"`
-	WaitingCount     int                   `json:"waiting_count,omitempty"`
+	FailedCount  int `json:"failed_count,omitempty"`
+	WaitingCount int `json:"waiting_count,omitempty"`
+	// What one complete read of records found. Absent when the read was partial or repeated.
+	Found            *ActionFact           `json:"found,omitempty"`
 	UncertainEffects int                   `json:"uncertain_effects,omitempty"`
 	CompletedEffects int                   `json:"completed_effects,omitempty"`
 	Steps            []CommandActivityStep `json:"steps,omitempty"`
@@ -2216,6 +2224,56 @@ type CommandActivityStep struct {
 	Interrupted int                  `json:"interrupted"`
 	State       CommandActivityState `json:"state"`
 	Outcome     string               `json:"outcome"`
+}
+
+// CommandDatabaseReads What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
+type CommandDatabaseReads struct {
+	Statements []CommandDatabaseStatement `json:"statements"`
+	// Later statements left out at the receipt's size ceiling.
+	Omitted int `json:"omitted,omitempty"`
+	// Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
+	Writes []CommandDatabaseWrite `json:"writes,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandDatabaseReads) MarshalJSON() ([]byte, error) {
+	type wire CommandDatabaseReads
+	value := wire(v)
+	if value.Statements == nil {
+		value.Statements = []CommandDatabaseStatement{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// CommandDatabaseStatement
+type CommandDatabaseStatement struct {
+	Index int `json:"index"`
+	// Host record relations the statement read, in name order.
+	Relations []string `json:"relations,omitempty"`
+	// The statement also read a table that is not a record relation.
+	OtherTables bool `json:"other_tables,omitempty"`
+	// The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join.
+	Reshaped bool `json:"reshaped,omitempty"`
+	// The query has a LIMIT on the rows it delivers.
+	Limited bool `json:"limited,omitempty"`
+	// Relations that can be cited but whose rows earned no credit here.
+	Uncredited []CommandRelationGap `json:"uncredited,omitempty"`
+	// Evidence the statement could not read. Its rows are then not all there are.
+	Missing []CommandRelationGap `json:"missing,omitempty"`
+	// The output limit left out rows.
+	OutputCut bool `json:"output_cut,omitempty"`
+	// Rows delivered.
+	Rows int `json:"rows"`
+	// Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+	Totals map[string]int64 `json:"totals,omitempty"`
+}
+
+// CommandDatabaseWrite
+type CommandDatabaseWrite struct {
+	// Declared operation on a record relation, such as plan.insert.
+	Operation string `json:"operation"`
+	// Rows the operation was asked for.
+	Rows int `json:"rows"`
 }
 
 // CommandExecutionOutput
@@ -2284,6 +2342,7 @@ type CommandExecutionReceipt struct {
 	Outputs          []CommandExecutionOutput   `json:"outputs,omitempty"`
 	RevisionConflict *CommandRevisionConflict   `json:"revision_conflict,omitempty"`
 	Transport        *CommandExecutionTransport `json:"transport,omitempty"`
+	DatabaseReads    *CommandDatabaseReads      `json:"database_reads,omitempty"`
 }
 
 // CommandExecutionTransport Host-evidenced transport mediation summary and verified per-attempt outcomes for a network Git execution.
@@ -2366,6 +2425,33 @@ type CommandInvokeResponse struct {
 	Error  *CommandInvokeError `json:"error,omitempty"`
 }
 
+// CommandMessageRead
+type CommandMessageRead struct {
+	WorkerID string `json:"worker_id"`
+	Seq      int64  `json:"seq"`
+	// Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+	State string `json:"state"`
+	// Command that reads this one message whole. Present when the body was cut and fits one result.
+	ReadCommand string `json:"read_command,omitempty"`
+}
+
+// CommandMessageReads Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+type CommandMessageReads struct {
+	// SHA-256 of the stdout text delivered with this result.
+	StdoutDigest string               `json:"stdout_digest"`
+	Messages     []CommandMessageRead `json:"messages"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandMessageReads) MarshalJSON() ([]byte, error) {
+	type wire CommandMessageReads
+	value := wire(v)
+	if value.Messages == nil {
+		value.Messages = []CommandMessageRead{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CommandObservationStatus
 type CommandObservationStatus struct {
 	Settling bool                    `json:"settling"`
@@ -2425,48 +2511,33 @@ type CommandProgramOutputWindow struct {
 	Limit             *CommandProgramOutputLimit `json:"limit,omitempty"`
 }
 
-// CommandProgramProgressReceipt Existing progress owner's envelope invocation, independent of shell effects.
-type CommandProgramProgressReceipt struct {
-	ExecutionID             string                      `json:"execution_id"`
-	ProgramID               string                      `json:"program_id"`
-	RootSessionID           string                      `json:"root_session_id"`
-	State                   CommandProgressReceiptState `json:"state"`
-	OwnerInvoked            bool                        `json:"owner_invoked"`
-	ArgumentsRepresentation string                      `json:"arguments_representation,omitempty"`
-	ArgumentsDigest         string                      `json:"arguments_digest"`
-	ArgumentsRef            string                      `json:"arguments_ref"`
-	DetailRef               string                      `json:"detail_ref"`
-}
-
 // CommandProgramReceipt
 type CommandProgramReceipt struct {
-	ID              string                      `json:"id"`
-	ParentReceiptID string                      `json:"parent_receipt_id"`
-	LanguageVersion int                         `json:"language_version"`
-	CatalogDigest   string                      `json:"catalog_digest"`
-	SourceDigest    string                      `json:"source_digest"`
-	SourceRef       string                      `json:"source_ref"`
-	State           CommandProgramState         `json:"state"`
-	StatusCode      *int                        `json:"status_code,omitempty"`
-	StopCode        string                      `json:"stop_code,omitempty"`
-	DetailRef       string                      `json:"detail_ref"`
-	ProgressState   CommandProgramProgressState `json:"progress_state"`
-	ProgressRef     string                      `json:"progress_ref,omitempty"`
-	StartedAt       time.Time                   `json:"started_at"`
-	SettledAt       *time.Time                  `json:"settled_at,omitempty"`
+	ID              string              `json:"id"`
+	ParentReceiptID string              `json:"parent_receipt_id"`
+	LanguageVersion int                 `json:"language_version"`
+	CatalogDigest   string              `json:"catalog_digest"`
+	SourceDigest    string              `json:"source_digest"`
+	SourceRef       string              `json:"source_ref"`
+	State           CommandProgramState `json:"state"`
+	StatusCode      *int                `json:"status_code,omitempty"`
+	StopCode        string              `json:"stop_code,omitempty"`
+	DetailRef       string              `json:"detail_ref"`
+	StartedAt       time.Time           `json:"started_at"`
+	SettledAt       *time.Time          `json:"settled_at,omitempty"`
 	// Whole-program structural activities with complete repetition and outcome counts. Receipt paging does not change these rows.
 	Activities []CommandActivity `json:"activities,omitempty"`
 	// Monotonic receipt trace revision for live snapshot reconciliation.
 	ActivityRevision int64 `json:"activity_revision,omitempty"`
 	// Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
-	Outputs []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	Outputs      []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	MessageReads *CommandMessageReads         `json:"message_reads,omitempty"`
 }
 
 // CommandProgramReceiptPage
 type CommandProgramReceiptPage struct {
-	Program    CommandProgramReceipt          `json:"program"`
-	Progress   *CommandProgramProgressReceipt `json:"progress,omitempty"`
-	Executions []CommandExecutionReceipt      `json:"executions"`
+	Program    CommandProgramReceipt     `json:"program"`
+	Executions []CommandExecutionReceipt `json:"executions"`
 	// Known static nodes only; never speculative future loop iterations.
 	Nodes []CommandProgramNode `json:"nodes"`
 	// Host-composed work for this bounded execution page, in first-touch order. Supporting operations retain their execution identities.
@@ -2526,7 +2597,7 @@ type CommandReceiptMatch struct {
 // CommandReceiptRow
 type CommandReceiptRow struct {
 	Index int `json:"index"`
-	// One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node.
+	// One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range.
 	Text string `json:"text"`
 }
 
@@ -2545,6 +2616,14 @@ func (v CommandReceiptSearchPage) MarshalJSON() ([]byte, error) {
 		value.Matches = []CommandReceiptMatch{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// CommandRelationGap
+type CommandRelationGap struct {
+	Relation string `json:"relation"`
+	Reason   string `json:"reason"`
+	// How much is missing; absent when the source does not know.
+	Count int64 `json:"count,omitempty"`
 }
 
 // CommandRevisionConflict Typed stale-destination fact from the destination owner. A conflict requires fresh preparation; it is never refreshed or replayed.
@@ -2874,8 +2953,11 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
-	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
-	Hunks []ContentApplyHunk `json:"hunks"`
+	// Name of the workflow whose content review asks. Absent when a review rule asks.
+	Workflow string `json:"workflow,omitempty"`
+	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present.
+	Hunks      []ContentApplyHunk      `json:"hunks"`
+	Uncompared *ContentApplyUncompared `json:"uncompared,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -2888,13 +2970,27 @@ func (v ContentApplyPayload) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// ContentApplyUncompared A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change.
+type ContentApplyUncompared struct {
+	Reason ContentApplyUncomparedReason `json:"reason"`
+	// Size of the present file; absent when the change creates it.
+	BeforeBytes *int64 `json:"before_bytes,omitempty"`
+	AfterBytes  int64  `json:"after_bytes"`
+}
+
 // ContentReviewRule
 type ContentReviewRule struct {
 	Tool   string `json:"tool,omitempty"`
 	Path   string `json:"path"`
 	Reason string `json:"reason,omitempty"`
-	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
 	DisabledUntilAt *time.Time `json:"disabled_until_at,omitempty"`
+}
+
+// ContentReviewSkip
+type ContentReviewSkip struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
 }
 
 // ContinuationNotice
@@ -3349,6 +3445,13 @@ type CoordinatorLoopProgress struct {
 	ActivityLabel     string `json:"activity_label,omitempty"`
 	Guarded           bool   `json:"guarded,omitempty"`
 	ProvisionalHidden bool   `json:"provisional_hidden,omitempty"`
+}
+
+// CoordinatorNote What a worker told its coordinator while it kept working.
+type CoordinatorNote struct {
+	Text string `json:"text"`
+	// The worker asks for an answer and goes on without it.
+	NeedsReply bool `json:"needs_reply,omitempty"`
 }
 
 // CoordinatorRunContext
@@ -5513,9 +5616,9 @@ type GitWorktreeLandResult struct {
 	BaseBranch string `json:"base_branch"`
 	// Commits merged; zero when landed is false.
 	Commits int `json:"commits"`
-	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way.
 	Reason string `json:"reason"`
-	// Repo-toplevel-relative conflict paths when reason is conflict.
+	// Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way.
 	Conflicts []string `json:"conflicts"`
 }
 
@@ -5899,6 +6002,15 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InheritedContentReviewRule
+type InheritedContentReviewRule struct {
+	Rule ContentReviewRule `json:"rule"`
+	// The settings layer that holds the rule.
+	Origin string `json:"origin"`
+	// Host path of the file that holds a global rule.
+	File string `json:"file,omitempty"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -5924,21 +6036,22 @@ type InvocationIsolation struct {
 
 // InvocationReceipt
 type InvocationReceipt struct {
-	ID             string               `json:"id"`
-	Tool           string               `json:"tool"`
-	ToolCallID     string               `json:"tool_call_id"`
-	ContractDigest string               `json:"contract_digest"`
-	ArgsDigest     string               `json:"args_digest"`
-	Owner          string               `json:"owner"`
-	Lifecycle      string               `json:"lifecycle"`
-	Reversibility  string               `json:"reversibility"`
-	EvidencePolicy string               `json:"evidence_policy"`
-	RecoveryPolicy string               `json:"recovery_policy"`
-	Status         InvocationStatus     `json:"status"`
-	Invoked        bool                 `json:"invoked"`
-	Evidence       InvocationEvidence   `json:"evidence"`
-	Failure        *InvocationFailure   `json:"failure,omitempty"`
-	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
+	ID             string           `json:"id"`
+	Tool           string           `json:"tool"`
+	ToolCallID     string           `json:"tool_call_id"`
+	ContractDigest string           `json:"contract_digest"`
+	ArgsDigest     string           `json:"args_digest"`
+	Owner          string           `json:"owner"`
+	Lifecycle      string           `json:"lifecycle"`
+	Reversibility  string           `json:"reversibility"`
+	EvidencePolicy string           `json:"evidence_policy"`
+	RecoveryPolicy string           `json:"recovery_policy"`
+	Status         InvocationStatus `json:"status"`
+	// Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool.
+	Invoked   *bool                `json:"invoked"`
+	Evidence  InvocationEvidence   `json:"evidence"`
+	Failure   *InvocationFailure   `json:"failure,omitempty"`
+	Isolation *InvocationIsolation `json:"isolation,omitempty"`
 	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
@@ -6334,7 +6447,7 @@ type ManagedSecret struct {
 	// True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
 	ChatDeleted bool   `json:"chat_deleted,omitempty"`
 	Name        string `json:"name"`
-	// Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+	// Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars.
 	Variable string `json:"variable,omitempty"`
 	Purpose  string `json:"purpose,omitempty"`
 	Scope    string `json:"scope"`
@@ -6882,11 +6995,13 @@ type OverlappingStandingWatch struct {
 
 // OverlayMergePlan
 type OverlayMergePlan struct {
-	PendingCount int `json:"pending_count"`
-	// Result handles in landing order.
-	PromoteSequence []string                 `json:"promote_sequence,omitempty"`
-	SharedPaths     []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
-	Entries         []OverlayMergePlanEntry  `json:"entries,omitempty"`
+	// Reason the pending results are unavailable. No counts or paths accompany it.
+	Unreadable string `json:"unreadable,omitempty"`
+	// Names of workers whose pending results could not be read. The counts and paths cover the others.
+	UnreadableWorkers []string                 `json:"unreadable_workers,omitempty"`
+	PendingCount      int                      `json:"pending_count,omitempty"`
+	SharedPaths       []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
+	Entries           []OverlayMergePlanEntry  `json:"entries,omitempty"`
 }
 
 // OverlayMergePlanEntry One worker's latest pending result.
@@ -6894,17 +7009,9 @@ type OverlayMergePlanEntry struct {
 	// Handle of the result.
 	OverlayID string `json:"overlay_id"`
 	// Name of the worker that delivered it.
-	Worker        string                 `json:"worker"`
-	AgentType     string                 `json:"agent_type,omitempty"`
-	ChangedPaths  []string               `json:"changed_paths,omitempty"`
-	CleanPaths    []string               `json:"clean_paths,omitempty"`
-	ConflictPaths []string               `json:"conflict_paths,omitempty"`
-	PromoteOrder  WorkerPromoteOrderKind `json:"promote_order,omitempty"`
-	// Handles of results that must land before this one is clean.
-	PromoteAfter []string `json:"promote_after,omitempty"`
-	// Handles of results this one must land before.
-	BlockedBy    []string `json:"blocked_by,omitempty"`
-	PreviewStale bool     `json:"preview_stale,omitempty"`
+	Worker       string   `json:"worker"`
+	AgentType    string   `json:"agent_type,omitempty"`
+	ChangedPaths []string `json:"changed_paths,omitempty"`
 }
 
 // OverlayMergeSharedPath
@@ -6945,7 +7052,7 @@ func (v OverlayPromotion) MarshalJSON() ([]byte, error) {
 type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
-	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
+	// Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
@@ -7280,6 +7387,8 @@ type Project struct {
 	// When the person last opened the project: created a chat in it, or had one of its chats on screen (markSessionSeen). Fetching a session does not open its project.
 	LastOpenedAt time.Time `json:"last_opened_at"`
 	CreatedAt    time.Time `json:"created_at"`
+	// Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others.
+	Fault string `json:"fault,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7519,11 +7628,14 @@ type ProjectRemovalReason struct {
 
 // ProjectRemovalRequest
 type ProjectRemovalRequest struct {
-	OperationID      string   `json:"operation_id"`
+	OperationID string `json:"operation_id"`
+	// Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
+	RootID           string   `json:"root_id,omitempty"`
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
-	Force            bool     `json:"force"`
-	// Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
+	// Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end.
+	Force bool `json:"force"`
+	// Canonical digest of the dependents that an earlier root_busy result named to the caller. Required when force is true and dependents are present. The host ends no work when the live dependents differ.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
@@ -7539,27 +7651,40 @@ func (v ProjectRemovalRequest) MarshalJSON() ([]byte, error) {
 
 // ProjectRemovalResult
 type ProjectRemovalResult struct {
-	Progress          *ProjectRemovalProgress   `json:"progress,omitempty"`
-	Assessment        *ProjectRemovalAssessment `json:"assessment,omitempty"`
-	OperationID       string                    `json:"operation_id"`
-	ProjectID         string                    `json:"project_id"`
-	ProjectState      string                    `json:"project_state"`
-	CleanupState      string                    `json:"cleanup_state"`
-	ManagedFilesState ManagedFilesState         `json:"managed_files_state,omitempty"`
-	Extensions        []string                  `json:"extensions"`
-	Reason            string                    `json:"reason"`
-	FailureCode       string                    `json:"failure_code"`
-	Documents         int                       `json:"documents"`
-	Sessions          int                       `json:"sessions"`
-	Workers           int                       `json:"workers"`
-	Overlays          int                       `json:"overlays"`
+	Progress    *ProjectRemovalProgress   `json:"progress,omitempty"`
+	Assessment  *ProjectRemovalAssessment `json:"assessment,omitempty"`
+	OperationID string                    `json:"operation_id"`
+	ProjectID   string                    `json:"project_id"`
+	// Folder that this operation removes. Absent when it deletes the project.
+	RootID       string `json:"root_id,omitempty"`
+	ProjectState string `json:"project_state"`
+	// Whether the project still has the folder. Present with root_id.
+	RootState         string            `json:"root_state,omitempty"`
+	CleanupState      string            `json:"cleanup_state"`
+	ManagedFilesState ManagedFilesState `json:"managed_files_state,omitempty"`
+	Extensions        []string          `json:"extensions"`
+	Reason            string            `json:"reason"`
+	FailureCode       string            `json:"failure_code"`
+	Documents         int               `json:"documents"`
+	Sessions          int               `json:"sessions"`
+	Workers           int               `json:"workers"`
+	// Changes of workers that were neither merged nor rejected, however the worker ended.
+	Overlays int `json:"overlays"`
+	// How many of the overlays come from a worker that failed.
+	FailedOverlays int `json:"failed_overlays,omitempty"`
+	// How many of the overlays come from a worker that was stopped.
+	CanceledOverlays int `json:"canceled_overlays,omitempty"`
+	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+	MergedFiles []string `json:"merged_files,omitempty"`
 	// Paths or identifiers of open or unsaved documents that blocked an unforced removal.
 	DocumentPaths []string `json:"document_paths,omitempty"`
 	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
 	SessionTitles []string `json:"session_titles,omitempty"`
-	// Running background commands in this project that blocked an unforced removal.
+	// Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays.
+	UnreadableWorkers []string `json:"unreadable_workers,omitempty"`
+	// Running background commands that kept the folder or project.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
-	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
+	// Canonical digest of the dependents when failure_code is root_busy.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
@@ -8078,8 +8203,10 @@ type PutProjectSourceRequest struct {
 // QueueDraft Editable projection of eligible text-only turns waiting to run.
 type QueueDraft struct {
 	QueueItems []QueueItem `json:"queue_items"`
-	// When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder).
+	// When true, round-end draining is suppressed (either because the user paused the queue or because at least one window holds an arranging hold).
 	Hold bool `json:"hold"`
+	// Window client_ids that currently hold an arranging hold on the queue. Stored beside the pause so holds survive host restarts; cleared per window when arranging ends, or all at once when the user resumes or sends the queue or when the last waiting message is removed.
+	ArrangingClients []string `json:"arranging_clients,omitempty"`
 	// True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back.
 	Sending  bool   `json:"sending"`
 	Revision uint64 `json:"revision"`
@@ -8121,6 +8248,10 @@ type QueueMutateRequest struct {
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
 	Hold             *bool    `json:"hold,omitempty"`
+	// When true on op "hold", toggles the arranging hold owned by client_id while that window arranges waiting prompts; it survives host restarts and leaves any explicit pause or other windows' holds unchanged.
+	Transient bool `json:"transient,omitempty"`
+	// Window client_id owning an arranging hold when op is "hold" and transient is true.
+	ClientID string `json:"client_id,omitempty"`
 	// Replacement message body for op "update" (targets item_ids[0]).
 	Text *string `json:"text,omitempty"`
 }
@@ -8395,12 +8526,15 @@ type RevertEditorDocumentChangeRequest struct {
 
 // ReviewSettingsResponse
 type ReviewSettingsResponse struct {
-	Scope       SettingsScope       `json:"scope"`
+	Scope SettingsScope `json:"scope"`
+	// Effective review rules for this scope.
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
 	// Rules owned directly by the requested scope (editable layer).
 	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
-	// Read-only rules inherited from lower layers (bundled or global).
-	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
+	// Rules of the layers below, which also apply.
+	InheritedReviewPaths []InheritedContentReviewRule `json:"inherited_review_paths"`
+	// Files a person left out of review from an edit's card. Empty on global scope.
+	Skips []ContentReviewSkip `json:"skips"`
 	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
 	Revision   string   `json:"revision,omitempty"`
 	MergedFrom []string `json:"merged_from"`
@@ -8419,7 +8553,10 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 		value.OwnedReviewPaths = []ContentReviewRule{}
 	}
 	if value.InheritedReviewPaths == nil {
-		value.InheritedReviewPaths = []ContentReviewRule{}
+		value.InheritedReviewPaths = []InheritedContentReviewRule{}
+	}
+	if value.Skips == nil {
+		value.Skips = []ContentReviewSkip{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -8575,7 +8712,7 @@ type ScanAgentBudget struct {
 	DedupeBy             string `json:"dedupe_by,omitempty"`
 }
 
-// ScanDelta Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage.
+// ScanDelta Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. In a complete comparison, unavailable_paths names files that the scan did not read in full and that had findings in the base generation; the counts leave those findings out unless the scan reported them again.
 type ScanDelta struct {
 	BaseSnapshotID    string           `json:"base_snapshot_id"`
 	Status            string           `json:"status"`
@@ -8971,7 +9108,7 @@ type SearchIssue struct {
 	Limit    int               `json:"limit,omitempty"`
 	// Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg)
 	Count int `json:"count,omitempty"`
-	// Underlying failure for executor_error
+	// Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each
 	Message string `json:"message,omitempty"`
 }
 
@@ -9283,10 +9420,11 @@ type SecretSpan struct {
 
 // SecurityBaseline The generation automatic scanning measures change against.
 type SecurityBaseline struct {
-	SnapshotID            string    `json:"snapshot_id"`
-	CreatedAt             time.Time `json:"created_at"`
-	FileCount             int       `json:"file_count"`
-	UnobservedDirectories int       `json:"unobserved_directories"`
+	SnapshotID string    `json:"snapshot_id"`
+	CreatedAt  time.Time `json:"created_at"`
+	FileCount  int       `json:"file_count"`
+	// Folders and files this generation could not observe.
+	UnobservedPaths int `json:"unobserved_paths"`
 }
 
 // SecurityFinding
@@ -9368,11 +9506,13 @@ type SecurityFullPass struct {
 	AssessmentID string    `json:"assessment_id"`
 	RequestedAt  time.Time `json:"requested_at"`
 	// When the members were dispatched together; absent while any member waits.
-	StartedAt      *time.Time               `json:"started_at,omitempty"`
-	CompletedAt    *time.Time               `json:"completed_at,omitempty"`
-	CoverageStatus ScanCoverageStatus       `json:"coverage_status,omitempty"`
-	Trigger        ScanTrigger              `json:"trigger,omitempty"`
-	Members        []SecurityFullPassMember `json:"members"`
+	StartedAt      *time.Time         `json:"started_at,omitempty"`
+	CompletedAt    *time.Time         `json:"completed_at,omitempty"`
+	CoverageStatus ScanCoverageStatus `json:"coverage_status,omitempty"`
+	Trigger        ScanTrigger        `json:"trigger,omitempty"`
+	// Set when this folder's scanner selection could not be read at pass admission, so the pass ran with the scanners selected before.
+	SelectionUnread string                   `json:"selection_unread_reason,omitempty"`
+	Members         []SecurityFullPassMember `json:"members"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -9394,12 +9534,14 @@ type SecurityFullPassMember struct {
 
 // SecurityOverview What the Security stage states above its findings: what change is measured against, whether a full pass exists, and what is running now.
 type SecurityOverview struct {
-	ProjectID               string                 `json:"project_id"`
-	Enabled                 bool                   `json:"enabled"`
-	Coverage                ScanCoverageStatus     `json:"coverage_status,omitempty"`
-	Baseline                *SecurityBaseline      `json:"baseline,omitempty"`
-	LastFull                *SecurityFullPass      `json:"last_full,omitempty"`
-	Running                 *SecurityFullPass      `json:"running,omitempty"`
+	ProjectID string             `json:"project_id"`
+	Enabled   bool               `json:"enabled"`
+	Coverage  ScanCoverageStatus `json:"coverage_status,omitempty"`
+	Baseline  *SecurityBaseline  `json:"baseline,omitempty"`
+	LastFull  *SecurityFullPass  `json:"last_full,omitempty"`
+	Running   *SecurityFullPass  `json:"running,omitempty"`
+	// Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
+	SelectionUnread         string                 `json:"selection_unread_reason,omitempty"`
 	Scanners                []SecurityScannerState `json:"scanners"`
 	IntroducedSinceBaseline int                    `json:"introduced_since_baseline"`
 	FixedSinceBaseline      int                    `json:"fixed_since_baseline"`
@@ -9487,13 +9629,15 @@ type Session struct {
 	// True once the root chat has admitted a prompt or workflow. Rewind preserves this fact.
 	Started bool `json:"started"`
 	// The root chat that owns the mode and started state.
-	RootSessionID        string        `json:"root_session_id"`
-	AgentType            string        `json:"agent_type,omitempty"`
-	ProviderID           string        `json:"provider_id,omitempty"`
-	Model                string        `json:"model,omitempty"`
-	Status               SessionStatus `json:"status"`
-	ParentSessionID      string        `json:"parent_session_id,omitempty"`
-	CompactionGeneration int           `json:"compaction_generation,omitempty"`
+	RootSessionID string        `json:"root_session_id"`
+	AgentType     string        `json:"agent_type,omitempty"`
+	ProviderID    string        `json:"provider_id,omitempty"`
+	Model         string        `json:"model,omitempty"`
+	Status        SessionStatus `json:"status"`
+	// How the session's last turn ended. Omitted while a turn runs and when no turn has ended since the session was created or rewound.
+	IdleDisposition      SessionIdleDisposition `json:"idle_disposition,omitempty"`
+	ParentSessionID      string                 `json:"parent_session_id,omitempty"`
+	CompactionGeneration int                    `json:"compaction_generation,omitempty"`
 	// Server-derived: true once this session has ingested untrusted external content (web tools, MCP, or web-researcher worker summary). Read-only; ignored on input.
 	UntrustedContent bool `json:"untrusted_content,omitempty"`
 	// Server-derived 1-based ordinal of the session's newest user turn, and the same number the source ledger stamps on writes made during it. A client addressing a turn (source `baseline=turn:{session_id},{n}`) cites this value rather than counting transcript messages itself; `baseline=turn:{session_id}` lets the host resolve it. 0 means no user turn has started. Read-only; ignored on input.
@@ -9781,7 +9925,7 @@ type SettingsLimitsPatch struct {
 	LLMTurnTimeoutMs *int `json:"llm_turn_timeout_ms,omitempty"`
 	// Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds.
 	CoordinatorHostTurnTimeoutMs *int `json:"coordinator_host_turn_timeout_ms,omitempty"`
-	// Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds.
+	// Longest time one sleep or wait may stay parked, in milliseconds (whole seconds).
 	CoordinatorMaxSleepMs *int `json:"coordinator_max_sleep_ms,omitempty"`
 	// Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds.
 	AwaitParentWorkersTimeoutMs *int `json:"await_parent_workers_timeout_ms,omitempty"`
@@ -9812,7 +9956,7 @@ type SettingsLimitsResponse struct {
 	LLMTurnTimeoutMs int `json:"llm_turn_timeout_ms"`
 	// Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds.
 	CoordinatorHostTurnTimeoutMs int `json:"coordinator_host_turn_timeout_ms"`
-	// Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds.
+	// Longest time one sleep or wait may stay parked, in milliseconds (whole seconds).
 	CoordinatorMaxSleepMs int `json:"coordinator_max_sleep_ms"`
 	// Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds.
 	AwaitParentWorkersTimeoutMs int `json:"await_parent_workers_timeout_ms"`
@@ -9901,13 +10045,6 @@ type SkillActivation struct {
 	AllowedTools string `json:"allowed_tools,omitempty"`
 }
 
-// SkipReviewPathRequest
-type SkipReviewPathRequest struct {
-	Path string `json:"path"`
-	Tool string `json:"tool,omitempty"`
-	Mode string `json:"mode"`
-}
-
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
 type SourceAttributedText struct {
 	Index        uint32              `json:"index"`
@@ -9967,9 +10104,11 @@ type SourceChange struct {
 	// Source root for a rename across roots.
 	FromRootID string `json:"from_root_id,omitempty"`
 	// Path before a rename, relative to from_root_id when present and root_id otherwise.
-	FromPath string             `json:"from_path,omitempty"`
-	Op       SourceChangeOp     `json:"op"`
-	Origin   SourceChangeOrigin `json:"origin"`
+	FromPath string `json:"from_path,omitempty"`
+	// Paths of open documents a rename left behind, relative like from_path, because unsaved text holds their new path. Every other document at or below from_path went with it.
+	StayingDocuments []string           `json:"staying_documents,omitempty"`
+	Op               SourceChangeOp     `json:"op"`
+	Origin           SourceChangeOrigin `json:"origin"`
 	// Entry kind after an upsert; omitted when unknown or deleted.
 	IsDir *bool `json:"is_dir,omitempty"`
 	// Producing session attribution; never event-delivery scope.
@@ -10008,6 +10147,8 @@ type SourceChatLocation struct {
 	ID string `json:"id"`
 	// The root chat the location belongs to.
 	SessionID string `json:"session_id"`
+	// The worker whose row under Workers holds this location. Absent for a location in the outside section.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// The project's outside namespace, which addresses the location's files in source history.
 	RootID string `json:"root_id"`
 	// The anchor's outside-namespace path, its host path without the leading slash.
@@ -10025,8 +10166,8 @@ type SourceChatLocation struct {
 	Access    *SourceLocationAccess `json:"access,omitempty"`
 }
 
-// SourceCommandWindow One host-run command's observation window: the span of a command or
-// verify tool call during which reconcile passes attribute the file
+// SourceCommandWindow One host-run command's observation window: the span of a command
+// tool call during which reconcile passes attribute the file
 // changes they observe to that command, and admit files the window's
 // start inventory did not hold. Effects reference it by command_id. It
 // states when a change was observed, never that the process wrote the
@@ -10394,7 +10535,7 @@ type SourceContributor struct {
 	WorkerID   string `json:"worker_id,omitempty"`
 }
 
-// SourceDefinitionCandidate One AST-confirmed declaration. Mentions never appear here.
+// SourceDefinitionCandidate One declaration. Mentions never appear here.
 type SourceDefinitionCandidate struct {
 	RootID string `json:"root_id"`
 	// Root-relative path of the declaring file
@@ -10406,23 +10547,26 @@ type SourceDefinitionCandidate struct {
 	Snippet string `json:"snippet"`
 }
 
-// SourceDefinitionRequest Resolve declarations for one identifier under the active root. Den
-// sends the word under the caret; the host narrows whole-word search
-// hits to AST-confirmed declarations. Empty symbol is a client no-op.
+// SourceDefinitionRequest The name at a place in a file. Its unsaved text counts when the file is
+// open. Without a line the answer is every declaration with
+// that name.
 type SourceDefinitionRequest struct {
-	// Walk dependency, build and nested checkout directories on demand for this request. Omitted means false.
+	// Also look for declarations with this name in dependency, build and nested checkout directories. Omitted means false.
 	IncludeDependencies bool `json:"include_dependencies,omitempty"`
-	// Pin resolution to one attached root (active root)
+	// Attached root of the file (active root)
 	RootID string `json:"root_id,omitempty"`
-	// Root-relative path of the buffer that issued the request
+	// Root-relative path of the file that holds the name
 	Path string `json:"path"`
-	// Identifier under the caret (client word grab)
+	// The name as the file spells it
 	Symbol string `json:"symbol"`
-	// 1-based caret line (ranking origin; optional)
+	// 1-based line of the name
 	Line int `json:"line,omitempty"`
+	// 1-based column of the name's first character, in UTF-16 units. Omitted takes the first occurrence on the line.
+	Column int `json:"column,omitempty"`
 }
 
-// SourceDefinitionResponse Ranked declaration candidates for go-to-definition. Zero candidates
+// SourceDefinitionResponse The declarations the name refers to. When the source does not decide
+// that, every declaration with the name, nearest first. Zero candidates
 // is a successful answer. truncated is true when caps, incomplete discovery,
 // read failures, or unavailable roots prevent an exhaustive lookup.
 type SourceDefinitionResponse struct {
@@ -11401,15 +11545,15 @@ type SourceTreeReviewScope struct {
 
 // SourceTreeRow
 type SourceTreeRow struct {
-	Address  SourceTreeAddress `json:"address"`
-	Name     string            `json:"name"`
-	Kind     string            `json:"kind"`
-	Depth    int               `json:"depth"`
-	Expanded bool              `json:"expanded"`
-	Symlink  bool              `json:"symlink,omitempty"`
-	Deleted  bool              `json:"deleted,omitempty"`
-	FileID   string            `json:"file_id,omitempty"`
-	Error    string            `json:"error,omitempty"`
+	Address SourceTreeAddress `json:"address"`
+	Name    string            `json:"name"`
+	// unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
+	Kind     string `json:"kind"`
+	Depth    int    `json:"depth"`
+	Expanded bool   `json:"expanded"`
+	Symlink  bool   `json:"symlink,omitempty"`
+	Deleted  bool   `json:"deleted,omitempty"`
+	FileID   string `json:"file_id,omitempty"`
 	// Worker workspace key for kind: workspace rows.
 	WorkspaceKey   string               `json:"workspace_key,omitempty"`
 	WorkspaceState WorkerWorkspaceState `json:"workspace_state,omitempty"`
@@ -11958,32 +12102,6 @@ type SubmitEditorDocumentUpdateRequest struct {
 	StateVector []byte `json:"state_vector,omitempty"`
 }
 
-// SummarizeCoverage Indexed coverage and represented material; warming views have unknown totals
-type SummarizeCoverage struct {
-	// warming | ready | failed; omitted for file, pattern, or inline summaries
-	CatalogState string `json:"catalog_state,omitempty"`
-	// Counts describe a completed indexed generation while reconciliation runs
-	CatalogRefreshing bool   `json:"catalog_refreshing,omitempty"`
-	Complete          bool   `json:"complete"`
-	CatalogRevision   uint64 `json:"catalog_revision,omitempty"`
-	// Indexed files for directory views
-	FilesTotal       int `json:"files_total,omitempty"`
-	FilesRepresented int `json:"files_represented,omitempty"`
-	DefinitionsTotal int `json:"definitions_total,omitempty"`
-	AnchorsReturned  int `json:"anchors_returned,omitempty"`
-	// Matching files observed across pattern pages
-	MatchingFilesObserved int `json:"matching_files_observed,omitempty"`
-	// Matching lines observed so far within source read budgets, including prior pattern pages
-	MatchesObserved      int `json:"matches_observed,omitempty"`
-	MatchSamplesReturned int `json:"match_samples_returned,omitempty"`
-	ChildrenTotal        int `json:"children_total,omitempty"`
-	ChildrenReturned     int `json:"children_returned,omitempty"`
-	// Cursor used for this view
-	Cursor string `json:"cursor,omitempty"`
-	// Scope-bound continuation for the next directory or pattern page
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
 // SyncEditorDocumentRequest
 type SyncEditorDocumentRequest struct {
 	ClientID    string `json:"client_id"`
@@ -11995,18 +12113,18 @@ type SyncEditorDocumentRequest struct {
 
 // TaskScope Job metadata describing one worker dispatch. Paths are optional focus
 // guidance and never an access, mutation, or promotion boundary.
-// BaseOverlayID, when set, declares this dispatch as a stacked overlay
-// based on another pending write overlay rather than primary. Stacked
-// overlays rebase when their parent is promoted, and are orphaned when
-// their parent is rejected.
+// A stacked overlay starts from another worker's pending changes.
+// It rebases when its parent lands and becomes orphaned when its
+// parent is rejected.
 type TaskScope struct {
 	Mode TaskScopeMode `json:"mode,omitempty"`
 	// Optional repo-relative focus globs
 	Paths []string `json:"paths,omitempty"`
-	// Optional. Names the parent write overlay this dispatch stacks on.
-	// Empty means "based on primary." Must be a non-terminal overlay
-	// (pending, applying, rebasing) on the same parent session, else
-	// spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
+	// On a stored task, the job ID of the parent write overlay.
+	// An empty value selects the primary workspace. To stack a new task,
+	// pass the parent round's result_handle in the task tool's scope.
+	// The result must belong to this session and its merge must still
+	// be in flight.
 	BaseOverlayID string `json:"base_overlay_id,omitempty"`
 }
 
@@ -12153,9 +12271,9 @@ type ToolFeedback struct {
 	Subject *FeedbackSubject `json:"subject,omitempty"`
 }
 
-// ToolProcessHandle A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
+// ToolProcessHandle A background handle the tool returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
 type ToolProcessHandle struct {
-	// Live background handle, a command job or a held call, to poll, wait on, or stop.
+	// Live background handle to poll, wait on, or stop.
 	Handle string `json:"handle"`
 	// The host's view when the result was written. It never flips on exit; the session process mirror reports that.
 	Running           bool                               `json:"running"`
@@ -12205,29 +12323,44 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
-	// What an instruct_worker call did.
-	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
 	WorkerReport *WorkerReportAcceptance `json:"worker_report,omitempty"`
+	// The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
+	TurnEffect *TurnEffect `json:"turn_effect,omitempty"`
 	// Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
 	FileEditPreviews  []FileEditPreview `json:"file_edit_previews,omitempty"`
 	PromotionPreviews []FileEditPreview `json:"promotion_previews,omitempty"`
+	// True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
+	FilesChanged *bool `json:"files_changed,omitempty"`
+	// True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
+	// Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+	RecordsChanged []string `json:"records_changed,omitempty"`
+	// Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
+	WorkerStarts []WorkerDispatch `json:"worker_starts,omitempty"`
+	// Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
+	Notes []CoordinatorNote `json:"notes,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
-	FileEditsOmitted   int                     `json:"file_edits_omitted,omitempty"`
-	OverlayPromotion   *OverlayPromotion       `json:"overlay_promotion,omitempty"`
-	Visual             *VisualArtifact         `json:"visual,omitempty"`
+	FileEditsOmitted int               `json:"file_edits_omitted,omitempty"`
+	OverlayPromotion *OverlayPromotion `json:"overlay_promotion,omitempty"`
+	Visual           *VisualArtifact   `json:"visual,omitempty"`
+	// The newest decision on the call.
 	CheckpointDecision *CheckpointDecisionMeta `json:"checkpoint_decision,omitempty"`
+	// True when checkpoint_decision came after the decision the result was recorded with, or after a result recorded without one. The model reads every further decision in its own person_decision message.
+	FurtherDecision bool `json:"further_decision,omitempty"`
+	// With further_decision, the decision the result was recorded with.
+	RecordedDecision *CheckpointDecisionMeta `json:"recorded_decision,omitempty"`
 	// Bounded exceptional external-access detail for this tool result when the host recorded mediated endpoints, local-socket authority, direct IP, or detection citations on the action.
 	ExternalAccess *ExternalAccess `json:"external_access,omitempty"`
 	// Resolved skill behind a skills_read activation. The host stamps every field from the same catalog entry the activation envelope was rendered from, so the skill chicklet never parses that envelope's prose.
 	Skill *SkillActivation `json:"skill,omitempty"`
 	// Set when the tool returned while its process was still running; absent means the call finished. Presence is what keeps a chicklet live.
 	Process *ToolProcessHandle `json:"process,omitempty"`
-	// Set when submit_verdict recorded a review_loop verdict. The card renders these stated facts, never the result prose.
+	// The review verdict that a call of an older chat recorded. Newer calls write verdicts as rows. The card renders these stated facts, never the result prose.
 	Verdict *VerdictOutcome `json:"verdict,omitempty"`
 	// Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address.
 	Listener *LoopbackListenerFact `json:"listener,omitempty"`
@@ -12328,6 +12461,17 @@ type TurnComparisonSource struct {
 	SessionID     string `json:"session_id"`
 	Turn          int    `json:"turn"`
 	MarkUserEdits *bool  `json:"mark_user_edits,omitempty"`
+}
+
+// TurnEffect What an applied record row did to the turn of the call that wrote it.
+type TurnEffect struct {
+	Kind TurnEffectKind `json:"kind"`
+	// Declared record operation that wrote the row.
+	Operation string `json:"operation"`
+	// ID of the row.
+	RowID string `json:"row_id,omitempty"`
+	// Worker whose round the row ended or parked. Absent for the coordinator's own turn.
+	WorkerID string `json:"worker_id,omitempty"`
 }
 
 // TurnLoad One decision the local decision engine recorded for a chat: what it offered a turn before the model's first call, or how it matched a request the model made. The transcript page carries the decisions of the turns it shows; the turn_load event carries each one as it lands. An abstained decision is recorded like any other, with its reason.
@@ -12856,7 +13000,7 @@ type ViewSelection struct {
 type ViewWorkerFile struct {
 	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
-	// Worker session name (the board name, matching instruct_worker).
+	// Worker session name (the board name, as its instructions name it).
 	WorkerName string `json:"worker_name"`
 	RootID     string `json:"root_id"`
 	// Root-relative slash path.
@@ -13147,11 +13291,14 @@ type WorkerChangeReport struct {
 	// Root identity for the settled source revision.
 	SourceRootDigest string `json:"source_root_digest,omitempty"`
 	// Host receipt IDs available for comparison when the worker settled.
-	SettledCheckIds []string         `json:"settled_check_ids,omitempty"`
-	MutationTools   []string         `json:"mutation_tools,omitempty"`
-	SurveyTools     []string         `json:"survey_tools,omitempty"`
-	ReceiptCount    int              `json:"receipt_count,omitempty"`
-	DiffStat        []WorkerDiffStat `json:"diff_stat,omitempty"`
+	SettledCheckIds []string `json:"settled_check_ids,omitempty"`
+	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
+	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
+	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
+	SurveyTools        []string         `json:"survey_tools,omitempty"`
+	ReceiptCount       int              `json:"receipt_count,omitempty"`
+	DiffStat           []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -13212,6 +13359,8 @@ type WorkerCoverageGap struct {
 
 // WorkerDecisionRequest
 type WorkerDecisionRequest struct {
+	// Host-assigned durable identifier for this worker decision request
+	DecisionID     string             `json:"decision_id,omitempty"`
 	WorkerID       string             `json:"worker_id"`
 	ChildSessionID string             `json:"child_session_id"`
 	Question       string             `json:"question"`
@@ -13250,7 +13399,9 @@ type WorkerDiffStat struct {
 type WorkerDispatch struct {
 	WorkerID string `json:"worker_id"`
 	// Roster display label at dispatch. Older stored dispatches may omit it.
-	Label          string `json:"label,omitempty"`
+	Label string `json:"label,omitempty"`
+	// True when the round was to begin only after the workers it follows. Absent when it could begin at once.
+	Waiting        bool   `json:"waiting,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
 	AgentType      string `json:"agent_type,omitempty"`
 	DelegationID   string `json:"delegation_id,omitempty"`
@@ -13319,6 +13470,8 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+	// Policy refusal that prevented a settlement-admitted round from claiming.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 // WorkerFindingDisposition
@@ -13333,16 +13486,26 @@ type WorkerFindingDisposition struct {
 
 // WorkerHistoryMessage
 type WorkerHistoryMessage struct {
-	Seq               int                     `json:"seq"`
-	SenderRole        WorkerMessageSenderRole `json:"sender_role"`
-	RoundOrdinal      int                     `json:"round_ordinal,omitempty"`
-	Body              string                  `json:"body"`
-	ArtifactRef       string                  `json:"artifact_ref,omitempty"`
-	NeedsReply        bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq        int                     `json:"reply_to_seq,omitempty"`
-	Delivered         bool                    `json:"delivered"`
-	InstructionStatus WorkerInstructionStatus `json:"instruction_status,omitempty"`
-	CreatedAt         string                  `json:"created_at"`
+	Seq          int                     `json:"seq"`
+	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
+	// Latest later round whose opening set carried this instruction.
+	OpenedRound int    `json:"opened_round,omitempty"`
+	Body        string `json:"body"`
+	ArtifactRef string `json:"artifact_ref,omitempty"`
+	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	// Earlier message numbers this message answers.
+	ReplyTo []int `json:"reply_to,omitempty"`
+	// Reply request state when needs_reply is true.
+	ReplyState WorkerReplyState `json:"reply_state,omitempty"`
+	// True exactly when read_at is present.
+	Read      bool                   `json:"read"`
+	ReadState WorkerMessageReadState `json:"read_state"`
+	// When the recipient's model read the complete body; absent until read.
+	ReadAt string `json:"read_at,omitempty"`
+	// Why the message could not be shown whole when read_state is blocked.
+	BlockedReason WorkerMessageBlockReason `json:"blocked_reason,omitempty"`
+	CreatedAt     string                   `json:"created_at"`
 }
 
 // WorkerHistoryResponse
@@ -13389,21 +13552,19 @@ type WorkerHistoryRound struct {
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 	ReviewOf     string `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
-	Brief         string             `json:"brief,omitempty"`
+	Brief     string               `json:"brief,omitempty"`
+	StartedBy WorkerRoundStartedBy `json:"started_by,omitempty"`
+	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	// Folder that still has the changes of this ended round, because they could not be saved for landing yet.
+	KeptWorkspace string             `json:"kept_workspace,omitempty"`
 	Result        *WorkerResult      `json:"result,omitempty"`
 	Failure       *WorkerFailure     `json:"failure,omitempty"`
 	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
 	CreatedAt     string             `json:"created_at"`
 	SettledAt     string             `json:"settled_at,omitempty"`
-}
-
-// WorkerInstructReceipt
-type WorkerInstructReceipt struct {
-	Outcome WorkerInstructOutcome `json:"outcome"`
-	// The worker round the instruction reached.
-	Round int64 `json:"round,omitempty"`
-	// The instruction's place in the worker conversation.
-	InstructionSeq int64 `json:"instruction_seq"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.
@@ -13416,7 +13577,7 @@ type WorkerJobChangedFile struct {
 }
 
 // WorkerJobChangesResponse Files a worker job has changed on its own overlay. These have not landed
-// on the project roots — the coordinator lands them with promote_overlay,
+// on the project roots — the coordinator lands them,
 // and only then do they appear on the project's change lens.
 type WorkerJobChangesResponse struct {
 	Files []WorkerJobChangedFile `json:"files"`
@@ -13448,6 +13609,19 @@ func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// WorkerMissingWork Changes that may be missing from a worker's workspace after an interruption.
+type WorkerMissingWork struct {
+	// Changed paths that were not saved when the round was interrupted.
+	Paths        []string `json:"paths,omitempty"`
+	PathsOmitted int      `json:"paths_omitted,omitempty"`
+	// Some or all of the paths could not be determined.
+	PathsUnknown bool `json:"paths_unknown,omitempty"`
+	// Whether changes are missing could not be read.
+	Unread bool `json:"unread,omitempty"`
+	// Local folders that hold copies of the unsaved changes.
+	Folders []string `json:"folders,omitempty"`
+}
+
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
 type WorkerPolicyFeedback struct {
 	Code    string            `json:"code"`
@@ -13466,25 +13640,15 @@ func (v WorkerPolicyFeedback) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
-// WorkerPromoteJobPathStatus
-type WorkerPromoteJobPathStatus struct {
-	WorkerID string                    `json:"worker_id"`
-	Paths    []WorkerPromotePathStatus `json:"paths,omitempty"`
-}
-
 // WorkerPromotePathStatus
 type WorkerPromotePathStatus struct {
-	Path         string                   `json:"path"`
-	Status       WorkerPromotePathOutcome `json:"status"`
-	Reason       string                   `json:"reason,omitempty"`
-	HunkCount    int                      `json:"hunk_count,omitempty"`
-	PromoteOrder WorkerPromoteOrderKind   `json:"promote_order,omitempty"`
-	// Handles of results that must land before this path is clean.
-	PromoteAfter []string `json:"promote_after,omitempty"`
-	// Handles of results this path must land before.
-	BlockedBy        []string                  `json:"blocked_by,omitempty"`
-	PromoteOrderNote string                    `json:"promote_order_note,omitempty"`
-	ConflictTier     WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
+	Path      string                   `json:"path"`
+	Status    WorkerPromotePathOutcome `json:"status"`
+	Reason    string                   `json:"reason,omitempty"`
+	HunkCount int                      `json:"hunk_count,omitempty"`
+	// Handles of pending results that also change this path or a containing or contained entry.
+	OverlapOverlayIDs []string                  `json:"overlap_overlay_ids,omitempty"`
+	ConflictTier      WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
 }
 
 // WorkerReportAcceptance Host-accepted worker report retained with its successful submitting invocation.
@@ -13504,25 +13668,25 @@ type WorkerResult struct {
 	Response         string                  `json:"response,omitempty"`
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
-	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// Host-recorded origin of the result.
+	Provenance WorkerResultProvenance `json:"provenance,omitempty"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused    WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
+	// Why the changes of this round could not be saved for landing when it ended.
+	UnsavedChanges string `json:"unsaved_changes,omitempty"`
+	// Parts of a failed or stopped worker's stored record that could not be read when its round ended.
+	UnreadFacts []string `json:"unread_facts,omitempty"`
 }
 
 // WorkerResultBriefingTarget
 type WorkerResultBriefingTarget struct {
 	// Settled worker round result handle.
 	ResultHandle string `json:"result_handle"`
-}
-
-// WorkerSiblingsUnread Pending results whose changes or handles could not be read for ordering.
-type WorkerSiblingsUnread struct {
-	// Known result handles with incomplete information.
-	Results []string `json:"results,omitempty"`
-	// Number left unnamed, including results whose handles could not be read.
-	Omitted int `json:"omitted,omitempty"`
-	// True when the pending list itself was unavailable. No count is given.
-	ListUnread bool `json:"list_unread,omitempty"`
 }
 
 // WorkerSummaryMeta
@@ -13533,9 +13697,13 @@ type WorkerSummaryMeta struct {
 	WorkerRecordID string         `json:"worker_record_id,omitempty"`
 	WorkerName     string         `json:"worker_name,omitempty"`
 	Round          int            `json:"round,omitempty"`
-	ResultHandle   string         `json:"result_handle,omitempty"`
-	ReviewOf       string         `json:"review_of,omitempty"`
-	WorkerID       string         `json:"worker_id"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused  WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	ResultHandle string                 `json:"result_handle,omitempty"`
+	ReviewOf     string                 `json:"review_of,omitempty"`
+	WorkerID     string                 `json:"worker_id"`
 	// Absent for a worker cancelled before it started a session.
 	ChildSessionID  string                 `json:"child_session_id,omitempty"`
 	AgentType       string                 `json:"agent_type"`
@@ -13544,6 +13712,17 @@ type WorkerSummaryMeta struct {
 	DecisionRequest *WorkerDecisionRequest `json:"decision_request,omitempty"`
 	// Structured worker completion block.
 	Envelope string `json:"envelope"`
+}
+
+// WorkerUnknownOverlap Pending results whose changes or handles could not be determined.
+type WorkerUnknownOverlap struct {
+	// The pending results could not be listed. No count is available.
+	ListUnread bool     `json:"list_unread,omitempty"`
+	Workers    []string `json:"workers,omitempty"`
+	// Worker names in the full result that were left out of this summary.
+	WorkersOmitted int `json:"workers_omitted,omitempty"`
+	// Results without an available name or handle.
+	UnnamedCount int `json:"unnamed_count,omitempty"`
 }
 
 // WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace.
@@ -13558,9 +13737,12 @@ type WorkerWorkspaceChangeSummary struct {
 type WorkerWorkspaceDescriptor struct {
 	WorkspaceKey string `json:"workspace_key"`
 	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
-	Label              string                        `json:"label"`
-	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
-	BindingJobID       string                        `json:"binding_job_id"`
+	Label          string `json:"label"`
+	WorkerRecordID string `json:"worker_record_id,omitempty"`
+	// Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
+	Preparation int64 `json:"preparation"`
+	// Job bound to this preparation. Absent when no job has used it.
+	BindingJobID       string                        `json:"binding_job_id,omitempty"`
 	WorkerName         string                        `json:"worker_name,omitempty"`
 	AgentType          string                        `json:"agent_type,omitempty"`
 	Brief              string                        `json:"brief,omitempty"`
@@ -13615,7 +13797,9 @@ type WorkflowEvent struct {
 	// applies the run from the stream rather than a refetch that races the
 	// `message` rows naming it. Absent on events that are not a run
 	// transition (persisted manifest, gate pending).
-	Run               *WorkflowRun          `json:"run,omitempty"`
+	Run *WorkflowRun `json:"run,omitempty"`
+	// The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
+	RunUnread         bool                  `json:"run_unread,omitempty"`
 	PreviousPhase     string                `json:"previous_phase,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	Status            string                `json:"status,omitempty"`
@@ -13678,7 +13862,7 @@ type WorkflowFailure struct {
 type WorkflowFeedbackMeta struct {
 	// The workflow phase that asked; absent for a worker's decision
 	PhaseID string `json:"phase_id,omitempty"`
-	// Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
+	// Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type"`
 	Options      []string             `json:"options,omitempty"`
@@ -13810,7 +13994,9 @@ type WorkflowRunUi struct {
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
-	PhaseTerminal   bool             `json:"phase_terminal,omitempty"`
+	PhaseTerminal bool `json:"phase_terminal,omitempty"`
+	// The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+	WaitsForUnread  string           `json:"waits_for_unread,omitempty"`
 	PlanRevisionAt  *time.Time       `json:"plan_revision_at,omitempty"`
 	PendingFeedback *PendingFeedback `json:"pending_feedback,omitempty"`
 	// Human-actor choice leaves on the current phase (manifest order). Coordinator-only edges are omitted. armed reflects optional when: readiness.

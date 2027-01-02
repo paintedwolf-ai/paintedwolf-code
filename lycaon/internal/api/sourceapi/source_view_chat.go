@@ -5,6 +5,9 @@ import (
 	"reflect"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,30 +17,87 @@ func (view *sourceView) outsideLocations() []wire.SourceChatLocation {
 	return view.navigation.outside
 }
 
-// selectTreeChat replaces the appended outside roots and worker workspaces
-// under the current intent journal.
-func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID string) error {
+// readTreeChat reads what a chat adds to the tree: its places outside the
+// project and its workers, each with its own scratch. Workers that cannot be
+// read right now are marked unread rather than failing the chat.
+func (s *Trees) readTreeChat(ctx context.Context, scope pagedview.Scope, p *project.Project, chatID string, includeWorkers bool) (chatLocationProjection, workerWorkspaceProjection, error) {
+	workers, err := s.chatWorkerWorkspaces(ctx, scope, chatID, includeWorkers)
+	if err != nil {
+		return chatLocationProjection{}, workerWorkspaceProjection{}, err
+	}
+	locations, err := s.chatLocations(ctx, scope, p, chatID, workers.scratch)
+	if err != nil {
+		return chatLocationProjection{}, workerWorkspaceProjection{}, err
+	}
+	return locations, workers.showing(locations.details), nil
+}
+
+// readViewChat reads what chatID adds to an open tree.
+func (s *Trees) readViewChat(ctx context.Context, view *sourceView, chatID string) (chatLocationProjection, workerWorkspaceProjection, error) {
 	project, err := s.ProjectRegistry.Get(ctx, view.scope.Project)
 	if err != nil {
-		return err
+		return chatLocationProjection{}, workerWorkspaceProjection{}, err
 	}
 	project, err = s.Views.sourceViewProject(ctx, project, view)
 	if err != nil {
-		return err
-	}
-	locations, err := s.chatLocations(ctx, view.scope, project, chatID)
-	if err != nil {
-		return err
+		return chatLocationProjection{}, workerWorkspaceProjection{}, err
 	}
 	view.mu.Lock()
 	includeWorkers := view.navigation.treeIntent.IncludeWorkers
 	view.mu.Unlock()
-	workers, err := s.chatWorkerWorkspaces(ctx, view.scope, chatID, includeWorkers)
+	return s.readTreeChat(ctx, view.scope, project, chatID, includeWorkers)
+}
+
+// selectTreeChat shows chatID's places and workers, under the intent lock.
+func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID string) error {
+	locations, workers, err := s.readViewChat(ctx, view, chatID)
 	if err != nil {
 		return err
 	}
+	return view.installTreeChat(ctx, chatID, locations, workers)
+}
+
+// refreshTreeChat reads the shown chat's places again after something happened
+// outside the project. Only a list that differs reaches the view. The disk is
+// read without the intent lock, so a folder that does not answer delays no command.
+func (s *Trees) refreshTreeChat(ctx context.Context, view *sourceView) {
+	for {
+		before := view.intentState()
+		if before.chat == "" || view.ctx.Err() != nil {
+			return
+		}
+		locations, workers, err := s.readViewChat(ctx, view, before.chat)
+		if err != nil {
+			return
+		}
+		view.intentMu.Lock()
+		if !view.navigation.treeInitialized {
+			view.navigation.chatRefreshDue = true
+			view.intentMu.Unlock()
+			return
+		}
+		if view.intentState() != before {
+			view.intentMu.Unlock()
+			continue
+		}
+		err = view.installTreeChat(ctx, before.chat, locations, workers)
+		changed := err == nil && view.intentState() != before
+		view.intentMu.Unlock()
+		if changed {
+			s.sourceViewMoved(view)
+		}
+		return
+	}
+}
+
+// installTreeChat replaces the appended outside roots and worker workspaces.
+func (view *sourceView) installTreeChat(ctx context.Context, chatID string, locations chatLocationProjection, workers workerWorkspaceProjection) error {
 	view.mu.Lock()
 	defer view.mu.Unlock()
+	if workers.unread && view.navigation.treeIntent.ChatID == chatID {
+		view.markWorkersUnreadLocked()
+		return nil
+	}
 	outsideSame := reflect.DeepEqual(view.navigation.outside, locations.details)
 	if !outsideSame {
 		if _, err := view.navigation.tree.ReplaceOnDemandRoots(ctx, locations.roots); err != nil {
@@ -49,13 +109,13 @@ func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID str
 	if err != nil {
 		return err
 	}
-	wasUnavailable := view.navigation.workersUnavailable
+	workersChanged = workersChanged || view.navigation.workersUnread != workers.unread || !workerDescriptorsEqual(view.navigation.workers, workers.details)
 	view.navigation.workers = workers.details
 	view.navigation.workerBranchRoots = workers.branchRoots
 	view.navigation.workerFamilySessions = workers.familySessions
-	view.navigation.workersUnavailable = false
+	view.navigation.workersUnread = workers.unread
 	view.navigation.treeIntent.ChatID = chatID
-	if outsideSame && !workersChanged && !wasUnavailable {
+	if outsideSame && !workersChanged {
 		return nil
 	}
 	if view.navigation.treeIntent.Review != nil {

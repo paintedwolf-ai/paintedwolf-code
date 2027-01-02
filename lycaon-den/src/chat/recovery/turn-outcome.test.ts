@@ -1,52 +1,77 @@
 import { flush } from "solid-js";
-import { beforeEach, describe, expect, it } from "vitest";
-import {
-  applyTurnOutcome,
-  hasTurnOutcome,
-  resetTurnOutcomesForTests,
-  sessionIdleDisposition,
-} from "./turn-outcome.ts";
+import { describe, expect, it } from "vitest";
+import { refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
+import type { Session, SessionBootstrap, SessionIdleDisposition } from "../../api/types.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import type { AppStore } from "../../store/app-state-model.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { turnOutcome } from "./turn-outcome.ts";
 
-beforeEach(() => flush(resetTurnOutcomesForTests));
+const session = (id: string, over: Partial<Session> = {}): Session => ({
+  id, root_session_id: id, project_id: "p1", owner_person_id: "person", posture: "build",
+  mode: "agent", started: true, status: "idle", created_at: "t", activity_at: "t", updated_at: "t", ...over,
+});
 
-describe("turn outcome", () => {
-  it("records each session's wire disposition separately", () => {
-    applyTurnOutcome({ id: "s1", idle_disposition: "user_stopped" });
-    applyTurnOutcome({ id: "s2", idle_disposition: "turn_error" });
+function bootstrap(chat: Session): SessionBootstrap {
+  return {
+    event_cursor: "", session: chat,
+    transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+    progress: { steps: [], revision: 0 },
+    turn_clock: { session_id: chat.id, active_ms: 0, work_ms: 0, running: false },
+    findings: { findings: [], revision: 0 },
+    queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+    coordinator: {}, background_outputs: [], previews: [], workers: [], checkpoints: [],
+  };
+}
+
+const shown = (store: AppStore) => {
+  flush();
+  return turnOutcome(store.state.currentSession);
+};
+
+type Tell = (store: AppStore, outcome: SessionIdleDisposition | undefined) => void | Promise<void>;
+
+/** Every way the host tells a window how the last turn ended. */
+const TELLINGS: Record<string, Tell> = {
+  "the event that ends the turn": (store, idle_disposition) => {
+    store.actions.mergeSession({ id: "s1", status: "busy" });
+    store.actions.mergeSession({ id: "s1", status: "idle", ...(idle_disposition ? { idle_disposition } : {}) });
+  },
+  "opening the chat": (store, idle_disposition) =>
+    store.actions.installSessionBootstrap(bootstrap(session("s1", { idle_disposition }))),
+  "returning from another chat": (store, idle_disposition) => {
+    store.actions.setCurrentSession(session("s2"));
+    store.actions.installSessionBootstrap(bootstrap(session("s1", { idle_disposition })));
+  },
+  "reading the chat again": async (store, idle_disposition) => {
     flush();
-    expect(sessionIdleDisposition("s1")).toBe("user_stopped");
-    expect(sessionIdleDisposition("s2")).toBe("turn_error");
-    expect(sessionIdleDisposition("s3")).toBeUndefined();
+    const answer = session("s1", idle_disposition ? { idle_disposition } : {});
+    await refreshSessionSnapshot(store, stubClient({ getSession: async () => answer }), "s1");
+  },
+};
+
+describe.each(Object.entries(TELLINGS))("a turn's outcome learned by %s", (_name, tell) => {
+  it.each([
+    ["turn_error", "turn_error"],
+    ["interrupted", "interrupted"],
+    ["user_stopped", "user_stopped"],
+    ["completed", undefined],
+    [undefined, undefined],
+  ] as const)("replaces an earlier one with %s", async (ended, marker) => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(session("s1", { idle_disposition: ended === "turn_error" ? "interrupted" : "turn_error" }));
+    await tell(store, ended);
+    expect(shown(store)).toBe(marker);
   });
 
-  it("does not invent or clear an outcome without a wire disposition", () => {
-    applyTurnOutcome({ id: "s1", idle_disposition: "completed" });
-    applyTurnOutcome({ id: "s1" });
-    flush();
-    expect(sessionIdleDisposition("s1")).toBe("completed");
-  });
-
-  it("clears a prior stop when the next turn goes busy", () => {
-    applyTurnOutcome({ id: "s1", idle_disposition: "user_stopped" });
-    applyTurnOutcome({ id: "s1", status: "busy" });
-    flush();
-    expect(sessionIdleDisposition("s1")).toBeUndefined();
-  });
-
-  it("records a later completed turn after a stop", () => {
-    applyTurnOutcome({ id: "s1", idle_disposition: "user_stopped" });
-    applyTurnOutcome({ id: "s1", status: "busy" });
-    applyTurnOutcome({ id: "s1", status: "idle", idle_disposition: "completed" });
-    flush();
-    expect(sessionIdleDisposition("s1")).toBe("completed");
-  });
-
-  // Only visible outcomes reserve a transcript row.
-  it("names only the dispositions that render a row", () => {
-    expect(hasTurnOutcome("user_stopped")).toBe(true);
-    expect(hasTurnOutcome("turn_error")).toBe(true);
-    expect(hasTurnOutcome("interrupted")).toBe(true);
-    expect(hasTurnOutcome("completed")).toBe(false);
-    expect(hasTurnOutcome(undefined)).toBe(false);
+  it("stays until the next turn begins", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(session("s1"));
+    await tell(store, "turn_error");
+    store.actions.mergeSession({ id: "s1", status: "idle", title: "Renamed" });
+    store.actions.mergeSession({ id: "s2", status: "busy" });
+    expect(shown(store)).toBe("turn_error");
+    store.actions.mergeSession({ id: "s1", status: "busy" });
+    expect(shown(store)).toBeUndefined();
   });
 });

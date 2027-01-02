@@ -203,6 +203,7 @@ func hitFromProbe(c indexCandidate, probe pageProbe, scorer *queryScorer) WebHit
 		URL:      c.URL,
 		Snippet:  probeSnippet(c, probe, scorer),
 		Provider: provider,
+		thin:     probeThin(probe),
 	}
 	if !date.IsZero() {
 		hit.Date = date.Format(webHitDateLayout)

@@ -115,11 +115,11 @@ func sourceResponseIDsForMessages(messages []api.Message) map[string]struct{} {
 	responses := make(map[string]struct{})
 	for _, message := range messages {
 		result := message.ToolResult
-		if message.Role != api.MessageRoleTool || result == nil || (result.Tool != toolcontract.ToolCommand && result.Tool != toolcontract.ToolCommandOutput) {
+		if message.Role != api.MessageRoleTool || result == nil || !toolcontract.StoredProgramResultTool(result.Tool) {
 			continue
 		}
 		receipt := result.Invocation
-		if receipt != nil && receipt.Invoked && receipt.ID != "" && result.ToolCallID != "" && receipt.Tool == result.Tool && receipt.ToolCallID == result.ToolCallID {
+		if receipt != nil && receipt.WasInvoked() && receipt.ID != "" && result.ToolCallID != "" && receipt.Tool == result.Tool && receipt.ToolCallID == result.ToolCallID {
 			responses[receipt.ID] = struct{}{}
 		}
 	}
@@ -138,5 +138,7 @@ func filterEvidenceLedger(ledger evidence.Ledger, handles, responses map[string]
 		}
 	}
 
-	return evidence.AssembleLedger(records)
+	selected := evidence.AssembleLedger(records)
+	selected.KeepOwnWrites(ledger)
+	return selected
 }

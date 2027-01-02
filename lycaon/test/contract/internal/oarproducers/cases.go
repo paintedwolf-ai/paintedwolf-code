@@ -16,6 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/osrefusal"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -71,11 +74,11 @@ var caseEntries = map[string]caseEntry{
 	oar.AnchorReferencePublication:     {entryPublication, []string{RecipientCoordinator, RecipientUnscoped}, "python"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
-	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
+	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "command"},
 	oar.AnchorCoordinatorCloseoutCheck: {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorMidTurnNote:   {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorPostTurn:      {entryBlock, []string{RecipientCoordinator}, ""},
-	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "complete_leg"},
+	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "command"},
 }
 
 // surfaceDependentFacts lists every fact whose runtime value depends on
@@ -100,6 +103,11 @@ func dependsOnSurface(refs map[string]bool) bool {
 	return false
 }
 
+// Each refusal kind produces one consistent set of recovery facts.
+var systemFacts = []string{
+	"paintedwolf.system_refusal_kind", "paintedwolf.refused_by_file_permissions", "paintedwolf.refused_by_system_protection",
+}
+
 // producerFacts are facts the producer itself establishes from the session,
 // the invocation, the rejection (GuardContext.DeriveToolClassFacts derives
 // the tool classes) or the doom-loop counts; they move only through the cell,
@@ -110,10 +118,10 @@ var producerFacts = map[string]bool{
 	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
-	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
-	"paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
-	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true, "paintedwolf.receiving_tool_summarize": true,
-	"paintedwolf.repeat_count": true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
+	"paintedwolf.native_operation": true,
+	"paintedwolf.tool_is_task":     true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
+	"paintedwolf.tool_payload_chunkable": true,
+	"paintedwolf.repeat_count":           true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
 }
 
 // DoomFacts are published only by policyfacts: the repeat counts by
@@ -128,11 +136,16 @@ const fruitlessSearchFact = "paintedwolf.fruitless_search_run"
 // confined invocation's observation.
 var confineFacts = []string{
 	"paintedwolf.network_mode", "paintedwolf.denial_subject", "paintedwolf.confine_signals",
-	"paintedwolf.failed_stages", "paintedwolf.process_running", "paintedwolf.settled_processes",
+	"paintedwolf.failed_stages", "paintedwolf.process_running",
+	"paintedwolf.refused_failed_commands", "paintedwolf.refused_failed_operations",
+	"paintedwolf.refused_stopped_commands", "paintedwolf.refused_stopped_operations", "paintedwolf.sandbox_advice_applies",
 	"paintedwolf.refused_credential_store_paths", "paintedwolf.refused_socket_paths",
 	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
-	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_signals",
+	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
+	"paintedwolf.refused_signals", "paintedwolf.refused_nested_sandbox_processes",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
+	"paintedwolf.refused_recovery_paths", "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules",
+	"paintedwolf.refused_project_rule", "paintedwolf.refused_project_rule_file", "paintedwolf.refused_project_rule_message",
 	"paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
@@ -140,6 +153,60 @@ var confineFacts = []string{
 	"paintedwolf.refused_capability_families",
 	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
 	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
+	"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+	"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+}
+
+// refusedProgramEnds are the ways a program that the sandbox refused something
+// can have ended so that its command reports it.
+var refusedProgramEnds = []any{"", "failed", "stopped"}
+
+// endRefusedProgram puts what obs was refused to one program that ended so.
+func endRefusedProgram(obs *confine.Observation, end string) {
+	programs := confine.RefusedPrograms{{Program: "run", Commands: []string{"run"}, Refusals: obs.Refusals}}
+	switch end {
+	case "failed":
+		obs.FailedStages, obs.RefusedFailed = []string{"run"}, programs
+	case "stopped":
+		obs.RefusedStopped = programs
+	}
+}
+
+// runningJob is the session job of an invocation observed while it runs.
+const runningJob = "cmd-1"
+
+// settledFacts are published with and without a sandbox.
+var settledFacts = []string{
+	"paintedwolf.settled_processes", "paintedwolf.settled_programs", "paintedwolf.settled_sandboxed", "paintedwolf.settled_unsandboxed",
+	"paintedwolf.settled_at_end", "paintedwolf.settled_at_stop", "paintedwolf.settled_at_time_limit",
+}
+
+// SettledStates crosses what the host ended: nothing, or named or unnamed programs
+// of a sandboxed or an unsandboxed command, by each way the command could end. An
+// unsandboxed command that ended by itself keeps what it started. The last state is
+// a program whose commands differ in both.
+func SettledStates() []confine.Settled {
+	states := []confine.Settled{{}}
+	for _, ended := range []osprocess.Ended{{Count: 1}, {Count: 1, Names: []string{"colima"}}, {Count: 3, Names: []string{"node", "esbuild"}}} {
+		for _, by := range []confine.Settled{
+			{Sandboxed: true, AtEnd: true}, {Sandboxed: true, AtStop: true}, {Sandboxed: true, AtTimeLimit: true},
+			{Unsandboxed: true, AtStop: true}, {Unsandboxed: true, AtTimeLimit: true},
+		} {
+			by.Ended = ended
+			states = append(states, by)
+		}
+	}
+	return append(states, confine.Settled{
+		Ended: osprocess.Ended{Count: 2, Names: []string{"node", "colima"}}, Sandboxed: true, Unsandboxed: true, AtEnd: true, AtStop: true,
+	})
+}
+
+func settledValues() []any {
+	var values []any
+	for _, state := range SettledStates() {
+		values = append(values, state)
+	}
+	return values
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -153,8 +220,10 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 	{{Operation: "file-read-data", Target: "/opt/r", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/opt", Layer: confine.FloorReadConfigured}},
 	{{Operation: "file-read-data", Target: "/home/u/.ssh/id_rsa", Process: "cat", Count: 1, Recovery: confine.RecoverCredentialStore, Grant: "/home/u/.ssh/id_rsa", Layer: confine.FloorReadCredentialStore}},
 	{{Operation: "host-service", Target: "docker", Process: "docker", Count: 1, Recovery: confine.RecoverHostExecution}},
+	{{Operation: "forbidden-sandbox-reinit", Target: "", Process: "Helper", Count: 1, Recovery: confine.RecoverNestedSandbox}},
 	{{Operation: "net-connect", Target: "remote:127.0.0.1:5432", Process: "nc", Count: 1, Recovery: confine.RecoverOutboundPort}},
 	{{Operation: "net-bind", Target: "local:127.0.0.1:8080", Process: "node", Count: 1, Recovery: confine.RecoverLocalListen}},
+	{{Operation: "net-bind", Target: "local:127.0.0.1:0", Process: "node", Count: 1, Recovery: confine.RecoverLocalListen}},
 	{{Operation: "signal", Target: "SIGTERM", Process: "kill", Count: 1, Recovery: confine.RecoverProcessControl}},
 	{{Operation: "unix-connect", Target: "/var/run/docker.sock", Process: "socat", Count: 1, Recovery: confine.RecoverSocketPath, Grant: "/var/run/docker.sock"}},
 	{{Operation: "network-outbound", Target: "/tmp/scratch/own.sock", Process: "nc", Count: 1, Recovery: confine.RecoverSocketPath, Grant: "/tmp/scratch/own.sock", OwnSocketReferenceAvailable: true, OwnSocketReference: "{{paintedwolf-socket:/tmp/scratch/own.sock}}"}},
@@ -166,13 +235,80 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 }
 
 // generatedRefusalSets add the control-plane write refusal, whose path is
-// terminal, to the matrix's refusal observations.
+// terminal, and the refusals with texts of their own to the matrix's refusal observations.
 var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/.paintedwolf/recovery/copy", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorRecoveryStore}},
+	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/notes/private.txt", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/notes/private.txt", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/main.go", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorProjectRule, PathRule: "PROJECT_DENY_WRITE",
+		ProjectRule: &pathrule.Rule{Named: "PROJECT_DENY_WRITE", Message: "This project is read-only.", File: "/work/project/.paintedwolf/rules/house.yaml"}}},
+	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/asked.txt", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleRead, PathRule: "asked.txt"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/asked.txt", Process: "tee", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleWrite, PathRule: "asked.txt"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "ln", Count: 1, Recovery: confine.RecoverNone, ProjectFolder: &confine.ProjectFolderRefusal{}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "mkdir", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "git", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}, UnfinishedClone: "/work/project"}}},
 )
+
+// AccessReviewSets are the outcomes a review of refused paths can produce:
+// every mix of approved, declined, and still-pending read and write paths,
+// with and without direction.
+var AccessReviewSets = func() [][]confine.AccessReview {
+	answers := []confine.AccessReviewAnswer{"", confine.AccessApproved, confine.AccessDeclined, confine.AccessPending}
+	var out [][]confine.AccessReview
+	for _, write := range answers {
+		for _, read := range answers {
+			for _, guidance := range []string{"", "Use the project folder."} {
+				if guidance != "" && write != confine.AccessDeclined && read != confine.AccessDeclined {
+					continue
+				}
+				var set []confine.AccessReview
+				for _, review := range []confine.AccessReview{
+					{Access: confine.AccessWrite, Path: "/opt/x", Answer: write},
+					{Access: confine.AccessRead, Path: "/opt/r", Answer: read},
+				} {
+					if review.Answer == "" {
+						continue
+					}
+					if review.Answer == confine.AccessDeclined {
+						review.Guidance = guidance
+					}
+					set = append(set, review)
+				}
+				out = append(out, set)
+			}
+		}
+	}
+	return out
+}()
+
+// LeftOutFacts are the results of calls that leave out files which take an
+// answer of their own, or files of path rules, which the result names elsewhere:
+// how many the first are and what holds them, whether a history lacks commits
+// for them, and whether a copy is incomplete.
+func LeftOutFacts() []guidance.ToolResultFacts {
+	var out []guidance.ToolResultFacts
+	for _, held := range []struct {
+		count     int
+		locations []string
+	}{{0, []string{}}, {2, []string{}}, {2, []string{"A credential file"}}} {
+		for _, commits := range []int{0, 3} {
+			for _, copies := range []bool{false, true} {
+				if held.count == 0 && commits == 0 && !copies {
+					continue
+				}
+				out = append(out, guidance.ToolResultFacts{}.WithFeedback(policycode.FilesLeftOut, map[string]any{
+					"left_out_count": held.count, "left_out_locations": held.locations,
+					"left_out_commits": commits, "copy_lacks_files": copies,
+				}, nil))
+			}
+		}
+	}
+	return out
+}
+
+// anyRefusal stands for a refusal no rule of its own reads the kind of.
+var anyRefusal = []confine.SandboxRefusal{{Operation: "system-info", Target: "net.link.addr", Process: "run", Count: 1, Recovery: confine.RecoverNone}}
 
 // credentialValues are assigned literals whose secretmint measurements
 // differ in length, word count, character runs and listing.
@@ -226,6 +362,7 @@ type CaseProducer struct {
 	// sshCauses is every declared SSH failure cause other than none.
 	sshCauses     []confine.SSHFailureCause
 	outsideRoutes []any
+	systemKinds   []any
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -280,6 +417,13 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		return nil, err
 	}
 	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
+	kinds, err := enumvalues.Of[osrefusal.Kind]()
+	if err != nil {
+		return nil, err
+	}
+	for _, kind := range kinds {
+		p.systemKinds = append(p.systemKinds, kind)
+	}
 	routes, err := enumvalues.Of[oar.PythonOutsideReadRoute]()
 	if err != nil {
 		return nil, err
@@ -423,6 +567,9 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		knobs = append(knobs, p.surfaceKnob(sources))
 	}
 	knobs = append(knobs, modeKnob(p.cells[recipient][0].Mode))
+	if reads(sources, systemFacts...) {
+		knobs = append(knobs, casegen.Knob{Name: "system_kind", Facts: systemFacts, Values: p.systemKinds})
+	}
 	switch entry.kind {
 	case entryRejected:
 		if recipient == RecipientUnscoped {
@@ -454,6 +601,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	case entryAfterTool:
 		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
+			casegen.Knob{Name: "check_unverifiable", Facts: []string{"paintedwolf.check_unverifiable"}, Values: []any{false, true}},
 			casegen.Knob{Name: "fruitless_searches", Facts: []string{fruitlessSearchFact}, Values: []any{0, 3}},
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
@@ -476,11 +624,18 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Values: []any{int32(0), int32(1)},
 			},
 			casegen.Knob{
+				Name: "python_outside_looks",
+				Facts: []string{
+					"paintedwolf.python_outside_looks",
+					"paintedwolf.python_outside_looks_display",
+				},
+				Values: []any{"", outsideLookShown, outsideLookWithheld}, Labels: []string{"none"},
+			},
+			casegen.Knob{
 				Name: "python_outside_read_route",
 				Facts: []string{
 					"paintedwolf.python_outside_read_route",
 					"paintedwolf.python_outside_route_command",
-					"paintedwolf.python_outside_route_read",
 				},
 				Values: p.outsideRoutes,
 			})
@@ -523,7 +678,7 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 		// Only a search tool has a run of searches that found nothing.
 		add(toolcontract.ToolGrep)
 	}
-	add(fallback, "command", "recall", "task", "verify")
+	add(fallback, "command", "task")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
 	add(literals("paintedwolf.operation", sources...)...)
@@ -617,7 +772,7 @@ func modeKnob(base api.SessionMode) casegen.Knob {
 // factKnob is a typed input for fact: occurrence data or the GuardContext
 // field its producer sets. Producer-established facts have none.
 func (p *CaseProducer) factKnob(prefix, fact string, sources []string, base any) (casegen.Knob, bool) {
-	if producerFacts[fact] || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
+	if producerFacts[fact] || slices.Contains(systemFacts, fact) || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
 		return casegen.Knob{}, false
 	}
 	lits := literals(fact, sources...)
@@ -685,8 +840,14 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 	}
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
-		{Name: "confine.running", Facts: []string{"paintedwolf.process_running"}, Values: []any{false, true}},
-		{Name: "confine.settled_processes", Facts: []string{"paintedwolf.settled_processes"}, Values: []any{0, 1}},
+		{Name: "confine.running", Facts: []string{"paintedwolf.process_running", "paintedwolf.failed_stages", "paintedwolf.sandbox_advice_applies"}, Values: []any{false, true}},
+		{Name: "confine.refused_program", Facts: []string{
+			"paintedwolf.refused_failed_commands", "paintedwolf.refused_failed_operations",
+			"paintedwolf.refused_stopped_commands", "paintedwolf.refused_stopped_operations",
+			"paintedwolf.sandbox_advice_applies", "paintedwolf.failed_stages",
+		}, Values: refusedProgramEnds},
+		{Name: "confine.settled", Facts: settledFacts, Values: settledValues()},
+		{Name: "confine.output_open", Facts: []string{"paintedwolf.output_left_open"}, Values: []any{false, true}},
 		{Name: "confine.failed", Facts: []string{"paintedwolf.failed_stages"}, Values: []any{[]string{}, []string{"run"}}},
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
@@ -708,6 +869,19 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
 	}
+	if reads(sources, "paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+		"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+		"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths") {
+		sets := make([]any, 0, len(AccessReviewSets))
+		for _, set := range AccessReviewSets {
+			sets = append(sets, set)
+		}
+		knobs = append(knobs, casegen.Knob{Name: "confine.reviews", Facts: []string{
+			"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+			"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+			"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths", "paintedwolf.user_guidance",
+		}, Values: sets})
+	}
 	for i, set := range generatedRefusalSets {
 		knobs = append(knobs, casegen.Knob{Name: fmt.Sprintf("refusal.%d", i), Facts: refusalFacts(set), Values: []any{false, true}})
 	}
@@ -718,6 +892,15 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 func refusalFacts(set []confine.SandboxRefusal) []string {
 	var out []string
 	for _, r := range set {
+		if r.Layer == confine.FloorRecoveryStore {
+			out = append(out, "paintedwolf.refused_recovery_paths")
+		}
+		if r.Layer == confine.FloorPathRule {
+			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules")
+		}
+		if r.Layer == confine.FloorProjectRule {
+			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_project_rule", "paintedwolf.refused_project_rule_file", "paintedwolf.refused_project_rule_message")
+		}
 		if r.ProjectFolder != nil {
 			out = append(out, "paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones")
 		}
@@ -733,9 +916,15 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 		case confine.RecoverOutboundPort:
 			out = append(out, "paintedwolf.refused_connect_ports")
 		case confine.RecoverLocalListen:
-			out = append(out, "paintedwolf.refused_listen_ports")
+			if strings.HasSuffix(r.Target, ":0") {
+				out = append(out, "paintedwolf.refused_listen_any_port")
+			} else {
+				out = append(out, "paintedwolf.refused_listen_ports")
+			}
 		case confine.RecoverProcessControl:
 			out = append(out, "paintedwolf.refused_signals")
+		case confine.RecoverNestedSandbox:
+			out = append(out, "paintedwolf.refused_nested_sandbox_processes")
 		case confine.RecoverHostExecution:
 			out = append(out, "paintedwolf.unsandboxed_refusals")
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
@@ -790,6 +979,7 @@ type occurrence struct {
 	data                  map[string]any
 	fields                []fieldValue
 	confine               confine.Observation
+	system                *osrefusal.Refusal
 	refusals              []int
 	doomCount             int
 	doomCode              string
@@ -797,8 +987,10 @@ type occurrence struct {
 	args                  map[string]any
 	worktree              string
 	pythonOutsideAttempts int32
+	pythonOutsideLook     string
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
+	checkUnverifiable     bool
 	count                 int
 	fruitlessSearches     int
 	content               string
@@ -815,6 +1007,7 @@ type fieldValue struct {
 func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []casegen.Knob, s casegen.Setting) *occurrence {
 	o := &occurrence{rule: rule, recipient: recipient, data: map[string]any{}, count: 1, repeat: 1, content: credentialValues[0], args: map[string]any{"command": "run"}}
 	o.confine.Applied = true
+	refusedProgram := ""
 	for _, k := range knobs {
 		if k.Name == "cell" {
 			o.cell = p.cells[recipient][s.Value(k).(int)]
@@ -842,12 +1035,25 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.cell.SurfaceID = v.(string)
 		case name == "mode":
 			o.cell.Mode = v.(api.SessionMode)
+		case name == "system_kind":
+			ref := osrefusal.Refusal{Kind: v.(osrefusal.Kind), Path: "/work/file"}
+			if rule.Anchor == oar.AnchorToolRejected {
+				maps.Copy(o.data, ref.Facts())
+			} else if ref.Kind != osrefusal.KindNone {
+				o.system = &ref
+			}
 		case name == "confine.applied":
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
-			o.confine.Running = v.(bool)
-		case name == "confine.settled_processes":
-			o.confine.SettledProcesses = v.(int)
+			if o.confine.Running = v.(bool); o.confine.Running {
+				o.confine.RunningHandle = runningJob
+			}
+		case name == "confine.refused_program":
+			refusedProgram = v.(string)
+		case name == "confine.settled":
+			o.confine.Settled = v.(confine.Settled)
+		case name == "confine.output_open":
+			o.confine.OutputLeftOpen = v.(bool)
 		case name == "confine.failed":
 			o.confine.FailedStages = v.([]string)
 		case name == "confine.signals":
@@ -874,6 +1080,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 				i, _ := strconv.Atoi(strings.TrimPrefix(name, "refusal."))
 				o.refusals = append(o.refusals, i)
 			}
+		case name == "confine.reviews":
+			o.confine.Reviews = v.([]confine.AccessReview)
 		case name == "doom.count":
 			o.doomCount = v.(int)
 		case name == "doom.code":
@@ -891,10 +1099,14 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.worktree = v.(string)
 		case name == "python_outside_attempts":
 			o.pythonOutsideAttempts = v.(int32)
+		case name == "python_outside_looks":
+			o.pythonOutsideLook = v.(string)
 		case name == "python_outside_read_route":
 			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
 			o.referenceStream = v.(string)
+		case name == "check_unverifiable":
+			o.checkUnverifiable = v.(bool)
 		case name == "content":
 			o.content = v.(string)
 		case name == "harvested":
@@ -911,6 +1123,12 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 	}
 	for _, i := range o.refusals {
 		o.confine.Refusals.Refusals = append(o.confine.Refusals.Refusals, generatedRefusalSets[i]...)
+	}
+	if refusedProgram != "" {
+		if len(o.refusals) == 0 {
+			o.confine.Refusals.Refusals = slices.Clone(anyRefusal)
+		}
+		endRefusedProgram(&o.confine, refusedProgram)
 	}
 	return o
 }
@@ -1045,6 +1263,10 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			return nil
 		}
 		facts := guidance.ToolResultFacts{Confine: o.confine}
+		facts.SystemRefusal = o.system
+		if o.checkUnverifiable {
+			facts = facts.WithCode(policycode.VerifyUnverifiable)
+		}
 		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{
@@ -1054,6 +1276,16 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 						PathID: sha256.Sum256([]byte("/etc/hosts")),
 					}},
 				},
+				FolderVars: []string{"repo"},
+			})
+		}
+		if o.pythonOutsideLook != "" {
+			look := pythonruntime.OutsidePathSample{Path: "/opt/data.csv", PathID: sha256.Sum256([]byte("/opt/data.csv"))}
+			if o.pythonOutsideLook == outsideLookWithheld {
+				look.Path, look.Withheld = "", true
+			}
+			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary:    &pythonruntime.OutsidePathSummary{Looked: []pythonruntime.OutsidePathSample{look}},
 				FolderVars: []string{"repo"},
 			})
 		}

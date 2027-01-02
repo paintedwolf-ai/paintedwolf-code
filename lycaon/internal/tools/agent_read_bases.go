@@ -1,26 +1,22 @@
 package tools
 
 import (
+	"maps"
 	"sync"
-
-	"github.com/lycaon/lycaon/internal/documentcore"
 )
 
 // AgentReadBases is the set of document revisions one model response may
-// edit from: frozen from reads completed before its tools run, advanced by
-// its own writes whose result is exactly the proposed text.
+// edit from: frozen from whole reads completed before its tools run, advanced
+// by its own writes whose result is exactly the proposed text.
 type AgentReadBases struct {
 	mu        sync.Mutex
-	revisions map[string]documentcore.ReadBasis
+	revisions map[string]int64
 }
 
 // NewAgentReadBases freezes the given document revisions.
-func NewAgentReadBases(revisions map[string]documentcore.ReadBasis) *AgentReadBases {
-	frozen := make(map[string]documentcore.ReadBasis, len(revisions))
-	for id, revision := range revisions {
-		revision.Spans = append([]documentcore.LineSpan(nil), revision.Spans...)
-		frozen[id] = revision
-	}
+func NewAgentReadBases(revisions map[string]int64) *AgentReadBases {
+	frozen := make(map[string]int64, len(revisions))
+	maps.Copy(frozen, revisions)
 	return &AgentReadBases{revisions: frozen}
 }
 
@@ -34,26 +30,23 @@ func (b *AgentReadBases) Forget(documentID string) {
 	delete(b.revisions, documentID)
 }
 
-func (b *AgentReadBases) Basis(documentID string) (documentcore.ReadBasis, bool) {
+// Basis returns the revision of a document the response may edit from.
+func (b *AgentReadBases) Basis(documentID string) (revision int64, ok bool) {
 	if b == nil {
-		return documentcore.ReadBasis{}, false
+		return 0, false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	basis, ok := b.revisions[documentID]
-	basis.Spans = append([]documentcore.LineSpan(nil), basis.Spans...)
-	return basis, ok
+	revision = b.revisions[documentID]
+	return revision, revision > 0
 }
-func (b *AgentReadBases) AdvanceBasis(documentID string, basis documentcore.ReadBasis) {
-	if b == nil || basis.Revision <= 0 {
+
+// AdvanceBasis lets the response edit a document from a revision it wrote.
+func (b *AgentReadBases) AdvanceBasis(documentID string, revision int64) {
+	if b == nil || revision <= 0 {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !basis.Whole && len(basis.Spans) == 0 {
-		delete(b.revisions, documentID)
-		return
-	}
-	basis.Spans = append([]documentcore.LineSpan(nil), basis.Spans...)
-	b.revisions[documentID] = basis
+	b.revisions[documentID] = revision
 }

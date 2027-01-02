@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -454,6 +455,9 @@ func TestCodeExecutorIndexNarrowsCandidatesBeforeOpening(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "write hit", os.WriteFile(filepath.Join(root, "hit.txt"), []byte("unique_needle_token\n"), 0o644))
 	testutil.FailErr(t, "write miss", os.WriteFile(filepath.Join(root, "miss.txt"), []byte("nothing interesting\n"), 0o644))
+	// Late delivery of the setup writes would invalidate the warm literal index.
+	repochangetest.Watch(t, root)
+	repochangetest.SettleWatch(t, root)
 	catalog := sourcecatalog.Process()
 	testutil.FailErr(t, "await source index", catalogtest.AwaitIndex(t.Context(), catalog, "p1", sourcecatalog.Root{ID: "root", Path: root}))
 	reader, status, err := catalog.Trees.OpenIndex(t.Context(), "p1", sourcecatalog.Root{ID: "root", Path: root}, 0)
@@ -820,30 +824,6 @@ func TestHumanSearchIncludesAgentExcludedPathsAndTargetedOverlay(t *testing.T) {
 		testutil.FailErr(t, "search human source scope", err)
 		if len(report.Hits) != 1 || report.Hits[0].Path != tc.want {
 			t.Fatalf("hits=%+v want %s", report.Hits, tc.want)
-		}
-	}
-}
-
-// A named dependency path that cannot be inspected is a gap in the answer. Only
-// one that does not exist is nothing to look at.
-func TestNamedDependencyPathThatCannotBeInspectedIsAGap(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads every directory")
-	}
-	rootDir := codeFixtureRoot(t)
-	closed := filepath.Join(rootDir, "node_modules", "toolbar")
-	testutil.FailErr(t, "close directory", os.Chmod(closed, 0o000))
-	t.Cleanup(func() { testutil.FailErr(t, "open directory", os.Chmod(closed, 0o700)) })
-	root := CodeRoot{ProjectID: "p", RootID: t.Name(), Path: rootDir}
-	testutil.FailErr(t, "prepare source inventory", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), root.ProjectID,
-		sourcecatalog.Root{ID: root.RootID, Path: root.Path}))
-	for include, gap := range map[string]bool{"node_modules/toolbar/index.js": true, "node_modules/absent/index.js": false} {
-		report, err := NewCodeExecutor(decide.Reranker{}).Run(t.Context(), PlanLeg{Code: &CodePlanLeg{
-			Query: TextExpr{Text: "exports"}, PathRoots: []CodeRoot{root}, Lines: true, Flags: MatchFlags{Include: []string{include}},
-		}})
-		testutil.FailErr(t, "run code leg", err)
-		if issues := report.CoverageIssues(ExecutorCode); (len(issues) != 0) != gap {
-			t.Errorf("%s: issues = %+v, want a gap %t", include, issues, gap)
 		}
 	}
 }

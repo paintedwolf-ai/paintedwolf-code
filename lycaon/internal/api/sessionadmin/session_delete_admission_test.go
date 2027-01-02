@@ -99,7 +99,7 @@ func TestHandleDeleteSessionRefusesPartialBackgroundReviewAndLeavesBothRunning(t
 	reviewed := startBg("reviewed-cmd", "30")
 	unreviewed := startBg("unreviewed-cmd", "31")
 
-	chatSvc := chats.New(sessionStore.Sessions, nil, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{
+	chatSvc := chats.New(sessionStore.Sessions, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{
 		Gate: lifecycle.New(sessionStore.Sessions),
 	})
 	chatSvc.SetProcesses(reg)

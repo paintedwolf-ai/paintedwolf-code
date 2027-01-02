@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,29 @@ func setupSeededRoot(t *testing.T, name string) Root {
 	return Root{ID: "root-" + name, Path: dir}
 }
 
+// awaitStoresIdle returns once no store of root has work that keeps it from
+// being evicted. A checkpoint can outlast the build that started it.
+func awaitStoresIdle(t *testing.T, c *Catalog, projectID string, root Root) {
+	t.Helper()
+	testutil.WaitFor(t, "stores of the root are idle", func() bool {
+		c.Trees.mu.Lock()
+		defer c.Trees.mu.Unlock()
+		for _, s := range c.Trees.trees {
+			core := s.core()
+			if core.projectID != projectID || core.root.Path != root.Path {
+				continue
+			}
+			core.mu.Lock()
+			idle := treeStoreEvictableLocked(s)
+			core.mu.Unlock()
+			if !idle {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 func settleIndexRoot(t *testing.T, c *Catalog, projectID string, root Root) {
 	t.Helper()
 	reader, status, err := c.Trees.OpenIndex(t.Context(), projectID, root, 5*time.Second)
@@ -27,48 +51,11 @@ func settleIndexRoot(t *testing.T, c *Catalog, projectID string, root Root) {
 		t.Fatalf("expected settled ready index, got state=%q reader=%v", status.State, reader != nil)
 	}
 	testutil.FailErr(t, "close settled index reader", reader.Close())
-	testutil.WaitFor(t, "index background build idle", func() bool {
-		c.Trees.mu.Lock()
-		defer c.Trees.mu.Unlock()
-		for _, s := range c.Trees.trees {
-			core := s.core()
-			if core.projectID == projectID && core.root.Path == root.Path {
-				core.mu.Lock()
-				idle := !core.building
-				core.mu.Unlock()
-				return idle
-			}
-		}
-		return true
-	})
-}
-
-func settleSummaryRoot(t *testing.T, c *Catalog, projectID string, root Root, scope TreeScope) {
-	t.Helper()
-	reader, status, err := c.Trees.OpenSummary(t.Context(), projectID, root, scope, 5*time.Second)
-	testutil.FailErr(t, "open summary to settle", err)
-	if status.State != StateReady || reader == nil {
-		t.Fatalf("expected settled ready summary, got state=%q reader=%v", status.State, reader != nil)
-	}
-	testutil.FailErr(t, "close settled summary reader", reader.Close())
-	testutil.WaitFor(t, "summary background build idle", func() bool {
-		c.Trees.mu.Lock()
-		defer c.Trees.mu.Unlock()
-		for _, s := range c.Trees.trees {
-			core := s.core()
-			if core.projectID == projectID && core.root.Path == root.Path {
-				core.mu.Lock()
-				idle := !core.building
-				core.mu.Unlock()
-				return idle
-			}
-		}
-		return true
-	})
+	awaitStoresIdle(t, c, projectID, root)
 }
 
 func TestTreeStoresAtomicPinAndDeferredRetirement(t *testing.T) {
-	t.Run("atomic_pin_blocks_capacity_eviction_for_index_and_summary", testTreeStoresAtomicPinBlocksEviction)
+	t.Run("atomic_pin_blocks_capacity_eviction", testTreeStoresAtomicPinBlocksEviction)
 	t.Run("over_limit_pinned_store_evicts_on_release_without_new_open", testTreeStoresOverLimitEvictsOnRelease)
 	t.Run("most_recently_used_store_not_evicted_when_other_stores_held", testTreeStoresMRUNotEvictedWhenOthersHeld)
 	t.Run("suspend_project_stores_retires_immediately_and_expires_pinned_readers", testTreeStoresSuspendRetiresImmediately)
@@ -108,32 +95,6 @@ func testTreeStoresAtomicPinBlocksEviction(t *testing.T) {
 	testutil.FailErr(t, "readTx index A under over-limit capacity", err)
 	_ = tx.Rollback()
 	_ = db.Close()
-
-	// Verify the same atomic pin guarantee for summaryStore.
-	cSum := New()
-	cSum.Trees.treeDir = t.TempDir()
-	cSum.Trees.limit = 1
-	t.Cleanup(func() { _ = cSum.Drain(context.Background()) })
-	scope := TreeScope{Key: "default"}
-	settleSummaryRoot(t, cSum, "pA", rootA, scope)
-
-	sumA, relSumA, err := cSum.Trees.acquireSummaryStore(t.Context(), "pA", rootA, scope)
-	testutil.FailErr(t, "acquire summary A", err)
-	defer relSumA()
-
-	_, relSumB, err := cSum.Trees.acquireSummaryStore(t.Context(), "pB", rootB, scope)
-	testutil.FailErr(t, "acquire summary B", err)
-	defer relSumB()
-
-	sumStatus, err := openStore(t.Context(), sumA, 0, cSum.Trees)
-	testutil.FailErr(t, "openStore summary A under over-limit capacity", err)
-	if sumStatus.State != StateReady {
-		t.Fatalf("summary A state = %q, want ready", sumStatus.State)
-	}
-	sdb, stx, _, err := sumA.readTx(t.Context(), sumStatus)
-	testutil.FailErr(t, "readTx summary A under over-limit capacity", err)
-	_ = stx.Rollback()
-	_ = sdb.Close()
 }
 
 func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
@@ -144,8 +105,8 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 
 	rootA := setupSeededRoot(t, "a.txt")
 	rootB := setupSeededRoot(t, "b.txt")
-	settleIndexRoot(t, c, "pA", rootA)
 
+	// Nothing has read A, so no background work keeps it open besides the pin.
 	sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
 	testutil.FailErr(t, "acquire index A", err)
 
@@ -172,6 +133,70 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 	sA.mu.Unlock()
 	if residentAfterRelease != 1 || !retiredA {
 		t.Fatalf("after releasing over-limit A: resident=%d retiredA=%t, want (1, true)", residentAfterRelease, retiredA)
+	}
+}
+
+// A store that background work or an overlay kept past the limit goes when that
+// ends, without another open.
+func TestTreeStoreOverLimitGoesWhenItsWorkEnds(t *testing.T) {
+	for name, use := range map[string]func(t *testing.T, c *Catalog, s *indexStore) (end func()){
+		"checkpoint": func(t *testing.T, _ *Catalog, s *indexStore) func() {
+			held := make(chan struct{})
+			s.checkpoint.Schedule(t.Context(), func(context.Context) (bool, error) {
+				<-held
+				return false, nil
+			})
+			return func() { close(held) }
+		},
+		"literal preparation": func(t *testing.T, c *Catalog, s *indexStore) func() {
+			// The read below publishes the index, whose checkpoint would keep it open too.
+			s.checkpoint.Drain()
+			settleIndexRoot(t, c, s.projectID, s.root)
+			reader, _, err := c.Trees.OpenIndex(t.Context(), s.projectID, s.root, 5*time.Second)
+			testutil.FailErr(t, "open index reader", err)
+			started, held := make(chan struct{}), make(chan struct{})
+			query := LiteralQuery{IncludeKey: "test", Open: func(entry Entry) (io.ReadCloser, error) {
+				close(started)
+				<-held
+				return literalTestOpener(s.root.Path)(entry)
+			}}
+			if !c.Literals.prepareIndexLiterals(t.Context(), reader, query) {
+				t.Fatal("no literal preparation started")
+			}
+			testutil.FailErr(t, "close index reader", reader.Close())
+			<-started
+			return func() { close(held) }
+		},
+		"overlay": func(t *testing.T, _ *Catalog, s *indexStore) func() {
+			overlay, err := newTreeOverlay(t.Context(), s)
+			testutil.FailErr(t, "open overlay", err)
+			return overlay.Close
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := New()
+			c.Trees.treeDir = t.TempDir()
+			c.Trees.limit = 1
+			t.Cleanup(func() { _ = c.Drain(context.Background()) })
+			rootA, rootB := setupSeededRoot(t, "a.txt"), setupSeededRoot(t, "b.txt")
+			sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
+			testutil.FailErr(t, "acquire index A", err)
+			end := use(t, c, sA)
+			_, releaseB, err := c.Trees.acquireIndexStore(t.Context(), "pB", rootB)
+			testutil.FailErr(t, "acquire index B", err)
+			defer releaseB()
+			releaseA()
+			retired := func() bool {
+				sA.mu.Lock()
+				defer sA.mu.Unlock()
+				return sA.retired
+			}
+			if retired() {
+				t.Fatal("store A was retired in use")
+			}
+			end()
+			testutil.WaitFor(t, "store A retired", retired)
+		})
 	}
 }
 
@@ -209,20 +234,7 @@ func testTreeStoresMRUNotEvictedWhenOthersHeld(t *testing.T) {
 			t.Fatalf("open %d rebuilt store B: instance=%d, want %d (1 build)", i+1, status.Instance, firstInstance)
 		}
 		testutil.FailErr(t, "close index B reader", reader.Close())
-		testutil.WaitFor(t, "index B background work idle", func() bool {
-			c.Trees.mu.Lock()
-			defer c.Trees.mu.Unlock()
-			for _, s := range c.Trees.trees {
-				core := s.core()
-				if core.projectID == "pB" && core.root.Path == rootB.Path {
-					core.mu.Lock()
-					idle := treeStoreEvictableLocked(s)
-					core.mu.Unlock()
-					return idle
-				}
-			}
-			return true
-		})
+		awaitStoresIdle(t, c, "pB", rootB)
 	}
 }
 
@@ -391,26 +403,16 @@ func testTreeStoresUnconditionalRetirement(t *testing.T) {
 	// retired store fails fast with pagedview.ErrExpired (no blind retry).
 	rootC := setupSeededRoot(t, "c.txt")
 	settleIndexRoot(t, c, "pC", rootC)
-	settleSummaryRoot(t, c, "pC", rootC, TreeScope{Key: "default"})
 	sC, relC, err := c.Trees.acquireIndexStore(t.Context(), "pC", rootC)
 	testutil.FailErr(t, "acquire index C", err)
-	sumC, relSumC, err := c.Trees.acquireSummaryStore(t.Context(), "pC", rootC, TreeScope{Key: "default"})
-	testutil.FailErr(t, "acquire summary C", err)
 	testutil.FailErr(t, "Drain catalog while pinned", c.Drain(t.Context()))
 	relC()
-	relSumC()
 
 	sC.mu.Lock()
 	sC.retired = true
 	sC.mu.Unlock()
-	sumC.mu.Lock()
-	sumC.retired = true
-	sumC.mu.Unlock()
 	if _, _, err := c.Trees.acquireIndexStore(t.Context(), "pC", rootC); !errors.Is(err, pagedview.ErrExpired) {
 		t.Fatalf("acquireIndexStore on retired store = %v, want pagedview.ErrExpired", err)
-	}
-	if _, _, err := c.Trees.acquireSummaryStore(t.Context(), "pC", rootC, TreeScope{Key: "default"}); !errors.Is(err, pagedview.ErrExpired) {
-		t.Fatalf("acquireSummaryStore on retired store = %v, want pagedview.ErrExpired", err)
 	}
 	ioErr := errors.New("synthetic read error")
 	if got := (&storeCore{}).retiredReadErr(ioErr); !errors.Is(got, ioErr) {

@@ -61,3 +61,22 @@ func TestContentApplyPlanEmitsHunkForEmptyFileCreation(t *testing.T) {
 		t.Fatalf("empty-file hunks = %+v", plan.Hunks)
 	}
 }
+
+func TestContentApplyPlanWithoutAComparisonRefusesPartial(t *testing.T) {
+	size := int64(4)
+	plan, err := CompileContentApplyPlan(ContentApplyPayload{
+		Tool: "write", Path: "data.bin", Uncompared: &UncomparedContent{
+			ContentApplyUncompared: api.ContentApplyUncompared{Reason: api.ContentApplyUncomparedNotText, BeforeBytes: &size, AfterBytes: 3},
+			BeforeSHA256:           "old", AfterSHA256: "new",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CompileContentApplyPlan: %v", err)
+	}
+	if _, err := plan.Compose(api.ContentApplyApprovePartial, []string{"hunk"}); !errors.Is(err, ErrContentApplySelectionInvalid) {
+		t.Fatalf("partial err = %v, want ErrContentApplySelectionInvalid", err)
+	}
+	if got, err := plan.Compose(api.ContentApplyApprove, nil); err != nil || got != "" {
+		t.Fatalf("full approve = (%q, %v), want (\"\", nil)", got, err)
+	}
+}

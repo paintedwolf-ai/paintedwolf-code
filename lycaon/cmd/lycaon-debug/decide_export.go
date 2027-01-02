@@ -74,7 +74,8 @@ type rowLabels struct {
 	RequestedNames  []string     `json:"requested_names"`
 	RequestedGroups []string     `json:"requested_groups"`
 	Skills          []string     `json:"skills"`
-	// Kind is nil for a turn that did not complete: what it would have done is unknown.
+	// Kind is nil when it is not known: the turn did not complete, or the record
+	// of its file changes is lost.
 	Kind *string `json:"kind"`
 }
 
@@ -558,11 +559,14 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 	}
 	loadableSet := nameSet(loadable)
 	out := rowLabels{Tools: []string{}, Requests: []rowRequest{}, RequestedNames: []string{}, RequestedGroups: []string{}, Skills: []string{}}
-	called := map[string]bool{}
+	called, did, mayHaveChanged := map[string]bool{}, turnload.Observed{}, false
 	for _, m := range msgs[start+1:] {
 		if visibleUserRow(m) {
 			break
 		}
+		result := rowResult(m)
+		did.Note(result)
+		mayHaveChanged = mayHaveChanged || result.MayHaveChangedFiles()
 		if m.Role != string(api.MessageRoleAssistant) || !m.ToolCallsJson.Valid {
 			continue
 		}
@@ -580,8 +584,10 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 			}
 		}
 	}
-	kind := turnload.ObservedKind(out.Tools)
-	out.Kind = &kind
+	if did.ChangedFiles || !mayHaveChanged {
+		kind := turnload.ObservedKind(out.Tools, did)
+		out.Kind = &kind
+	}
 	sort.Strings(out.Tools)
 	return out, true
 }
@@ -614,6 +620,15 @@ func (l *rowLabels) observe(call api.ToolCall, cards []turnload.ToolCard, loadab
 			l.Tools = append(l.Tools, call.Name)
 		}
 	}
+}
+
+// rowResult is the tool result a message carries, or nil.
+func rowResult(m db.ListSessionMessagesRow) *api.ToolResult {
+	var result api.ToolResult
+	if m.Role != string(api.MessageRoleTool) || json.Unmarshal([]byte(m.ToolResultJson.String), &result) != nil {
+		return nil
+	}
+	return &result
 }
 
 func visibleUserRow(m db.ListSessionMessagesRow) bool {

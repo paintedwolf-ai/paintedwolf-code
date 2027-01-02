@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -63,6 +64,16 @@ func (d descriptorFrame) PrepareStreams(ctx context.Context) (Streams, error) {
 		}
 	}
 	return streams.WithActivity(d.wait), nil
+}
+
+// redirected reports that a redirect around this place replaces fd.
+func (d descriptorFrame) redirected(fd int) bool {
+	for scope := d.scope; scope != nil; scope = scope.base.scope {
+		if scope.changed[fd] && d.generations[fd] == scope.base.generations[fd] {
+			return true
+		}
+	}
+	return false
 }
 
 // settled reports that every file redirected around this place is open.
@@ -154,6 +165,20 @@ func (d descriptorFrame) RequiredEffects() toolcontract.CommandEffects {
 	return effects
 }
 
+// InputFiles names the files that statement's unopened scope will read.
+func (d descriptorFrame) InputFiles(statement commandsurface.NodeID) []string {
+	if d.scope == nil || d.scope.statementID != statement || d.scope.opened.Load() {
+		return nil
+	}
+	var files []string
+	for _, plan := range d.scope.plans {
+		if plan.redirect.Operator == "<" && plan.target.ProcessSubstitution() == nil && !isNullRedirectTarget(plan.target.Value) {
+			files = append(files, plan.target.Value)
+		}
+	}
+	return files
+}
+
 func (d descriptorFrame) endpointEffects() [10]toolcontract.CommandEffects {
 	var effects [10]toolcontract.CommandEffects
 	var selected [10]bool
@@ -200,6 +225,8 @@ type descriptorScope struct {
 	err            error
 	inputs         []*sharedInput
 	input          InputRedirection
+	reader         Fields
+	readerStreams  toolcontract.CommandEffects
 	output         OutputPublication
 	releases       []func()
 }
@@ -239,16 +266,12 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 			prevented, err := f.expanding(ctx, r.SyntaxLocation, func(scope *frame) error {
 				var err error
 				plan.body, err = scope.state.expander.ExpandDocument(ctx, scope.scope(), r)
-				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
-					if r.Operator == "<<<" && assignsStdinStatement(statement) {
-						return opaqueSecretError(r.Span, "", "read")
-					}
+				if err == nil && secretmatch.ContainsMalformedReferenceToken(plan.body) {
 					err = &ExpansionError{
-						Code:        policycode.SecretReferenceOutsideSink,
-						Span:        r.Span,
-						Expected:    "a document without a managed secret reference",
-						Field:       r.Operator,
-						SecretPlace: "here_document",
+						Code:     policycode.SecretReferenceMalformed,
+						Span:     r.Span,
+						Expected: "a document with complete secret references",
+						Field:    r.Operator,
 					}
 				}
 				return err
@@ -260,7 +283,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 			prevented, err := f.expanding(ctx, r.SyntaxLocation, func(scope *frame) error {
 				var err error
 				plan.target, err = scope.state.expander.ExpandScalarField(ctx, scope.scope(), r.Target)
-				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.target.Value) {
+				if err == nil && (HoldsSecretMark(plan.target.Value) || secretmatch.ContainsReferenceToken(plan.target.Value) || secretmatch.ContainsMalformedReferenceToken(plan.target.Value)) {
 					err = &ExpansionError{
 						Code:        policycode.SecretReferenceOutsideSink,
 						Span:        r.Span,
@@ -330,7 +353,7 @@ func (s *descriptorScope) checkOutputs(ctx context.Context) error {
 					continue
 				}
 				inv := NextExecution(s.frame.parent, string(plan.redirect.ID), plan.redirect.Span)
-				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target})
+				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target, Check: s.frame.judged, Marks: s.frame.e.ports.SecretMarks})
 				if s.admissionErr != nil {
 					s.refused.Store(true)
 					s.admissionErr = errors.Join(s.admissionErr, s.frame.reachPart(ctx, plan.redirect.SyntaxLocation))
@@ -446,15 +469,6 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 		}
 	}
 	return first
-}
-
-func assignsStdinStatement(s commandsurface.Statement) bool {
-	simple, ok := s.Command.(commandsurface.SimpleCommand)
-	if !ok || len(simple.Words) == 0 || len(simple.Words[0].Parts) != 1 {
-		return false
-	}
-	lit, ok := simple.Words[0].Parts[0].(commandsurface.LiteralPart)
-	return ok && evaluatorBuiltins[lit.Value].assignsStdin
 }
 
 // descriptorOpenFailure retains an ordinary redirect status without running the

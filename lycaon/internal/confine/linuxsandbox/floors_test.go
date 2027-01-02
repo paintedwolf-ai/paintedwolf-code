@@ -75,6 +75,7 @@ func TestCreationFloorsHoldPinnedDirectoryEntriesWithoutHoldingTheirChildren(t *
 	f := newCreationFloors(Filesystem{
 		WriteRoots:      []string{"/home/person"},
 		PinnedAncestors: []string{"/home/person", "/home/person/.config"},
+		HeldEntries:     []string{"/home/person/project/held"},
 	})
 	for _, tc := range []struct {
 		path        string
@@ -87,6 +88,10 @@ func TestCreationFloorsHoldPinnedDirectoryEntriesWithoutHoldingTheirChildren(t *
 		{"/home", true, "/home/person"},
 		{"/home/person/.config/other-app", true, ""},
 		{"/home/person/.config-other", false, ""},
+		{"/home/person/project/held", false, "/home/person/project/held"},
+		{"/home/person/project", true, "/home/person/project/held"},
+		{"/home/person/project", false, ""},
+		{"/home/person/project/held/notes", true, ""},
 	} {
 		if got := f.pinnedAncestorForMove(tc.path, tc.destination); got != tc.want {
 			t.Errorf("pin for %q (destination=%t) = %q, want %q", tc.path, tc.destination, got, tc.want)

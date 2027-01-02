@@ -2,6 +2,7 @@ package mutation
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -15,13 +16,16 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/errornode"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // each runs op for every operand, reporting ordinary failures and continuing;
@@ -45,24 +49,51 @@ func (inv *invocation) each(operands []string, op func(string) (int, error)) err
 	return nil
 }
 
+// eachReviewed is each for an operation that changes every operand on its own.
+// What a person has to answer about any of them is asked once, before the first.
+func (inv *invocation) eachReviewed(operands []string, op func(*invocation, string) (int, error)) error {
+	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, operands, func(tc tools.ToolContext, operand string) error {
+		_, err := op(inv.preparing(tc), operand)
+		return stopping(err)
+	})
+	if err != nil {
+		return err
+	}
+	inv.ctx = ctx
+	return inv.each(operands, func(operand string) (int, error) { return op(inv, operand) })
+}
+
+// preparing is the invocation while its changes are prepared for one review:
+// what it reports is said when the operation runs.
+func (inv *invocation) preparing(tc tools.ToolContext) *invocation {
+	preparing := *inv
+	preparing.tc, preparing.stdout, preparing.stderr = tc, io.Discard, io.Discard
+	return &preparing
+}
+
+// stopping is err unless it is a failure the utility reports and goes on from.
+func stopping(err error) error {
+	if _, goesOn := ordinary(err); goesOn {
+		return nil
+	}
+	return err
+}
+
 func runRm(inv *invocation) error {
 	recursive, force, directories := inv.flag("-r"), inv.flag("-f"), inv.flag("-d")
 	if len(inv.operands()) == 0 && !force {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
-	return inv.each(inv.operands(), func(operand string) (int, error) {
-		bound, err := inv.bind(operand, true)
+	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
-			return 0, err
-		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
 			return 0, err
 		}
 		dirs, err := inv.directoriesUnder(bound.Resolved.Abs)
 		if err != nil {
 			return 0, err
 		}
-		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, FilesOnly: !recursive && !directories, Recursive: recursive, Force: force}, inv.tc)
+		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, FilesOnly: !recursive && !directories, Recursive: recursive, Force: force, SaveDraftsAfterReview: true}, inv.tc)
 		// The owner reports the operand as given and the entries beneath it
 		// scope-relative; both map back onto the bound path.
 		scope := filepath.ToSlash(bound.Resolved.ScopeRel) + "/"
@@ -85,10 +116,10 @@ func runRmdir(inv *invocation) error {
 	if len(inv.operands()) == 0 {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
-	return inv.each(inv.operands(), func(operand string) (int, error) {
-		bound, err := inv.bindStructured(operand)
+	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
-			return 0, selectionError(operand, err)
+			return 0, err
 		}
 		info, found, err := bound.Lookup(false)
 		if err != nil {
@@ -102,10 +133,7 @@ func runRmdir(inv *invocation) error {
 			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
 		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
-			return 0, err
-		}
-		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, DirectoriesOnly: true}, inv.tc)
+		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, DirectoriesOnly: true, SaveDraftsAfterReview: true}, inv.tc)
 		if errornode.Same(err, syscall.ENOTDIR) {
 			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
@@ -120,19 +148,16 @@ func runMv(inv *invocation) error {
 		return err
 	}
 	noClobber := inv.flag("-n")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpRename, sources, true, dest.into(noClobber)); err != nil {
+		return err
+	}
 	return inv.each(sources, func(operand string) (int, error) {
-		source, err := inv.bind(operand, true)
+		source, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, err
 		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, source.Resolved.Abs, true); err != nil {
-			return 0, err
-		}
-		to, err := inv.destinationEntry(dest, source.Resolved.Abs)
-		if err != nil {
-			return 0, err
-		}
-		result, err := inv.owners.Operations.Move.Move(inv.ctx, native.MoveInput{Memory: inv.owners.Revisions.Memory, Pairs: []native.FilePair{{From: source.Resolved.Abs, To: to}}, NoClobber: noClobber, Directories: true}, inv.tc)
+		to := dest.entry(source.Resolved.Abs)
+		result, err := inv.owners.Operations.Move.Move(inv.ctx, native.MoveInput{Memory: inv.owners.Revisions.Memory, Pairs: []native.FilePair{{From: source.Resolved.Abs, To: to}}, NoClobber: noClobber, Directories: true, SaveDraftsAfterReview: true}, inv.tc)
 		if len(result.Moved) > 0 {
 			inv.verbose("renamed %s -> %s", quote(operand), quote(destinationDisplay(dest.operand, dest.abs, to)))
 		}
@@ -152,7 +177,10 @@ func runCp(inv *invocation) error {
 		return err
 	}
 	defer operation.Close()
-	return inv.each(sources, func(operand string) (int, error) {
+	if err := inv.reviewRuledOperands(api.SourceChangeOpCreate, sources, recursive, dest.into(noClobber)); err != nil {
+		return err
+	}
+	err = inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bindInput(operand)
 		if err != nil {
 			return 0, err
@@ -180,6 +208,7 @@ func runCp(inv *invocation) error {
 		}
 		return result.Effects, err
 	})
+	return inv.copied(err, 1)
 }
 
 func runMkdir(inv *invocation) error {
@@ -191,6 +220,9 @@ func runMkdir(inv *invocation) error {
 		return inv.usage("-m", "an octal permission mode")
 	}
 	parents := inv.flag("-p")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, inv.operands(), false, inPlace); err != nil {
+		return err
+	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
@@ -245,7 +277,7 @@ func runChmod(inv *invocation) error {
 		return inv.usage(inv.name(), "MODE PATH ...")
 	}
 	mode := operands[0]
-	return inv.each(operands[1:], func(operand string) (int, error) {
+	return inv.eachReviewed(operands[1:], func(inv *invocation, operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
 			return 0, err
@@ -276,7 +308,7 @@ func runTouch(inv *invocation) error {
 		access = nil
 	}
 	noCreate := inv.flag("-c")
-	return inv.each(inv.operands(), func(operand string) (int, error) {
+	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
 			return 0, err
@@ -288,7 +320,7 @@ func runTouch(inv *invocation) error {
 		if noCreate {
 			return 0, nil
 		}
-		target, err := inv.capture(bound.Resolved.Abs)
+		target, err := inv.capture(bound.Resolved.Abs, operand)
 		if err != nil {
 			return 0, err
 		}
@@ -296,7 +328,7 @@ func runTouch(inv *invocation) error {
 			changed, err := inv.owners.Operations.Times.SetTimes(inv.ctx, []string{bound.Resolved.Abs}, access, modify, inv.tc)
 			return len(changed), err
 		}
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}, evidence.FileChange{Kind: evidence.FileWritten}); err != nil {
 			return 0, err
 		}
 		if explicit {
@@ -382,7 +414,7 @@ func runChown(inv *invocation) error {
 	if !hasGroup {
 		gid = -1
 	}
-	return inv.each(operands[1:], func(operand string) (int, error) {
+	return inv.eachReviewed(operands[1:], func(inv *invocation, operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
 			return 0, err
@@ -392,8 +424,8 @@ func runChown(inv *invocation) error {
 	})
 }
 
-func (inv *invocation) capture(abs string) (pinnedTarget, error) {
-	return inv.owners.captureDestination(inv.ctx, inv.tc, inv.request.Invocation.Identity.ExecutionID, abs)
+func (inv *invocation) capture(abs, operand string) (pinnedTarget, error) {
+	return inv.owners.captureDestination(inv.ctx, inv.tc, inv.request.Invocation.Identity.ExecutionID, abs, operand)
 }
 
 // runTee captures every destination before reading stdin, copies stdin to
@@ -403,7 +435,8 @@ func (inv *invocation) capture(abs string) (pinnedTarget, error) {
 // person-draft autosave.
 func runTee(inv *invocation) error {
 	appendMode := inv.flag("-a")
-	var boundFiles []string
+	var boundFiles, operands []string
+	var fields commandprogram.Fields
 	var streamWriters []io.WriteCloser
 	defer func() {
 		for _, w := range streamWriters {
@@ -422,7 +455,14 @@ func runTee(inv *invocation) error {
 		if bound.Null {
 			continue
 		}
-		boundFiles = append(boundFiles, bound.Resolved.Abs)
+		if err := missingFolder(bound.Resolved.Abs, operand.Value); err != nil {
+			return err
+		}
+		boundFiles, operands = append(boundFiles, bound.Resolved.Abs), append(operands, operand.Value)
+		fields = append(fields, operand)
+	}
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands, false, inPlace); err != nil {
+		return err
 	}
 	hasStreamWriters := len(streamWriters) > 0
 	_, hasDocs := tools.ProjectDocuments(inv.tc)
@@ -430,8 +470,8 @@ func runTee(inv *invocation) error {
 
 	var targets []pinnedTarget
 	if !standaloneStructuredCandidate {
-		for _, abs := range boundFiles {
-			target, err := inv.capture(abs)
+		for i, abs := range boundFiles {
+			target, err := inv.capture(abs, operands[i])
 			if err != nil {
 				return err
 			}
@@ -481,19 +521,21 @@ func runTee(inv *invocation) error {
 		}
 	}
 	streamWriters = nil
+	if commandprogram.HoldsSecretMark(string(data)) {
+		return inv.saveSecretText(fields, appendMode, data)
+	}
 
 	if standaloneStructuredCandidate {
 		isTextPayload := utf8.Valid(data) && !bytes.ContainsRune(data, 0)
 		if isTextPayload {
-			res, err := inv.owners.Operations.Write.Apply(inv.ctx, native.WriteInput{
-				Operation:  inv.owners.ops[inv.name()],
+			res, err := inv.owners.applyWrite(inv.ctx, inv.tc, native.WriteInput{
 				Path:       boundFiles[0],
 				Content:    string(data),
 				Append:     appendMode,
 				Memory:     inv.owners.Revisions.Memory,
 				Admission:  native.WriteConversational,
 				RecordBase: inv.recordPin,
-			}, inv.tc)
+			}, &evidence.FileChange{Kind: evidence.FileWritten, Program: true})
 			if err != nil {
 				return err
 			}
@@ -503,12 +545,12 @@ func runTee(inv *invocation) error {
 			return nil
 		}
 		// Binary / non-UTF-8 payload falls back to pinned byte publication.
-		target, err := inv.capture(boundFiles[0])
+		target, err := inv.capture(boundFiles[0], operands[0])
 		if err != nil {
 			return err
 		}
 		target.append = appendMode
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, Program: true}); err != nil {
 			return err
 		}
 		inv.effects++
@@ -516,7 +558,39 @@ func runTee(inv *invocation) error {
 	}
 
 	for _, target := range targets {
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, Program: true}); err != nil {
+			return err
+		}
+		inv.effects++
+	}
+	return nil
+}
+
+// saveSecretText saves text with secrets through the shell's redirect, whose
+// approval names the secrets and the file.
+func (inv *invocation) saveSecretText(files commandprogram.Fields, appends bool, data []byte) error {
+	operator := ">"
+	if appends {
+		operator = ">>"
+	}
+	for _, file := range files {
+		if inv.redirects == nil {
+			return inv.usage(file.Value, "a text without secrets")
+		}
+		statement := inv.request.Statement
+		stage, err := inv.redirects.Open(inv.ctx, commandprogram.OutputDestination{
+			Invocation: commandprogram.NextExecution(inv.request.Invocation, string(statement.ID), statement.Span),
+			Redirect:   commandsurface.ProgramRedirect{SyntaxLocation: commandsurface.SyntaxLocation{ID: statement.ID, Span: file.Span}, Operator: operator, Descriptor: -1},
+			Target:     file, Check: inv.request.Check, Marks: inv.request.Marks,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := stage.Write(data); err != nil {
+			return errors.Join(err, stage.Abandon(context.WithoutCancel(inv.ctx)))
+		}
+		if _, err := stage.Publish(inv.ctx); err != nil {
+			inv.uncertain = true
 			return err
 		}
 		inv.effects++
@@ -563,7 +637,7 @@ func runMktemp(inv *invocation) error {
 			return err
 		}
 	} else {
-		target, err := inv.capture(abs)
+		target, err := inv.capture(abs, name)
 		if err != nil {
 			return err
 		}
@@ -572,7 +646,7 @@ func runMktemp(inv *invocation) error {
 		}
 		// A temporary file is private to its owner, as mktemp creates it.
 		target.mode = 0o600
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}, evidence.FileChange{Kind: evidence.FileWritten}); err != nil {
 			return err
 		}
 		inv.effects++

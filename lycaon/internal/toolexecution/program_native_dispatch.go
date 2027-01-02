@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -75,8 +77,16 @@ type NativeEffect struct {
 	Argv              *commandprogram.ArgvReview
 	Streams           commandprogram.Streams
 	CheckOutputs      func(context.Context) error
+	Check             bool // a verify judges the stage
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
+	ManagedWrite      *tools.FileSecretWriteRequest
+	// PlacesSecrets says that the owner only places the secrets among its words.
+	PlacesSecrets bool
+	// SecretWriteTools are the older writing tools whose explicit denial also
+	// covers this write of a secret.
+	SecretWriteTools []string
+	TextPlace        secretcap.TextPlace
 }
 
 // sessionScopeRefusal refuses an operation outside its declared session scope.
@@ -115,8 +125,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		}
 		// Admission checks supply their own attribution, which can be shared across producers.
 		if result.Producer.Terminal == "" || (ownerStarted && result.Producer.Terminal == toolcontract.ProducerRefused) {
-			completeNativeRejection(bound, err)
-			enrichNativeEffectRejection(ctx, surface, effect, tc, err)
+			err = enrichNativeEffectRejection(ctx, surface, effect, tc, completeNativeRejection(bound, err))
 		}
 		if !ownerStarted && result.Producer.Terminal == "" {
 			certainty := toolcontract.EffectNone
@@ -132,6 +141,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := surface.ValidateOperation(bound); err != nil {
 		return result, err
 	}
+	if len(effect.SecretWriteTools) > 0 {
+		if err := checkSecretWriteDenials(ctx, e.Metadata, surface.profile, bound, effect.SecretWriteTools); err != nil {
+			return result, err
+		}
+	}
 	if effect.Stage.ExecutionID != invocation.Identity.ExecutionID || effect.Stage.OperationID != facts.Identity || len(effect.Stage.Argv) == 0 || !stageMatchesOperation(bound, effect.Stage.Argv) {
 		return result, fmt.Errorf("native stage does not match bound operation")
 	}
@@ -140,6 +154,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err != nil {
 		return result, err
 	}
+	tc.Invocation.Check, tc.Invocation.TextPlace = effect.Check, effect.TextPlace
 	for _, grant := range tc.Socket.SocketGrants {
 		_ = socketref.RetainForInvocation(ctx, grant.Binding)
 	}
@@ -151,6 +166,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			scope = tools.MergeStageFailed
 		}
 		program.MergeChild(context.WithoutCancel(ctx), child, scope)
+		if err == nil {
+			for _, end := range child.TakeShownEnds() {
+				cmp.Or(tools.ResultOf(ctx), program).AddShownEnd(end)
+			}
+		}
 		_ = child.CloseChangedFilesSpool()
 	}()
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {
@@ -193,6 +213,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	tc.Invocation.NativeOperation, tc.Invocation.NativeStages = &bound, projection.BoundStages
+	tc.Files.AdoptProgramReads("", tc.ReadUse())
 	tc.Invocation.NativeReview = hitl.NewNativeActionReview(ctx, admission, effect.Inspection)
 	defer tc.Invocation.NativeReview.Close()
 	ctx = invocationContext(ctx, tc)
@@ -201,6 +222,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	defer releaseObservation()
+	tc.Invocation.SubmittedCommand = commandsurface.PrimaryCommandLine(observation.submitted, nil)
 	if err := checkLiveProgramProgress(ctx, progressFacts, bound); err != nil {
 		return result, err
 	}
@@ -210,8 +232,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeArguments(facts, effect.Argv, arguments.values, tc); err != nil {
 		return result, err
 	}
-	if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
-		return result, err
+	tc.Invocation.DeferredManagedWrite, tc.Invocation.PlacesSecrets = effect.ManagedWrite, effect.PlacesSecrets
+	if effect.ManagedWrite == nil && !effect.PlacesSecrets {
+		if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
+			return result, err
+		}
 	}
 	// The external operation is bound to the command owner. Retain the
 	// entry's validated recipients only when this launch consumes a reference.
@@ -364,6 +389,12 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	}
 	if err := e.recheckNativeOwnerAdmission(ctx, frame, surface.profile, bound, progressFacts, tc); err != nil {
 		return result, err
+	}
+	if effect.ManagedWrite != nil || effect.PlacesSecrets {
+		tc.Effects.ResolveFileSecretWrite = managedFileWriteResolver(e.Secrets)
+	}
+	if toolcontract.IsExternalLaunchForm(bound.Command()) {
+		tc.Effects.ResolveInputSecrets = e.Secrets.inputSecrets(facts.Identity)
 	}
 	ownerStarted, result.OwnerInvoked = true, true
 	result.Producer, err = prepared.InvokeOwner(ctx, tc, effect.Streams)

@@ -75,6 +75,21 @@ func TestPageEvidenceAndRouteFixturesDescribeWhatThePageRequested(t *testing.T) 
 	}
 }
 
+func TestPageEvidenceReportsWhatASecurityPolicyBlocked(t *testing.T) {
+	held := openHeldHTML(t, `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+<title>untouched</title>
+<script>document.title = "ran"</script>`)
+	out, err := held.Snapshot(t.Context(), SnapshotOpts{})
+	testutil.FailErr(t, "snapshot", err)
+	if title := pageValue[string](t, held, `() => document.title`); title != "untouched" {
+		t.Fatalf("the blocked script ran: %q", title)
+	}
+	if len(out.Log) != 1 || !strings.HasPrefix(out.Log[0], "security.error: ") || !strings.Contains(out.Log[0], "script-src") {
+		t.Fatalf("log = %q, want the blocked script", out.Log)
+	}
+}
+
 func TestDelayedAndCountedRoutesShapeTimingAndRetries(t *testing.T) {
 	held := openHeldHTML(t, `<!doctype html><button id="go" onclick="fetch('/api/slow').then(r => document.title = 'status ' + r.status)">Go</button>`)
 	report, err := held.Act(t.Context(), []CaptureAction{

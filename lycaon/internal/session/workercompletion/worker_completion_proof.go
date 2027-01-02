@@ -1,29 +1,29 @@
 package workercompletion
 
 import (
-	"encoding/json"
-	"fmt"
+	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// maxSummaryExcerptBytes bounds the summary excerpt in a completion digest.
-const maxSummaryExcerptBytes = 600
-
 // WorkerCompletionProof is structured host proof compiled from a worker child session.
 type WorkerCompletionProof struct {
 	ChangedPaths   []string                `json:"changed_paths,omitempty"`
 	Changed        *api.ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                    `json:"workspace_dirty,omitempty"`
-	MutationTools  []string                `json:"mutation_tools,omitempty"`
-	SurveyTools    []string                `json:"survey_tools,omitempty"`
-	ReceiptCount   int                     `json:"receipt_count,omitempty"`
+	// ChangesInRecoveryFolder says that a stopped worker's changes are there and not in its result.
+	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
+	// ChangesInWorkspace says that they could not be moved there either and are still in its workspace.
+	ChangesInWorkspace bool     `json:"changes_in_workspace,omitempty"`
+	SurveyTools        []string `json:"survey_tools,omitempty"`
+	ReceiptCount       int      `json:"receipt_count,omitempty"`
 	// VisualArtifactIDs excludes live recordings.
 	VisualArtifactIDs []string `json:"visual_artifact_ids,omitempty"`
 	// InvocationReceipts retain observed validation outcomes.
@@ -43,9 +43,11 @@ type SourceRevision struct {
 
 // WorkerInvocationReceipt is a host-observed terminal receipt.
 type WorkerInvocationReceipt struct {
-	WorkerJobID      string               `json:"-"`
-	CheckID          string               `json:"check_id,omitempty"`
-	IsCheck          bool                 `json:"is_check,omitempty"`
+	WorkerJobID string `json:"-"`
+	CheckID     string `json:"check_id,omitempty"`
+	IsCheck     bool   `json:"is_check,omitempty"`
+	// Delivery marks the worker's delivery, which stands for its own inspection.
+	Delivery         bool                 `json:"delivery,omitempty"`
 	Command          string               `json:"command,omitempty"`
 	Cwd              string               `json:"cwd,omitempty"`
 	ID               string               `json:"id"`
@@ -58,30 +60,45 @@ type WorkerInvocationReceipt struct {
 	SourceRootDigest string               `json:"source_root_digest,omitempty"`
 }
 
-// maxSuggestedNextBytes bounds the suggested-next line in a completion digest.
-const maxSuggestedNextBytes = 240
-
 // BuildWorkerCompletionProof compiles host proof from child history.
+// delivery is what the worker's job delivered, or nothing.
 func BuildWorkerCompletionProof(
+	ctx context.Context,
 	childMessages []api.Message,
+	delivery *workerdeliveries.Delivery,
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
 	proof := WorkerCompletionProof{
-		MutationTools:      collectMutationTools(childMessages),
 		SurveyTools:        collectSurveyTools(childMessages),
 		ReceiptCount:       countSurveyReceipts(childMessages),
 		VisualArtifactIDs:  CollectPresentableVisualArtifactIDs(childMessages),
-		InvocationReceipts: collectInvocationReceipts(childMessages),
+		InvocationReceipts: collectInvocationReceipts(ctx, childMessages),
 	}
 	proof.SourceRevision = strings.TrimSpace(currentRevision.Revision)
 	proof.SourceRootDigest = strings.TrimSpace(currentRevision.RootDigest)
-	if report, _, ok := LastCompleteLegReport(childMessages); ok {
-		proof.Verification = report.Verification
+	if delivery != nil {
+		proof.InvocationReceipts = withDelivery(proof.InvocationReceipts, delivery)
+		proof.Verification = ReportFromWire(delivery.Report.Report).Verification
 	}
 	return proof
 }
 
-func collectInvocationReceipts(msgs []api.Message) []WorkerInvocationReceipt {
+// withDelivery marks the receipt of a call that did nothing but deliver. A
+// command may do more, so its delivery gets a receipt of its own.
+func withDelivery(receipts []WorkerInvocationReceipt, d *workerdeliveries.Delivery) []WorkerInvocationReceipt {
+	for i, r := range receipts {
+		if r.CheckID == d.ToolCallID && !toolcontract.IsClass(r.Tool, toolcontract.ClassProgramExecution) {
+			receipts[i].Delivery = true
+			return receipts
+		}
+	}
+	return append(receipts, WorkerInvocationReceipt{
+		ID: "delivery:" + d.ToolCallID, Delivery: true, Status: api.InvocationStatusCompleted,
+		SourceRevision: d.SourceRevision, SourceRootDigest: d.SourceRootDigest,
+	})
+}
+
+func collectInvocationReceipts(ctx context.Context, msgs []api.Message) []WorkerInvocationReceipt {
 	seen := map[string]struct{}{}
 	var out []WorkerInvocationReceipt
 	for _, msg := range msgs {
@@ -96,10 +113,15 @@ func collectInvocationReceipts(msgs []api.Message) []WorkerInvocationReceipt {
 			continue
 		}
 		seen[r.ID] = struct{}{}
+		// The project's own check has no command here; the proof knows which it is.
+		checked, isCheck := commandprogram.RecordedCheck(ctx, r.Tool, msg.ToolResult.ToolArgs, "")
+		if !isCheck {
+			checked = commandsurface.PrimaryCommandLine(msg.ToolResult.ToolArgs, nil)
+		}
 		out = append(out, WorkerInvocationReceipt{
 			CheckID: r.ToolCallID,
-			IsCheck: receiptIsCheck(r.Tool, msg.ToolResult.ToolArgs),
-			Command: commandsurface.PrimaryCommandLine(msg.ToolResult.ToolArgs, nil),
+			IsCheck: isCheck,
+			Command: checked,
 			Cwd:     receiptCwd(msg.ToolResult.ToolArgs),
 			ID:      r.ID, Tool: r.Tool, Status: r.Status,
 			EvidenceKind: r.Evidence.Kind, EvidenceRef: r.Evidence.Ref,
@@ -139,11 +161,6 @@ func (p WorkerCompletionProof) WithSourceRuns(runs []WorkerInvocationReceipt) Wo
 	return p
 }
 
-func receiptIsCheck(tool string, args map[string]any) bool {
-	isCheck, _ := args["verification"].(bool)
-	return tool == toolcontract.ToolVerify || isCheck
-}
-
 func receiptCwd(args map[string]any) string {
 	cwd, _ := args["cwd"].(string)
 	if strings.TrimSpace(cwd) == "" {
@@ -177,49 +194,6 @@ func CollectPresentableVisualArtifactIDs(msgs []api.Message) []string {
 	return ids
 }
 
-func collectMutationTools(msgs []api.Message) []string {
-	seen := map[string]struct{}{}
-	pending := map[string]string{}
-	for _, msg := range msgs {
-		switch msg.Role {
-		case api.MessageRoleAssistant:
-			pending = map[string]string{}
-			for _, tc := range msg.ToolCalls {
-				id := strings.TrimSpace(tc.ID)
-				if id == "" {
-					continue
-				}
-				pending[id] = strings.TrimSpace(tc.Name)
-			}
-		case api.MessageRoleTool:
-			if msg.ToolResult == nil {
-				continue
-			}
-			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
-			if id == "" {
-				continue
-			}
-			name, ok := pending[id]
-			if !ok {
-				continue
-			}
-			delete(pending, id)
-			if toolMessageFailed(msg) {
-				continue
-			}
-			if toolcontract.ChangesFiles(name) {
-				seen[name] = struct{}{}
-			}
-		case api.MessageRoleUser, api.MessageRoleSystem:
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	return out
-}
-
 func collectSurveyTools(msgs []api.Message) []string {
 	seen := map[string]struct{}{}
 	for _, msg := range msgs {
@@ -250,111 +224,4 @@ func countSurveyReceipts(msgs []api.Message) int {
 		}
 	}
 	return n
-}
-
-func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerCompletionProof, report WorkerCompletionReport) string {
-	var b strings.Builder
-	agent := strings.TrimSpace(agentType)
-	if agent == "" {
-		agent = "worker"
-	}
-	fmt.Fprintf(&b, "Host worker digest — agent=%s status=%s", agent, strings.TrimSpace(status))
-	if name := strings.TrimSpace(worker); name != "" {
-		fmt.Fprintf(&b, " worker=%s", name)
-	}
-	b.WriteString("\n")
-	report.Normalize()
-	if report.LegStatus != "" {
-		fmt.Fprintf(&b, "- Leg status: %s\n", report.LegStatus)
-	}
-	if summary := proof.EffectiveChangedSummary(); summary != nil {
-		for _, line := range FormatChangedPathSummaryLines(*summary) {
-			b.WriteString(line)
-			b.WriteByte('\n')
-		}
-	}
-	if len(report.FilesModified) > 0 || report.FilesModifiedOmitted > 0 {
-		paths, omitted := BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
-		if len(paths) > 0 {
-			fmt.Fprintf(&b, "- Files modified: %s", strings.Join(paths, ", "))
-			if omitted > 0 {
-				fmt.Fprintf(&b, " (+%d more)", omitted)
-			}
-			b.WriteByte('\n')
-		} else if omitted > 0 {
-			fmt.Fprintf(&b, "- Files modified: (%d omitted)\n", omitted)
-		}
-	}
-	if len(report.ObjectivesMet) > 0 {
-		items := report.ObjectivesMet
-		if len(items) > 6 {
-			items = items[:6]
-		}
-		fmt.Fprintf(&b, "- Objectives met: %s\n", strings.Join(items, "; "))
-	}
-	if len(report.RemainingRisk) > 0 {
-		items := report.RemainingRisk
-		if len(items) > 4 {
-			items = items[:4]
-		}
-		fmt.Fprintf(&b, "- Remaining risk: %s\n", strings.Join(items, "; "))
-	}
-	if next := strings.TrimSpace(report.SuggestedNextTask); next != "" {
-		next = runeclamp.FitBytes(next, maxSuggestedNextBytes)
-		fmt.Fprintf(&b, "- Suggested next: %s\n", next)
-	}
-	if proof.WorkspaceDirty {
-		b.WriteString("- Workspace: dirty")
-		if s := proof.EffectiveChangedSummary(); s != nil && (s.Files+s.Directories) > 0 {
-			fmt.Fprintf(&b, " (%d changed)", s.Files+s.Directories)
-		}
-		b.WriteByte('\n')
-	}
-	if len(proof.MutationTools) > 0 {
-		fmt.Fprintf(&b, "- Mutation tools: %s\n", strings.Join(proof.MutationTools, ", "))
-	}
-	if proof.ReceiptCount > 0 || len(proof.SurveyTools) > 0 {
-		fmt.Fprintf(&b, "- Survey receipts: %d", proof.ReceiptCount)
-		if len(proof.SurveyTools) > 0 {
-			fmt.Fprintf(&b, " (%s)", strings.Join(proof.SurveyTools, ", "))
-		}
-		b.WriteByte('\n')
-	}
-	if len(proof.VisualArtifactIDs) > 0 {
-		ids := proof.VisualArtifactIDs
-		if len(ids) > 6 {
-			ids = ids[len(ids)-6:]
-		}
-		fmt.Fprintf(&b, "- Visual artifacts: %s\n", strings.Join(ids, ", "))
-	}
-	if len(report.EvidenceObligations) > 0 {
-		for _, obligation := range report.EvidenceObligations {
-			fmt.Fprintf(&b, "- Evidence obligation: %s=%s", obligation.Kind, obligation.Status)
-			if len(obligation.EvidenceRefs) > 0 {
-				fmt.Fprintf(&b, " (%s)", strings.Join(obligation.EvidenceRefs, ", "))
-			}
-			if obligation.Reason != "" {
-				fmt.Fprintf(&b, " — %s", obligation.Reason)
-			}
-			b.WriteByte('\n')
-		}
-	}
-	summary = strings.TrimSpace(summary)
-	if summary != "" {
-		summary = runeclamp.FitBytes(summary, maxSummaryExcerptBytes)
-		fmt.Fprintf(&b, "- Summary excerpt: %s\n", summary)
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func AppendWorkerDecisionDigest(digest string, req api.WorkerDecisionRequest) string {
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return digest
-	}
-	block := "last_worker_decision_request: " + string(raw)
-	if strings.TrimSpace(digest) == "" {
-		return block
-	}
-	return digest + "\n" + block
 }

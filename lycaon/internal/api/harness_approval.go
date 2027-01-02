@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
@@ -116,10 +118,7 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	}
 	band := wire.ConsequenceBand(strings.TrimSpace(req.ConsequenceBand))
 	code := wire.ConsequenceCode(strings.TrimSpace(req.ConsequenceCode))
-	_, decision := gate.Evaluate(gate.Facts{
-		Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest,
-		ApprovalRequest: &gate.ApprovalRequest{Count: 1},
-	}, gate.DefaultPosture)
+	_, decision := gate.Evaluate(harnessApprovalFacts(req), gate.DefaultPosture)
 	cpReq := hitl.CheckpointRequest{
 		SessionID:  sessionID,
 		Kind:       wire.CheckpointKindToolApproval,
@@ -186,6 +185,35 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	})
 }
 
+// harnessApprovalFacts gives a seeded card the gate that raises it in the product:
+// a path card comes from a file outside the project, every other card from a request.
+func harnessApprovalFacts(req harnessToolApprovalReq) gate.Facts {
+	if len(req.PathSubjects) == 0 {
+		return gate.Facts{
+			Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest,
+			ApprovalRequest: &gate.ApprovalRequest{Count: 1},
+		}
+	}
+	files := make([]gate.FileTarget, 0, len(req.PathSubjects))
+	for _, subject := range req.PathSubjects {
+		file := gate.FileTarget{Path: subject.Path, Mode: gate.ModeRead, OutsideRoots: true}
+		if subject.Access == pathgrant.AccessWrite {
+			file.Mode = gate.ModeWrite
+		}
+		files = append(files, file)
+	}
+	// A card names a write before the reads beside it.
+	at := max(0, slices.IndexFunc(files, func(file gate.FileTarget) bool { return file.Mode == gate.ModeWrite }))
+	file := files[at]
+	file.Others = slices.Delete(files, at, at+1)
+	return gate.Facts{
+		Stage: gate.StagePreSpawn,
+		Ran: gate.ProducerContainment | gate.ProducerLease | gate.ProducerRule |
+			gate.ProducerConsent | gate.ProducerFilePath | gate.ProducerDetection,
+		File: &file,
+	}
+}
+
 // applyHarnessPathSubjects seeds a unified path_access approval plan.
 func applyHarnessPathSubjects(
 	cpReq *hitl.CheckpointRequest,
@@ -215,6 +243,9 @@ func applyHarnessPathSubjects(
 	if strings.EqualFold(strings.TrimSpace(req.ReuseCeiling), "none") {
 		opts = append(opts, hitl.WithPathReuseCeiling(gate.ScopeNone))
 	}
+	for _, subject := range subjects {
+		opts = append(opts, hitl.WithPathCreations(subject.Path, harnessPathCreations(subject)))
+	}
 	plan, err := hitl.PathAccessPlan(subjects, *cpReq.ProposedAction, opts...)
 	if err != nil {
 		return err
@@ -222,6 +253,20 @@ func applyHarnessPathSubjects(
 	cpReq.Title = plan.Subject.Title
 	cpReq.ApprovalPlan = plan
 	return nil
+}
+
+// harnessPathCreations describes creations under a folder that need not exist.
+// The parent identity matches no real folder, so nothing can be created from it.
+func harnessPathCreations(subject pathgrant.Subject) []hitl.ApprovedWriteRootCreation {
+	creations := make([]hitl.ApprovedWriteRootCreation, 0, len(subject.Create))
+	for i, entry := range subject.Create {
+		creation := hitl.ApprovedWriteRootCreation{Path: entry, File: subject.CreationIsFile(entry)}
+		if i == 0 {
+			creation.ParentIdentity = "harness"
+		}
+		creations = append(creations, creation)
+	}
+	return creations
 }
 
 // applyHarnessDeclaredEndpoints seeds a provider destination set.

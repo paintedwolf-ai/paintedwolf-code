@@ -18,14 +18,10 @@ import (
 // MaxSummaryAttempts is the hard display cap on CompletionReportVerificationSummary.Attempts.
 const MaxSummaryAttempts = 6
 
-// SettlementReader reads durable verification settlements for a root session.
+// SettlementReader reads the runs of a root session's checks: those that can
+// still end and those that have.
 type SettlementReader interface {
-	ListVerificationSettlements(ctx context.Context, rootSessionID string) ([]invocation.VerificationSettlement, error)
-}
-
-// PendingBindingReader reads still-running bound programs before terminal settlement.
-type PendingBindingReader interface {
-	ListPendingProgramObjectives(ctx context.Context, rootSessionID string) ([]invocation.ProgramObjectiveBinding, error)
+	ListCheckRuns(ctx context.Context, rootSessionID string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error)
 }
 
 // SummaryInput holds host-owned inputs for BuildVerificationSummary.
@@ -222,63 +218,77 @@ func selectBoundedAttempts(objectives []progress.Row, candidates []summaryCandid
 
 // VerificationSummary builds the host-authored verification summary for a session.
 func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary {
-	return m.verificationSummary(ctx, sess, history, m.Revision)
+	return m.readableSummary(ctx, sess, history, m.Revision)
 }
 
 // AssemblyVerificationSummary preserves recorded verdicts and observed
 // invalidations without reading live source. A published manifest alone cannot
 // exclude pending watcher delivery.
 func (m *Service) AssemblyVerificationSummary(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary {
-	return m.verificationSummary(ctx, sess, history, nil)
+	return m.readableSummary(ctx, sess, history, nil)
 }
 
-func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, history []api.Message, readRevision func(context.Context, string) (string, string)) *api.CompletionReportVerificationSummary {
+// readableSummary leaves the summary out when a part of it cannot be read: one
+// without that part would state another result.
+func (m *Service) readableSummary(ctx context.Context, sess *api.Session, history []api.Message, readRevision func(context.Context, string) (string, string)) *api.CompletionReportVerificationSummary {
 	if m == nil || sess == nil {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-	if strings.TrimSpace(rootID) == "" {
-		rootID = sess.ID
+	summary, err := m.verificationSummary(ctx, sess, history, readRevision)
+	if err != nil {
+		slog.ErrorContext(ctx, "Read verification summary", "session_id", sess.ID, "error", err)
+		return nil
+	}
+	return summary
+}
+
+func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, history []api.Message, readRevision func(context.Context, string) (string, string)) (*api.CompletionReportVerificationSummary, error) {
+	rootID := sessiontree.Root(sess)
+	if rootID == "" {
+		return nil, nil
 	}
 	var objectives []progress.Row
 	if m.progressStore != nil {
-		if snap, err := m.progressStore.Snapshot(ctx, rootID); err == nil {
-			objectives = snap.Rows
+		snap, err := m.progressStore.Snapshot(ctx, rootID)
+		if err != nil {
+			return nil, err
 		}
+		objectives = snap.Rows
 	}
 	var settlements []invocation.VerificationSettlement
 	var runningBindings []invocation.ProgramObjectiveBinding
 	if m.settlements != nil {
-		if reconciler, ok := m.settlements.(TerminalReconciler); ok {
-			if err := ReconcileTerminalObjectives(ctx, rootID, reconciler, m.progressStore); err != nil {
-				slog.WarnContext(ctx, "reconcile terminal verification objectives", "session_id", rootID, "error", err)
-			}
-		}
-		if loaded, err := m.settlements.ListVerificationSettlements(ctx, rootID); err == nil {
-			settlements = loaded
-		}
-		if pendingReader, ok := m.settlements.(PendingBindingReader); ok {
-			if loaded, err := pendingReader.ListPendingProgramObjectives(ctx, rootID); err == nil {
-				runningBindings = loaded
-			}
+		var err error
+		if runningBindings, settlements, err = m.settlements.ListCheckRuns(ctx, rootID); err != nil {
+			return nil, err
 		}
 	}
 	var records []evidence.Record
 	if m.evidenceStore != nil {
-		if loaded, err := m.ReadSourceRecords(ctx, sess); err == nil {
-			records = loaded
+		var err error
+		if records, err = m.ReadSourceRecords(ctx, sess); err != nil {
+			return nil, err
 		}
 	}
 	if !hasVerificationObjective(objectives) && len(settlements) == 0 && len(runningBindings) == 0 && len(records) == 0 {
-		return nil
+		return nil, nil
 	}
 	configured := ""
 	if m.verifyConfig != nil && m.workspace != nil {
-		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
+		projectDir, err := m.workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 	}
 	var rev, rootDigest string
-	if readRevision != nil {
-		rev, rootDigest = readRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	var root string
+	var rootErr error
+	if readRevision != nil || m.workspaceTrackers != nil {
+		root, rootErr = m.sourceEvidenceRoot(ctx, sess)
+	}
+	if rootErr == nil && readRevision != nil {
+		rev, rootDigest = readRevision(ctx, root)
 	}
 	currentTurnID := ""
 	if msg, ok := api.LastUserIntentMessage(history); ok {
@@ -291,7 +301,7 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		return m.transcript.ScreenText(ctx, s)
 	}
 	freshness := func(checkID string) (bool, string) {
-		if checkStaleByObservation(m, ctx, sess, checkID) {
+		if rootErr == nil && m.checkStaleByObservation(ctx, sess, root, checkID) {
 			return true, "observed_file_change"
 		}
 		return false, ""
@@ -310,7 +320,7 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		CurrentTurnID:           currentTurnID,
 		Screen:                  screen,
 		Freshness:               freshness,
-	})
+	}), nil
 }
 
 func hasVerificationObjective(rows []progress.Row) bool {

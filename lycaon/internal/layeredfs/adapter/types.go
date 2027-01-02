@@ -259,10 +259,8 @@ type PrepareRequest struct {
 	HiddenNames []string
 	// CloneFile replaces the host clone primitive for a fixture. CloneDirectory replaces the host
 	// directory clone; a fixture that replaces CloneFile alone clones no directories.
-	CloneFile       FileCloner
-	CloneDirectory  DirectoryCloner
-	QuiesceHook     func(ctx context.Context, viewID string) error
-	FlushClientHook func(ctx context.Context, viewID string) error
+	CloneFile      FileCloner
+	CloneDirectory DirectoryCloner
 	// ResumeWorkingState reopens the view whose working storage is at BackingDir instead of starting
 	// an empty one. Only a mounted view after an engine exit within the same boot is resumed.
 	ResumeWorkingState bool
@@ -332,17 +330,6 @@ type CommandAccessSpec struct {
 	AccessCount      int64             `json:"access_count"`
 }
 
-// BarrierReceipt is the explicit token and completion receipt returned by CheckpointBarrier.
-type BarrierReceipt struct {
-	ViewID                  string                 `json:"view_id"`
-	AdapterID               AdapterID              `json:"adapter_id"`
-	Token                   layeredfs.BarrierToken `json:"token"`
-	WritersQuiesced         bool                   `json:"writers_quiesced"`
-	OperationsDrained       bool                   `json:"operations_drained"`
-	DirtyDataFlushed        bool                   `json:"dirty_data_flushed"`
-	WritableMappingsFlushed bool                   `json:"writable_mappings_flushed"`
-}
-
 // ReleaseReceipt reports actual resource settlement when releasing a view.
 type ReleaseReceipt struct {
 	ViewID       string     `json:"view_id"`
@@ -404,6 +391,6 @@ type Adapter interface {
 	Probe(ctx context.Context, probeCfg ProbeConfig) (ProbeResult, error)
 	Prepare(ctx context.Context, req PrepareRequest) (*PreparedView, error)
 	CommandAccess(viewID string) (CommandAccessSpec, error)
-	CheckpointBarrier(ctx context.Context, viewID string) (BarrierReceipt, func() error, error)
+	CheckpointBarrier(ctx context.Context, viewID string) (layeredfs.BarrierToken, func() error, error)
 	Release(ctx context.Context, viewID string) (ReleaseReceipt, error)
 }

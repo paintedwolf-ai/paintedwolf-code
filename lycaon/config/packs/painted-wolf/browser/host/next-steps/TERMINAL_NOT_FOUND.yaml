@@ -1,7 +1,8 @@
 steps:
   - when: "paintedwolf.terminal_not_pty"
-    tool: "command_output"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with this command handle to inspect its result."
+    record: "output"
+    where: {task_id: "{{ paintedwolf.id }}"}
+    say: "This id names a command job. {% if load %}{{ load }}, then {% endif %}{{ call }} shows what it printed."
     otherwise: "Inspect the command result using the available process controls."
   - when: "!paintedwolf.terminal_not_pty"
     tool: "terminal_open"

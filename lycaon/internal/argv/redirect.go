@@ -187,12 +187,6 @@ const (
 	IssuePipeStdout RedirectionIssue = "pipe_stage_stdout"
 	// IssuePipeStdin: a stage reading a pipe also names another stdin.
 	IssuePipeStdin RedirectionIssue = "pipe_stage_stdin"
-	// IssueStdoutConflict: inline stdout redirection alongside stdout_to.
-	IssueStdoutConflict RedirectionIssue = "stdout_to_conflict"
-	// IssueStderrConflict: inline stderr redirection alongside stderr_to.
-	IssueStderrConflict RedirectionIssue = "stderr_to_conflict"
-	// IssueStdinConflict: inline stdin redirection alongside stdin or stdin_from.
-	IssueStdinConflict RedirectionIssue = "stdin_conflict"
 	// IssueSurfaceUnsupported: the surface runs in a terminal, which owns every stream.
 	IssueSurfaceUnsupported RedirectionIssue = "surface_unsupported"
 )

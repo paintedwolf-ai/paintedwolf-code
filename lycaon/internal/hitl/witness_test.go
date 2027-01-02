@@ -32,7 +32,10 @@ func TestBoundaryWitnessIgnoresCapabilityOverlays(t *testing.T) {
 		t.Fatal("capability overlay changed BoundaryWitness")
 	}
 
-	if hitl.RootsDigest([]string{"/a", " /b "}) != hitl.RootsDigest([]string{"/b", "/a"}) {
-		t.Fatal("RootsDigest must trim and order-stabilize")
+	if hitl.RootsDigest([]string{"/a", " /b "}) == hitl.RootsDigest([]string{"/b", "/a"}) {
+		t.Fatal("RootsDigest must preserve edge whitespace")
+	}
+	if hitl.RootsDigest([]string{" /b ", "/a"}) != hitl.RootsDigest([]string{"/a", " /b "}) {
+		t.Fatal("RootsDigest must order-stabilize without trimming")
 	}
 }

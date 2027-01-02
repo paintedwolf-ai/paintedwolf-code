@@ -1,0 +1,10 @@
+id: SCAN_WORKER_EVIDENCE
+emit: banner
+category: informational
+severity: info
+message: |-
+  ## Scan evidence
+  Read the findings of these scans by `scan_id` from `scan_findings` in the folder's database.
+scenarios:
+  - id: available
+    vars: {}

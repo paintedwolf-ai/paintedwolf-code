@@ -34,11 +34,11 @@ func TestSaveDraftsSavesDraftsAtAndBeneathThePath(t *testing.T) {
 	revisions := ExecutionRevisions{Boundary: nativefixture.Boundary(t)}
 	tctx := editorCtx(dir, docs)
 	testutil.FailErr(t, "save one path", revisions.SaveDrafts(t.Context(), tctx, filepath.Join(dir, "dir", "a.txt"), false))
-	if docs.docs["r1/dir/a.txt"].Dirty || !docs.docs["r1/dir/b.txt"].Dirty {
+	if !docs.docs["r1/dir/a.txt"].IsItsFile || docs.docs["r1/dir/b.txt"].IsItsFile {
 		t.Fatalf("one path saved %+v and %+v", docs.docs["r1/dir/a.txt"], docs.docs["r1/dir/b.txt"])
 	}
 	testutil.FailErr(t, "save subtree", revisions.SaveDrafts(t.Context(), tctx, filepath.Join(dir, "dir"), true))
-	if docs.docs["r1/dir/b.txt"].Dirty || !docs.docs["r1/other.txt"].Dirty {
+	if !docs.docs["r1/dir/b.txt"].IsItsFile || docs.docs["r1/other.txt"].IsItsFile {
 		t.Fatalf("subtree saved %+v; outside it %+v", docs.docs["r1/dir/b.txt"], docs.docs["r1/other.txt"])
 	}
 }
@@ -93,7 +93,7 @@ func TestSaveDraftsRefusesAFileChangedOutsideItsDocument(t *testing.T) {
 			if reject == nil || reject.Code != policycode.CommandRevisionConflict || reject.Data["expected_revision"] == nil || reject.Data["observed_revision"] == nil {
 				t.Fatalf("reject=%+v", reject)
 			}
-			if !baseDocs.docs["r1/a.txt"].Dirty {
+			if baseDocs.docs["r1/a.txt"].IsItsFile {
 				t.Fatal("the draft was saved over the outside change")
 			}
 		})
@@ -118,7 +118,7 @@ func TestCaptureDestinationPinsTheRevisionItOpened(t *testing.T) {
 	docs := &destinationDocuments{fakeEditorDocuments: &fakeEditorDocuments{
 		docs: map[string]*tools.EditorDocumentText{"r1/out.txt": doc},
 	}}
-	drafts := tools.NewProgramDrafts("command", nil)
+	drafts := tools.NewProgramDrafts("command")
 	ctx, release := tools.WithDraftPins(tools.WithProgramDrafts(t.Context(), drafts))
 	t.Cleanup(release)
 	revisions := ExecutionRevisions{Boundary: nativefixture.Boundary(t)}

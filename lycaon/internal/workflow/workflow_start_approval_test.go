@@ -17,6 +17,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -123,7 +124,7 @@ func TestHumanStartAfterProposal(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
 	_, err := mgr.Ambient.StartAmbient(context.Background(), sessionID, "implement", "1.0.0")
 	testutil.FailErr(t, "mgr.Ambient.StartAmbient failed", err)
-	if err := mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(context.Background(), sessionID, "plan", "1.0.1"); err != nil {
+	if err := runstatetest.Propose(context.Background(), mgr.Blueprints.Scaffold.Store, sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "mgr.Blueprints.Scaffold.NoteWorkflowStartProposal failed", err)
 	}
 	run, err := mgr.Starts.StartHuman(context.Background(), sessionID, api.StartWorkflowRunRequest{
@@ -141,7 +142,7 @@ func TestStateStartChatDoesNotGrantApproval(t *testing.T) {
 	// Chat is only looked at while a run is active.
 	ambient, err := mgr.Ambient.StartAmbient(t.Context(), sessionID, "implement", "1.0.0")
 	testutil.FailErr(t, "start the ambient workflow", err)
-	if err := mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(context.Background(), sessionID, "plan", "1.0.1"); err != nil {
+	if err := runstatetest.Propose(context.Background(), mgr.Blueprints.Scaffold.Store, sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "mgr.Blueprints.Scaffold.NoteWorkflowStartProposal failed", err)
 	}
 	for _, msg := range []string{"yes, start plan", "go ahead", "lgtm", "approved"} {

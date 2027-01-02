@@ -30,12 +30,12 @@ func TestRecordMediatedEgressKeepsOriginatingTool(t *testing.T) {
 	RecordMediatedEgress(context.Background(), ToolContext{
 		Identity: InvocationIdentity{SessionID: "session"},
 		Local:    InvocationLocal{AuthzRecorder: recorder},
-	}, "verify", []confine.EgressHost{{Host: "example.test", Port: 443, Transport: "tcp", Allowed: true, Attempts: 2}})
+	}, "command", []confine.EgressHost{{Host: "example.test", Port: 443, Transport: "tcp", Allowed: true, Attempts: 2}})
 	if len(recorder.records) != 1 {
 		t.Fatalf("records = %d, want one", len(recorder.records))
 	}
 	record := recorder.records[0]
-	if record.Tool != "verify" || len(record.Endpoints) != 1 || record.Endpoints[0].Host != "example.test" {
+	if record.Tool != "command" || len(record.Endpoints) != 1 || record.Endpoints[0].Host != "example.test" {
 		t.Fatalf("mediated record = %+v", record)
 	}
 }
@@ -52,7 +52,7 @@ func TestSocketLedgerUsesOnlyMatchingBindings(t *testing.T) {
 		Local:    InvocationLocal{AuthzRecorder: recorder},
 	}
 	recordSocketCapabilityApplied(t.Context(), tc, grants)
-	RecordMediatedEgress(t.Context(), tc, "verify", []confine.EgressHost{{Host: "example.test", Port: 443, Transport: "tcp"}})
+	RecordMediatedEgress(t.Context(), tc, "command", []confine.EgressHost{{Host: "example.test", Port: 443, Transport: "tcp"}})
 	if len(recorder.applied) != 1 || len(recorder.records) != 1 {
 		t.Fatal("missing application or mediated event")
 	}

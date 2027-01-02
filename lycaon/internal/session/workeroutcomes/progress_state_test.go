@@ -10,12 +10,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,25 +37,20 @@ func (p *progressSessions) GetMessages(context.Context, string) ([]api.Message, 
 	return nil, p.historyErr
 }
 
-type staticJobNames map[string]workerrecords.JobNames
-
-func (s staticJobNames) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
-	names, ok := s[jobID]
-	return names, ok, nil
-}
-
 func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T) {
-	store := progresstest.New(t, "root", "child")
+	database := testdbfixture.Open(t, "progress.db")
+	for _, id := range []string{"root", "child"} {
+		testdbseed.InsertWorkflowRun(t, database, "run-"+id, id, testdbseed.DefaultProjectID)
+	}
+	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 	progresstest.SeedRows(t, store, "root",
-		progress.RowSpec{Label: "Deliver"},
-		progress.RowSpec{Label: "Verify"},
+		progresstest.Item{Label: "Deliver"},
+		progresstest.Item{Label: "Verify"},
 	)
-	progresstest.SeedRows(t, store, "child", progress.RowSpec{Label: "Wrong scope"})
+	progresstest.SeedRows(t, store, "child", progresstest.Item{Label: "Wrong scope"})
 
-	closure := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
-	closure.SetProgress(store)
-	closure.SetNames(staticJobNames{"worker-one": {Worker: "scout", Handle: "scout#1"}})
-	closure.Arm(t.Context(), "root", "worker-one")
+	owedtest.Finish(t, database, "root", "scout", "worker-one")
+	closure := progressclosure.New(workerrecords.New(database))
 
 	sessions := &progressSessions{}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: sessions, TranscriptStore: sessions})
@@ -63,11 +60,13 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	var previousLabel string
 	for _, historyErr := range []error{nil, errors.New("transcript unavailable")} {
 		sessions.historyErr = historyErr
-		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root"})
+		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 		var snapshot progress.RequestSnapshot
 		testutil.FailErr(t, "decode authoritative snapshot", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
-		expected, err := store.Snapshot(t.Context(), "root")
+		stored, err := store.Snapshot(t.Context(), "root")
 		testutil.FailErr(t, "read stored snapshot", err)
+		expected, err := progress.ForRequest("root", stored)
+		testutil.FailErr(t, "state the stored snapshot", err)
 		if snapshot.ScopeSessionID != "root" || snapshot.InitializationRequired || !slices.Equal(snapshot.Rows, expected.Rows) || current.ProgressOpenCount != 2 || current.ProgressMissing {
 			t.Fatalf("stored facts were lost: %+v / %+v", snapshot, current)
 		}
@@ -78,7 +77,7 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 			t.Fatal("current snapshot reused older transcript state")
 		}
 		previousLabel = snapshot.Rows[0].Label
-		progresstest.UpdateRows(t, store, "root", progress.UpdateRowSpec{
+		progresstest.UpdateRows(t, store, "root", progresstest.Change{
 			ID: "p1", Label: progresstest.Label("Deliver revised"),
 		})
 	}
@@ -93,7 +92,7 @@ func TestEmptyProgressExplicitlyRequiresInitialization(t *testing.T) {
 		TranscriptStore: &progressSessions{},
 		Progress:        progresstest.New(t, "root", "child"),
 	})
-	current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root"})
+	current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 	var snapshot progress.RequestSnapshot
 	testutil.FailErr(t, "decode empty checklist", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
 	if snapshot.ScopeSessionID != "root" || !snapshot.InitializationRequired || !current.ProgressMissing || len(snapshot.Rows) != 0 {
@@ -128,15 +127,26 @@ type liveCountsLedger struct {
 func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	var selected []api.WorkerTask
 	for _, task := range l.tasks {
-		if task.ProjectID == projectID && task.ParentSessionID == sessionID && slices.Contains(statuses, task.Status) {
+		if task.ProjectID == projectID && task.ParentSessionID == sessionID && (len(statuses) == 0 || slices.Contains(statuses, task.Status)) {
 			selected = append(selected, task)
 		}
 	}
 	return selected, nil
 }
 
-func (l *liveCountsLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+func (l *liveCountsLedger) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
 	return nil, nil
+}
+
+func (l *liveCountsLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return l.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
+func (l *liveCountsLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+func (l *liveCountsLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := l.Get(id)
+	return task, found, nil
 }
 
 func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {
@@ -155,7 +165,7 @@ func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[st
 	return map[string]any{"coordinator_batch": map[string]any(b)}, nil
 }
 
-func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *testing.T) {
+func TestCountsForSessionRefreshesWorkerAndBatchFacts(t *testing.T) {
 	session := &api.Session{ID: "coord", ProjectID: "project"}
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
@@ -167,10 +177,6 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers: ledger, Workflows: batchFacts,
-		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error) {
-			t.Fatal("lightweight counts read overlay contents")
-			return nil, nil
-		},
 	})
 	delivered := []string{"result-one"}
 	state.SetDeliveredWorkerIDs(func(_ context.Context, sessionID string) ([]string, error) {
@@ -199,40 +205,6 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	}
 }
 
-func TestPendingPathsRequireEveryComparison(t *testing.T) {
-	ctx := t.Context()
-	sess := &api.Session{ID: "coord", ProjectID: "project"}
-	ledger := &liveCountsLedger{}
-	for _, id := range []string{"a", "b"} {
-		ledger.tasks = append(ledger.tasks, api.WorkerTask{
-			ID: id, ProjectID: sess.ProjectID, ParentSessionID: sess.ID, Status: api.WorkerStatusComplete,
-			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()},
-			MergeStatus: api.WorkerMergeStatusPending,
-		})
-	}
-	failure := errors.New("branch disconnected")
-	readErr := failure
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers: ledger,
-		OverlayChanges: func(_ context.Context, task *api.WorkerTask, _ []projectroot.RootRef) ([]string, error) {
-			if task.ID == "b" && readErr != nil {
-				return nil, readErr
-			}
-			return []string{task.ID + ".go"}, nil
-		},
-	})
-	first := state.ForSessionWithReading(ctx, sess)
-	if !errors.Is(first.ParentErr, failure) || first.Parent.Known || !first.State.WorkerReadUnknown || len(first.State.PendingOverlayPaths) != 0 {
-		t.Fatalf("partial comparison published: %+v", first)
-	}
-	readErr = nil
-	next := state.ForSessionWithReading(ctx, sess)
-	slices.Sort(next.State.PendingOverlayPaths)
-	if next.ParentErr != nil || !next.Parent.Known || next.State.WorkerReadUnknown || !slices.Equal(next.State.PendingOverlayPaths, []string{"a.go", "b.go"}) {
-		t.Fatalf("reconnected comparison: %+v", next)
-	}
-}
-
 func TestSessionDecisionFollowsCurrentWorkerRound(t *testing.T) {
 	sess := &api.Session{ID: "coord", ProjectID: "project"}
 	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
@@ -249,7 +221,7 @@ func TestSessionDecisionFollowsCurrentWorkerRound(t *testing.T) {
 	}{{"job", 1}, {"next", 0}} {
 		ledger.tasks[0].ID = check.job
 		got := state.ForSession(t.Context(), sess)
-		if got.WorkerReadUnknown || got.WorkersInFlight != 1 || got.WorkersAsking != check.want {
+		if got.WorkersUnread != nil || got.WorkersInFlight != 1 || got.WorkersAsking != check.want {
 			t.Fatalf("job %s decision state %+v", check.job, got)
 		}
 	}
@@ -306,7 +278,7 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 		Workflows:     liveCountsBatch{"phase": batch.PhaseIntegrate, "seq": 9},
 	})
 	unknownCounts := unknownState.CountsForSession(t.Context(), sess)
-	if !unknownCounts.WorkerReadUnknown || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
-		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkerReadUnknown=true with preserved batch facts", unknownCounts)
+	if unknownCounts.WorkersUnread == nil || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
+		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkersUnread with preserved batch facts", unknownCounts)
 	}
 }

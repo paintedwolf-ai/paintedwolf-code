@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/executionmode"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,35 +43,7 @@ func ComputeSurfaceFacts(
 	history []api.Message,
 	state ImplementSessionState,
 ) SurfaceFacts {
-	mode := api.SessionModeAgent
-	if sess != nil && sess.Mode == api.SessionModeAsk {
-		mode = api.SessionModeAsk
-	}
-	return SurfaceFacts{
-		HasComposeDraft:                       runCtx.HasComposeDraft,
-		ManifestBoundSurface:                  strings.TrimSpace(runCtx.PhaseCoordinatorSurface),
-		OverlayPromotePending:                 len(state.PendingOverlayIDs),
-		ChildSubroutineBlocksInvestigate:      childSubroutineBlocksInvestigate(runCtx),
-		WorkflowDeclaredMode:                  normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)),
-		InvestigateDefaultEligible:            workflowInvestigateEligible(runCtx),
-		InvestigateHardBlock:                  investigateHardBlockActive(runCtx, history, state),
-		WorkersInFlight:                       state.WorkersInFlight,
-		WorkersDelivered:                      state.WorkersDelivered,
-		HostCycleTurn:                         HostCycleTurn(history),
-		WorkerTaskFinishedTurn:                WorkerTaskFinishedTurn(history),
-		HostLoopWakeTurn:                      HostLoopWakeTurn(history),
-		OpenRepairSinceUserIntent:             state.OpenRepairSinceUserIntent,
-		BatchReadyForSynthesis:                state.BatchReadyForSynthesis,
-		WrapupGatesLoaded:                     state.WrapupGatesLoaded,
-		VerifyUnverified:                      state.VerifyUnverified,
-		VisibleUserTurn:                       isVisibleUserTurn(history),
-		Posture:                               postureString(sessionPosture(sess)),
-		Mode:                                  mode,
-		ProgressHasOpenSteps:                  state.ProgressOpenCount > 0,
-		ProgressMissing:                       state.ProgressMissing,
-		ProgressGatedToolAttemptedSinceIntent: state.ProgressGatedToolAttemptedSinceIntent,
-		PhaseHostHeld:                         runCtx.PhaseHostHeld,
-	}
+	return computeSurfaceFactsWithOpts(runCtx, sess, history, state, false)
 }
 
 // ResultsPending returns the live count of distinct outstanding worker results
@@ -126,7 +99,7 @@ func DirectWorkReturns(
 	if err != nil {
 		return false
 	}
-	return SurfaceAdmitsProductWrites(ev.SurfaceID)
+	return toolcontract.SurfaceAdmitsProductWrites(ev.SurfaceID)
 }
 
 func computeSurfaceFactsWithOpts(
@@ -149,7 +122,7 @@ func computeSurfaceFactsWithOpts(
 		ChildSubroutineBlocksInvestigate:      childSubroutineBlocksInvestigate(runCtx),
 		WorkflowDeclaredMode:                  normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)),
 		InvestigateDefaultEligible:            workflowInvestigateEligible(runCtx),
-		InvestigateHardBlock:                  investigateHardBlockActiveWithOpts(runCtx, history, state, ignoreWorkerFinished),
+		InvestigateHardBlock:                  investigateHardBlockActive(runCtx, history, state),
 		WorkersInFlight:                       state.WorkersInFlight,
 		WorkersDelivered:                      state.WorkersDelivered,
 		HostCycleTurn:                         hostLoopWake || workerFinished,

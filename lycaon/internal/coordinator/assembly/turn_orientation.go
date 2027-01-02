@@ -18,6 +18,7 @@ import (
 type turnContextAssembler struct {
 	surface promptProjection
 	deps    turnContextDeps
+	cache   *SessionPromptCache
 }
 
 func (e *turnContextAssembler) prependCoordinatorRunInject(
@@ -42,8 +43,12 @@ func (e *turnContextAssembler) prependCoordinatorRunInject(
 		snap := frame.Runtime
 		// The binding selects the template stem.
 		gateFeedback := deps.GateFeedback
-		if archive := deps.WorkflowArchive; archive != nil {
-			gateFeedback = gateFeedback.WithWorkflowArchive(archive(ctx, sess.ID))
+		if deps.Workflows != nil {
+			manifest, err := deps.Workflows.ActiveManifest(ctx, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+			gateFeedback = gateFeedback.WithWorkflowArchive(manifest.Archive)
 		}
 		wfReader, err := e.surface.turnReader(ctx, sess, frame, history, turn)
 		if err != nil {
@@ -84,7 +89,7 @@ func (e *turnContextAssembler) prependCoordinatorRunInject(
 		if err != nil {
 			return nil, fmt.Errorf("implement-spawn inject: %w", err)
 		}
-		if strings.TrimSpace(block) != "" && e.surface.taskOffered(sess, facts.SurfaceID, facts.RootCount) {
+		if strings.TrimSpace(block) != "" && e.surface.startsWorkers(sess, facts.SurfaceID, facts.RootCount) {
 			out = append(out, api.Message{Role: api.MessageRoleSystem, Content: block})
 		}
 	}
@@ -157,7 +162,6 @@ func (e *turnContextAssembler) prependTransitionInject(
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
 			DirectWorkReturns:     directWorkReturns,
-			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,

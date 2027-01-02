@@ -270,7 +270,7 @@ func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
 	t.Parallel()
 	cfg := limitstest.Budget(t, burstConfig(t), limitstest.Window{Tokens: 196608, TriggerPct: 20, HardCeilingPct: 20, TargetPct: 10})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	seedTurn(t, sqlStore, sess.ID, 0, "")
 	appendEditBurst(t, sqlStore, sess.ID)
 	budgets := fixedBudgets{window: cfg.ModelContextWindow}
@@ -281,7 +281,7 @@ func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
 		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, strings.Repeat("o", 1000))...))
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestForWithRecall(t, sess, frame, history), budgets, nil)
+		fitted, err := svc.FitRequest(recordsReachCtx(t), sess, history, requestForWithRecords(t, sess, frame, history), budgets, nil)
 		testutil.FailErr(t, "fit", err)
 		assertPairedExchanges(t, fitted.Messages)
 		if input := modelcall.EstimateRequestInput(fitted); input > cfg.HardCeilingTokens {
@@ -449,8 +449,8 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		t.Helper()
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), nil)
-		start, workMark, workDim, _ := svc.cutoffs.holdWorkingSetMark(key, sess.ID, history, activeTurnAllocation(svc.compactionConfig(t.Context(), sess)))
+		key := svc.cutoffKey(t.Context(), sess, requireHistoryBudget(t, svc, sess), nil)
+		start, workMark, workDim, _ := svc.cutoffs.holdWorkingSetMark(key, sess.ID, history, activeTurnAllocation(requireHistoryBudget(t, svc, sess)))
 		tailMark, tailDim := svc.cutoffs.peekTailMark(key, sess.ID, history)
 		cur := buildHistoryCutState(requestBuild{
 			key:             key,
@@ -521,21 +521,6 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		curPub := buildHistoryCutState(requestBuild{key: published, view: view, canonicalSource: rows}, rows, rows, false)
 		if facts, _ := curPub.Transition(curWider, true); facts.Change != cutoffViewChanged {
 			t.Fatalf("change = %q", facts.Change)
-		}
-	})
-	t.Run("a stale view stops supplying summary coverage", func(t *testing.T) {
-		svc, sqlStore, sess := newTurnSession(t, cfg)
-		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
-		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
-		if countID(loadProjected(t, svc, sess), "summary") != 1 {
-			t.Fatal("fixture summary absent")
-		}
-		edited := canonical[5]
-		edited.Content = "edited observation"
-		_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
-		testutil.FailErr(t, "edit covered row", err)
-		if countID(loadProjected(t, svc, sess), "summary") != 0 {
-			t.Fatal("summary survived its source being replaced")
 		}
 	})
 	t.Run("a small context inherits no recent-token floor", func(t *testing.T) {

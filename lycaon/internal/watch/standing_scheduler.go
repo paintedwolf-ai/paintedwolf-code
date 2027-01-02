@@ -169,24 +169,8 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 }
 
 func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registration, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryRegistrations(ctx, s, s.db,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE owner_kind = 'person' AND state = 'enabled' ORDER BY created_at ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var enabledRegs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return nil, sErr
-		}
-		enabledRegs = append(enabledRegs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return enabledRegs, nil
 }
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) (map[string]bool, error) {
@@ -299,7 +283,7 @@ func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string
 	}
 	switch gate.Kind {
 	case "git_ref":
-		oid, exists, err := git.ResolveFullRef(grant.Path, gate.Ref)
+		oid, exists, err := git.ResolveFullRef(ctx, grant.Path, gate.Ref)
 		if err != nil {
 			return persistedGateBaseline{}, &gateReadError{field: "gate.ref", error: err}
 		}

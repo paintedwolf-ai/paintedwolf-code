@@ -20,8 +20,7 @@ type StemHintResolver func(ctx context.Context, sessionID, stem string) (text st
 type renderTargetKind uint8
 
 const (
-	renderTargetAuto renderTargetKind = iota
-	renderTargetTemplate
+	renderTargetTemplate renderTargetKind = iota + 1
 	renderTargetHint
 )
 
@@ -40,7 +39,7 @@ const (
 	// PartsInstruction delivers the whole kick as a host instruction.
 	PartsInstruction PartLayout = iota
 	// PartsInstructionThenWorkerData renders a host instruction, the part
-	// boundary, then attributed worker result data.
+	// boundary, then attributed result data of finished work.
 	PartsInstructionThenWorkerData
 )
 
@@ -68,11 +67,10 @@ type KickOption func(*kickMeta)
 type kickMeta struct {
 	subject               string
 	completedAt           *time.Time
-	workerDigest          string
 	workerAttempt         int
 	evidenceDigest        string
 	commandCompletion     string
-	commandRefusal        string
+	commandRefusal        func(context.Context) string
 	observation           DeliveryObservation
 	topologyOutput        string
 	promotedPaths         []string
@@ -142,10 +140,11 @@ func WithDeliveryObservation(observation DeliveryObservation) KickOption {
 	return func(m *kickMeta) { m.observation = observation }
 }
 
-// WithCommandRefusal passes a running job's refusal report into process-refused guidance.
-func WithCommandRefusal(report string) KickOption {
+// WithCommandRefusal evaluates the refusal report at delivery time so
+// delivered guidance reflects current command state and policy advice.
+func WithCommandRefusal(render func(context.Context) string) KickOption {
 	return func(m *kickMeta) {
-		m.commandRefusal = strings.TrimSpace(report)
+		m.commandRefusal = render
 	}
 }
 
@@ -199,13 +198,6 @@ func WithWorkerAttempt(attempt int) KickOption {
 	return func(m *kickMeta) { m.workerAttempt = attempt }
 }
 
-// WithWorkerDigest passes host-compiled worker proof into coordinator kicks.
-func WithWorkerDigest(digest string) KickOption {
-	return func(m *kickMeta) {
-		m.workerDigest = strings.TrimSpace(digest)
-	}
-}
-
 // WorkerDecisionFacts projects a worker decision request once for every
 // consumer: choices and artifact IDs are trimmed and a blank blocker class
 // reads as a decision.
@@ -215,6 +207,7 @@ func WorkerDecisionFacts(req api.WorkerDecisionRequest, worker string) map[strin
 		class = api.WorkerBlockerDecision
 	}
 	facts := map[string]any{
+		"request_id":       strings.TrimSpace(req.DecisionID),
 		"worker":           strings.TrimSpace(worker),
 		"job_id":           strings.TrimSpace(req.WorkerID),
 		"child_session_id": strings.TrimSpace(req.ChildSessionID),
@@ -241,7 +234,7 @@ func trimmedNonBlank(items []string) []string {
 	return out
 }
 
-// WithWorkerDecisionRequest passes a structured worker request_decision into coordinator kicks.
+// WithWorkerDecisionRequest passes a worker's structured question into coordinator kicks.
 func WithWorkerDecisionRequest(req api.WorkerDecisionRequest, worker string) KickOption {
 	return func(m *kickMeta) {
 		if strings.TrimSpace(req.Question) == "" {
@@ -291,14 +284,18 @@ type WorkerRoundNoticeFacts struct {
 	Tokens       int
 	SpendNanoUSD int64
 	SpendPriced  bool
-	// QuietFor and InFlight describe a quiet round; Tools and ToolsFor name
-	// its in-flight batch and how long it has run.
-	QuietFor  time.Duration
-	InFlight  string
-	ToolCalls int
-	ToolsDone int
-	Tools     []string
-	ToolsFor  time.Duration
+	// Threshold is what made the notice due: a count of model calls, or the
+	// length of the silence in nanoseconds.
+	Threshold int64
+	// QuietSince, QuietFor and InFlight describe a quiet round; Tools and
+	// ToolsFor name its in-flight batch and how long it has run.
+	QuietSince time.Time
+	QuietFor   time.Duration
+	InFlight   string
+	ToolCalls  int
+	ToolsDone  int
+	Tools      []string
+	ToolsFor   time.Duration
 	// LatestMessageSeq is the seq of the worker's latest message; zero when
 	// it has sent none.
 	LatestMessageSeq int64

@@ -62,9 +62,10 @@ func SettingsOverlayBasenames() []string {
 
 // Configuration read from the overlay beside its settings files.
 const (
-	BasenamePostures = "postures.yaml"
-	RulesDirName     = "rules"
-	WorkflowsDirName = "workflows"
+	BasenamePostures       = "postures.yaml"
+	BasenameRecordsOverlay = "records-overlay.yaml"
+	RulesDirName           = "rules"
+	WorkflowsDirName       = "workflows"
 )
 
 // ScanConfigBasenames are the project scanner configuration files.

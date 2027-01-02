@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/naming"
@@ -19,15 +20,28 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// CitationFolders names every attached folder of a session and its active one.
+type CitationFolders interface {
+	CitationRoots(ctx context.Context, sess *api.Session) (evidence.CitationRoots, error)
+}
+
+// ScratchFolders names the scratch folder of a session.
+type ScratchFolders interface {
+	ScratchDir(ctx context.Context, sess *api.Session) string
+}
+
 type Tools struct {
 	Results       *ToolResults
 	Catalog       *sessioncatalog.Service
+	Folders       CitationFolders
+	Scratch       ScratchFolders
 	DataDir       string
 	Feedback      *policyfeedback.Service
 	Guards        *turnguards.Service
@@ -39,6 +53,7 @@ type Tools struct {
 	Projects      project.Registry
 	SessionStore  Sessions
 	EvidenceStore Evidence
+	Deliveries    *workerdeliveries.Store
 	Verification  *sessionverification.Service
 	Visual        visual.Store
 	Workers       workeroutcomes.CycleLedger
@@ -75,29 +90,26 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 			return err
 		},
 		ProgramReach:     m.Guards.ProgramTable,
-		HeldCalls:        m.Processes,
 		BlockPlane:       &toolfeedback.BlockPlane{Pipeline: m.Results.Policy.Pipeline, Renderer: m.Feedback.Renderer()},
 		BeforeToolRun:    m.Guards.BeforeTool,
 		AfterToolRun:     m.Results.AfterTool,
+		SealWorkerReport: m.Deliveries.Seal,
 		EnrichToolOutput: m.Results.EnrichTool,
 	}
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
 	}
-	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		if m == nil || sess == nil {
-			return "", content, nil
+			return "", output.Body, nil
 		}
-		projectDir, err := m.Workspace.ActivePath(ctx, sess)
+		roots, err := m.Folders.CitationRoots(ctx, sess)
 		if err != nil {
-			return "", content, err
+			return "", output.Body, err
 		}
-		if artifactID != "" {
-			return m.EvidenceStore.CommitVisualEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content, artifactID)
-		}
-		handle, patched, err := m.EvidenceStore.CommitEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content)
-		if err == nil && handle != "" {
-			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, content)
+		handle, patched, err := m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, roots.ProjectDir, toolName, args, output, artifactID, check)
+		if err == nil && handle != "" && artifactID == "" {
+			err = m.shareCustodyWithChat(ctx, sessionID, roots, projectroot.SessionAreas{Scratch: m.Scratch.ScratchDir(ctx, sess)}, toolName, args, output, evidence.Origin{SessionID: sessionID, Handle: handle})
 		}
 		return handle, patched, err
 	}
@@ -116,11 +128,11 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		}
 		return m.History.ToolWire(ctx, sess, toolName, content, opts)
 	}
-	deps.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
+	deps.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error) {
 		if m == nil {
 			return nil, fmt.Errorf("session store not configured")
 		}
-		return m.History.Reload(ctx, sessionID, sess, surfaceID)
+		return m.History.Reload(ctx, sessionID, sess)
 	}
 
 	return deps
@@ -129,21 +141,33 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 // shareCustodyWithChat records in the chat's ledger the external custody a
 // worker's tool result placed on workspace paths, so the chat reading those
 // files later knows where their content came from. The chat did not read the
-// content itself, so this is custody, not ingestion.
-func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) error {
-	chatID := sessiontree.RootID(ctx, m.SessionStore, sessionID)
+// content itself, so this is custody, not ingestion. source names the result.
+func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID string, roots evidence.CitationRoots, areas projectroot.SessionAreas, toolName string, args map[string]any, output evidence.ToolOutput, source evidence.Origin) error {
+	chatID, err := sessiontree.RootOf(ctx, m.SessionStore, sessionID)
+	if err != nil {
+		return err
+	}
 	if chatID == "" || chatID == sessionID {
 		return nil
 	}
-	refs, active := m.Workspace.DisplayRoots(ctx, sessionID)
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{Roots: refs, ActiveRootID: active, ProjectDir: projectDir}, toolName, args, content)
-	paths := evidence.DisplayPathsForRecord(rec)
-	if !rec.Custody.External || len(paths) == 0 {
+	rec := evidence.BuildEvidenceRecord(roots, toolName, args, output)
+	if !rec.Custody.External {
 		return nil
 	}
-	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, WriterID: sessionID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: evidence.ObservedURLsForRecord(rec),
-		CustodyPaths: paths,
+	urls := evidence.ObservedURLsForRecord(rec)
+	if urls == nil {
+		urls = []string{}
+	}
+	var origins []evidence.FileOrigin
+	for _, file := range rec.OriginFiles(sessionID, areas) {
+		origins = append(origins, evidence.FileOrigin{File: file, External: true, URLs: urls})
+	}
+	if len(origins) == 0 {
+		return nil
+	}
+	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID}, evidence.ProgramHTTPProvenance{
+		Origins: origins,
+		Origin:  source,
 	})
 	return err
 }

@@ -1,6 +1,5 @@
 import { editorTreeVisibleLevelsPref } from "../../settings/editor/editor-prefs.ts";
 import type { SourceTreeAddress } from "../../api/types.ts";
-import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import type { FilesTreeSession } from "./files-tree-paged-session.ts";
 import type { PagedTreeModel } from "./files-tree-paged-model.ts";
 import { FILES_TREE_ROW_HEIGHT_PX as H } from "./project-files-tree-flat.ts";
@@ -61,7 +60,7 @@ async function retainedNavigation(options: RevealOptions) {
   const index = model.indexOfEntry(address.root_id, address.path, isWorkspaceRoot ? undefined : isDir, address.workspace_key);
   const row = model.rowAt(index);
   if (row?.kind !== "entry") return;
-  if (isDir && (!row.entry.isWorkspace || row.entry.workspaceState === WORKER_WORKSPACE_STATE.READY) && !row.entry.expanded) return;
+  if (isDir && row.entry.isDir && !row.entry.expanded) return;
   const navigation = new FilesTreeNavigation(options);
   try {
     await navigation.prepare(previous.offset, signal);
@@ -127,19 +126,20 @@ export async function prepareFilesTreeNavigation(options: RevealOptions): Promis
   const existingWorkspaceRow = isWorkspaceRoot
     ? previousModel.rowAt(previousModel.indexOfEntry(address.root_id, address.path, undefined, address.workspace_key))
     : undefined;
-  const isNonReadyWorkspace = existingWorkspaceRow?.kind === "entry" &&
+  const isClosedWorkspace = existingWorkspaceRow?.kind === "entry" &&
     existingWorkspaceRow.entry.isWorkspace === true &&
-    existingWorkspaceRow.entry.workspaceState !== WORKER_WORKSPACE_STATE.READY;
-  if (isDir && !isNonReadyWorkspace) {
+    !existingWorkspaceRow.entry.isDir;
+  if (isDir && !isClosedWorkspace) {
     const parts = address.path === "." ? [] : address.path.split("/");
     const paths = [".", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))];
     const wsPrefix = address.workspace_key ? { workspace_key: address.workspace_key } : {};
     const disclosures = paths.map(p => ({ address: { ...wsPrefix, root_id: address.root_id, path: p }, open: true, recursive: false }));
-    if (address.workspace_key && address.root_id !== address.workspace_key) {
-      disclosures.unshift({ address: { workspace_key: address.workspace_key, root_id: address.workspace_key, path: "." }, open: true, recursive: false });
+    const worker = address.workspace_key ?? view.state()?.outside_locations.find(location => location.id === address.root_id)?.workspace_key;
+    if (worker && address.root_id !== worker) {
+      disclosures.unshift({ address: { workspace_key: worker, root_id: worker, path: "." }, open: true, recursive: false });
     }
     await view.command({ kind: "disclose", disclosures }, previous.presentation.id, signal);
-  } else if (!isNonReadyWorkspace) {
+  } else if (!isClosedWorkspace) {
     await view.command({ kind: "reveal", address }, previous.presentation.id, signal);
   }
   const before = treeViewportLeadingRows(0, Math.ceil(options.height() / H));

@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -28,13 +27,12 @@ import (
 func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Sessions.Manager.SetWorkflowDomains(&session.WorkflowDomains{
 		Runs: deps.Workflows.Store.Runs, Policy: deps.Workflows.Manager.Policy,
-		Ambient: deps.Workflows.Manager.Ambient, Blueprints: deps.Workflows.Manager.Blueprints,
-		Batch: deps.Workflows.Manager.Batch, Slash: deps.Workflows.Manager.Slash,
+		Ambient: deps.Workflows.Manager.Ambient, Batch: deps.Workflows.Manager.Batch, Slash: deps.Workflows.Manager.Slash,
 		Requests: deps.Workflows.Manager.Requests, Feedback: deps.Workflows.Manager.Feedback,
 		Transcript: deps.Workflows.Manager.Transcript, Asks: deps.Workflows.Manager.Asks,
 		Fanout: deps.Workflows.Manager.Fanout, Phases: deps.Workflows.Manager.Phases,
 		Reports: deps.Workflows.Manager.Reports, Recovery: deps.Workflows.Manager.Recovery,
-		Cleanup: deps.Workflows.Manager, Reviews: deps.Workflows.Manager.Repairs,
+		Cleanup: deps.Workflows.Manager,
 	})
 	deps.Sessions.Manager.Profiles.SetWorkflowToolAccessView(deps.Workflows.Manager.Policy)
 	deps.Sessions.Manager.Stops.SetWorkflowStop(deps.Workflows.Manager.Controls)
@@ -56,7 +54,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	} else {
 		evidence.SetBinding(evidenceBinding)
 	}
-	deps.Sessions.Manager.SetWorkspaceChecker(&workercompletion.GitWorkspaceChangeChecker{Git: deps.Git})
+	deps.Sessions.Manager.SetWorkspaceChecker(&workercompletion.GitWorkspaceChangeChecker{Git: deps.Git, Scratch: scratchChanges(deps)})
 	if err := deps.Sessions.Manager.Coordinator.Guidance.InstallAnchorRegistry(); err != nil {
 		return fmt.Errorf("anchor registry: %w", err)
 	}
@@ -91,15 +89,25 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Sessions.Manager.SetCoordinatorTurnFrameSource(&workflowruntime.CoordinatorFrames{
 		Runs: deps.Workflows.Store.Runs, Resolver: &deps.Workflows.Manager.Resolver,
 		Snapshots: deps.Workflows.Manager.Snapshots, Policy: deps.Workflows.Manager.Policy,
-		Obligations:    deps.Workflows.Manager.Obligations,
-		SessionStore:   deps.Workflows.Drafts,
-		ConfigRoot:     deps.Catalog.ModuleRoot,
-		VerdictCatalog: r.SessionVerdictCatalog,
+		Obligations:  deps.Workflows.Manager.Obligations,
+		SessionStore: deps.Workflows.Drafts,
+		ConfigRoot:   deps.Catalog.ModuleRoot,
 	})
 	if deps.Providers.Curator != nil {
 		deps.Sessions.Manager.Coordinator.Closeout.SetSynthesisCurator(deps.Providers.Curator)
 	}
 	return nil
+}
+
+// scratchChanges reads the recorded changes of a session's own scratch.
+func scratchChanges(deps Dependencies) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, sessionID string) (bool, error) {
+		dirs, err := deps.Sessions.Scratch.DirectoriesFor(ctx, sessionID)
+		if err != nil {
+			return false, err
+		}
+		return deps.Storage.SourceLedger.Commands.ScratchChanged(ctx, sessionID, dirs.Scratch)
+	}
 }
 
 func (r *Runtime) wireWorkerContext(deps Dependencies) error {
@@ -111,16 +119,20 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	if err != nil {
 		return fmt.Errorf("playbooks: %w", err)
 	}
-	legToolLister := workercontext.LegToolListerFunc(func(ctx context.Context, sess *wire.Session, profileID string) []string {
+	legToolLister := workercontext.LegToolListerFunc(func(ctx context.Context, sess *wire.Session, profileID string) ([]string, error) {
 		policy := deps.Sessions.Manager.Coordinator.Guards.Policy()
 		if sess == nil {
-			return nil
+			return nil, nil
 		}
-		return offeredLegTools(
-			policy.ListForPrompt(ctx, sess, profileID),
-			deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID),
-			deps.Sessions.Manager.Processes.HasActionableWatches(ctx, sess.ID),
-		)
+		listed, err := policy.ListForPrompt(ctx, sess, profileID)
+		if err != nil {
+			return nil, err
+		}
+		machine, err := deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID)
+		if err != nil {
+			return nil, err
+		}
+		return offeredLegTools(listed, machine), nil
 	})
 	agentsForSession := func(sess *wire.Session) profiles.AgentProfileResolver {
 		if view := deps.Sessions.Manager.Catalog.ViewForSession(context.Background(), sess); view != nil {
@@ -137,10 +149,9 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	records := r.Records
 	r.ContextLoader = &workercontext.CompositeWorkerContext{
 		Records:       records,
-		Tasks:         r.Tasks,
-		Runs:          deps.Workflows.Manager.Phases,
+		PromptJob:     deps.Sessions.Manager.Workers.Workspaces.PromptJob,
+		Runs:          deps.Workflows.Store.Runs,
 		Tools:         legToolLister,
-		Scans:         deps.Scanning.Coordinator,
 		AgentsMDChain: deps.Sessions.Manager.Coordinator.PolicyIndex.ForPaths,
 		Repo:          nil, // Bound via SetRepoProvider.
 		Topology: func(workflowID string) string {
@@ -148,13 +159,6 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		},
 		AgentsFor:  agentsForSession,
 		MatcherFor: playbooksForSession,
-		WorkflowIDForRun: func(ctx context.Context, runID string) string {
-			run, getErr := deps.Workflows.Store.Runs.Get(ctx, runID)
-			if getErr != nil || run == nil {
-				return ""
-			}
-			return run.WorkflowID
-		},
 		ReviewSubject: func(ctx context.Context, jobID string) (string, string, bool, error) {
 			return reviewSubjectNames(ctx, records, jobID)
 		},
@@ -175,27 +179,30 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 		return "", "", false, err
 	}
 	if !reviewer {
+		if round.ReviewSubject != "" {
+			return "", "", false, fmt.Errorf("damaged review subject for job %q", jobID)
+		}
 		return "", "", false, nil
 	}
-	names, _, err := records.NamesByJob(ctx, subject.JobID)
+	names, found, err := records.NamesByJob(ctx, subject.JobID)
 	if err != nil {
 		return "", "", false, err
+	}
+	if !found || names.Worker == "" {
+		return "", "", false, fmt.Errorf("missing worker for review subject %q", subject.ResultID)
 	}
 	return names.Worker, subject.ResultID, true, nil
 }
 
 // offeredLegTools names the tools a worker's request offers: the profile's
-// listed tools, filtered for the compiled skill catalog and actionable watches.
-func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine, hasWatches bool) []string {
+// listed tools, filtered for the compiled skill catalog.
+func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine) []string {
 	if machine.Compiled() {
 		metas = tools.HideSkillsReadWhenEmpty(metas, machine.SkillCount)
 	}
 	var names []string
 	for _, meta := range metas {
 		if strings.TrimSpace(meta.Name) == "" {
-			continue
-		}
-		if family, ok := toolcontract.FamilyOf(meta.Name); ok && family == toolcontract.FamilyWatch && !hasWatches {
 			continue
 		}
 		names = append(names, meta.Name)

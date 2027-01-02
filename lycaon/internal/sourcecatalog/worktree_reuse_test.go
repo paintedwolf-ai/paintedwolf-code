@@ -28,11 +28,12 @@ func TestSubrootInvalidationMappingAndCollectionRefusal(t *testing.T) {
 	writeIndexFile(t, root.Path, "sub/item.go", string(body))
 
 	subRoot := filepath.Join(root.Path, "sub")
-	whole, ok := treeChangesForRoot(subRoot, root.Path, nil)
+	places := &rootPlaces{}
+	whole, ok := places.changesBelow(subRoot, subRoot, root.Path, nil)
 	if !ok || !slices.Equal(whole, []string{"sub"}) {
 		t.Fatalf("whole subroot mapping = %v (%v), want [sub]", whole, ok)
 	}
-	scoped, ok := treeChangesForRoot(subRoot, root.Path, []string{
+	scoped, ok := places.changesBelow(subRoot, subRoot, root.Path, []string{
 		"item.go",
 		".",
 		"../outside.go",
@@ -73,11 +74,11 @@ func TestSubrootInvalidationMappingAndCollectionRefusal(t *testing.T) {
 	if req.Empty() {
 		t.Fatal("expected non-empty requirement")
 	}
-	if !c.Literals.CanPrune(root.Path, req, entry) || !c.Literals.CanPruneBytes(root.Path, req, entry, version) {
-		t.Fatal("expected CanPrune and CanPruneBytes true for absent literal")
+	if !c.Literals.CanPruneBytes(root.Path, req, entry, version) {
+		t.Fatal("expected CanPruneBytes true for absent literal")
 	}
 	c.InvalidateRoot(subRoot, "item.go")
-	if c.Literals.CanPrune(root.Path, req, entry) {
+	if c.Literals.CanPruneBytes(root.Path, req, entry, version) {
 		t.Fatal("expected subroot invalidation to drop cached literal bloom")
 	}
 }

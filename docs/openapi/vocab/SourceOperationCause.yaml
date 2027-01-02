@@ -1,0 +1,35 @@
+# SourceOperationCause: stored in source_operations.cause.
+name: SourceOperationCause
+go_package: lycaon/internal/sourceledger
+go_untyped: true
+go_const_prefix: Cause
+description: What made a recorded change of source files.
+groups:
+  agent_write: An agent's own file operation wrote the content exactly.
+values:
+  - id: agent_tool
+    groups: [agent_write]
+  - id: agent_replacement
+    comment: marks a file that an agent's command wrote whole.
+    groups: [agent_write]
+  - id: agent_edit_held
+    comment: marks accepted agent text that has not reached disk.
+  - id: human_edit
+  - id: external_observation
+  - id: open_observation
+    comment: marks what a file held when it was first opened.
+  - id: overlay_promote
+  - id: version_restore
+  - id: version_restore_base
+  - id: git_commit_restore
+    go: CommitRestore
+  - id: session_rewind
+  - id: session_rewind_rollback
+  - id: filesystem_reconcile
+    comment: marks drift observed outside a command window.
+  - id: unclaimed_command
+    comment: marks drift observed while commands ran and nothing said whether one of them made it.
+  - id: command_window
+    comment: attributes observed drift to a command window.
+  - id: git_operation
+    comment: records paths changed by a managed Git invocation.

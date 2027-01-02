@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -314,7 +315,7 @@ func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 	})
 	canonical := seedBoundaryRows(t, sqlStore2, sess2.ID, abandoned)
 	reader2 := compactionReader{transcript: svc2.transcriptStore, compaction: svc2.compactionStore}
-	orig, coveredOrd, coveredID, _, _, err := reader2.loadPage(t.Context(), sess2, svc2.compactionConfig(t.Context(), sess2), false)
+	orig, coveredOrd, coveredID, _, _, err := reader2.loadPage(t.Context(), sess2, requireHistoryBudget(t, svc2, sess2), false)
 	testutil.FailErr(t, "load abandoned page", err)
 	closing := canonical[len(canonical)-1]
 	if coveredOrd != closing.Ord || coveredID != closing.ID {
@@ -357,7 +358,7 @@ func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(
 				Tool: "read", ToolCallID: "second-c2", AssistantMessageID: "second-asst", Content: "res-c2", Outcome: api.ToolResultOutcomeCompleted}},
 		})
 		reader := compactionReader{transcript: svc.transcriptStore, compaction: svc.compactionStore}
-		orig, coveredOrd, coveredID, _, _, err := reader.loadPage(t.Context(), sess, svc.compactionConfig(t.Context(), sess), false)
+		orig, coveredOrd, coveredID, _, _, err := reader.loadPage(t.Context(), sess, requireHistoryBudget(t, svc, sess), false)
 		testutil.FailErr(t, "load page", err)
 		wantLast := canonical[len(canonical)-1]
 		if coveredOrd != wantLast.Ord || coveredID != wantLast.ID {
@@ -545,7 +546,7 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	}
 	edited := canonical[3]
 	edited.Content += " edited"
-	edited, err = sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
+	edited, err = storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit summarized row before checkpoint", err)
 	view := store.CompactionView{
 		Generation: 1, CoveredThroughOrd: coveredRow.Ord, CoveredThroughID: coveredRow.ID, SourceSeq: edited.Seq,
@@ -557,7 +558,7 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	testutil.FailErr(t, "put legacy partial parallel view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, view))
 	sess.CompactionGeneration = 1
 	reader := compactionReader{transcript: svc.transcriptStore, compaction: svc.compactionStore}
-	_, _, _, sourceSeq, _, err := reader.loadPage(t.Context(), sess, svc.compactionConfig(t.Context(), sess), false)
+	_, _, _, sourceSeq, _, err := reader.loadPage(t.Context(), sess, requireHistoryBudget(t, svc, sess), false)
 	testutil.FailErr(t, "load repaired coverage", err)
 	if sourceSeq != edited.Seq {
 		t.Fatalf("repaired source revision %d lost summarized edit %d", sourceSeq, edited.Seq)
@@ -616,7 +617,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
 		// Simulate pre-adoption truncated canonical history containing notices for 1..31
 		// (opener ord 2 retained, tail starts at ord 32).
-		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 32, canonical[1:2])
+		preNotices, err := tailOmissionNotices(t.Context(), store.HistorySnapshot{Canonical: canonical}, 0, 32, canonical[1:2])
 		testutil.FailErr(t, "render pre-adoption notices", err)
 		if len(preNotices) == 0 {
 			t.Fatal("expected pre-adoption omission notices")
@@ -658,7 +659,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
 		// Pre-adoption history had notices for 1..99 (tail starts at ord 100).
-		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 100, canonical[1:2])
+		preNotices, err := tailOmissionNotices(t.Context(), store.HistorySnapshot{Canonical: canonical}, 0, 100, canonical[1:2])
 		testutil.FailErr(t, "render pre-adoption notices", err)
 		preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
 		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 100)
@@ -717,7 +718,7 @@ func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
 				}
 				preHistory = append(preHistory, canonical[i])
 			}
-			notice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 1, 99)
+			notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99, nil)
 			testutil.FailErr(t, "render pre-adoption notice", err)
 			preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
 
@@ -754,7 +755,7 @@ func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T)
 	canonical := seedTurn(t, sqlStore, sess.ID, 60, "body") // ord 1..122
 
 	// Pre-adoption history has straddling notice [1..99] and tail 100+.
-	notice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 1, 99)
+	notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99, nil)
 	testutil.FailErr(t, "render pre-adoption notice", err)
 	preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
 	preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
@@ -799,7 +800,7 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
 			svc, sqlStore, sess := newTurnSession(t, cfg)
 			sess.ProviderID, sess.Model = "fixture", "large"
-			svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+			svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 
 			rows := make([]api.Message, 0, 110)
 			for ord := 1; ord <= 110; ord++ {
@@ -859,7 +860,7 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 					continue
 				}
 				signals = append(signals, m.HostSignalID)
-				if strings.Contains(m.Content, "recall(") {
+				if strings.Contains(m.Content, "sqlite3") || strings.Contains(m.Content, "recall(") {
 					t.Fatalf("stale callable recall guidance leaked: %q", m.Content)
 				}
 				if len(m.ContentParts) > 0 && m.ContentParts[0].Source == api.ContentSourceAuthorityNotice {
@@ -892,7 +893,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	sess.ProviderID, sess.Model = "fixture", "large"
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 
 	rows := make([]api.Message, 0, 110)
 	for ord := 1; ord <= 110; ord++ {
@@ -911,7 +912,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 		}},
 	}))
 
-	earlierNotice, err := omissionNoticeForRecall(t.Context(), true, historyCoverageNoticeID+":61:79", 61, 79)
+	earlierNotice, err := omissionNotice(t.Context(), historyCoverageNoticeID+":61:79", 61, 79, nil)
 	testutil.FailErr(t, "render earlier bounded notice", err)
 	unboundedNotice := api.Message{
 		ID:            historyCoverageNoticeID,
@@ -961,7 +962,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 		t.Fatalf("second notice signal = %q, want 81..99", fitted.Messages[idxBare].HostSignalID)
 	}
 	for _, idx := range []int{idx61, idxBare} {
-		if strings.Contains(fitted.Messages[idx].Content, "recall(") {
+		if strings.Contains(fitted.Messages[idx].Content, "sqlite3") || strings.Contains(fitted.Messages[idx].Content, "recall(") {
 			t.Fatalf("stale callable recall text leaked in notice %s: %q", fitted.Messages[idx].ID, fitted.Messages[idx].Content)
 		}
 	}

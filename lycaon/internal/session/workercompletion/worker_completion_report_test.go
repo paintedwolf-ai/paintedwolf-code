@@ -1,33 +1,29 @@
 package workercompletion_test
 
 import (
-	"strings"
+	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestParseWorkerCompletionReportFromJSONFence(t *testing.T) {
-	raw := "```json\n{\"leg_status\":\"complete\",\"files_modified\":[\"src/a.go\"],\"objectives_met\":[\"added handler\"],\"remaining_risk\":[],\"suggested_next_task\":\"verify tests\",\"brief\":\"Done.\"}\n```"
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
+// submittedReport reads raw as a worker submits it.
+func submittedReport(t testing.TB, raw string) workercompletion.WorkerCompletionReport {
+	t.Helper()
+	var args map[string]any
+	testutil.FailErr(t, "decode report arguments", json.Unmarshal([]byte(raw), &args))
+	report, ok := workercompletion.ReportFromArgs(args)
 	if !ok {
-		t.Fatal("expected parse ok")
+		t.Fatalf("report was not accepted: %s", raw)
 	}
-	if report.LegStatus != "complete" || report.Brief != "Done." {
-		t.Fatalf("report = %+v", report)
-	}
-	if len(report.FilesModified) != 1 || report.FilesModified[0] != "src/a.go" {
-		t.Fatalf("worker-supplied files_modified must be preserved, got %v", report.FilesModified)
-	}
+	return report
 }
 
-func TestParseWorkerCompletionReportFindingPath(t *testing.T) {
+func TestSubmittedReportKeepsFindingPath(t *testing.T) {
 	raw := `{"leg_status":"complete","findings":[{"path":"internal/foo/bar.go","line":42,"excerpt":"return nil","note":"nil guard"}]}`
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, raw)
 	if len(report.Findings) != 1 {
 		t.Fatalf("findings = %+v", report.Findings)
 	}
@@ -43,10 +39,7 @@ func TestNormalizeFindingsKeepsClaimAndStripsSeverityUnlessVulnerability(t *test
 		{"path":"b.go","line":2,"excerpt":"0600","note":"documented","claim":"accepted_residual","severity":"high"},
 		{"path":"c.go","line":3,"excerpt":"listen","note":"loopback only","claim":"model"}
 	]}`
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, raw)
 	if len(report.Findings) != 3 {
 		t.Fatalf("findings = %+v", report.Findings)
 	}
@@ -62,105 +55,18 @@ func TestNormalizeFindingsKeepsClaimAndStripsSeverityUnlessVulnerability(t *test
 	}
 }
 
-func TestParseWorkerCompletionReportOptionalEvidenceHint(t *testing.T) {
+func TestSubmittedReportKeepsEvidenceHint(t *testing.T) {
 	raw := `{"leg_status":"complete","findings":[{"path":"f.go","evidence":"read#1","line":1,"excerpt":"alpha"}]}`
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, raw)
 	if len(report.Findings) != 1 || report.Findings[0].Path != "f.go" || report.Findings[0].Evidence != "read#1" {
 		t.Fatalf("findings = %+v", report.Findings)
 	}
 }
 
 func TestNormalizeFindingsDedupesByPath(t *testing.T) {
-	report, ok := workercompletion.ParseWorkerCompletionReport(`{"leg_status":"complete","findings":[{"path":"a.go","line":1,"excerpt":"x"},{"path":"a.go","line":1,"excerpt":"x"},{"path":"b.go","note":"note-only"}]}`)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, `{"leg_status":"complete","findings":[{"path":"a.go","line":1,"excerpt":"x"},{"path":"a.go","line":1,"excerpt":"x"},{"path":"b.go","note":"note-only"}]}`)
 	if len(report.Findings) != 2 {
 		t.Fatalf("findings = %+v want 2 after dedupe", report.Findings)
-	}
-}
-
-func TestLastCompleteLegReportReadsLatestSuccess(t *testing.T) {
-	report, _, ok := workercompletion.LastCompleteLegReport([]api.Message{
-		{
-			Role: api.MessageRoleTool,
-			ToolResult: &api.ToolResult{
-				Tool:         "complete_leg",
-				ToolArgs:     map[string]any{"leg_status": "partial", "brief": "model input"},
-				WorkerReport: &api.WorkerReportAcceptance{WorkerID: "job", Report: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "first"}, Grounding: &api.CitationGrounding{}},
-				Outcome:      api.ToolResultOutcomeCompleted,
-			},
-		},
-		{
-			Role: api.MessageRoleTool,
-			ToolResult: &api.ToolResult{
-				Tool:         "complete_leg",
-				ToolArgs:     map[string]any{"leg_status": "complete", "brief": "model input"},
-				WorkerReport: &api.WorkerReportAcceptance{WorkerID: "job", Report: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "second"}, Grounding: &api.CitationGrounding{}},
-				Outcome:      api.ToolResultOutcomeCompleted,
-			},
-		},
-	})
-	if !ok || report.LegStatus != "complete" || report.Brief != "second" {
-		t.Fatalf("report = %+v ok=%v", report, ok)
-	}
-}
-
-func TestLastCompleteLegReportSkipsRejected(t *testing.T) {
-	if _, _, ok := workercompletion.LastCompleteLegReport([]api.Message{{
-		Role: api.MessageRoleTool,
-		ToolResult: &api.ToolResult{
-			Tool:     "complete_leg",
-			ToolArgs: map[string]any{"leg_status": "complete", "brief": "nope"},
-			Outcome:  api.ToolResultOutcomeRejected,
-		},
-	}}); ok {
-		t.Fatal("rejected complete_leg must not count")
-	}
-}
-
-func TestLastCompleteLegReportSurvivesCompactedResultBody(t *testing.T) {
-	compacted := "[compacted tool_result — original ~2240 tokens; map + verbatim head/tail below are the working set]\n{\"brief\":\"Triaged the"
-	report, _, ok := workercompletion.LastCompleteLegReport([]api.Message{{
-		Role:    api.MessageRoleTool,
-		Content: compacted,
-		ToolResult: &api.ToolResult{
-			Tool:         "complete_leg",
-			Content:      compacted,
-			WorkerReport: &api.WorkerReportAcceptance{WorkerID: "job", Report: workercompletion.ReportWire(workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Triaged the three security scans.", Findings: []workercompletion.WorkerFinding{{Path: "src/coropa/mcp/primitives.py", Line: 113, Excerpt: "exec(src, ns)"}}}), Grounding: &api.CitationGrounding{}},
-			ToolArgs: map[string]any{
-				"leg_status": "complete",
-				"brief":      "Triaged the three security scans.",
-				"findings": []any{map[string]any{
-					"path":    "src/coropa/mcp/primitives.py",
-					"line":    113,
-					"excerpt": "exec(src, ns)",
-				}},
-			},
-			Outcome: api.ToolResultOutcomeCompleted,
-		},
-	}})
-	if !ok || report.LegStatus != "complete" || report.Brief != "Triaged the three security scans." {
-		t.Fatalf("report = %+v ok=%v", report, ok)
-	}
-	if len(report.Findings) != 1 || report.Findings[0].Path != "src/coropa/mcp/primitives.py" {
-		t.Fatalf("findings = %+v", report.Findings)
-	}
-}
-
-func TestLastCompleteLegReportIgnoresResultBody(t *testing.T) {
-	if _, _, ok := workercompletion.LastCompleteLegReport([]api.Message{{
-		Role: api.MessageRoleTool,
-		ToolResult: &api.ToolResult{
-			Tool:    "complete_leg",
-			Content: `{"leg_status":"complete","brief":"body only"}`,
-			Outcome: api.ToolResultOutcomeCompleted,
-		},
-	}}); ok {
-		t.Fatal("result body must not be parsed as the report")
 	}
 }
 
@@ -168,7 +74,7 @@ func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
 	for _, status := range api.AllCompletionLegStatusValues() {
 		value := string(status)
 		args := map[string]any{"leg_status": value, "brief": "report"}
-		report, ok := workercompletion.ReportFromCompleteLegArgs(args)
+		report, ok := workercompletion.ReportFromArgs(args)
 		if !ok || report.LegStatus != value {
 			t.Fatalf("decode %q: report=%+v ok=%v", value, report, ok)
 		}
@@ -178,49 +84,11 @@ func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
 		{},
 		{"brief": "no status"},
 		{"leg_status": "completed", "brief": "alias"},
+		{"leg_status": "in_progress", "brief": "alias"},
 	} {
-		if _, ok := workercompletion.ReportFromCompleteLegArgs(args); ok {
+		if _, ok := workercompletion.ReportFromArgs(args); ok {
 			t.Fatalf("args %v must not decode", args)
 		}
-	}
-}
-
-func TestWorkerReportPreservesEvaluationInputAndBoundsOnlyParentProjection(t *testing.T) {
-	brief := strings.Repeat("é", 1300)
-	narrative := strings.Repeat("risk ", 80)
-	excerpt := strings.Repeat("x", 400)
-	report, ok := workercompletion.ParseWorkerCompletionReport(`{"leg_status":"complete","brief":"` + brief + `","objectives_met":["` + narrative + `"],"findings":[{"path":"a.go","line":1,"excerpt":"` + excerpt + `"}]}`)
-	if !ok {
-		t.Fatal("report failed to parse")
-	}
-	parent := report.ParentReport()
-	if report.Brief != brief || report.ObjectivesMet[0] != strings.TrimSpace(narrative) || report.Findings[0].Excerpt != excerpt {
-		t.Fatalf("presentation erased evaluation input: %+v", report)
-	}
-	if len([]rune(parent.Brief)) > 1200 || !strings.HasSuffix(parent.Brief, "…") || len([]rune(parent.ObjectivesMet[0])) > 200 {
-		t.Fatalf("parent presentation was not bounded: %+v", parent)
-	}
-	if parent.Findings[0].Excerpt != "" || parent.Findings[0].Path != "a.go" || parent.Findings[0].Line != 1 {
-		t.Fatalf("parent invented an excerpt or lost its location: %+v", parent.Findings)
-	}
-}
-
-func TestParseWorkerCompletionReportRejectsAliasStatus(t *testing.T) {
-	for _, status := range []string{"completed", "in_progress", "in progress", "done"} {
-		if _, ok := workercompletion.ParseWorkerCompletionReport(`{"leg_status":"` + status + `","brief":"done"}`); ok {
-			t.Fatalf("alias %q must not parse", status)
-		}
-	}
-}
-
-func TestParseWorkerCompletionReportRejectsHybrid(t *testing.T) {
-	t.Parallel()
-	raw := `{"leg_status":"complete","brief":"done"}`
-	if _, ok := workercompletion.ParseWorkerCompletionReport(raw); !ok {
-		t.Fatal("expected bare json envelope")
-	}
-	if _, ok := workercompletion.ParseWorkerCompletionReport("Summary\n" + raw); ok {
-		t.Fatal("hybrid prose must not parse")
 	}
 }
 
@@ -297,7 +165,7 @@ func TestEnrichWorkerCompletionReportDischargesVerificationFromHostReceipt(t *te
 	proof := workercompletion.WorkerCompletionProof{
 		ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary(t, "src/a.go"), SourceRevision: "boot:2", SourceRootDigest: "root",
 		InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
-			ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted,
+			ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted,
 			EvidenceKind: "result", EvidenceRef: "message-1", Verdict: "passed",
 			SourceRevision: "boot:2", SourceRootDigest: "root",
 		}},
@@ -318,7 +186,7 @@ func TestEnrichWorkerCompletionReportRejectsStaleVerification(t *testing.T) {
 		workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary(t, "src/a.go"), SourceRevision: "boot:3", SourceRootDigest: "root",
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
-				ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "passed",
+				ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: "passed",
 				SourceRevision: "boot:2", SourceRootDigest: "root",
 			}},
 		}, "complete",
@@ -334,7 +202,7 @@ func TestEnrichWorkerCompletionReportDoesNotTreatFailedVerifyAsSatisfied(t *test
 		workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary(t, "src/a.go"),
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
-				ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "failed",
+				ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: "failed",
 			}},
 		},
 		"complete",

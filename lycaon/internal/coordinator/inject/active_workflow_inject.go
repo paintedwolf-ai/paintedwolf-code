@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -36,12 +35,7 @@ type CoordinatorTurnFrame struct {
 	// Machine is the compiled capability state for this turn.
 	Machine Machine
 	// SessionState is the reading the current request was built from.
-	SessionState          *surface.ImplementSessionState
-	WorkerClaims          await.BatchClaims
-	WorkerNotices         []string
-	WorkerSummaries       []string
-	ObservedWorkerResults []api.WorkerResultRef
-	BatchWakeCount        int
+	SessionState *surface.ImplementSessionState
 	// CloseoutObservations carries the typed snapshot rendered into this
 	// request's synthesis-evidence inject; transient to one assembly call.
 	CloseoutObservations *modelcall.CloseoutObservations

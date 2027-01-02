@@ -54,7 +54,7 @@ func taskPrimaryRoot(task *api.WorkerTask, roots []projectroot.RootRef) (id, dir
 		}
 	}
 	if task != nil {
-		return strings.TrimSpace(task.WorkspaceRootID), strings.TrimSpace(task.WorkspacePath)
+		return task.WorkspaceRootID, task.WorkspacePath
 	}
 	return "", ""
 }
@@ -140,21 +140,20 @@ func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, r
 // ApplyTaskCheckpoint joins a validated checkpoint preview and its Git ref effects to the
 // promotion transaction. It computes no preview itself and verifies freshness and target
 // observations before writing.
-func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, preview *checkpoint.PromotionPreview) error {
+func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, preview *checkpoint.PromotionPreview) (*checkpoint.PromotionJournalRecord, error) {
 	if preview == nil || task == nil || preview.SourceCheckpointID() == "" {
-		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	sourceID := preview.SourceCheckpointID()
 	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID)
 	if err != nil {
-		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if !ok {
-		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if err := RevalidateTaskCheckpointPreview(ctx, task, roots, preview); err != nil {
-		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	_, err = txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + sourceID, Preview: preview, ImportGitRefs: true})
-	return err
+	return txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + sourceID, Preview: preview, ImportGitRefs: true})
 }

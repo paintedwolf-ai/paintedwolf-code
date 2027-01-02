@@ -123,35 +123,6 @@ func (q *Queries) InsertFullPass(ctx context.Context, arg InsertFullPassParams) 
 	return err
 }
 
-const listFullPassIDsWithoutRoots = `-- name: ListFullPassIDsWithoutRoots :many
-SELECT id FROM security_full_passes
-WHERE canonical_path = ?1 AND required_roots_json = '[]'
-ORDER BY id
-`
-
-func (q *Queries) ListFullPassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listFullPassIDsWithoutRoots, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listFullPassMemberObligations = `-- name: ListFullPassMemberObligations :many
 WITH filter AS (
   SELECT
@@ -736,7 +707,7 @@ func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunI
 }
 
 const listFullPassesInOrder = `-- name: ListFullPassesInOrder :many
-SELECT p.id, p.scanners_json, p.required_roots_json, p.start_order,
+SELECT p.id, p.canonical_path, p.scanners_json, p.required_roots_json, p.start_order,
        CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
 FROM security_full_passes AS p
 WHERE p.id IN (
@@ -745,47 +716,24 @@ WHERE p.id IN (
     SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(?1 AS TEXT)
     UNION
     SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?1 AS TEXT)
-  )
-  AND (?2 IS NULL
-    OR (json_valid(p.required_roots_json)
-      AND json_type(p.required_roots_json) = 'array'
-      AND EXISTS (
-        SELECT 1 FROM json_each(p.required_roots_json) AS root
-        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = ?2
-          AND (CAST(?3 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(?3 AS TEXT))
-          AND (CAST(?4 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(?4 AS TEXT))
-      ))
-    OR p.canonical_path = ?5 AND p.required_roots_json = '[]')
+)
 ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
 `
 
-type ListFullPassesInOrderParams struct {
-	ScanID        string      `json:"scan_id"`
-	ProjectID     interface{} `json:"project_id"`
-	RootID        string      `json:"root_id"`
-	Incarnation   string      `json:"incarnation"`
-	CanonicalPath string      `json:"canonical_path"`
-}
-
 type ListFullPassesInOrderRow struct {
 	ID                string `json:"id"`
+	CanonicalPath     string `json:"canonical_path"`
 	ScannersJson      string `json:"scanners_json"`
 	RequiredRootsJson string `json:"required_roots_json"`
 	StartOrder        int64  `json:"start_order"`
 	EffectiveAt       string `json:"effective_at"`
 }
 
-// The one definition of which passes a project or folder has, and of their order,
-// newest first. No project selects every pass. A pass recorded without its roots
-// belongs to its folder. A scan id selects through the indexes of that scan alone.
-func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesInOrderParams) ([]ListFullPassesInOrderRow, error) {
-	rows, err := q.db.QueryContext(ctx, listFullPassesInOrder,
-		arg.ScanID,
-		arg.ProjectID,
-		arg.RootID,
-		arg.Incarnation,
-		arg.CanonicalPath,
-	)
+// Every pass, newest first, or with a scan id those that hold that scan, found
+// through its indexes alone. Which project or folder a pass belongs to is decided
+// where its roots are read.
+func (q *Queries) ListFullPassesInOrder(ctx context.Context, scanID string) ([]ListFullPassesInOrderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassesInOrder, scanID)
 	if err != nil {
 		return nil, err
 	}
@@ -795,6 +743,7 @@ func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesI
 		var i ListFullPassesInOrderRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.CanonicalPath,
 			&i.ScannersJson,
 			&i.RequiredRootsJson,
 			&i.StartOrder,

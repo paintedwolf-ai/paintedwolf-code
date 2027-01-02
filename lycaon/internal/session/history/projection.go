@@ -54,7 +54,13 @@ func (m *Service) projectSnapshotMode(ctx context.Context, sess *api.Session, re
 			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
 	}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
+	}
+	if sc, ok := m.Compactor.(*compaction.SimpleCompactor); ok && refresh && !preview && m.viewRepair(sc.WithConfig(cfg)).run(ctx, sess) {
+		m.Schedule(ctx, sess)
+	}
 	bounds := canonicalTailBounds(cfg)
 	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, bounds.maxRows)
 	if err != nil {
@@ -64,10 +70,16 @@ func (m *Service) projectSnapshotMode(ctx context.Context, sess *api.Session, re
 }
 
 // Fit assembles prompt history and schedules durable compaction.
-func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, compaction.CompactionReport, error) {
-	assembled, report := m.Assemble(ctx, sess, history, surfaceID)
+func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Message) ([]api.Message, compaction.CompactionReport, error) {
+	assembled, report, err := m.Assemble(ctx, sess, history)
+	if err != nil {
+		return nil, compaction.CompactionReport{}, err
+	}
 	if m.Compactor != nil {
-		cfg := m.compactionConfig(ctx, sess)
+		cfg, err := m.compactionConfig(ctx, sess)
+		if err != nil {
+			return nil, compaction.CompactionReport{}, err
+		}
 		// Per-call fitting does not lower the durable retry threshold.
 		est := m.BudgetTokens(ctx, sess, report.TokensBefore)
 		if est >= cfg.HardCeilingTokens {
@@ -120,21 +132,23 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 	if m == nil || sess == nil || view == nil || view.Generation < sess.CompactionGeneration {
 		return appliedViewResult{messages: history}
 	}
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return appliedViewResult{messages: history}
+	}
 	origGen := sess.CompactionGeneration
 	if !preview {
 		sess.CompactionGeneration = view.Generation
 	}
-	cfg := m.compactionConfig(ctx, sess)
 	if restored, tailMark, tailDim, shortened, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
 		return appliedViewResult{messages: restored, view: view, tail: tailMark, tailDim: tailDim, shortenedOrds: shortened}
 	}
-	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
 	if view.Continuation != nil {
 		record := messageview.CloneContinuation(view.Continuation)
 		record.Window = cfg.ModelContextWindow
 		record.Receiver = sess.Model
-		text, renderErr := compaction.RenderContinuation(ctx, record, recall, 0)
+		text, renderErr := compaction.RenderContinuation(ctx, record, 0)
 		if renderErr != nil {
 			if !preview {
 				sess.CompactionGeneration = origGen
@@ -153,7 +167,7 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 	} else {
 		workStart, workMark, workDim, _ = m.cutoffs.holdWorkingSetMark(key, sess.ID, history, alloc)
 	}
-	out, shortened, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
+	out, shortened, err := spliceView(ctx, history, view, continuationText, workStart)
 	if err != nil {
 		if !preview {
 			sess.CompactionGeneration = origGen
@@ -167,7 +181,7 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 // replaced range, keeping the request intent and coverage notices in place.
 // It also returns the sorted canonical ordinals taken from view in shortened
 // form so cutoff transition receipts can authorize only those in-place changes.
-func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64, recall bool) ([]api.Message, []int64, error) {
+func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64) ([]api.Message, []int64, error) {
 	byID := make(map[string]api.Message, len(history))
 	for _, msg := range history {
 		byID[msg.ID] = msg
@@ -252,7 +266,7 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 	combined := append(append(out, within...), tail...)
 	if len(notices) > 0 {
 		effectiveCovered := viewEffectiveCoveredThrough(view, history)
-		postNotices, noticeErr := postViewOmissionNotices(ctx, recall, notices, effectiveCovered, combined)
+		postNotices, noticeErr := postViewOmissionNotices(ctx, notices, effectiveCovered, combined)
 		if noticeErr != nil {
 			return nil, nil, noticeErr
 		}

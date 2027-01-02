@@ -74,7 +74,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: "string"
           type: string
@@ -94,11 +103,14 @@ components:
         changed_omitted:
           type: integer
           minimum: 0
+        missing_work:
+          x-go-pointer: true
+          $ref: worker.yaml#/components/schemas/WorkerMissingWork
         reservations:
           type: array
           items:
             type: string
-          description: Repo-relative paths the worker's live round holds with handoff_reserve.
+          description: Repo-relative paths held in path_reservations by the worker's live round.
     BoardForensicWorkers:
       x-go-generate: true
       type: object
@@ -159,10 +171,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromoteJobPathStatus
         overlay_merge_plan:
           x-go-pointer: true
           $ref: board.yaml#/components/schemas/OverlayMergePlan
@@ -521,45 +529,22 @@ components:
           type: array
           items:
             type: string
-        clean_paths:
-          type: array
-          items:
-            type: string
-        conflict_paths:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
-        promote_after:
-          description: Handles of results that must land before this one is clean.
-          type: array
-          items:
-            type: string
-            format: uuid
-        blocked_by:
-          description: Handles of results this one must land before.
-          type: array
-          items:
-            type: string
-            format: uuid
-        preview_stale:
-          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
-      required:
-      - pending_count
       additionalProperties: false
       properties:
+        unreadable:
+          type: string
+          description: Reason the pending results are unavailable. No counts or paths accompany it.
+        unreadable_workers:
+          type: array
+          description: Names of workers whose pending results could not be read. The counts and paths cover the others.
+          items:
+            type: string
         pending_count:
           type: integer
           minimum: 0
-        promote_sequence:
-          description: Result handles in landing order.
-          type: array
-          items:
-            type: string
         shared_paths:
           type: array
           items:

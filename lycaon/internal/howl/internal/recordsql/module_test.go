@@ -22,10 +22,37 @@ type recorded struct {
 	reqs  map[recordrelations.Name][]recordrelations.Request
 }
 
+func fakeFieldString(t *testing.T) func(rel recordrelations.Name, field string) string {
+	t.Helper()
+	allowed := map[string]map[string]string{}
+	for _, list := range [](func() ([]schema.Object, error)){schema.Objects, schema.Records} {
+		objects, err := list()
+		testutil.FailErr(t, "schema", err)
+		for _, o := range objects {
+			cols := map[string]string{}
+			for _, c := range o.Columns {
+				if len(c.Allowed) > 0 {
+					cols[goName(c.Name)] = c.Allowed[0]
+				}
+			}
+			if len(cols) > 0 {
+				allowed[o.Name] = cols
+			}
+		}
+	}
+	return func(rel recordrelations.Name, field string) string {
+		if v := allowed[string(rel)][field]; v != "" {
+			return v
+		}
+		return "x"
+	}
+}
+
 // fakeReaders binds every reader slot. Each returns one row with every
 // column set, so a value taken from it is never NULL.
 func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 	t.Helper()
+	fieldStr := fakeFieldString(t)
 	readers := &recordrelations.Readers{}
 	v := reflect.ValueOf(readers).Elem()
 	for _, rel := range catalogRelations(t) {
@@ -48,7 +75,7 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 				}
 				switch target.Kind() {
 				case reflect.String:
-					target.SetString("x")
+					target.SetString(fieldStr(name, rowType.Field(i).Name))
 				case reflect.Bool:
 					target.SetBool(false)
 				default:
@@ -212,7 +239,7 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 			t.Fatalf("%s example called its reader %d times", rel.Name, rec.calls[rel.Name])
 		}
 		got := rec.reqs[rel.Name][0].Equal
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			if got[q.Column] != "x" && got[q.Column] != int64(1) {
 				t.Errorf("%s example did not pass %s: %v", rel.Name, q.Column, got)
 			}
@@ -237,7 +264,15 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		for i := range values {
 			values[i] = "'x'"
 		}
-		query := "SELECT " + strings.Join(rel.Arguments, ", ") + " FROM " + string(rel.Name) + "(" + strings.Join(values, ", ") + ")"
+		// A required column that is not an argument is pinned beside them.
+		pinned, pins := " WHERE TRUE", 0
+		for _, q := range rel.Requires {
+			if !slices.Contains(rel.Arguments, q.Column) {
+				pinned += " AND " + q.Column + " = 'x'"
+				pins++
+			}
+		}
+		query := "SELECT " + strings.Join(rel.Arguments, ", ") + " FROM " + string(rel.Name) + "(" + strings.Join(values, ", ") + ")" + pinned
 		got, err := firstRow(ctx, c, query, len(rel.Arguments))
 		testutil.FailErr(t, query, err)
 		for i, v := range got {
@@ -245,7 +280,7 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 				t.Errorf("%s argument %s read back %v", rel.Name, rel.Arguments[i], v)
 			}
 		}
-		if req := rec.reqs[rel.Name]; len(req) != 1 || len(req[0].Equal) != len(rel.Arguments) {
+		if req := rec.reqs[rel.Name]; len(req) != 1 || len(req[0].Equal) != len(rel.Arguments)+pins {
 			t.Errorf("%s reader requests %v", rel.Name, req)
 		}
 		m.End()
@@ -265,7 +300,7 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 				malformed := slices.Clone(values)
 				malformed[i] = bad
 				m.Begin(ctx)
-				_, err := drain(ctx, c, "SELECT * FROM "+string(rel.Name)+"("+strings.Join(malformed, ", ")+")")
+				_, err := drain(ctx, c, "SELECT * FROM "+string(rel.Name)+"("+strings.Join(malformed, ", ")+")"+pinned)
 				var refused *recordrelations.FilterRequiredError
 				if err == nil || !errors.As(m.Failure(), &refused) || refused.Column != arg {
 					t.Errorf("%s(%s=%s): err %v failure %v", rel.Name, arg, bad, err, m.Failure())
@@ -277,6 +312,46 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		}
 		if len(rec.reqs[rel.Name]) != 1 {
 			t.Errorf("%s reader ran for a malformed argument", rel.Name)
+		}
+	}
+}
+
+// LIKE and GLOB patterns on a relation's pattern column reach its reader,
+// together with the columns the statement reads. SQLite still applies them.
+func TestPatternsAndColumnsReachTheReader(t *testing.T) {
+	ctx := t.Context()
+	var seen []recordrelations.Request
+	m, c := openRecordsWithReaders(t, &recordrelations.Readers{
+		ObservedFiles: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservedFilesRow, []recordrelations.Incomplete, error) {
+			seen = append(seen, req)
+			return []recordrelations.ObservedFilesRow{{Path: "dist/a.js", Kind: "file"}, {Path: "src/a.go", Kind: "file"}}, nil, nil
+		},
+	})
+	for where, want := range map[string][]recordrelations.Pattern{
+		"path LIKE 'dist/%'":                       {{Text: "dist/%"}},
+		"path GLOB 'dist/*'":                       {{Text: "dist/*", Glob: true}},
+		"path LIKE 'dist/%' AND path GLOB '*.js'":  {{Text: "dist/%"}, {Text: "*.js", Glob: true}},
+		"kind LIKE 'file%' AND path = 'dist/a.js'": nil,
+		// The reader would not learn which character escapes a wildcard.
+		`path LIKE 'dist/a!.%' ESCAPE '!'`: nil,
+	} {
+		seen = nil
+		m.Begin(ctx)
+		m.SetReadColumns(map[string]map[string]bool{"observed_files": {"path": true, "kind": true}})
+		n, err := drain(ctx, c, "SELECT path FROM observed_files WHERE "+where)
+		m.End()
+		testutil.FailErr(t, where, err)
+		if n != 1 || len(seen) != 1 || len(seen[0].Patterns) != len(want) {
+			t.Errorf("%s: %d rows, requests %+v", where, n, seen)
+			continue
+		}
+		for _, pattern := range want {
+			if !slices.Contains(seen[0].Patterns, pattern) {
+				t.Errorf("%s: patterns %+v, want %+v", where, seen[0].Patterns, want)
+			}
+		}
+		if !seen[0].Reads("kind") || seen[0].Reads("size") {
+			t.Errorf("%s: columns %v", where, seen[0].Columns)
 		}
 	}
 }
@@ -513,6 +588,42 @@ func TestABoundedStatementKeepsItsLimitFromTheReader(t *testing.T) {
 				}
 				if bounded := where != ""; bounded != (len(asked.Above) > 0) || bounded == (asked.First != nil) {
 					t.Fatalf("%s: the reader was told %+v", rest, asked)
+				}
+			}
+		}
+	}
+}
+
+// The module asks the same rule as statement admission, so a read that reaches
+// it runs a reader exactly when the session may read the relation.
+func TestAReaderRunsOnlyWithinReach(t *testing.T) {
+	ctx := t.Context()
+	reaches := map[string]*recordrelations.Reach{
+		"none":                 {Kinds: map[recordrelations.Kind]bool{}},
+		"all":                  {Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true},
+		"without commands":     {Kinds: recordrelations.AllKinds()},
+		"records only":         {Kinds: recordrelations.AllKinds(), CommandScope: recordrelations.CommandScopeRecords, RootRelations: []string{"scans"}},
+		"a worker":             {Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true, SessionID: "s", WorkerID: "w"}},
+		"a tool was left out":  {Kinds: recordrelations.AllKinds(), Withheld: map[recordrelations.Name]bool{recordrelations.Secrets: true, recordrelations.GitRefs: true}},
+		"records of the shell": {Kinds: map[recordrelations.Kind]bool{recordrelations.SandboxKind: true}},
+	}
+	for name, reach := range reaches {
+		for _, records := range []bool{false, true} {
+			rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+			m, c := openRecords(t, rec)
+			m.BindReach("main", reach, records)
+			for _, rel := range catalogRelations(t) {
+				if rel.Name == recordrelations.Coverage {
+					continue
+				}
+				m.Begin(ctx)
+				_, err := drain(ctx, c, "SELECT count(*) FROM "+string(rel.Name)+whereClauseForRequires(t, rel))
+				failure := m.Failure()
+				m.End()
+				allowed, _ := reach.CanReadObject(string(rel.Name), !records)
+				var refused *recordrelations.NotAvailableError
+				if errors.As(failure, &refused) == allowed || (err == nil) != allowed || (rec.calls[rel.Name] > 0) != allowed {
+					t.Errorf("%s, records database %v, %s: %d reads, %v; allowed %v", name, records, rel.Name, rec.calls[rel.Name], err, allowed)
 				}
 			}
 		}

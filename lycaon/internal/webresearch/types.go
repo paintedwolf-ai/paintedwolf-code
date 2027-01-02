@@ -19,9 +19,10 @@ type WebHit struct {
 	// Empty Date means the source supplied no publication or modification date.
 	Date     string `json:"date,omitempty"`
 	Provider string `json:"provider"`
+	thin     bool
 }
 
-// SkippedProvider records a provider that did not run.
+// SkippedProvider records a provider that gave the search nothing.
 type SkippedProvider struct {
 	Provider string        `json:"provider"`
 	Reason   OutcomeReason `json:"reason"`
@@ -37,8 +38,8 @@ type WebSearchResult struct {
 	ProvidersSkipped []SkippedProvider `json:"providers_skipped"`
 	Partial          bool              `json:"partial"`
 	Error            string            `json:"error,omitempty"`
-	// FallbackEmptyCount counts fallback providers that ran when no provider
-	// found a hit.
+	// FallbackEmptyCount counts the fallback providers that were asked when no
+	// provider found a hit.
 	FallbackEmptyCount int `json:"fallback_empty_count,omitempty"`
 	// RepeatSearch marks a whole-search cache hit for the same normalized query.
 	RepeatSearch bool `json:"repeat_search,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRoundNoticeIsAddressedByRoundProvenance(t *testing.T) {
@@ -19,20 +20,24 @@ func TestRoundNoticeIsAddressedByRoundProvenance(t *testing.T) {
 		return "", 0, "", 0, false, nil
 	}
 	w := &Workers{RoundProvenance: prov}
-	got := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-4"})
+	got, err := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-4"})
+	testutil.FailErr(t, "address the notice", err)
 	if got.Worker != "builder" || got.RoundOrdinal != 4 || got.WorkflowWorkID != "work-auth" || got.LatestMessageSeq != 9 {
 		t.Fatalf("provenance facts = %+v", got)
 	}
-	kept := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-4", WorkflowWorkID: "work-own"})
+	kept, err := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-4", WorkflowWorkID: "work-own"})
+	testutil.FailErr(t, "address a workflow's notice", err)
 	if kept.WorkflowWorkID != "work-own" {
 		t.Fatalf("workflow work id = %q, want the notice's own", kept.WorkflowWorkID)
 	}
-	for _, job := range []string{"job-locked", "job-none"} {
-		if got := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: job}); got.Worker != "" || got.LatestMessageSeq != 0 {
-			t.Fatalf("%s facts = %+v, want none", job, got)
-		}
+	if none, err := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-none"}); err != nil || none.Worker != "" || none.LatestMessageSeq != 0 {
+		t.Fatalf("facts of an unknown job = %+v, %v, want none", none, err)
 	}
-	if got := (&Workers{}).addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-4"}); got.Worker != "" {
-		t.Fatalf("no provenance source facts = %+v", got)
+	// A round that cannot be read would be recorded as another one.
+	if _, err := w.addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-locked"}); err == nil {
+		t.Fatal("a notice was addressed without its round")
+	}
+	if none, err := (&Workers{}).addressed(t.Context(), kick.WorkerRoundNoticeFacts{JobID: "job-4"}); err != nil || none.Worker != "" {
+		t.Fatalf("facts without a provenance source = %+v, %v", none, err)
 	}
 }

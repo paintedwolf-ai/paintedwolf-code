@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -56,7 +55,7 @@ func TestCommandApprovalWildcardDenyE2E(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "remove stale container"); err != nil {
 		testutil.FailErr(t, "Prompt", err)
@@ -97,7 +96,7 @@ func TestCommandApprovalWildcardAskSSEMetadataE2E(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	// Checkpoint events use the project ID as their routing key.
 	ch, unsub, err := h.MemoryHub().Subscribe(ctx, events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})
@@ -110,16 +109,7 @@ func TestCommandApprovalWildcardAskSSEMetadataE2E(t *testing.T) {
 		done <- err
 	}()
 
-	var checkpointID string
-	testutil.WaitFor(t, "the command approval is pending", func() bool {
-		kind := wire.CheckpointKindToolApproval
-		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, &kind)
-		if err == nil && len(pending) == 1 {
-			checkpointID = pending[0].ID
-			return true
-		}
-		return false
-	})
+	checkpointID := wiring.WaitForCard(ctx, t, h, sess.ID, wire.CheckpointKindToolApproval, done).ID
 
 	var sawMatch bool
 	testutil.WaitFor(t, "the checkpoint event arrives", func() bool {

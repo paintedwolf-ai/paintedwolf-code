@@ -2,10 +2,12 @@ package blueprints
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -161,7 +163,9 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 		if err != nil {
 			return err
 		}
-		phase, _ = manifest.PhaseByID(active.CurrentPhase)
+		if phase, err = manifest.CurrentPhase(active); err != nil {
+			return err
+		}
 	}
 	awaiting, err := m.Approvals.AwaitsHumanApproval(ctx, active, vars)
 	if err != nil {
@@ -173,24 +177,18 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 		return err
 	}
 	existing, found := findBlueprintTranscriptMessageForRun(msgs, blueprintPath, active.ID)
-	// A rewrite of a blueprint already offered for approval needs a fresh decision.
-	changed := written && found && existing.Blueprint != nil && existing.Blueprint.CanApprove
-	metaCopy := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changed)
 	if found {
-		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && existing.Blueprint != nil && *existing.Blueprint == metaCopy {
-			return nil
-		}
-		patch := existing
-		patch.Content = blueprint.Content
-		patch.Blueprint = &metaCopy
-		patch.Kind = api.MessageKindBlueprint
-		if _, err := m.TranscriptStore.UpdateMessage(ctx, active.SessionID, existing.ID, patch); err != nil {
-			return err
-		}
-		m.Transcript.PublishPatch(ctx, active.SessionID, patch)
-		return nil
+		return m.changeCard(ctx, active.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
+			// A rewrite of a blueprint already offered for approval needs a fresh decision.
+			changed := written && msg.Blueprint != nil && msg.Blueprint.CanApprove
+			meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changed)
+			before := *msg
+			msg.Content, msg.Blueprint, msg.Kind = blueprint.Content, &meta, api.MessageKindBlueprint
+			return !reflect.DeepEqual(before, *msg), nil
+		})
 	}
 
+	meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, false)
 	msg := api.Message{
 		ID:            uuid.NewString(),
 		Role:          api.MessageRoleAssistant,
@@ -198,8 +196,17 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 		Visibility:    api.MessageVisibilityTranscript,
 		Content:       blueprint.Content,
 		WorkflowRunID: active.ID,
-		Blueprint:     &metaCopy,
+		Blueprint:     &meta,
 		CreatedAt:     time.Now().UTC(),
 	}
 	return m.Transcript.Append(ctx, active.SessionID, msg)
+}
+
+func (m *Service) changeCard(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) error {
+	stored, changed, err := m.TranscriptStore.ChangeMessage(ctx, sessionID, messageID, change)
+	if err != nil || !changed {
+		return err
+	}
+	m.Transcript.PublishPatch(ctx, sessionID, stored)
+	return nil
 }

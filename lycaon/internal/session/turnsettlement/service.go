@@ -18,10 +18,10 @@ import (
 
 type Sessions interface {
 	Get(context.Context, string) (*api.Session, error)
-	SetSessionStatus(context.Context, string, api.SessionStatus) error
+	SetSessionIdle(context.Context, string, api.SessionIdleDisposition) error
 }
 type Gate interface {
-	InProgress(context.Context, string) bool
+	InProgress(context.Context, string) (bool, error)
 }
 type WorkflowDomains struct {
 	Phases  WorkflowPhases
@@ -61,9 +61,11 @@ type Service struct {
 	projectSandboxReconcile     ProjectSandboxReconcile
 	deferredTurnSettlement      deferredTurnSettlementStore
 	deferredWorkflowCompletions sync.Map
-	engineStopping              atomic.Bool
-	Clocks                      *turnclock.Service
-	notices                     map[string]string
+	// awaitingStopEnd holds the sessions to settle once a running stop ends.
+	awaitingStopEnd sync.Map
+	engineStopping  atomic.Bool
+	Clocks          *turnclock.Service
+	notices         map[string]string
 }
 
 func New(store Sessions, gate Gate, prompt *promptstate.MutexRegistry, status *execution.Status, workspace Workspace, batch *batchcontrol.Service) *Service {
@@ -77,20 +79,14 @@ func (m *Service) SetWorkflowSource(source *loopwake.WorkflowDomains) {
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }
 func (m *Service) SetProgress(p Progress)                        { m.progress = p }
 
-func (m *Service) Defer(sessionID string, disposition api.SessionIdleDisposition) {
-	m.deferredTurnSettlement.put(sessionID, disposition)
-}
 func (m *Service) Pending(sessionID string) bool {
 	m.deferredTurnSettlement.mu.Lock()
 	defer m.deferredTurnSettlement.mu.Unlock()
 	_, ok := m.deferredTurnSettlement.bySession[sessionID]
 	return ok
 }
-func (m *Service) PendingWorkflow(sessionID string) bool {
-	_, ok := m.deferredWorkflowCompletions.Load(sessionID)
-	return ok
-}
 func (m *Service) Forget(sessionID string) {
 	m.deferredTurnSettlement.remove(sessionID)
 	m.deferredWorkflowCompletions.Delete(sessionID)
+	m.awaitingStopEnd.Delete(sessionID)
 }

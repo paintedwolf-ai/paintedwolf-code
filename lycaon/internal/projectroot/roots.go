@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -40,8 +41,8 @@ func (root RootRef) PythonVariable() string {
 // DisplayPath renders a ledger (root, relative path) pair in the canonical
 // display spelling for a session: bare off the session's active root,
 // @label-qualified off any other attached root, and unqualified when the root
-// is unknown. A bare path whose first segment starts with "@" is written
-// "./@…" so it cannot read as a label.
+// is unknown. A bare path whose first segment reads as a folder address is
+// written "./…" so it names the file.
 func DisplayPath(roots []RootRef, activeRootID, rootID, rel string) string {
 	for _, root := range roots {
 		if root.ID == rootID && root.Outside {
@@ -60,7 +61,7 @@ func attachedDisplayPath(root RootRef, activeID, rel string) string {
 		rel = "."
 	}
 	if root.ID == activeID || root.Label == "" {
-		if strings.HasPrefix(rel, "@") {
+		if IsFolderAddress(rel) {
 			return "./" + rel
 		}
 		return rel
@@ -105,6 +106,11 @@ const WorkerBranchRootID = "worker-branch"
 // never maps onto project roots: a sandbox copy, a private Git seed or a mount
 // probe.
 const SingleRootID = "primary"
+
+// OutsideRepositoryRootID identifies a Git repository outside every attached
+// folder while an operation works in it. Such a root is External: it holds no
+// project identity, history or instructions.
+const OutsideRepositoryRootID = "outside-repository"
 
 var (
 	ErrNoProjectRoots   = errors.New("project has no folder roots")
@@ -171,6 +177,19 @@ func PrimaryRoot(roots []RootRef) (RootRef, error) {
 	return primary, nil
 }
 
+// WithPrimary returns roots with rootID as the primary one, or as they are when
+// they do not hold it.
+func WithPrimary(roots []RootRef, rootID string) []RootRef {
+	if _, ok := RootRefByID(roots, rootID); !ok {
+		return roots
+	}
+	out := slices.Clone(roots)
+	for i := range out {
+		out[i].IsPrimary = out[i].ID == rootID
+	}
+	return out
+}
+
 // ActiveRoot resolves workspace_root_id against roots, defaulting to primary.
 func ActiveRoot(roots []RootRef, activeRootID string) (RootRef, error) {
 	if len(roots) == 0 {
@@ -188,27 +207,49 @@ func ActiveRoot(roots []RootRef, activeRootID string) (RootRef, error) {
 	return PrimaryRoot(roots)
 }
 
-// IsUnionDiscoveryPath reports whether find/grep/list_dir should walk every root.
-func IsUnionDiscoveryPath(path string) bool {
-	p := path
-	return p == "" || p == "." || p == "./"
+// ResolveAbs maps a model path to an absolute filesystem path under a project
+// root. @label/path and $variable/path name an attached folder; a $name no
+// folder carries is an ordinary file name.
+func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root RootRef, err error) {
+	chosen, rel, err := addressed(roots, activeRootID, path)
+	if err != nil {
+		return "", RootRef{}, err
+	}
+	abs, err = resolveUnderRoot(chosen.Path, rel)
+	if err != nil {
+		return "", RootRef{}, err
+	}
+	return abs, chosen, nil
 }
 
-// ResolveAbs maps a model path to an absolute filesystem path under a project root.
-func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root RootRef, err error) {
+// LeadsTo is where a model path leads, also outside the folder that it starts
+// from. It is empty for a path that names no folder.
+func LeadsTo(roots []RootRef, activeRootID, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	chosen, rel, err := addressed(roots, activeRootID, path)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(chosen.Path, rel)
+}
+
+// addressed splits a model path into the folder that it names and the rest.
+func addressed(roots []RootRef, activeRootID, path string) (chosen RootRef, rel string, err error) {
 	if len(roots) == 0 {
-		return "", RootRef{}, ErrNoProjectRoots
+		return RootRef{}, "", ErrNoProjectRoots
 	}
 	if strings.ContainsRune(path, 0) {
-		return "", RootRef{}, fmt.Errorf("path contains NUL byte")
+		return RootRef{}, "", fmt.Errorf("path contains NUL byte")
 	}
 	raw := path
 	if raw == "" {
-		return "", RootRef{}, ErrNoProjectRoots
+		return RootRef{}, "", ErrNoProjectRoots
 	}
-
-	var rel string
-	var chosen RootRef
+	if expanded, matched, expandErr := ExpandVariableAddress(roots, raw); matched && expandErr == nil {
+		raw = expanded
+	}
 
 	if strings.HasPrefix(raw, "@") {
 		rest := strings.TrimPrefix(raw, "@")
@@ -219,11 +260,11 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 			rel = strings.TrimPrefix(rest[slash:], "/")
 		}
 		if label == "" {
-			return "", RootRef{}, fmt.Errorf("%w: %q", ErrUnknownRootLabel, raw)
+			return RootRef{}, "", fmt.Errorf("%w: %q", ErrUnknownRootLabel, raw)
 		}
 		chosen, err = rootByLabel(roots, label)
 		if err != nil {
-			return "", RootRef{}, err
+			return RootRef{}, "", err
 		}
 		if rel == "" {
 			rel = "."
@@ -232,12 +273,12 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 		clean := filepath.Clean(raw)
 		chosen, rel, err = rootForAbsolute(roots, clean)
 		if err != nil {
-			return "", RootRef{}, err
+			return RootRef{}, "", err
 		}
 	} else {
 		chosen, err = ActiveRoot(roots, activeRootID)
 		if err != nil {
-			return "", RootRef{}, err
+			return RootRef{}, "", err
 		}
 		rel = strings.TrimPrefix(filepath.Clean(raw), "."+string(os.PathSeparator))
 		if rel == "." {
@@ -245,11 +286,7 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 		}
 	}
 
-	abs, err = resolveUnderRoot(chosen.Path, rel)
-	if err != nil {
-		return "", RootRef{}, err
-	}
-	return abs, chosen, nil
+	return chosen, rel, nil
 }
 
 func rootByLabel(roots []RootRef, label string) (RootRef, error) {

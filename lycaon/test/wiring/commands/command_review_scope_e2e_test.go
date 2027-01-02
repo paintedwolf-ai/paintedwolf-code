@@ -10,18 +10,20 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// A stored review rule names a mutating tool. Each command form reaches the review
-// under its own identity, so a rule for it holds the change and a rule for another
-// tool does not.
-func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
+// A stored review rule names a mutating tool. It holds the changes that tool
+// makes, a rule for a retired editing operation holds the command that replaced
+// it, and a rule for another tool holds neither.
+func TestReviewRuleScopedToAToolHoldsItsChanges(t *testing.T) {
+	const sed, yq = "sed -i s/old/new/ a.txt", "yq -i '.a = 2' a.json"
 	forms := []struct{ tool, other, file, seed, command string }{
-		{"edit", "replace_lines", "a.txt", "old\n", "edit --path a.txt --old-string old --new-string new"},
-		{"replace_lines", "edit", "a.txt", "old\n", "replace-lines --path a.txt --start 1 --end 1 --content new"},
-		{"code_rewrite", "jq_edit", "a.go", "package a\n\nfunc Old() {}\n", "code-rewrite --pattern Old --rewrite New --path a.go"},
-		{"jq_edit", "code_rewrite", "a.json", "{\"a\":1}\n", "jq-edit --path a.json --query '.a = 2'"},
+		{"write", "restore_version", "a.txt", "old\n", sed},
+		{"edit", "restore_version", "a.txt", "old\n", sed},
+		{"replace_lines", "restore_version", "a.txt", "old\n", sed},
+		{"jq_edit", "restore_version", "a.json", "{\"a\":1}\n", yq},
 	}
 	for _, form := range forms {
 		t.Run(form.tool+"/held", func(t *testing.T) {
@@ -31,22 +33,8 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it")
 				done <- err
 			}()
-			kind := wire.CheckpointKindContentApply
-			var card string
-			testutil.WaitFor(t, "the content apply card is pending", func() bool {
-				select {
-				case err := <-done:
-					testutil.FailErr(t, "prompt", err)
-					t.Fatal("the turn ended without a content_apply card")
-				default:
-				}
-				pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, &kind)
-				if err != nil || len(pending) == 0 {
-					return false
-				}
-				card = pending[0].ID
-				return true
-			})
+			const kind = wire.CheckpointKindContentApply
+			card := wiring.WaitForCard(t.Context(), t, run.h, run.session, kind, done).ID
 			if got := run.read(t); got != form.seed {
 				t.Fatalf("file changed before the decision: %q", got)
 			}
@@ -79,22 +67,8 @@ func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 		_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it")
 		done <- err
 	}()
-	kind := wire.CheckpointKindContentApply
-	var card string
-	testutil.WaitFor(t, "the content apply card is pending", func() bool {
-		select {
-		case err := <-done:
-			testutil.FailErr(t, "prompt", err)
-			t.Fatal("the turn ended without a content_apply card")
-		default:
-		}
-		pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, &kind)
-		if err != nil || len(pending) == 0 {
-			return false
-		}
-		card = pending[0].ID
-		return true
-	})
+	const kind = wire.CheckpointKindContentApply
+	card := wiring.WaitForCard(t.Context(), t, run.h, run.session, kind, done).ID
 	_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, t.Context()), run.session, card, kind, nil, &hitl.ContentApplyResolve{
 		Decision: wire.ContentApplyReject,
 	})
@@ -105,8 +79,51 @@ func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 	}
 }
 
+// Restoring an older version changes the file's text, so a rule about a path or
+// about writing holds it like any other change.
+func TestReviewRuleHoldsARestoredVersion(t *testing.T) {
+	const kind = wire.CheckpointKindContentApply
+	for _, tc := range []struct {
+		rule     string
+		decision wire.ContentApplyDecision
+		want     string
+	}{
+		{"", wire.ContentApplyReject, "new\n"},
+		{"", wire.ContentApplyApprove, "old\n"},
+		{toolcontract.ToolWrite, wire.ContentApplyReject, "new\n"},
+	} {
+		t.Run(tc.rule+"/"+string(tc.decision), func(t *testing.T) {
+			run := newReviewScopeRun(t, tc.rule, "a.txt", "old\n", "sed -i s/old/new/ a.txt")
+			run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "cat a.txt"},
+				wiring.CitableStep{Tool: "restore_version", Args: map[string]any{"path": "a.txt"}})
+			done := make(chan error, 1)
+			go func() {
+				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it and restore it")
+				done <- err
+			}()
+			decide := func(tool string, decision wire.ContentApplyDecision) {
+				t.Helper()
+				card := wiring.WaitForCard(t.Context(), t, run.h, run.session, kind, done)
+				if card.ContentApply == nil || card.ContentApply.Tool != tool {
+					t.Fatalf("the card is about %+v, want %s", card.ContentApply, tool)
+				}
+				_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, t.Context()), run.session, card.ID, kind, nil,
+					&hitl.ContentApplyResolve{Decision: decision})
+				testutil.FailErr(t, "decide the change", err)
+			}
+			decide("write", wire.ContentApplyApprove)
+			decide("restore_version", tc.decision)
+			testutil.FailErr(t, "prompt", <-done)
+			if got := run.read(t); got != tc.want {
+				t.Fatalf("after the decision the file holds %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 type reviewScopeRun struct {
 	h       *wiring.Harness
+	script  *wiring.CitableScriptLLM
 	session string
 	path    string
 }
@@ -137,5 +154,5 @@ func newReviewScopeRun(t *testing.T, ruleTool, file, seed, command string) *revi
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	h.SeedProgress(t, t.Context(), sess.ID)
 	h.SeedDeliveredEditorReads(t, sess.ID, file)
-	return &reviewScopeRun{h: h, session: sess.ID, path: path}
+	return &reviewScopeRun{h: h, script: script, session: sess.ID, path: path}
 }

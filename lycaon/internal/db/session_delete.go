@@ -27,22 +27,44 @@ const (
 	outsideFileOpBatch = 512
 )
 
+// CrossTreeSessionDeleteError reports that deleting RootID would also remove
+// sessions belonging to another chat tree via root_session_id.
+type CrossTreeSessionDeleteError struct {
+	RootID     string
+	ForeignIDs []string
+}
+
+func (e *CrossTreeSessionDeleteError) Error() string {
+	return fmt.Sprintf("deleting chat %s would remove chat(s) of another tree (%s); delete them first",
+		e.RootID, strings.Join(e.ForeignIDs, ", "))
+}
+
 // DeleteSessionTreeOnly atomically removes a session tree and records any
 // detached source_chat_files in session_delete_reclamations inside tx so the
 // logical delete and its outbox events commit in one bounded transaction while
 // physical reclamation runs in bounded post-commit batches (and resumes
-// automatically on restart via store maintenance).
-func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]string, string, error) {
+// automatically on restart via store maintenance). Optional beforeDelete hooks
+// run inside tx on the exact cascade set returned by SessionDeleteSet before
+// any rows are removed.
+func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string, beforeDelete ...func(ids []string) error) ([]string, string, error) {
 	rootID = strings.TrimSpace(rootID)
 	if rootID == "" {
 		return nil, "", nil
 	}
-	ids, err := SessionTreeIDs(ctx, tx, rootID)
+	ids, err := SessionDeleteSet(ctx, tx, rootID)
 	if err != nil {
 		return nil, "", err
 	}
 	if len(ids) == 0 {
 		return nil, "", nil
+	}
+	for _, fn := range beforeDelete {
+		if fn == nil {
+			continue
+		}
+		if err := fn(ids); err != nil {
+			return nil, "", err
+		}
 	}
 	var projectID string
 	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, rootID).Scan(&projectID); err != nil {
@@ -570,19 +592,53 @@ func deleteReleasedOutsideFileBatch(ctx context.Context, dbtx DBTX, projectID st
 	return deleteUnreferencedOperationsBatched(ctx, dbtx, opIDs)
 }
 
-// sessionTreeQuery returns a root session and its descendants.
-const sessionTreeQuery = `
-		WITH RECURSIVE session_tree(id) AS (
-		    SELECT sessions.id FROM sessions WHERE sessions.id = ?
+// sessionDeleteSetQuery finds every session that DELETE FROM sessions WHERE id = ?
+// will cascade-remove via either parent_session_id or root_session_id, marking
+// whether each row is reachable through parent_session_id from the target root.
+const sessionDeleteSetQuery = `
+		WITH RECURSIVE cascade(id, in_parent_tree) AS (
+		    SELECT sessions.id, 1 FROM sessions WHERE sessions.id = ?
 		    UNION
-		    SELECT s.id FROM sessions s
-		    JOIN session_tree parent ON s.parent_session_id = parent.id
+		    SELECT s.id, CASE WHEN c.in_parent_tree = 1 AND s.parent_session_id = c.id THEN 1 ELSE 0 END
+		    FROM sessions s
+		    JOIN cascade c ON s.parent_session_id = c.id OR s.root_session_id = c.id
 		)
-		SELECT session_tree.id FROM session_tree`
+		SELECT id, MAX(in_parent_tree) AS in_parent_tree
+		FROM cascade
+		GROUP BY id
+		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, id`
 
-// SessionTreeIDs returns rootID followed by every descendant session id.
-func SessionTreeIDs(ctx context.Context, tx DBTX, rootID string) ([]string, error) {
-	return queryStringColumn(ctx, tx, sessionTreeQuery, rootID)
+// SessionDeleteSet returns the exact set of sessions that deleting rootID will
+// remove inside tx. If any session in that cascade belongs to another tree
+// (pulled in only through root_session_id), it refuses with
+// CrossTreeSessionDeleteError naming those sessions.
+func SessionDeleteSet(ctx context.Context, tx DBTX, rootID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, sessionDeleteSetQuery, rootID, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids, foreign []string
+	for rows.Next() {
+		var (
+			id           string
+			inParentTree int
+		)
+		if err := rows.Scan(&id, &inParentTree); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+		if inParentTree == 0 {
+			foreign = append(foreign, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(foreign) > 0 {
+		return nil, &CrossTreeSessionDeleteError{RootID: rootID, ForeignIDs: foreign}
+	}
+	return ids, nil
 }
 
 // deleteSessionOwnedRows removes one session's rows that outlive it by default.

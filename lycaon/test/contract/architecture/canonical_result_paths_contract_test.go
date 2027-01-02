@@ -2,21 +2,16 @@ package contract
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -48,16 +43,6 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 		if resolved.DisplayPath != tc.want {
 			t.Fatalf("%s display = %q want %q", tc.name, resolved.DisplayPath, tc.want)
 		}
-	}
-
-	// summarize SUMMARIZE_NO_MATERIAL receipt renders canonical paths.
-	_, _, summarizeErr := (&survey.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}).Summarize(ctx, survey.SummarizeRequest{Path: "@lycaon/primary-sentinel.txt", Pattern: `func handle[A-Z]`}, tctx)
-	var reject *toolrejection.ToolReject
-	if !errors.As(summarizeErr, &reject) || reject.Code != policycode.SummarizeNoMaterial {
-		t.Fatalf("summarize err = %v, want SUMMARIZE_NO_MATERIAL", summarizeErr)
-	}
-	if reject.Data["path"] != "@lycaon/primary-sentinel.txt" {
-		t.Fatalf("summarize receipt path = %v want @lycaon/primary-sentinel.txt", reject.Data["path"])
 	}
 
 	// CommandCwd returns canonical displays for every operand spelling.

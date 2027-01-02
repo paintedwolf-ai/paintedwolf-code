@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -47,6 +48,9 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 	testutil.FailErr(t, "prepare overlays", err)
 	if queue.pendingOutcomes != 0 {
 		t.Fatal("fixture exposed outcomes to the automatic coordinator wake path")
+	}
+	if owed, err := owedresults.Open(t.Context(), database, parent.ID); err != nil || len(owed) != 0 {
+		t.Fatalf("the parent is owed results its first prompt already holds: %+v, %v", owed, err)
 	}
 	if len(evidence.Overlays) != 2 || evidence.Overlays[0].BaselineSHA256 != evidence.Overlays[1].BaselineSHA256 {
 		t.Fatalf("baseline evidence: %+v", evidence)
@@ -119,8 +123,8 @@ type fixtureQueue struct {
 	pendingOutcomes int
 }
 
-func (q *fixtureQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
-	completed, err := q.SQLQueue.Complete(ctx, claimed, result)
+func (q *fixtureQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+	completed, err := q.SQLQueue.CompleteDelivered(ctx, claimed, result)
 	if err != nil {
 		return completed, err
 	}

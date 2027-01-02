@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -18,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
@@ -34,6 +33,7 @@ type coordinatorTurnRequest struct {
 	// TranscriptEstimate is the pre-call token estimate.
 	TranscriptEstimate int
 	ToolPlan           toolsurface.Plan
+	Programs           *toolreach.ProgramTable
 	WorkerRoster       tools.TurnWorkerRoster
 }
 
@@ -49,34 +49,27 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 	return nil
 }
 
-// clearCallObservations drops the worker facts the previous model call
-// observed, so each call's frame reports only what its own request saw.
+// clearCallObservations drops what the previous model call observed, so each
+// call's frame reports only what its own request saw.
 func (st *promptLoopTurnState) clearCallObservations() {
 	if st == nil {
 		return
 	}
-	st.coordinatorFrame.ObservedWorkerResults = nil
-	st.coordinatorFrame.WorkerNotices = nil
-	st.coordinatorFrame.WorkerSummaries = nil
-	st.coordinatorFrame.BatchWakeCount = 0
-	st.coordinatorFrame.WorkerClaims = nil
 	st.coordinatorFrame.CloseoutObservations = nil
 }
 
-// observeDeliveredMessages records the worker facts the delivered request carried.
-func (st *promptLoopTurnState) observeDeliveredMessages(ctx context.Context, messages []api.Message) {
+// takeDeliveredRequest returns the messages of the last answered request once.
+func (st *promptLoopTurnState) takeDeliveredRequest() []api.Message {
 	if st == nil {
-		return
+		return nil
 	}
-	st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(messages)
-	st.coordinatorFrame.WorkerSummaries = workercompletion.CurrentWorkerSummaries(messages)
-	if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
-		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(messages)
-	}
+	messages := st.deliveredRequest
+	st.deliveredRequest = nil
+	return messages
 }
 
 // finishOutboundRequest attaches recovery, training capture and source
-// attribution to an assembled request and records the worker batch it carries.
+// attribution to an assembled request.
 func (l *modelTurn) finishOutboundRequest(
 	ctx context.Context,
 	sess *api.Session,
@@ -95,9 +88,6 @@ func (l *modelTurn) finishOutboundRequest(
 	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
-		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
-			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
-		}
 	}
 	return req, sourceRequest
 }
@@ -185,7 +175,7 @@ func (l *modelTurn) buildTurnRequest(
 		candidate.toolPlan.Immediate("request_tools") && l.Context.Deps.RequiredLoadedTools != nil {
 		required := l.Context.requiredDeferredTools(sess)
 		if hasOptionalToolsBeyond(candidate.projection.loadedTools, required) {
-			if fitErr := l.Deps.PreviewFitRequest(ctx, sess, history, prefit); fitErr != nil {
+			if fitErr := l.Deps.PreviewFitRequest(toolreach.WithRequest(ctx, candidate.reach()), sess, history, prefit); fitErr != nil {
 				var tooSmall *failure.ProviderContextTooSmallError
 				if errors.As(fitErr, &tooSmall) {
 					slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; rebuilding with required tool projection",
@@ -208,11 +198,18 @@ type turnCandidate struct {
 	turnTools  []tools.ToolMeta
 	callable   []tools.ToolMeta
 	toolPlan   toolsurface.Plan
+	programs   *toolreach.ProgramTable
 	surfaceID  string
 	toolUse    modelcall.ToolUse
 	reader     prompts.Reader
 	standing   modelcall.StandingState
 	messages   []api.Message
+}
+
+// reach is what the reader of this request can call.
+func (c turnCandidate) reach() toolreach.Request {
+	projected := c.projection.Projection(c.callable)
+	return toolreach.Freeze(projected.Offered, c.toolPlan).WithProgramTable(c.programs).WithSchemas(projected.ProjectedSchemas)
 }
 
 func sortedToolSetKeys(set map[string]bool) []string {
@@ -262,16 +259,6 @@ func (l *modelTurn) buildTurnCandidate(
 	if st != nil && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
 		st.citationRepair = retained.Active && retained.CitationRepair
-		if st.citationRepair {
-			if toolPlan.Immediate(toolcontract.ToolAskUser) {
-				projection.selection.Withhold(toolcontract.ToolAskUser, modelcall.ToolCloseout)
-			}
-			toolPlan = toolPlan.Without(toolcontract.ToolAskUser)
-			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == toolcontract.ToolAskUser })
-		}
-	}
-	if st != nil && st.spendSoftStopGranted {
-		turnTools = filterSpendSoftStopToolMetas(turnTools, projection.selection)
 	}
 	toolUse := modelcall.ToolUseAllowed
 	callable := turnTools
@@ -303,7 +290,7 @@ func (l *modelTurn) buildTurnCandidate(
 			SessionID:            sessionID,
 			ProjectID:            sess.ProjectID,
 			ProjectDir:           l.Context.primaryProjectRoot(ctx, sess),
-			RootSessionID:        rootModelRequestSessionID(sess, sessionID),
+			RootSessionID:        sessiontree.Root(sess),
 			AgentType:            sess.AgentType,
 			ParentSessionID:      sess.ParentSessionID,
 			ProfileID:            profileID,
@@ -324,6 +311,7 @@ func (l *modelTurn) buildTurnCandidate(
 		turnTools:  turnTools,
 		callable:   callable,
 		toolPlan:   toolPlan,
+		programs:   l.programReach(ctx, sessionID, profileID, surfaceID),
 		surfaceID:  surfaceID,
 		toolUse:    toolUse,
 		reader:     reader,
@@ -377,7 +365,7 @@ func (l *modelTurn) finalizeTurnCandidate(
 	if l.Deps.FitRequest != nil {
 		var err error
 		fitCtx, fitSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryFit, observability.PhaseOwner{}, nil)
-		req, err = l.Deps.FitRequest(fitCtx, sess, history, req)
+		req, err = l.Deps.FitRequest(toolreach.WithRequest(fitCtx, candidate.reach()), sess, history, req)
 		fitSpan.End(err)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
@@ -393,11 +381,19 @@ func (l *modelTurn) finalizeTurnCandidate(
 		return coordinatorTurnRequest{}, fmt.Errorf("model request policy requires turn state")
 	}
 	st.stampTurnToolSchemas(candidate.callable, candidate.projection.DeferredSchemas)
+	if l.Context.Deps.RecordOffered != nil && sess != nil {
+		offered := make([]string, 0, len(req.Tools))
+		for _, tool := range req.Tools {
+			offered = append(offered, tool.Name)
+		}
+		l.Context.Deps.RecordOffered(sess.ID, offered)
+	}
 	return coordinatorTurnRequest{
 		Req:                req,
 		SurfaceID:          candidate.surfaceID,
 		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
 		ToolPlan:           candidate.toolPlan,
+		Programs:           candidate.programs,
 		WorkerRoster:       candidate.projection.WorkerRoster,
 	}, nil
 }

@@ -2,16 +2,17 @@ package toolexecution_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolapproval"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolapproval"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 
@@ -35,6 +36,14 @@ type countingApprovalGate struct {
 	calls atomic.Int32
 }
 
+func (*countingApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (*countingApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{
@@ -42,19 +51,19 @@ func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*
 			Primary: api.GateAuthorityMisuse,
 			Cited:   []gate.Fact{{Key: "detection.rule", Value: "test detection", Source: "detection_pack"}},
 		},
-		DetectionCitation: &hitl.DetectionMatch{
+		Detections: []hitl.DetectionMatch{{
 			PackID: "test-pack", RuleID: "test-rule", RuleTitle: "test detection", Level: "critical",
 			External: true, Unrecoverable: true, Tagged: true,
-		},
+		}},
 	}, nil
 }
 
-func (*countingApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*countingApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (*countingApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*countingApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (*countingApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
 func (*countingApprovalGate) GrantCovers(hitl.ProposedAction) bool                { return false }
@@ -143,7 +152,7 @@ func TestApprovalRuleDenyRendersTheMatchedRule(t *testing.T) {
 
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
-	rendered := toolrejection.RenderReject(&toolrejection.ToolReject{
+	rendered := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: decision.RejectCode, Data: decision.RejectData, FailureClass: api.FailureClassPolicyRejection,
 	}, guidance.NewStaticRejectFormatter(hints))
 	refusal, ok := guidance.RefusalFromError(rendered)
@@ -292,64 +301,6 @@ func TestExecutorCarriesApprovalToCheckpointAndRevalidatesAfterReview(t *testing
 	// seals detection_resolved with the decision (see hitl manager tests).
 	if mgr.request.Detection == nil || mgr.request.Detection.RuleID != "test-rule" {
 		t.Fatalf("checkpoint request detection = %+v", mgr.request.Detection)
-	}
-}
-
-func TestExecutorCommandStopApprovalShowsRecordedCommand(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	if err := reg.Register("command_stop", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-		if args["handle"] != "process-123" {
-			t.Fatalf("handle = %#v want process-123", args["handle"])
-		}
-		return "stopped", nil
-	}); err != nil {
-		testutil.FailErr(t, "register command_stop", err)
-	}
-
-	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
-	executor := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
-		RequiresApproval: true,
-	}}, reg, "implement")
-	executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
-	executor.Approvals.SetBackgroundCommandResolver(func(sessionID, handle string) string {
-		if sessionID != "session-123" || handle != "process-123" {
-			t.Fatalf("resolver received session=%q handle=%q", sessionID, handle)
-		}
-		return "npm run dev"
-	})
-	executor.Approvals.SetApprovalExplainer(approvalExplainerFunc(func(action hitl.ProposedAction) toolapproval.ApprovalExplanation {
-		return toolapproval.ApprovalExplanation{What: "Stop the background command: " + action.Presentation.Command + "."}
-	}))
-
-	type result struct {
-		out string
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		out, err := executor.Invoke(context.Background(), "command_stop", map[string]any{"handle": "process-123"}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "session-123",
-				Agent: "implement"},
-		})
-		done <- result{out: out, err: err}
-	}()
-
-	select {
-	case <-mgr.requested:
-	case <-t.Context().Done():
-		t.Fatal("timed out waiting for command_stop approval")
-	}
-	if mgr.request.ProposedAction == nil || mgr.request.ProposedAction.Presentation.Command != "npm run dev" {
-		t.Fatalf("approval action = %+v", mgr.request.ProposedAction)
-	}
-	if mgr.request.Explanation == nil || mgr.request.Explanation.What != "Stop the background command: npm run dev." {
-		t.Fatalf("approval explanation = %+v", mgr.request.Explanation)
-	}
-	mgr.approve()
-	got := <-done
-	testutil.FailErr(t, "invoke command_stop", got.err)
-	if got.out != "stopped" {
-		t.Fatalf("output = %q want stopped", got.out)
 	}
 }
 
@@ -593,6 +544,10 @@ func (m *rejectHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hi
 func (m *rejectHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *rejectHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *rejectHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -645,6 +600,10 @@ func (m *expireHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hi
 func (m *expireHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *expireHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *expireHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -695,6 +654,10 @@ func (m *asyncHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hit
 func (m *asyncHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *asyncHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *asyncHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

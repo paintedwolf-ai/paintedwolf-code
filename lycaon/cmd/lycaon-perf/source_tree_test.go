@@ -26,7 +26,7 @@ func TestSourceTreeMeasurementRequiresCompleteFixture(t *testing.T) {
 		{"repeated directory", []api.SourceTreeRow{row("pkg0000"), row("pkg0000")}, 2, false},
 		{"nonadvancing frame", []api.SourceTreeRow{row(".")}, 0, false},
 		{"loading directory", []api.SourceTreeRow{row("pkg0000"), {Kind: "loading"}}, 2, false},
-		{"failed directory", []api.SourceTreeRow{row("pkg0000"), {Kind: "error", Error: "listing failed"}}, 2, false},
+		{"unavailable directory", []api.SourceTreeRow{row("pkg0000"), {Kind: "unavailable"}}, 2, false},
 		{"collapsed directory", []api.SourceTreeRow{{Kind: "directory", Address: api.SourceTreeAddress{Path: "pkg0000"}}}, 1, false},
 		{"complete", []api.SourceTreeRow{row("."), row("pkg0000")}, 2, true},
 	} {

@@ -17,7 +17,7 @@ class IntegrationChangesTests(unittest.TestCase):
             "lycaon/internal/jsonfence/trailing.go",
             "lycaon/internal/jsonfence/trailing_test.go",
             "lycaon/test/integration/git_parity_test.go",
-            "lycaon/internal/tools/native/survey/summarize_integration_test.go",
+            "lycaon/internal/tools/native/survey/database_history_test.go",
             "lycaon/internal/tools/native/extract_archive_capacity_integration_test.go",
         ], DECLARED), ["./internal/jsonfence", "./internal/tools/native", "./internal/tools/native/survey", "./test/integration"])
 

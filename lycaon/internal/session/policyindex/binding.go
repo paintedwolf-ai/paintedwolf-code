@@ -80,6 +80,10 @@ func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, message
 			if len(scopes) == 0 {
 				return nil
 			}
+			if len(mutations) == 0 {
+				m.noteReached(sessionID, uniqueScopes(scopes))
+				return ctx.Err()
+			}
 			current, status, err := m.ObserveScopes(ctx, sessionID, uniqueScopes(scopes))
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return err
@@ -88,8 +92,8 @@ func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, message
 				return policyUnavailable(ctx, failedPath)
 			}
 			var limit *scopeLimitError
-			if errors.As(err, &limit) && len(mutations) > 0 {
-				return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged, Data: map[string]any{"reason": "scope_limit", "scope_count": limit.Count, "scope_limit": limit.Limit, "path": mutations[0].Path}}
+			if errors.As(err, &limit) {
+				return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged, Data: map[string]any{"reason": "scope_limit", "count": limit.Count, "limit": limit.Limit, "path": mutations[0].Path}}
 			}
 			for _, scope := range mutations {
 				if status != StatusDisabled && !policyScopeMatches(delivered, current, scope) {

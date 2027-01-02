@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/db"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -231,11 +233,36 @@ func TestProgramEntryBackgroundJobIsListedAndKilled(t *testing.T) {
 	if live, _ := jobs.List(t.Context()); len(live) != 0 {
 		t.Fatalf("killed job still listed %v", live)
 	}
-	for _, reference := range []string{"not-a-session-job", "%2", "9999999"} {
-		out, err := f.call(t, t.Context(), "kill -TERM "+reference)
+	for _, tc := range []struct{ reference, code string }{
+		{"not-a-session-job", "COMMAND_OUTPUT_NO_LIVE_JOB"},
+		{"%2", "COMMAND_JOB_UNKNOWN"},
+		{"9999999", "COMMAND_JOB_UNKNOWN"},
+	} {
+		out, err := f.call(t, t.Context(), "kill -TERM "+tc.reference)
 		testutil.FailErr(t, "run foreign kill", err)
-		if outcome := decodeOutcome(t, out); outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_JOB_UNKNOWN" || strings.Contains(outcome.Refusal.Feedback, "process_list") {
-			t.Fatalf("foreign job reference %s: %s", reference, out)
+		if outcome := decodeOutcome(t, out); outcome.Refusal == nil || outcome.Refusal.Code != tc.code || strings.Contains(outcome.Refusal.Feedback, "process_list") {
+			t.Fatalf("foreign job reference %s: %s", tc.reference, out)
+		}
+	}
+}
+
+// A running background program starts nothing in a folder that is being removed.
+func TestARunningProgramStartsNothingInAFolderBeingRemoved(t *testing.T) {
+	for _, removing := range []bool{false, true} {
+		f := newProgramFixture(t)
+		folder := filepath.Join(f.Dir, "sub")
+		testutil.FailErr(t, "create folder", os.Mkdir(folder, 0o755))
+		_, err := f.call(t, t.Context(), "(external -- /bin/sh -c 'until test -e go; do sleep 0.02; done'; cd sub && external -- /usr/bin/touch made) &")
+		testutil.FailErr(t, "launch background program", err)
+		handle := f.registryHandle(t)
+		if removing {
+			t.Cleanup(f.Background.Lifecycle.FenceRoot(testdbseed.DefaultProjectID, bgprocess.Folder{Dir: folder}))
+		}
+		testutil.FailErr(t, "let the program continue", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
+		testutil.FailErr(t, "wait for the program", err)
+		if _, err := os.Stat(filepath.Join(folder, "made")); os.IsNotExist(err) != removing {
+			t.Errorf("removing=%v: the program's file in the folder: %v", removing, err)
 		}
 	}
 }
@@ -457,16 +484,16 @@ func TestProgramEntryLaunchesNativeGapsAndRecordsThem(t *testing.T) {
 	if operation != "command" || !strings.Contains(gap, `"command":"grep"`) || !strings.Contains(gap, `"code":"COMMAND_NATIVE_FORM_UNSUPPORTED"`) {
 		t.Fatalf("gap receipt %s %s", operation, gap)
 	}
-	out, err = f.call(t, t.Context(), "external -- /bin/echo before; repo-map; external -- /bin/echo never")
+	out, err = f.call(t, t.Context(), "external -- /bin/echo before; readtags -l; external -- /bin/echo never")
 	testutil.FailErr(t, "run refused native name", err)
 	outcome := decodeOutcome(t, out)
 	if outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || !strings.Contains(outcome.Refusal.Feedback, "COMMAND_NATIVE_FORM_UNSUPPORTED") {
 		t.Fatalf("uninstalled native name: %s", out)
 	}
-	if outcome.Refusal.Details["command"] != "repo-map" || outcome.Refusal.Details["source_line"] != float64(1) {
+	if outcome.Refusal.Details["command"] != "readtags" || outcome.Refusal.Details["source_line"] != float64(1) {
 		t.Fatalf("refusal lost its command or source: %+v", outcome.Refusal)
 	}
-	if outcome.Stdout != "before\n" || outcome.ProgramID == "" || !strings.Contains(outcome.Stderr, "repo-map: request: ") || !strings.Contains(outcome.Stderr, "[COMMAND_NATIVE_FORM_UNSUPPORTED]") {
+	if outcome.Stdout != "before\n" || outcome.ProgramID == "" || !strings.Contains(outcome.Stderr, "readtags: request: ") || !strings.Contains(outcome.Stderr, "[COMMAND_NATIVE_FORM_UNSUPPORTED]") {
 		t.Fatalf("refusal replaced the partial result: %+v", outcome)
 	}
 }
@@ -538,7 +565,7 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 		t.Helper()
 		return &programFixture{programtest.New(t, programtest.Options{
 			Natives: func(string) map[string]command.NativeOperation {
-				return map[string]command.NativeOperation{"sed": {Tool: "sed", ClosedForms: true}}
+				return map[string]command.NativeOperation{"sed": {Tool: "sed"}}
 			},
 		})}
 	}
@@ -604,7 +631,7 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 		testutil.FailErr(t, "compile profile effects", err)
 		deniedBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 			ID:             "sed_denied",
-			Tools:          map[string]bool{"command": true, "verify": true},
+			Tools:          map[string]bool{"command": true},
 			DenyTools:      []string{"sed"},
 			CommandEffects: classes,
 		}})
@@ -631,12 +658,10 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 		testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(f.Dir, "big.txt"), []byte(payload), 0o644))
 		f.Context = func(_ string, tc *tools.ToolContext) {
 			tc.Host.ModelContextWindow = 16384
-			tc.Turn.TurnOfferedToolNames = []string{"verify"}
+			tc.Turn.TurnOfferedToolNames = []string{"recall"}
 		}
-		out, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "external -- /bin/cat big.txt"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return f.Runtime.Run(ctx, "verify", args, tc)
-		})
-		testutil.FailErr(t, "run verify cat big.txt without command offered", err)
+		out, err := f.call(t, t.Context(), "external -- /bin/cat big.txt")
+		testutil.FailErr(t, "run cat big.txt without command offered", err)
 		res := decodeOutcome(t, out)
 		if !strings.Contains(res.Stdout, "$output/") {
 			t.Fatalf("expected saved path preserved when command is unoffered, got:\n%s", res.Stdout)
@@ -720,7 +745,7 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	cold := &command.ProgramRuntime{Recorder: invocation.NewSQLRecorder(reader)}
 	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
 	testutil.FailErr(t, "cold.ReceiptResult failed", err)
-	receipt := decodeOutcome(t, reopened)
+	receipt := decodeOutcome(t, reopened.Result)
 	if state != "failed" || code != policycode.ToolOwnerFailed.String() || status == 0 || receipt.StopCode != code || receipt.Status != status || string(receipt.State) != state {
 		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)
 	}
@@ -729,5 +754,24 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	}
 	if got := f.executions(t); got["write"] != "completed;" {
 		t.Fatalf("once-only completed write: %v", got)
+	}
+}
+
+func TestExternalPipeClosureFollowsRedirectedDescriptors(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		status  int
+		output  string
+	}{
+		{"external -- /bin/sh -c 'exec /usr/bin/yes >&2' 2>&1 | head -n 1", 0, "y\n"},
+		{"external -- /bin/sh -c 'echo line; echo error >&2; kill -PIPE $$' | head -n 1", 141, "line\n"},
+	} {
+		f := newProgramFixture(t)
+		out, err := f.call(t, t.Context(), tc.command)
+		testutil.FailErr(t, tc.command, err)
+		got := decodeOutcome(t, out)
+		if got.Status != tc.status || got.Stdout != tc.output {
+			t.Fatalf("%s: %s", tc.command, out)
+		}
 	}
 }

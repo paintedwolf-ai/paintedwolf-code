@@ -2,6 +2,7 @@ package turnguards
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/progress"
@@ -24,45 +25,33 @@ func (m *Service) ProgramProgressState(ctx context.Context, sessionID string) (p
 	if sess == nil || sess.ID != sessionID {
 		return progress.PrerequisiteState{}, fmt.Errorf("session progress identity unavailable")
 	}
-	state, _ := m.progressPrerequisitesWithSnapshot(ctx, sess)
-	return state, ctx.Err()
+	return m.progressPrerequisitesOf(ctx, sess), ctx.Err()
 }
 
-func (m *Service) progressPrerequisitesWithSnapshot(ctx context.Context, sess *api.Session) (progress.PrerequisiteState, progress.Snapshot) {
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+func (m *Service) progressPrerequisitesOf(ctx context.Context, sess *api.Session) progress.PrerequisiteState {
+	root := sessiontree.Root(sess)
 	var snapshot progress.Snapshot
+	var unread []error
 	if m.progress != nil {
-		snapshot, _ = m.progress.Snapshot(ctx, root)
+		var err error
+		snapshot, err = m.progress.Snapshot(ctx, root)
+		unread = append(unread, err)
 	}
 	state := progress.PrerequisiteState{
-		SessionID:        sess.ID,
-		RootSessionID:    root,
-		Missing:          snapshot.Missing(),
-		OpenSteps:        snapshot.OpenStepCount(),
-		WorkerChild:      sess.IsWorkerChild(),
-		ReviewLoopActive: m.workflows != nil && m.workflows.Policy != nil && m.workflows.Policy.ActivePhaseHasReviewLoop(ctx, sess.ID),
+		SessionID:     sess.ID,
+		RootSessionID: root,
+		Missing:       snapshot.Missing(),
+		OpenSteps:     snapshot.OpenStepCount(),
+		WorkerChild:   sess.IsWorkerChild(),
+	}
+	if m.workflows != nil && m.workflows.Policy != nil {
+		active, err := m.workflows.Policy.ActivePhaseHasReviewLoop(ctx, sess.ID)
+		state.ReviewLoopActive, unread = active, append(unread, err)
 	}
 	if m.ProgressClosure != nil {
-		state.Reconciliation = m.ProgressClosure.Reconciliation(root)
+		waiting, err := m.ProgressClosure.Shown(ctx, root)
+		state.Reconciliation, unread = waiting, append(unread, err)
 	}
-	return state, snapshot
-}
-
-// ProgramProgressStore exposes the session progress store for command-envelope
-// progress_update application.
-func (m *Service) ProgramProgressStore() progress.Store {
-	if m == nil {
-		return nil
-	}
-	store, _ := m.progress.(progress.Store)
-	return store
-}
-
-// ProgramProgressReconciler exposes the coordinator progress reconciler for
-// command-envelope progress_update application.
-func (m *Service) ProgramProgressReconciler() progress.TxReconciler {
-	if m == nil || m.ProgressClosure == nil {
-		return nil
-	}
-	return m.ProgressClosure
+	state.Unread = errors.Join(unread...)
+	return state
 }

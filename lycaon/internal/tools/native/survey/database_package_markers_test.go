@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 func qualifiedFunctionNames(rows [][]any, targetPath string) []string {
@@ -85,9 +86,9 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 
 		assertWideAndExactMatch(t, root, func(v *DatabaseView) {
 			orig := v.Capture
-			v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+			v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 				if filepath.Base(abs) == "__init__.py" {
-					return "", nil, errors.New("simulated unreadable init content")
+					return sourceview.InventoryCapture{}, errors.New("simulated unreadable init content")
 				}
 				return orig(ctx, abs)
 			}
@@ -108,7 +109,7 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 			RejectSymlinkEscape: true,
 		}, []sandbox.ToolProfile{{
 			ID:        toolprofiles.DefaultToolProfileID,
-			Tools:     map[string]bool{"read": true, "survey_repo": true},
+			Tools:     map[string]bool{"read": true},
 			ReadGlobs: []string{"good/**", "bad/pkg/a.py"},
 		}})
 		tc := testfixture.Context(root)
@@ -207,14 +208,18 @@ func TestExactLookupBeforeAndAfterPartialWideScanOversizedInit(t *testing.T) {
 	after, err := src.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
 	testutil.FailErr(t, "exact LoadPath after wide", err)
 
-	widePartial := false
+	filesComplete := false
+	oversizedPartial := false
 	for _, row := range wide.Tables["coverage"] {
-		if row[0] == "" && row[1] == "files" && row[2] == int64(0) {
-			widePartial = true
+		if row[0] == "" && row[1] == "files" && row[2] == int64(1) {
+			filesComplete = true
+		}
+		if row[0] == "src/pkg/__init__.py" && row[1] == "definitions" && row[2] == int64(0) {
+			oversizedPartial = true
 		}
 	}
-	if !widePartial {
-		t.Fatalf("wide scan coverage = %v, want partial files coverage (0)", wide.Tables["coverage"])
+	if !filesComplete || !oversizedPartial {
+		t.Fatalf("wide scan coverage = %v, want complete files (1) and partial oversized init definitions (0)", wide.Tables["coverage"])
 	}
 	for label, rows := range map[string][][]any{
 		"before": before.Tables["definitions"],
@@ -243,7 +248,7 @@ func TestWithheldMarkerMatchesBetweenLiveAndComparisonBase(t *testing.T) {
 		RejectSymlinkEscape: true,
 	}, []sandbox.ToolProfile{{
 		ID:        toolprofiles.DefaultToolProfileID,
-		Tools:     map[string]bool{"read": true, "survey_repo": true},
+		Tools:     map[string]bool{"read": true},
 		ReadGlobs: []string{"src/pkg/core.py", ".git"},
 	}})
 	tc := testfixture.Context(root)
@@ -376,7 +381,6 @@ func TestTopLevelInitMarkerDoesNotRevokeReads(t *testing.T) {
 								RootID:   tc.Source.Roots[0].ID,
 								Revision: 1,
 								Text:     "",
-								Dirty:    true,
 								Absent:   true,
 							},
 						},
@@ -527,13 +531,13 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 			t.Fatalf("p0000 definitions = %v, want [p0000.a.f]", got)
 		}
 		// One walk for collectScan (2000), one walk for verifyListings (2000),
-		// plus in-memory scope checks in resolvePythonPackages (2001); zero
-		// verifyMarkers checks across the 2,000 packages.
-		if want := 3*packageCount + 1; markerChecks != want {
-			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + resolvePythonPackages)", markerChecks, want)
+		// plus scope checks only for the 2 packages that contain Python sources
+		// (p0000 and p0001); zero verifyMarkers checks across the 2,000 packages.
+		if want := 2*packageCount + 2; markerChecks != want {
+			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + 2 source packages)", markerChecks, want)
 		}
-		if want := 2 * (packageCount + 1); dirVisits != want {
-			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings only)", dirVisits, want)
+		if want := 2*(packageCount+1) + 1; dirVisits != want {
+			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings + root)", dirVisits, want)
 		}
 	})
 
@@ -564,20 +568,6 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 		if markerChecks > 16 {
 			t.Fatalf("narrow markerChecks = %d, want <= 16 (bounded by path depth)", markerChecks)
 		}
-
-		// Verify dirListingCache lists each ancestor folder at most once across pinned markers.
-		root, err := os.OpenRoot(dir)
-		testutil.FailErr(t, "open root", err)
-		defer func() { _ = root.Close() }()
-		cache := &dirListingCache{}
-		for _, target := range []string{"pkgs/__init__.py", "pkgs/p0000/__init__.py", "pkgs/p0001/__init__.py"} {
-			_, err := lookupRegularFileCached(t.Context(), root, target, cache)
-			testutil.FailErr(t, "lookup "+target, err)
-		}
-		// Only ".", "pkgs", "pkgs/p0000", "pkgs/p0001" — 4 unique folders total.
-		if got := len(cache.entries); got != 4 {
-			t.Fatalf("dirListingCache listed %d folders (%v), want 4", got, cache.entries)
-		}
 	})
 }
 
@@ -593,7 +583,7 @@ func TestSingleFileScanConfirmsAncestorMarkersWithBytes(t *testing.T) {
 	tc.Identity.ProjectID = "p"
 	v, _ := scopedSourceWithOptions(t, root, tc, testfixture.Boundary(t), defaultLimits)
 
-	files, err := v.FilesAt(t.Context(), "src/pkg/core.py")
+	files, err := v.FilesAt(t.Context(), nil, "src/pkg/core.py")
 	testutil.FailErr(t, "FilesAt", err)
 	if len(files) != 1 || files[0].Path != "src/pkg/core.py" {
 		t.Fatalf("FilesAt = %+v, want [src/pkg/core.py]", files)

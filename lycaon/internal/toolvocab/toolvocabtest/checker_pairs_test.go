@@ -42,10 +42,10 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 	testutil.FailErr(t, "backtick vocab", err)
 
 	cmdMeta, _ := schemas.ToolMeta("command")
-	waitMeta, _ := schemas.ToolMeta("wait")
+	scanMeta, _ := schemas.ToolMeta("scan_query")
 	recallMeta, _ := schemas.ToolMeta("recall")
 	reqMeta, _ := schemas.ToolMeta("request_tools")
-	verifyMeta, _ := schemas.ToolMeta("verify")
+	pageMeta, _ := schemas.ToolMeta("page_open")
 
 	roEffects, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	roProfiles := make([]sandbox.ToolProfile, len(profiles))
@@ -54,7 +54,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		roProfiles[i].CommandEffects &= roEffects
 	}
 	roCmdSchema := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: true})
-	narrowWaitSchema := map[string]any{
+	narrowScanSchema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"until_complete": map[string]any{"type": "boolean"},
@@ -131,24 +131,24 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		}
 	}
 
-	buildOffered := []string{"command", "recall", "request_tools", "wait"}
+	buildOffered := []string{"command", "recall", "request_tools", "scan_query"}
 	buildSchemas := map[string]map[string]any{
 		"command":       cmdMeta.ArgsSchema,
 		"recall":        recallMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"wait":          narrowWaitSchema,
+		"scan_query":    narrowScanSchema,
 	}
 	roSchemas := map[string]map[string]any{
 		"command":       roCmdSchema,
 		"recall":        recallMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"wait":          waitMeta.ArgsSchema,
+		"scan_query":    scanMeta.ArgsSchema,
 	}
 
 	return checkerPairFixture{
 		profiles:   profiles,
 		vocab:      vocab,
-		buildCtx:   makeCtx(profiles, buildOffered, []string{"verify"}, buildSchemas, map[string]map[string]any{"verify": verifyMeta.ArgsSchema}, gitProgTable, true),
+		buildCtx:   makeCtx(profiles, buildOffered, []string{"page_open"}, buildSchemas, map[string]map[string]any{"page_open": pageMeta.ArgsSchema}, gitProgTable, true),
 		roGitCtx:   makeCtx(roProfiles, buildOffered, nil, roSchemas, nil, gitProgTable, true),
 		roNoGitCtx: makeCtx(roProfiles, buildOffered, nil, roSchemas, nil, noGitProgTable, false),
 	}
@@ -177,7 +177,7 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			ctxVal:  roGitCtx,
 			ctxInv:  roGitCtx,
 			valid:   "Do not call `recall` here.",
-			invalid: "Do not call `verify` here.",
+			invalid: "Do not call `secret_generate` here.",
 		},
 		{
 			name:    "a_bare_field_span_claims_nothing_but_a_call_argument_does",
@@ -190,8 +190,8 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			name:    "call_argument_enum_admitted_vs_narrowed",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "Call `wait(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
-			invalid: "Call `wait(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
+			valid:   "Call `scan_query(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
+			invalid: "Call `scan_query(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
 		},
 		{
 			name:    "angle_placeholder_vs_unquoted_output_redirect_on_readonly",
@@ -218,22 +218,22 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			name:    "loader_before_call_requestable_vs_unrequestable",
 			ctxVal:  buildCtx,
 			ctxInv:  roGitCtx,
-			valid:   "Call `request_tools(need=\"verify\")`, then `verify(…)`.",
-			invalid: "Call `request_tools(need=\"verify\")`, then `verify(…)`.",
+			valid:   "Call `request_tools(need=\"page_open\")`, then `page_open(…)`.",
+			invalid: "Call `request_tools(need=\"page_open\")`, then `page_open(…)`.",
 		},
 		{
 			name:    "loader_must_precede_the_call_in_its_block",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "- `request_tools(need=\"verify\")` then `verify(…)`",
-			invalid: "- `verify(…)` after `request_tools(need=\"verify\")`",
+			valid:   "- `request_tools(need=\"page_open\")` then `page_open(…)`",
+			invalid: "- `page_open(…)` after `request_tools(need=\"page_open\")`",
 		},
 		{
 			name:    "loader_in_another_block_does_not_hold_the_tool",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "Mention `verify` freely.\n\nCall `request_tools(need=\"verify\")` and `verify(…)`.",
-			invalid: "Call `request_tools(need=\"verify\")`.\n\nCall `verify(…)`.",
+			valid:   "Mention `page_open` freely.\n\nCall `request_tools(need=\"page_open\")` and `page_open(…)`.",
+			invalid: "Call `request_tools(need=\"page_open\")`.\n\nCall `page_open(…)`.",
 		},
 	}
 

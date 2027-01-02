@@ -1,0 +1,168 @@
+// Package managedwrite owns the single auditable host publication path for
+// managed-secret file writes compiled from native sed and yq front ends.
+// Front ends recognize only their documented syntax over opaque managed
+// reference tokens and public literals; resolution occurs privately inside
+// Execute only after structured command, target, grant, revision, and sink
+// validation have all succeeded.
+package managedwrite
+
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+// RequestKind identifies the two typed managed-file-write shapes.
+type RequestKind string
+
+const (
+	// KindGuardedLineReplace is a sed -i that replaces the one line holding a
+	// secret it names.
+	KindGuardedLineReplace RequestKind = "guarded_line_replace"
+	// KindDocumentEdit is a jq edit of a structured file that places secrets.
+	KindDocumentEdit RequestKind = "document_edit"
+)
+
+// SecretRole identifies whether an opaque reference acts as the guarded old
+// value or the replacement new value.
+type SecretRole string
+
+const (
+	RoleOld SecretRole = "old"
+	RoleNew SecretRole = "new"
+)
+
+// SecretOperand names one opaque managed reference ID and its role in the write.
+type SecretOperand struct {
+	ID   string
+	Role SecretRole
+}
+
+// Request is the typed managed file write compiled by native sed or yq.
+// It carries only opaque reference IDs and public literals, never secret bytes.
+type Request struct {
+	Kind         RequestKind
+	Command      string
+	Target       string
+	GuardedLine  *GuardedLineReplace
+	DocumentEdit *DocumentEdit
+}
+
+// LegacyDeniedTools returns the legacy tool identities whose explicit profile
+// denial must also block this managed secret write, and whether the typed
+// (Kind, Command) operation is a supported managed-write variant. Unsupported
+// variants return (nil, false) so callers fail closed.
+func (r *Request) LegacyDeniedTools() ([]string, bool) {
+	if r == nil {
+		return nil, false
+	}
+	switch {
+	case r.Kind == KindGuardedLineReplace && r.Command == "sed":
+		return LineWriteTools(), true
+	case r.Kind == KindDocumentEdit && r.Command == "yq":
+		return []string{"write", "jq_edit"}, true
+	default:
+		return nil, false
+	}
+}
+
+// LineWriteTools are the older tools that write lines of a file.
+func LineWriteTools() []string { return []string{"write", "edit", "replace_lines"} }
+
+// Operands returns the distinct opaque secret operands in deterministic order.
+func (r *Request) Operands() []SecretOperand {
+	if r == nil {
+		return nil
+	}
+	var out []SecretOperand
+	add := func(id string, role SecretRole) {
+		if id == "" {
+			return
+		}
+		op := SecretOperand{ID: id, Role: role}
+		if !slices.Contains(out, op) {
+			out = append(out, op)
+		}
+	}
+	if r.GuardedLine != nil {
+		add(r.GuardedLine.OldID, RoleOld)
+		for _, id := range secretmatch.ReferenceIDs(r.GuardedLine.Replacement) {
+			add(id, RoleNew)
+		}
+	}
+	if r.DocumentEdit != nil {
+		for _, id := range r.DocumentEdit.compared {
+			add(id, RoleOld)
+		}
+		for _, id := range r.DocumentEdit.written {
+			add(id, RoleNew)
+		}
+	}
+	return out
+}
+
+// LineOriented reports whether this write is line-oriented (rejects NUL/CR/LF
+// in resolved secret bytes before mutation).
+func (r *Request) LineOriented() bool {
+	return r != nil && r.Kind == KindGuardedLineReplace
+}
+
+// ToToolRequest projects this managed write onto the tools-layer request
+// carried through Executor.InvokeNative admission.
+func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
+	if r == nil {
+		return nil
+	}
+	ops := r.Operands()
+	ids := make([]string, 0, len(ops))
+	for _, op := range ops {
+		ids = append(ids, op.ID)
+	}
+	if _, ok := r.LegacyDeniedTools(); !ok {
+		return nil
+	}
+	return &tools.FileSecretWriteRequest{
+		Command:           r.Command,
+		TargetDisplayPath: r.Target,
+		ReferenceIDs:      ids,
+		LineOriented:      r.LineOriented(),
+	}
+}
+
+// GuardedLineReplace replaces the one line that is a named secret between
+// fixed texts. None of it is ever read as a regex.
+type GuardedLineReplace struct {
+	OldID          string
+	Prefix, Suffix string
+	// Address restricts the search to line numbers; empty means every line. It
+	// never holds a secret reference.
+	Address string
+	// Replacement is the new line, with references in the places of secrets.
+	Replacement string
+}
+
+// InspectArgvSecrets reports whether any word in argv contains a complete or
+// malformed managed secret reference token.
+func InspectArgvSecrets(argv commandprogram.Fields) (complete, malformed bool) {
+	for _, word := range argv {
+		if secretmatch.ContainsReferenceToken(word.Value) {
+			complete = true
+		}
+		if secretmatch.ContainsMalformedReferenceToken(word.Value) {
+			malformed = true
+		}
+	}
+	return complete, malformed
+}
+
+// WritesReference reports whether a bound in-place yq stores a managed secret
+// in its file.
+func WritesReference(bound commandprogram.BoundArgv, argv commandprogram.Fields) bool {
+	if complete, _ := InspectArgvSecrets(argv); !complete || bound.Command != "yq" {
+		return false
+	}
+	_, err := ParseYqRequest(bound, argv)
+	return err == nil
+}

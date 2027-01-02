@@ -19,7 +19,7 @@ func TestGitManagerCommitAndStatus(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	if _, err := mgr.Commit(context.Background(), tmpDir, GitCommitOpts{Message: "Initial commit", Paths: []string{"test.txt"}}); err != nil {
 		testutil.FailErr(t, "mgr.Commit failed", err)
 	}

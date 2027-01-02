@@ -609,12 +609,12 @@ func TestConsoleLineIsScreenedBeforeTheLineCapClipsIt(t *testing.T) {
 		}}
 	})
 	projector := captureprojection.New(m, nil)
-	ev := &pageEvidence{screen: func(line string) (string, error) {
+	ev := newPageEvidence(0, func(line string) (string, error) {
 		projected, err := projector.Text(
 			context.Background(), captureprojection.Scope{}, "capture.browser.log", line,
 		)
 		return projected.Value, err
-	}}
+	})
 	// Screen before clipping across the value boundary.
 	ev.appendConsole(strings.Repeat("x", MaxConsoleLogLineBytes-10) + secret + "tail")
 
@@ -629,7 +629,7 @@ func TestConsoleLineIsScreenedBeforeTheLineCapClipsIt(t *testing.T) {
 }
 
 func TestConsoleLineWithoutScreeningIsWithheld(t *testing.T) {
-	ev := &pageEvidence{}
+	ev := newPageEvidence(0, nil)
 	ev.appendConsole("console.log: capture-secret-value")
 	lines := ev.since(evidenceMark{}).Log
 	if len(lines) != 1 || lines[0] != captureUnavailableLine {

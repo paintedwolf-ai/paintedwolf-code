@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -30,7 +31,7 @@ func (p *gitAwareLowerProvider) resolveBackingRootAndRel(rel string) (string, st
 		return "", "", false, layeredfs.ErrSymlinkEscape
 	}
 	if repoRel, subRel, isGit := splitGitRelPath(rel); isGit {
-		gitDir, err := readyPrivateGitDir(p.mgr, p.viewID, repoRel)
+		gitDir, err := readyPrivateGitDir(context.Background(), p.mgr, p.viewID, repoRel)
 		if err != nil {
 			if errors.Is(err, ErrNoSourceRepository) {
 				return "", "", true, fs.ErrNotExist
@@ -54,7 +55,7 @@ func (p *gitAwareLowerProvider) ResolveMutableGitTarget(rel string) (string, boo
 	if !isGit {
 		return "", false, false, nil
 	}
-	gitDir, err := readyPrivateGitDir(p.mgr, p.viewID, repoRel)
+	gitDir, err := readyPrivateGitDir(context.Background(), p.mgr, p.viewID, repoRel)
 	if err != nil {
 		if errors.Is(err, ErrNoSourceRepository) {
 			return "", false, false, nil
@@ -67,8 +68,16 @@ func (p *gitAwareLowerProvider) ResolveMutableGitTarget(rel string) (string, boo
 	return filepath.Join(gitDir, filepath.FromSlash(subRel)), false, true, nil
 }
 
+func gitFolderEntry(entry layeredfs.LowerEntry) layeredfs.LowerEntry {
+	entry.Kind, entry.Mode, entry.Ino = layeredfs.EntryDirectory, fs.ModeDir|0o755, layeredfs.GitFolderIno
+	return entry
+}
+
 func (p *gitAwareLowerProvider) Lstat(rel string) (layeredfs.LowerEntry, error) {
-	rootDir, subRel, _, err := p.resolveBackingRootAndRel(rel)
+	if entry, unprepared := p.mgr.UnpreparedRepository(p.viewID, layeredfs.QualifiedPath{RootID: p.rootID, Rel: cleanSlashRel(rel)}); unprepared {
+		return entry, nil
+	}
+	rootDir, subRel, isGit, err := p.resolveBackingRootAndRel(rel)
 	if err != nil {
 		return layeredfs.LowerEntry{}, err
 	}
@@ -86,6 +95,9 @@ func (p *gitAwareLowerProvider) Lstat(rel string) (layeredfs.LowerEntry, error) 
 		return layeredfs.LowerEntry{}, rootAccessError(root, subRel, false, err, layeredfs.ErrSymlinkEscape)
 	}
 	entry := fileInfoToLowerEntry(info)
+	if isGit && subRel == "." {
+		entry = gitFolderEntry(entry)
+	}
 	if entry.Kind == layeredfs.EntrySymlink {
 		link, lErr := root.Readlink(subRel)
 		if lErr != nil {
@@ -144,8 +156,7 @@ func (p *gitAwareLowerProvider) ReadDir(rel string) ([]layeredfs.LowerDirEntry, 
 		}
 		le := fileInfoToLowerEntry(info)
 		if !isGit && de.Name() == ".git" {
-			le.Kind = layeredfs.EntryDirectory
-			le.Mode = fs.ModeDir | 0o755
+			le = gitFolderEntry(le)
 		}
 		out = append(out, layeredfs.LowerDirEntry{
 			Name: de.Name(),

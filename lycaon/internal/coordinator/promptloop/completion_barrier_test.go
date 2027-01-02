@@ -42,19 +42,19 @@ func TestNoToolTurnAndCompletionBarrierCarryFrozenCallReach(t *testing.T) {
 		draftSlotID:       "draft",
 		draftSlotAppended: true,
 		turnStreamState: turnStreamState{
-			offeredToolNames: []string{"update_progress", "promote_overlay"},
+			offeredToolNames: []string{"skills_read", "command"},
 		},
 	}
 	if _, _, _, err := loop.Tools.tryRejectNoToolTurn(t.Context(), &api.Session{ID: "session"}, store.All(), draft.Content, guidance.CloseoutDraft{}, "implement_investigate", nil, "session", "draft", st, true, nil); err != nil {
 		t.Fatalf("tryRejectNoToolTurn: %v", err)
 	}
-	if seenNoTool.Status("update_progress") != toolreach.Callable {
+	if seenNoTool.Status("skills_read") != toolreach.Callable {
 		t.Fatalf("BeforeFinishNoToolTurn reach = %+v", seenNoTool)
 	}
 	if _, err := loop.Closeout.emitAssembledCloseout(t.Context(), &api.Session{ID: "session"}, "session", "implement_investigate", markdownRead(draft.Content, false).Draft, nil, st, store.All()); err != nil {
 		t.Fatalf("emitAssembledCloseout: %v", err)
 	}
-	if seenCompletion.Status("promote_overlay") != toolreach.Callable {
+	if seenCompletion.Status("command") != toolreach.Callable {
 		t.Fatalf("AssertCompletion reach = %+v", seenCompletion)
 	}
 }

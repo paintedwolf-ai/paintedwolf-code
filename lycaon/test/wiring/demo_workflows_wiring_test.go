@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,7 +34,7 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 		{AgentType: "security-reviewer", Subject: "Dependencies", Prompt: "Survey dependency risk", DoneWhen: []string{"Account for dependency risk and unexamined scope"}},
 		{AgentType: "security-reviewer", Subject: "Sign-in", Prompt: "Survey auth patterns", DoneWhen: []string{"Trace authentication boundaries and unexamined scope"}},
 	}
-	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, surveyLegs, "HTTP service; unauthenticated clients on the public internet; session cookie is the auth boundary", "execute")
+	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, surveyLegs, "HTTP service; unauthenticated clients on the public internet; session cookie is the auth boundary", "execute")
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, surveyLegs, "execute", "claims")
 
 	assertManifestBoundSurface(t, h, ctx, sess, surface.HostLoopWakeSentinel, "review_adjudicate")
@@ -118,7 +119,7 @@ func TestReconPackFanOutWorkflowEndToEnd(t *testing.T) {
 		{AgentType: "path-explorer", Subject: "Packages", Prompt: "List top-level packages", DoneWhen: []string{"Name every top-level package"}},
 		{AgentType: "path-explorer", Subject: "Test entrypoints", Prompt: "Find test entrypoints", DoneWhen: []string{"Name every test entrypoint"}},
 	}
-	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "", "execute")
+	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, reconLegs, "", "execute")
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "execute", "reconcile")
 	_, err = h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "report", workflowdef.TransitionActorCoordinator)
 	testutil.FailErr(t, "FireTransition report", err)
@@ -167,7 +168,7 @@ func TestBugbashWorkflowEndToEnd(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	child.Status, child.CompletedAt, child.UpdatedAt = api.WorkflowRunStatusComplete, &now, now
-	testutil.FailErr(t, "complete implementation child", h.Workflows.Manager.Store.State.Update(ctx, child))
+	testutil.FailErr(t, "complete implementation child", runstatetest.Save(ctx, h.Workflows.Manager.Store, child))
 	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, child.ID)
 	testutil.FailErr(t, "resume bugbash after implementation", err)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "closeout")
@@ -207,9 +208,23 @@ func investigateSecurityQuestion(t *testing.T, h *Harness, ctx context.Context, 
 	verdict["coverage"] = securityCoverageFixture(t, h, ctx, runID)
 	out, err = h.Workflows.Manager.Verdicts.RecordReviewLoopVerdict(ctx, sess.ID, verdict, nil, nil)
 	testutil.FailErr(t, "reject uninvestigated question", err)
-	if out.Valid || out.QuestionIssue == nil || out.QuestionIssue.Code != policycode.SubmitVerdictReviewRequired || out.QuestionIssue.Data["action"] != "dispatch_work" {
+	if out.Valid || out.QuestionIssue == nil || out.QuestionIssue.Code != policycode.SubmitVerdictReviewRequired || out.QuestionIssue.Data["reason"] != "review_not_started" {
 		t.Fatalf("uninvestigated question outcome = %+v, want investigation-required rejection", out)
 	}
 	appendSucceededReviewAgent(t, h, ctx, sess, "repo-researcher", "question/c1")
 	appendSucceededReviewAgent(t, h, ctx, sess, "skeptic", "question/c1/review")
+}
+
+func securityCoverageFixture(t *testing.T, h *Harness, ctx context.Context, runID string) string {
+	t.Helper()
+	run, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+	testutil.FailErr(t, "load coverage run", err)
+	manifest, err := h.Workflows.Manager.Resolver.ForRunID(ctx, runID)
+	testutil.FailErr(t, "load coverage manifest", err)
+	facts, err := h.Workflows.Manager.Coverage.CoverageFacts(ctx, run, manifest)
+	testutil.FailErr(t, "load coverage facts", err)
+	review := coverageReviewFixture(facts)
+	raw, err := json.Marshal(review)
+	testutil.FailErr(t, "marshal coverage review", err)
+	return string(raw)
 }

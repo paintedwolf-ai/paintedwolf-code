@@ -2,6 +2,7 @@ package batchcontrol
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -9,12 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type reconcileFixture struct {
 	t        *testing.T
 	state    surface.ImplementSessionState
+	workers  []workeroutcomes.WorkerReading
 	events   []batch.Event
 	anchors  []anchor.ID
 	disarmed bool
@@ -26,8 +30,11 @@ func (f *reconcileFixture) Get(context.Context, string) (*api.Session, error) {
 func (f *reconcileFixture) GetMessages(context.Context, string) ([]api.Message, error) {
 	return nil, nil
 }
-func (f *reconcileFixture) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
-	return f.state
+func (f *reconcileFixture) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+	return workeroutcomes.SessionReading{
+		State:  f.state,
+		Parent: workeroutcomes.ParentReading{Known: f.state.WorkersUnread == nil, Workers: f.workers},
+	}
 }
 func (f *reconcileFixture) ApplyCoordinatorBatchEvent(_ context.Context, id string, event batch.Event, seq int) error {
 	if id != "session" || seq != 7 {
@@ -55,6 +62,21 @@ func (completedProgress) Snapshot(context.Context, string) (progress.Snapshot, e
 	}, nil
 }
 
+// A batch whose phase cannot be read stays where it is until it can.
+func TestReconcileLeavesAnUnreadBatchAlone(t *testing.T) {
+	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{
+		PendingOverlayIDs: []string{"overlay"}, WorkflowUnread: errors.New("run cannot be read"),
+	}}
+	s := New(f, f, f, f, f)
+	s.SetWorkflow(f)
+	s.SetProgress(completedProgress{})
+	s.SetLoop(f)
+	s.Reconcile(t.Context(), "session")
+	if len(f.events) != 0 || len(f.anchors) != 0 {
+		t.Fatalf("unread batch moved: %v %v", f.events, f.anchors)
+	}
+}
+
 func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{BatchSeq: 7, BatchPhase: batch.PhaseIntegrate, PendingOverlayIDs: []string{"overlay"}}}
 	s := New(f, f, f, f, f)
@@ -68,11 +90,14 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	f.events = nil
 	f.state.PendingOverlayIDs = nil
 	f.state.WorkersInFlight = 1
+	f.workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "fixer", JobID: "job"}, State: api.WorkerStateWorking}}
 	s.Reconcile(t.Context(), "session")
 	if len(f.events) != 0 {
 		t.Fatalf("active worker advanced synthesis: %v", f.events)
 	}
 	f.state.WorkersInFlight = 0
+	f.workers[0].State = api.WorkerStateIdle
+	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingComplete}
 	s.Reconcile(t.Context(), "session")
 	if !reflect.DeepEqual(f.events, []batch.Event{batch.EventSynthesisReady}) || !reflect.DeepEqual(f.anchors, []anchor.ID{anchor.OverlayPromoteComplete}) {
 		t.Fatalf("completed integration=%v %v", f.events, f.anchors)
@@ -88,9 +113,9 @@ func TestUnknownWorkerReadNeverDisarmsOrTransitionsBatch(t *testing.T) {
 	f := &reconcileFixture{
 		t: t,
 		state: surface.ImplementSessionState{
-			BatchSeq:          7,
-			BatchPhase:        batch.PhaseSynthesize,
-			WorkerReadUnknown: true,
+			BatchSeq:      7,
+			BatchPhase:    batch.PhaseSynthesize,
+			WorkersUnread: errors.New("workers cannot be read"),
 		},
 	}
 	s := New(f, f, f, f, f)

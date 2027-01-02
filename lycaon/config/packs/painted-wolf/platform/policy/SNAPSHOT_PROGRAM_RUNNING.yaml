@@ -1,0 +1,32 @@
+spec_version: "1.0"
+id: SNAPSHOT_PROGRAM_RUNNING
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command]
+requires_facts: [paintedwolf.env_var, paintedwolf.live_command_handles, paintedwolf.next_steps, paintedwolf.path, paintedwolf.snapshot_program_running, paintedwolf.snapshot_written]
+when: paintedwolf.snapshot_program_running
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:snapshot_program_running
+message: a snapshot program has not exited, so no snapshot is attached
+what: '{% if paintedwolf.snapshot_written %}The program wrote to `{{ paintedwolf.path }}` but has not exited, so no snapshot is attached.{% else %}The program is running and has written no snapshot to `{{ paintedwolf.path }}`.{% endif %}'
+cause: 'This call gave the program that path in `{{ paintedwolf.env_var }}`. Only the program can draw the snapshot: nothing photographs its window.'
+fix: 'The program''s own code must read `{{ paintedwolf.env_var }}`, {% if paintedwolf.snapshot_written %}and exit with status 0 once the PNG is written.{% else %}write its view to that path as a PNG, and exit with status 0. If its code does not do this, add it before the next capture.{% endif %} {{ paintedwolf.next_steps }}'
+x-paintedwolf-scenarios:
+  - id: window-program-without-snapshot-code
+    vars:
+      tool: command
+      snapshot_program_running: true
+      snapshot_written: false
+      env_var: APP_SNAPSHOT
+      path: /scratch/snapshot-1.png
+      live_command_handles: [cmd-1]
+  - id: program-stays-open-after-writing
+    vars:
+      tool: command
+      snapshot_program_running: true
+      snapshot_written: true
+      env_var: APP_SNAPSHOT
+      path: /scratch/snapshot-1.png
+      live_command_handles: [cmd-1]

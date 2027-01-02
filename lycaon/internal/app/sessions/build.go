@@ -14,13 +14,16 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session"
@@ -36,7 +39,7 @@ import (
 
 // Dependencies defines the required inputs to build the session manager.
 type Dependencies struct {
-	Storage           persistence.Runtime
+	Storage           *persistence.Runtime
 	Catalog           configuration.Catalog
 	Providers         providers.Runtime
 	Execution         execution.Runtime
@@ -73,6 +76,8 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	invocations := invocation.NewSQLRecorder(deps.Storage.Database)
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
+	records := recordcommits.New(deps.Storage.Database, db.New(deps.Storage.Database), recordcommits.Options{Roots: mgr.Workspace.RecordRoots()})
+	mgr.Stops.SetRecordStop(records)
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
@@ -91,6 +96,21 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}); err != nil {
 			return nil, err
 		}
+		// An interrupted call's result says what its record commits changed, so
+		// they settle before that result is written.
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "record-commits", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			Run: records.RecoverAll,
+		}); err != nil {
+			return nil, err
+		}
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "python-changes", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+			After: []string{"tool-invocations"},
+			Run:   deps.Execution.Host.Commands.FinishPythonChanges,
+		}); err != nil {
+			return nil, err
+		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "process-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
 			Run: mgr.Processes.Runs.RecoverLost,
@@ -99,8 +119,15 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "transcript-invocations", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			After: []string{"tool-invocations", "session-turns"},
+			After: []string{"tool-invocations", "session-turns", "python-changes", "record-commits"},
 			Run:   mgr.Stops.Recovery.RecoverSettledToolResults,
+		}); err != nil {
+			return nil, err
+		}
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "answered-turns", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			After: []string{"session-turns"},
+			Run:   func(c context.Context) error { return mgr.Runner.FinishAnsweredTurns(c, "") },
 		}); err != nil {
 			return nil, err
 		}
@@ -116,7 +143,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}
 	}
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{
-		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{StateRoot: deps.Storage.Directory},
+		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{StateRoot: deps.Storage.Directory}, Reads: deps.Storage.Sessions.Evidence,
 	}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
 	mgr.Profiles.SetAgentRegistry(deps.Agents.Registry)
 	mgr.Profiles.SetHostResources(deps.Settings.HostResources)
@@ -133,6 +160,16 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(promptEngine))
 	mgr.Profiles.SetPostureRegistry(deps.Agents.Postures)
 	mgr.SetProjectRegistry(deps.Storage.Projects)
+	if deps.Settings.Service != nil && deps.Settings.Service.Approvals != nil {
+		folderCtx := context.WithoutCancel(ctx)
+		deps.Settings.Service.Approvals.SetProjectFolders(func(projectID string) []projectroot.RootRef {
+			roots, err := mgr.Workspace.ProjectRoots(folderCtx, projectID)
+			if err != nil {
+				return nil
+			}
+			return roots
+		})
+	}
 	mgr.SetDataDir(deps.Storage.Directory)
 	folders := scratch.New(deps.Storage.Directory)
 	folders.BindNames(deps.Storage.Sessions.Sessions)
@@ -150,6 +187,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 			}
 		}
 	}()
+	bindPythonChanges(mgr, deps)
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
 		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}
@@ -165,6 +203,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	}
 	mgr.Coordinator.Guards.SetToolMetadata(deps.Execution.Host.Executor.Metadata)
 	mgr.ReaderFacts.PythonServices = deps.Execution.Host.Executor.Metadata.PythonServices
+	mgr.ReaderFacts.RecordServices = records.Services
 	mgr.Profiles.SetCommandExternalHidden(deps.Execution.Host.Executor.Metadata.CommandExternalHidden)
 	if deps.Settings.Service != nil {
 		if deps.TestSessionLimits == nil {
@@ -193,7 +232,9 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,
 		PromptEngine: promptEngine,
+		Scratch:      folders,
 		Invocations:  invocations,
+		Records:      records,
 	}, nil
 }
 
@@ -207,6 +248,7 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			return mgr.Profiles.ConstrainCommandProfiles(ctx, sessionID, view.ToolProfiles)
 		})
 		if host.Executor != nil {
+			mgr.ToolPolicy.SetApprovedSockets(host.Executor.Capabilities.ApprovedSockets)
 			host.Executor.Metadata.SetListingProfile(host.Boundary.WithListingProfile)
 			host.Executor.Metadata.SetToolSchemaSource(func(ctx context.Context, sessionID string) *toolschema.Config {
 				view := mgr.Catalog.ViewForSessionID(ctx, sessionID)

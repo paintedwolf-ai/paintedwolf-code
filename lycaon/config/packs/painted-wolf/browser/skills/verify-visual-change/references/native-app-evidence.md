@@ -8,7 +8,7 @@ Instead, native apps provide grounded visual receipts through **in-process headl
 
 ## Universal snapshot contract
 
-* **Trigger**: Detect `APP_SNAPSHOT` in process environment arguments or flags.
+* **Trigger**: Read `APP_SNAPSHOT` from the environment of the process.
 * **Optional controls**:
   * `APP_SNAPSHOT_SCALE`: Display scale factor (default: `2.0` for retina quality).
   * `APP_SNAPSHOT_VIEW`: Optional view, route, or screen identifier.
@@ -98,8 +98,8 @@ void main() async {
 ```cpp
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    const char *snapshotPath = qgetenv("APP_SNAPSHOT");
-    if (snapshotPath && *snapshotPath) {
+    const QByteArray snapshotPath = qgetenv("APP_SNAPSHOT");
+    if (!snapshotPath.isEmpty()) {
         MainWindow window;
         window.resize(1024, 768);
         QPixmap pixmap = window.grab();
@@ -128,7 +128,7 @@ int main(int argc, char *argv[]) {
      }
    }
    ```
-   The host injects `APP_SNAPSHOT`, runs the command, verifies zero exit, screens the image, and attaches visual perception immediately.
+   The host injects `APP_SNAPSHOT`, runs the command, and attaches the image once the program has exited with status 0. A program that does not exit by itself returns a running result without an image.
 
 2. **Standalone run + `view_image`**:
    ```bash

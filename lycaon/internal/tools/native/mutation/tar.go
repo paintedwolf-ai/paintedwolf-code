@@ -136,7 +136,7 @@ func (r *tarRun) extract() error {
 		inv.fail(r.members[0], "Not found in archive")
 		return nil
 	}
-	result, err := inv.owners.Operations.Extract.Extract(inv.ctx, native.ExtractInput{Archive: source.Resolved.Abs, Dest: dest, Format: format, StripComponents: r.strip, Select: r.selected, Overwrite: true}, inv.tc)
+	result, err := inv.owners.Operations.Extract.Extract(inv.ctx, native.ExtractInput{Memory: inv.owners.Revisions.Memory, Archive: source.Resolved.Abs, Dest: dest, Format: format, StripComponents: r.strip, Select: r.selected, Overwrite: true}, inv.tc)
 	inv.effects += result.Entries
 	if err == nil {
 		for _, name := range names {
@@ -287,6 +287,6 @@ func (r *tarRun) create() error {
 	if err != nil {
 		return err
 	}
-	_, err = inv.publishCreated(r.archive, data, false)
-	return err
+	_, err = inv.publishCreated(r.archive, data, entrySources(entries), false)
+	return inv.copied(err, 2)
 }

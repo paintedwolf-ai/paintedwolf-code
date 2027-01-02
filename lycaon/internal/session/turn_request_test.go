@@ -133,7 +133,8 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		mgr.Coordinator.Loading.SetDecider(engine)
 		mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 		mgr.Coordinator.Loading.SetPolicy(func() toolpolicy.Engine { return loadablePolicy{tools: noFolderLoadable(t)} })
-		decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+		decision, err := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+		testutil.FailErr(t, "begin turn loading", err)
 		if decision == nil {
 			t.Fatal("ordinary turn skipped optimization without a workflow declaration")
 		}
@@ -162,11 +163,11 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		next := &decidetest.Fake{}
 		loading.SetDecider(next)
 		input := promptinput.Input{Text: "inspect the logs"}
-		if got := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u1"); got != nil || len(next.Decisions) != 0 || fresh.TurnMessageID(sess.ID) != "u1" {
+		if got, err := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u1"); err != nil || got != nil || len(next.Decisions) != 0 || fresh.TurnMessageID(sess.ID) != "u1" {
 			t.Fatal("durable replay reranked or lost its opening")
 		}
 		testutil.FailErr(t, "persist next instruction", st.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{ID: "u2", Role: api.MessageRoleUser, Content: input.Text}))
-		if got := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u2"); got == nil || len(next.Decisions) == 0 || fresh.TurnMessageID(sess.ID) != "u2" {
+		if got, err := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u2"); err != nil || got == nil || len(next.Decisions) == 0 || fresh.TurnMessageID(sess.ID) != "u2" {
 			t.Fatal("same text under a new opening lost its decision")
 		}
 	}
@@ -187,12 +188,12 @@ func noFolderLoadable(t *testing.T) []string {
 // loadablePolicy permits the named tools, each offered as a deferred schema.
 type loadablePolicy struct{ tools []string }
 
-func (p loadablePolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+func (p loadablePolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
 	out := make([]tools.ToolMeta, 0, len(p.tools))
 	for _, name := range p.tools {
 		out = append(out, tools.ToolMeta{Name: name, Description: name, Deferred: true})
 	}
-	return out
+	return out, nil
 }
 
 func (loadablePolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -210,7 +211,8 @@ func TestTurnOptimizationFailureClearsTheStaleSkill(t *testing.T) {
 	ledger.Restore(sess.ID, turnload.Standing{Skill: &turnload.SkillPreload{Name: "old", Body: "old"}}, nil)
 	mgr.Coordinator.Loading.SetLedger(ledger)
 	mgr.Coordinator.Nudges.SetLedger(ledger)
-	decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+	decision, err := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+	testutil.FailErr(t, "begin turn loading", err)
 	if decision == nil {
 		t.Fatal("failed engine skipped decision receipt")
 	}

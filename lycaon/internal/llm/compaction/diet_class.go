@@ -42,7 +42,7 @@ func ClassifyMessageDiet(in ClassifyMessageDietInput) MessageDietClass {
 		return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: evidence.TranscriptDietAgeDefault}
 	}
 	msg := in.Messages[in.Index]
-	if msg.ContextPinned || msg.ModelReasoning != nil || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) || (msg.Diet != nil && msg.Diet.Source == api.MessageDietSourceWorkerEnvelope) {
+	if msg.ContextPinned || msg.ModelReasoning != nil || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) || isWorkerCard(msg) {
 		return MessageDietClass{Eligibility: DietEligibilityPinned}
 	}
 	if !in.ForceEligible {
@@ -54,6 +54,12 @@ func ClassifyMessageDiet(in ClassifyMessageDietInput) MessageDietClass {
 		}
 	}
 	return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: resolveDietStrategy(msg, in.Binding)}
+}
+
+// isWorkerCard holds for the host's card of a worker's round. Its stored text is
+// the whole envelope, and only its parts tell the host's words from the worker's.
+func isWorkerCard(msg ContextMessage) bool {
+	return msg.WorkerSummary != nil && msg.Origin == api.MessageOriginHost && api.MessageRole(msg.Role) == api.MessageRoleUser
 }
 
 func isLiveHostKick(msg ContextMessage) bool {
@@ -122,8 +128,7 @@ func (c MessageDietClass) SkipOversizedChunk(content string) bool {
 	case evidence.TranscriptDietShapeBounded:
 		return tokenest.EstimateDefault(content) < boundedReadTokenCeiling
 	case evidence.TranscriptDietAnchorResidue:
-		// Wire-fitted summarize packs stay inline; spill only above pack.wire_budget_tokens.
-		return tokenest.EstimateDefault(content) <= summarizeCommitInlineCeiling()
+		return tokenest.EstimateDefault(content) <= summarizePackInlineTokens
 	default:
 		return false
 	}

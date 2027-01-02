@@ -13,7 +13,7 @@ what: delete path {{ paintedwolf.path }} does not exist in the workspace.
 cause: The requested target is already absent at this path.
 why: An absent target needs no deletion, and a different path may identify different work.
 fix: Confirm the intended path or omit the absent target from remaining work. Do not create an object merely to delete it. Preserve any earlier completed deletions.
-instead: Branch on Code; confirm path or remove from paths[]
+instead: Confirm the path or leave it out
 x-paintedwolf-scenarios:
   - id: default
     vars:

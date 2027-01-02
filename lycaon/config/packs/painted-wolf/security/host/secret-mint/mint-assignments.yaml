@@ -4,13 +4,9 @@
 # These parsers supplement structured-field inspection for all tools.
 surfaces:
   command: {kind: command}
-  verify: {kind: command}
   terminal_open: {kind: command}
   terminal_send: {kind: terminal, content_arg: input}
   write: {kind: content, content_arg: content}
-  edit: {kind: content, content_arg: new_string}
-  replace_lines: {kind: content, content_arg: new_content}
-  code_rewrite: {kind: content, content_arg: rewrite}
 
 # Pagination cursor keys are excluded by normalized identifier segments.
 excluded_keys:

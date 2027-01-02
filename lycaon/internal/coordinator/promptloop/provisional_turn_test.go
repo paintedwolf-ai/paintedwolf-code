@@ -28,8 +28,8 @@ func TestProvisionalAssistantStreamsInternalUntilCommit(t *testing.T) {
 	if msg.Visibility != api.MessageVisibilityInternal {
 		t.Fatalf("visibility = %q want internal", msg.Visibility)
 	}
-	committed, err := loop.Projection.commitProvisionalAssistantTurnWithGuard(context.Background(), "s1", msg, nil)
-	testutil.FailErr(t, "loop.commitProvisionalAssistantTurnWithGuard failed", err)
+	committed, err := loop.Projection.publishStep(context.Background(), "s1", msg)
+	testutil.FailErr(t, "publish step", err)
 	if committed.Visibility != api.MessageVisibilityTranscript {
 		t.Fatalf("committed visibility = %q want transcript", committed.Visibility)
 	}

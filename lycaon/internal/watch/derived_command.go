@@ -3,33 +3,16 @@ package watch
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"strings"
-	"time"
 
-	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
-// DerivedCommandHandoff carries the quiet derived watch handoff for an unjoined command job or promoted program.
-type DerivedCommandHandoff struct {
-	Handle        string               `json:"handle"`
-	WatchHandle   string               `json:"watch_handle"`
-	WaitCondition awaitstore.Condition `json:"wait_condition"`
-	OutputCursor  int64                `json:"output_cursor"`
-}
-
-// HandoffDerivedCommand registers or replays a quiet one-shot completion watch for commandHandle
+// WatchDerivedCommand registers or replays a quiet one-shot completion watch for commandHandle
 // without consuming explicit watch quota.
-func (s *Store) HandoffDerivedCommand(
-	ctx context.Context,
-	owner Owner,
-	authority Authority,
-	commandHandle string,
-	outputCursor int64,
-) (DerivedCommandHandoff, error) {
+func (s *Store) WatchDerivedCommand(ctx context.Context, owner Owner, authority Authority, commandHandle string) (RegisterReceipt, error) {
 	commandHandle = strings.TrimSpace(commandHandle)
-	receipt, err := s.Register(ctx, RegisterRequest{
+	return s.Register(ctx, RegisterRequest{
 		Owner:                owner,
 		DerivedCommandHandle: commandHandle,
 		Authority:            authority,
@@ -39,123 +22,6 @@ func (s *Store) HandoffDerivedCommand(
 			Handles: []string{commandHandle},
 		}},
 	})
-	if err != nil {
-		return DerivedCommandHandoff{}, err
-	}
-	return DerivedCommandHandoff{
-		Handle:        commandHandle,
-		WatchHandle:   receipt.Handle,
-		WaitCondition: receipt.WaitCondition,
-		OutputCursor:  max(0, outputCursor),
-	}, nil
-}
-
-// DerivedCommandHandoffBound is the widest handoff HandoffDerivedCommand can
-// return for commandHandle, so a result can reserve its room before the watch
-// is registered.
-func DerivedCommandHandoffBound(commandHandle string, outputCursor int64) DerivedCommandHandoff {
-	handle := watchHandle(math.MaxInt)
-	return DerivedCommandHandoff{
-		Handle:        strings.TrimSpace(commandHandle),
-		WatchHandle:   handle,
-		WaitCondition: watchMatchCondition(handle),
-		OutputCursor:  max(0, outputCursor),
-	}
-}
-
-// ReconcileShellJoin reconciles a shell wait join against presentation claims and any derived watch
-// on commandHandle so no duplicate fallback kick, collected frame, or ambient wake is delivered.
-func (s *Store) ReconcileShellJoin(ctx context.Context, owner Owner, commandHandle string) error {
-	return reconcileShellJoin(ctx, s, owner, commandHandle)
-}
-
-func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandle string) error {
-	if !s.Configured() {
-		return nil
-	}
-	owner = owner.Normalized()
-	commandHandle = strings.TrimSpace(commandHandle)
-	if owner.SessionID == "" || commandHandle == "" {
-		return nil
-	}
-	joinReceipt := "shell_wait:" + commandHandle
-	if fact, done, err := lookupProcess(s, ctx, owner.SessionID, commandHandle); err == nil && done && fact.OccurrenceID != "" {
-		dec, cErr := ClaimPresentation(ctx, s, owner, fact.OccurrenceID, ClaimDirectWait, true, joinReceipt)
-		if cErr == nil && dec.TransferredKick {
-			notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
-		}
-	}
-	notifyProcessObserve(s, owner.SessionID, commandHandle)
-
-	now := s.clock.Now()
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	reg, found, err := findByDerivedCommandTx(ctx, tx, owner, commandHandle)
-	if err != nil || !found {
-		return err
-	}
-	pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-	if err != nil {
-		return err
-	}
-	var matchIDs []string
-	for _, m := range pending {
-		matchIDs = append(matchIDs, m.MatchID)
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE watch_matches SET reservation_state = 'delivered', retained_ref = ? WHERE match_id = ?`,
-			joinReceipt, m.MatchID); err != nil {
-			return err
-		}
-	}
-	if reg.Lifecycle.State == StateLive || len(matchIDs) > 0 {
-		deliveryID := uuid.NewString()
-		mJSON, err := json.Marshal(matchIDs)
-		if err != nil {
-			return err
-		}
-		wJSON, err := json.Marshal([]string{reg.WatchID})
-		if err != nil {
-			return err
-		}
-		pJSON, err := json.Marshal(struct {
-			JoinedBy string `json:"joined_by"`
-			Handle   string `json:"handle"`
-		}{JoinedBy: joinReceipt, Handle: reg.Handle})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO watch_deliveries
-			(delivery_id, session_id, worker_job_id, destination_kind, destination_id, match_ids_json, watch_ids_json, payload_json, state, created_at, committed_at)
-			VALUES (?, ?, NULLIF(?, ''), 'request', ?, ?, ?, ?, 'committed', ?, ?)`,
-			deliveryID, owner.SessionID, owner.WorkerJobID, joinReceipt,
-			string(mJSON), string(wJSON), string(pJSON), nowStr, nowStr); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-			SET state = 'terminal', terminal_outcome = 'completed', slot_released = 1,
-			    ended_at = COALESCE(ended_at, ?), revision = revision + 1, updated_at = ?
-			WHERE watch_id = ?`, nowStr, nowStr, reg.WatchID); err != nil {
-			return err
-		}
-	}
-	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.heap.Remove(KindWatchExpiry, reg.WatchID)
-	for _, w := range woke {
-		s.heap.Remove(KindWaitDeadline, w.lease.ID)
-		notifyLeaseWake(s, ctx, w.lease, w.winner)
-	}
-	return nil
 }
 
 // WatchedCommandHandles returns a map from command handle to watch handle for active or undrained

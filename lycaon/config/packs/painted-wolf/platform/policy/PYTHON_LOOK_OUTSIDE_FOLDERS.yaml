@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: PYTHON_LOOK_OUTSIDE_FOLDERS
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts:
+  - paintedwolf.python_outside_looks
+  - paintedwolf.python_outside_looks_display
+when: paintedwolf.python_outside_looks > 0
+effect: warn
+x-paintedwolf-category: advisory
+x-paintedwolf-emit: guard:python
+message: Python cannot see outside its folders
+what: 'This Python cannot see outside its folders, so it reports {% if paintedwolf.python_outside_looks_display %}{{ paintedwolf.python_outside_looks_display }}{% else %}a path there{% endif %} as missing whether or not anything is there.'
+x-paintedwolf-scenarios:
+  - id: paths_shown
+    vars:
+      tool: python
+      python_outside_looks: 2
+      python_outside_looks_display: '"/opt/data.csv", "/etc/hosts"'
+    expect_contains:
+      - 'it reports "/opt/data.csv", "/etc/hosts" as missing whether or not anything is there.'
+  - id: path_too_long_to_show
+    vars:
+      tool: command
+      python_outside_looks: 1
+      python_outside_looks_display: ''
+    expect_contains:
+      - 'it reports a path there as missing whether or not anything is there.'

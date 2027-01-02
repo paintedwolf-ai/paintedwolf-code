@@ -275,6 +275,33 @@ func TestUnionCloseoutEvidence_mergesCoordinatorAndWorkerLedgers(t *testing.T) {
 	}
 }
 
+// A leg whose dispatch date is lost may be from an earlier request: a closeout
+// may cite it, but it does not count as seen in this one.
+func TestAnUndatedLegIsCitableButNotCurrent(t *testing.T) {
+	root := t.TempDir()
+	child := []api.Message{
+		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "read", ID: "r1", Args: map[string]any{"path": "a.go"}}}},
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Content: `{"path":"a.go","content":"1|package a\n","offset":1,"end_line":1}`}},
+	}
+	history := []api.Message{{Role: api.MessageRoleUser, Content: "go"}}
+	for _, undated := range []bool{false, true} {
+		reader := ledgertest.CloseoutReader(root, []guidance.EvidenceLeg{{ChildSessionID: "child-1", Undated: undated}}, func(id string) []api.Message {
+			if id == "child-1" {
+				return child
+			}
+			return nil
+		})
+		ev, err := guidance.UnionCloseoutEvidence(t.Context(), reader, "parent-1", history)
+		testutil.FailErr(t, "union closeout evidence", err)
+		if _, ok := evidence.ResolveHandle(ev.Ledger, "child-1:read#1"); !ok {
+			t.Errorf("undated %t: the leg cannot be cited, handles %v", undated, evidence.HandlesSorted(ev.Ledger))
+		}
+		if current := len(ev.CurrentTurnLedger().Handles) > 0; current == undated || ev.LegObservations == undated {
+			t.Errorf("undated %t: current %t, observed %t", undated, current, ev.LegObservations)
+		}
+	}
+}
+
 func TestUnionLegEvidence_envelopeURLNotObserved(t *testing.T) {
 	root := t.TempDir()
 	ev := unionLegEvidence(root, []guidance.EvidenceLeg{{ChildSessionID: "child-1"}}, func(string) []api.Message { return nil })

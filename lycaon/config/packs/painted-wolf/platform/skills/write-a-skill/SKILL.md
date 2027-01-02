@@ -23,7 +23,7 @@ metadata:
 The body is executed by whichever model is running, including a small one. Write for the weakest reader you ship to.
 
 1. **Open with the entry check.** Give the observation that proves the skill applies and what to do when it fails.
-2. **One action per numbered step.** Name the tool or exact command the step runs. Shell work is a `command` program (`rg -n 'Pattern' src/`, `git log --oneline -n 10`, `curl -sS -i <url>`), not a separate tool per utility.{% if profile_command_mutation %} Native `git apply`, `patch -p1` and `sed -i` retain review, revision capture and recovery.{% endif %}
+2. **One action per numbered step.** Name the tool or exact command the step runs. Shell work is a `command` program (`rg -n 'Pattern' src/`, `git log --oneline -n 10`, `curl -sS -i <url>`), not a separate tool per utility.{% if profile_command_mutation %} Native `git apply`, `patch -p1` and `sed -i 's/OLD/NEW/' FILE` retain review, revision capture and recovery.{% endif %}
 3. **Name the artifact each step produces.** If it is a table, give its columns; if it is a decision, give the options.
 4. **Show one worked example**: a filled-in row, command, or minimal snippet. Long examples belong in `references/`.
 5. **Bound every search** with a count, depth, or stop condition.
@@ -38,7 +38,7 @@ A skill body is rendered for the reader when read and stays in the transcript. G
 
 - `name`, folder, and links resolve; every referenced file exists.
 - The description reads as a ranking card: concrete nouns, no generic verb list.
-- Body and each reference fit their size limits{% if profile_has_command %} (`wc -c SKILL.md references/*` in `command`){% endif %}.
+- Body and each reference fit their size limits{% if command_runs_programs %} (`wc -c SKILL.md references/*` in `command`){% endif %}.
 - Render what you wrote: `pw prompts render --skill <name> --check` for the body, plus `--resource <path>` per reference, and fix every violation.
 {% if profile_has_skills_read %}- Read the skill back with `skills_read` and confirm it loads without a template or metadata error.{% endif %}
 - Guard a tool mention the reader may not hold in {% verbatim %}{% if profile_has_<tool> %}{% endverbatim %} … {% verbatim %}{% endif %}{% endverbatim %}.

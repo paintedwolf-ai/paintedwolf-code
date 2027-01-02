@@ -23,6 +23,8 @@ func secretDestinationKind(kind secretmatch.DestinationKind) api.ApprovalSecretD
 		return api.ApprovalSecretDestinationProcess
 	case secretmatch.DestinationFile:
 		return api.ApprovalSecretDestinationFile
+	case secretmatch.DestinationComparison:
+		return api.ApprovalSecretDestinationComparison
 	case secretmatch.DestinationService:
 		return api.ApprovalSecretDestinationService
 	default:
@@ -164,7 +166,8 @@ func (p ApprovalPlan) validateSecretLocation() error {
 	}
 	switch loc.DestinationKind {
 	case api.ApprovalSecretDestinationModelProvider, api.ApprovalSecretDestinationService,
-		api.ApprovalSecretDestinationProcess, api.ApprovalSecretDestinationFile:
+		api.ApprovalSecretDestinationProcess, api.ApprovalSecretDestinationFile,
+		api.ApprovalSecretDestinationComparison:
 	default:
 		return fmt.Errorf("secret location destination kind %q is unknown", loc.DestinationKind)
 	}

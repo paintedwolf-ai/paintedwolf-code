@@ -19,7 +19,7 @@ func TestConfusableTargets(t *testing.T) {
 		path  string
 		line  int
 	}{
-		{"cairo", workspace{"a.cairo": "pub fn f() -> felt252 { 1 }", "b.cairo": "use a::f;\nfn g(f: felt252) -> felt252 { f() }"}, "a.cairo", 1},
+		{"cairo", workspace{"a.cairo": "pub fn f() -> felt252 { 1 }", "b.cairo": "use crate::a::f;\nfn g(f: felt252) -> felt252 { f() }"}, "a.cairo", 1},
 		{"kotlin", workspace{"A.kt": "import pkg.f as h\nfun g(): Int {\n fun h() = 2\n return h()\n}\n", "B.kt": "package pkg\nfun f() = 1\n"}, "B.kt", 2},
 		{"vue", workspace{"a.vue": `<template><Widget v-slot="{ f }"><button @click="f()">ok</button></Widget></template>
 <script setup>function f(){}</script>`}, "a.vue", 2},
@@ -75,7 +75,11 @@ func requireWellFormed(t *testing.T, files workspace) {
 	t.Helper()
 	p := New()
 	for path, code := range files {
-		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: filekind.LanguageForPath(path)}, []byte(code))
+		lang := filekind.LanguageForPath(path)
+		if lang == "" {
+			continue
+		}
+		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: lang}, []byte(code))
 		if err != nil || syn.Malformed {
 			t.Fatalf("invalid source %s: %v", path, err)
 		}

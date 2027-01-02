@@ -2,11 +2,17 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -26,112 +32,96 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 	})
 
 	unsubRepo := repochange.RegisterObserver(func(ctx context.Context, ev repochange.Event) {
-		if ev.Kind == repochange.HeadMoved || ev.Kind == repochange.WorktreeChanged {
-			dir := ev.ProjectDir
-			watchStore.Deliveries().RunOrRetry(ctx, "workspace_change::"+dir, func(retryCtx context.Context) error {
-				return watchStore.NotifyWorkspaceChange(retryCtx, "", dir)
-			})
+		if ev.Kind != repochange.IndexChanged {
+			watchStore.RecordOrHold(ctx, watch.Happening{Key: "workspace:" + ev.ProjectDir, Record: func(ctx context.Context) error {
+				return watchStore.NotifyWorkspaceChange(ctx, "", ev.ProjectDir)
+			}})
 		}
 	})
 	unsubSource := sourcefeed.SubscribeAll(func(projectID, _ string, _ sourcefeed.Notice) {
-		pid := projectID
-		watchStore.Deliveries().RunOrRetry(b.startup.ctx, "workspace_change:"+pid+":", func(retryCtx context.Context) error {
-			return watchStore.NotifyWorkspaceChange(retryCtx, pid, "")
-		})
+		watchStore.RecordOrHold(b.startup.ctx, watch.Happening{Key: "sources:" + projectID, Record: func(ctx context.Context) error {
+			return watchStore.NotifyWorkspaceChange(ctx, projectID, "")
+		}})
 	})
 	if b.startup.resources != nil {
-		b.startup.resources.Track("watch-source-observers", 90, func(context.Context) error {
+		b.startup.resources.TrackInput("watch-source-observers", 90, func(context.Context) error {
 			unsubRepo()
 			unsubSource()
 			return nil
 		})
 	}
 
-	if b.sessions != nil && b.sessions.Decisions != nil {
-		if sqlDec, ok := b.sessions.Decisions.(*sessiondecisions.SQL); ok && sqlDec != nil {
-			sqlDec.SetWatchHooks(
-				func(ctx context.Context, dec api.WorkerDecisionRequest) {
-					parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
-					if parentID != "" {
-						watchStore.Deliveries().WorkerDecisionOpened(ctx, parentID, workerName, dec.WorkerID, dec)
-					}
-				},
-				func(ctx context.Context, childSessionID string) {
-					parentID, workerName, jobID := resolveChildWorkerIdentity(b, ctx, childSessionID)
-					if parentID != "" {
-						watchStore.Deliveries().WorkerDecisionClosed(ctx, parentID, workerName, jobID, "closed")
-					}
-				},
-			)
+	decisionChanged := func(ctx context.Context, childSessionID string) {
+		watchStore.RecordOrHold(ctx, watch.Happening{Key: "decision:" + childSessionID, Record: func(ctx context.Context) error {
+			return watchStore.RecordWorkerDecisions(ctx, childSessionID)
+		}})
+	}
+	if b.sessions != nil {
+		if stored, ok := b.sessions.Decisions.(*sessiondecisions.SQL); ok {
+			stored.SetOnChanged(decisionChanged)
 		}
 	}
-	if b.boards != nil && b.boards.AnswerDecision != nil {
-		if sqlRes, ok := b.boards.AnswerDecision.Resolver.(*worker.SQLDecisionResolver); ok && sqlRes != nil {
-			sqlRes.SetOnResolved(func(ctx context.Context, dec api.WorkerDecisionRequest) {
-				parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
-				if parentID != "" {
-					watchStore.Deliveries().WorkerDecisionClosed(ctx, parentID, workerName, dec.WorkerID, "closed")
-				}
-			})
-		}
+	if b.boards != nil && b.boards.DecisionAnswers != nil {
+		b.boards.DecisionAnswers.Resolver.SetOnResolved(func(ctx context.Context, answered api.WorkerDecisionRequest) {
+			decisionChanged(ctx, strings.TrimSpace(answered.ChildSessionID))
+		})
 	}
 	if b.sessions != nil && b.sessions.Manager != nil {
 		mgr := b.sessions.Manager
 		if mgr.Coordinator.Workers != nil {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, jobID string) {
-				facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentID, jobID)
-				watchStore.Deliveries().WorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
-					Kind:                     watchkind.WorkerEventState,
-					JobID:                    jobID,
-					AllWorkersIdle:           facts.allIdle,
-					OverlayPromotePending:    facts.overlayPending,
-					WholeSetUnknown:          facts.unknown,
-					WholeSetInterruptReason:  facts.interruptReason,
-					WholeSetInterruptHandles: facts.interruptHandles,
-					ParentGeneration:         facts.generation,
-					HasParentGeneration:      facts.hasGeneration,
-				})
+				watchStore.RecordOrHold(ctx, watch.Happening{Key: "workers:" + parentID, Session: parentID, Record: func(ctx context.Context) error {
+					return recordWorkerEvent(b, ctx, watchStore, parentID, jobID, watch.WorkerWatchEvent{Kind: watchkind.WorkerEventState, JobID: jobID})
+				}})
 			}
-			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
-				facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentID, "")
-				watchStore.Deliveries().WorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
-					Kind:                     kind,
-					WorkerHandle:             workerName,
-					JobID:                    jobID,
-					Outcome:                  outcome,
-					OccurrenceID:             occID,
-					Summary:                  summary,
-					AllWorkersIdle:           facts.allIdle,
-					OverlayPromotePending:    facts.overlayPending,
-					WholeSetUnknown:          facts.unknown,
-					WholeSetInterruptReason:  facts.interruptReason,
-					WholeSetInterruptHandles: facts.interruptHandles,
-					ParentGeneration:         facts.generation,
-					HasParentGeneration:      facts.hasGeneration,
-				})
+			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
+				watchStore.RecordOrHold(ctx, watch.Happening{Key: occID, Session: parentID, Record: func(ctx context.Context) error {
+					return recordWorkerEvent(b, ctx, watchStore, parentID, "", watch.WorkerWatchEvent{
+						Kind: kind, JobID: jobID, Outcome: outcome, OccurrenceID: occID, Summary: summary,
+					})
+				}})
 			}
 		}
 		if mgr.Coordinator.Scans != nil {
 			mgr.Coordinator.Scans.WatchSessions = watchStore.LiveScanWatchSessions
-			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) bool {
+			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) error {
 				fact, ok := scanCompletionFact(scan)
 				if !ok {
-					return false
+					return nil
 				}
-				return watchStore.Deliveries().ScanDone(ctx, sessionID, fact)
+				_, err := watchStore.RecordScanDone(ctx, sessionID, fact)
+				return err
 			}
 		}
 	}
 	if b.workerRuntime != nil && b.workerRuntime.Cancel != nil {
-		b.workerRuntime.Cancel.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
-			if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
-				owner := watch.JobOwner(childSessionID, jobID)
-				watchStore.Deliveries().RunOrRetry(ctx, "retire_owner:"+owner.SessionID+":"+owner.WorkerJobID, func(retryCtx context.Context) error {
-					return watchStore.RetireOwner(retryCtx, owner)
-				})
-			}
+		b.workerRuntime.Cancel.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
+			return settleJobWatches(ctx, b, watchStore, childSessionID, jobID)
 		}
 	}
+	if b.boards != nil && b.boards.WorkerMessages != nil {
+		b.boards.WorkerMessages.CarriedSubscriptions = func(ctx context.Context, childSessionID, jobID string) ([]string, error) {
+			return watchStore.LiveSubscriptionHandles(ctx, watch.JobOwner(childSessionID, jobID))
+		}
+	}
+}
+
+// recordWorkerEvent tells a session's watches of a worker, with the state of
+// all its workers but excludingJobID. Workers whose state needs repair are
+// unknown, not idle; the event itself can still be told.
+func recordWorkerEvent(b *serveBuilder, ctx context.Context, watchStore *watch.Store, parentID, excludingJobID string, told watch.WorkerWatchEvent) error {
+	facts, err := coordinatorLevelFacts(b, ctx, parentID, excludingJobID)
+	if err != nil && !loopwake.NeedsRepair(err) {
+		return err
+	}
+	if told.WorkerHandle, err = workerName(b, ctx, told.JobID); err != nil && !loopwake.NeedsRepair(err) {
+		return err
+	}
+	told.AllWorkersIdle, told.OverlayPromotePending = facts.allIdle, facts.overlayPending
+	told.WholeSetUnknown, told.WholeSetInterruptReason, told.WholeSetInterruptHandles = facts.unknown, facts.interruptReason, facts.interruptHandles
+	told.ParentGeneration, told.HasParentGeneration = facts.generation, facts.hasGeneration
+	_, err = watchStore.RecordWorkerEvent(ctx, parentID, told)
+	return err
 }
 
 func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
@@ -143,8 +133,13 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 		return bg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
 	})
 	bg.Output.SetWatchOutputHook(b.startup.ctx, func(ctx context.Context, sessionID, handle string) {
-		watchStore.Deliveries().ProcessOutput(ctx, sessionID, handle)
+		watchStore.RecordOrHold(ctx, watch.Happening{Key: "output:" + sessionID + ":" + handle, Session: sessionID, Record: func(ctx context.Context) error {
+			return watchStore.NotifyProcessOutput(ctx, sessionID, handle)
+		}})
 	})
+	if b.watchQueries != nil {
+		bg.Output.SetChangedHook(b.startup.ctx, b.watchQueries.CommandChanged)
+	}
 }
 
 func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBridge) {
@@ -155,17 +150,10 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	if watchStore == nil {
 		return
 	}
-	watchStore.SetPlainWorkerWakeHandler(bridge.WakeParentForUnclaimedWorker)
-	bridge.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
-		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
-			owner := watch.JobOwner(childSessionID, jobID)
-			watchStore.Deliveries().RunOrRetry(ctx, "retire_owner:"+owner.SessionID+":"+owner.WorkerJobID, func(retryCtx context.Context) error {
-				return watchStore.RetireOwner(retryCtx, owner)
-			})
-		}
+	bridge.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
+		return settleJobWatches(ctx, b, watchStore, childSessionID, jobID)
 	}
-	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
-		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
+	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) error {
 		var outcome awaitstore.Outcome
 		switch api.WorkerSummaryStatus(status) {
 		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
@@ -175,36 +163,54 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
 		default:
-			return false
+			return nil
 		}
-		facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentSessionID, jobID)
-		return watchStore.Deliveries().WorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
-			Kind:                     watchkind.WorkerEventTerminal,
-			WorkerHandle:             workerName,
-			JobID:                    jobID,
-			Outcome:                  string(outcome),
-			Status:                   status,
-			Summary:                  summary,
-			OccurrenceID:             "worker_terminal:" + strings.TrimSpace(jobID),
-			AllWorkersIdle:           facts.allIdle,
-			OverlayPromotePending:    facts.overlayPending,
-			WholeSetUnknown:          facts.unknown,
-			WholeSetInterruptReason:  facts.interruptReason,
-			WholeSetInterruptHandles: facts.interruptHandles,
-			ParentGeneration:         facts.generation,
-			HasParentGeneration:      facts.hasGeneration,
+		err := recordWorkerEvent(b, ctx, watchStore, parentSessionID, jobID, watch.WorkerWatchEvent{
+			Kind: watchkind.WorkerEventTerminal, JobID: jobID, Outcome: string(outcome), Status: status, Summary: summary,
+			OccurrenceID: "worker_terminal:" + strings.TrimSpace(jobID),
 		})
+		if loopwake.NeedsRepair(err) {
+			// Asking again cannot help, and the parent is owed the end itself.
+			slog.ErrorContext(ctx, "a worker's end cannot be told to a watch", "job_id", jobID, "session_id", parentSessionID, "error", err)
+			return nil
+		}
+		return err
 	}
+}
+
+// settleJobWatches passes a settled worker job's subscriptions to the round that
+// follows it, and retires them when none does.
+func settleJobWatches(ctx context.Context, b *serveBuilder, watchStore *watch.Store, childSessionID, jobID string) error {
+	if strings.TrimSpace(childSessionID) == "" || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	next, err := followingRoundJobID(ctx, b, jobID)
+	if err != nil {
+		return fmt.Errorf("read the round after %s: %w", jobID, err)
+	}
+	_, err = watchStore.TransferJobWatches(ctx, childSessionID, jobID, next)
+	return err
+}
+
+// followingRoundJobID returns the unsettled round a settled job led to. A round
+// stopped before this job's outcome was delivered is passed over for the one
+// admitted after it.
+func followingRoundJobID(ctx context.Context, b *serveBuilder, jobID string) (string, error) {
+	if b == nil || b.storage.Database == nil {
+		return "", nil
+	}
+	next, err := db.New(b.storage.Database).GetFollowingUnfinishedRoundJob(ctx, strings.TrimSpace(jobID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return next, err
 }
 
 func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
 	var snap watch.WorkerWatchStateSnapshot
 	facts, err := coordinatorLevelFacts(b, ctx, sessionID, "")
-	// An unknown worker set cannot certify idle, but scan and job facts remain observable.
-	if err != nil {
-		if unknown, ok := workeroutcomes.IsReadUnknown(err); !ok || unknown.Kind != workeroutcomes.ReadUnknownRecoveryRequired {
-			return watch.WorkerWatchStateSnapshot{}, err
-		}
+	if err != nil && !loopwake.NeedsRepair(err) {
+		return watch.WorkerWatchStateSnapshot{}, err
 	}
 	snap.AllWorkersIdle = facts.allIdle
 	snap.OverlayPromotePending = facts.overlayPending
@@ -212,47 +218,44 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	snap.WholeSetInterruptHandles = facts.interruptHandles
 	snap.ParentGeneration = facts.generation
 	snap.HasParentGeneration = facts.hasGeneration
-	if facts.hasWorkers {
+	for _, w := range facts.reading.Workers {
+		if w.Key.JobID == "" {
+			continue
+		}
 		snap.HasWorkerCycle = true
+		if w.OpenDecision != nil && w.OpenDecision.WorkerID == w.Key.JobID {
+			snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
+				WorkerHandle: w.Key.WorkerName, JobID: w.Key.JobID, Request: *w.OpenDecision,
+			})
+		}
 	}
-
-	if b.storage.Database != nil {
-		jobs, err := queryCoordinatorWorkerJobs(ctx, b, sessionID)
-		if err != nil {
-			return snap, err
-		}
-		snap.HasWorkerCycle = len(jobs) > 0
-		for _, j := range jobs {
-			_, workerName := resolveWorkerParentAndName(b, ctx, j.id, j.child)
-			if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
-				dec, ok, err := b.sessions.Decisions.Get(ctx, j.child)
-				if err != nil {
-					return snap, err
-				}
-				if ok && dec.WorkerID == j.id {
-					snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
-						WorkerHandle: workerName,
-						JobID:        j.id,
-						Request:      dec,
-					})
-				}
-			}
-			if j.status.IsTerminal() {
-				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
-					WorkerHandle: workerName,
-					JobID:        j.id,
-					Status:       j.status,
-				})
-			}
-		}
+	for _, settled := range facts.reading.SettledWorkers() {
+		snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+			WorkerHandle: settled.Name, JobID: settled.JobID, Status: settled.Status, Summary: settled.Summary,
+		})
 	}
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
-		scans, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+		states, err := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 		if err != nil {
 			return snap, err
 		}
-		for _, sc := range scans {
-			if fact, ok := scanCompletionFact(sc); ok {
+		for _, state := range slices.Backward(states) {
+			if !api.CodeScanStatus(state.Status).IsTerminal() {
+				continue
+			}
+			sc, err := b.scanning.Store.Reads.Get(ctx, state.ID)
+			if db.IsDamaged(err) {
+				// It ended, whatever its result was.
+				snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{ScanID: state.ID, Status: state.Status})
+				continue
+			}
+			if err != nil {
+				return snap, err
+			}
+			if sc == nil {
+				continue
+			}
+			if fact, ok := scanCompletionFact(*sc); ok {
 				snap.CompletedScans = append(snap.CompletedScans, fact)
 			}
 		}
@@ -275,60 +278,19 @@ func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
 		ScanID:        scan.ID,
 		Status:        string(scan.Status),
 		Categories:    strings.Join(categories, ", "),
-		FindingsCount: scan.FindingsCount,
+		FindingsCount: &scan.FindingsCount,
 	}, true
-}
-
-type coordinatorWorkerJobRow struct {
-	id, child string
-	status    api.WorkerStatus
-}
-
-func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
-	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, COALESCE(child_session_id, ''), status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
-		sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var jobs []coordinatorWorkerJobRow
-	for rows.Next() {
-		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return jobs, nil
 }
 
 type coordinatorWatchLevelFacts struct {
 	allIdle          bool
 	overlayPending   bool
 	unknown          bool
-	hasWorkers       bool
+	reading          workeroutcomes.ParentReading
 	interruptReason  workeroutcomes.WaitInterruptReason
 	interruptHandles []string
 	generation       int64
 	hasGeneration    bool
-}
-
-func readCoordinatorLevelFacts(b *serveBuilder, ctx context.Context, watchStore *watch.Store, sessionID, excludingJobID string) coordinatorWatchLevelFacts {
-	facts, err := coordinatorLevelFacts(b, ctx, sessionID, excludingJobID)
-	if err != nil {
-		slog.WarnContext(ctx, "coordinator level facts read failed", "session_id", sessionID, "error", err)
-		facts.allIdle = false
-		facts.unknown = true
-		facts.interruptReason = workeroutcomes.WaitInterruptUnknown
-		if watchStore != nil {
-			watchStore.ScheduleSessionReplay(ctx, sessionID, err)
-		}
-	}
-	return facts
 }
 
 func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excludingJobID string) (coordinatorWatchLevelFacts, error) {
@@ -336,83 +298,36 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		return coordinatorWatchLevelFacts{}, nil
 	}
 	loop := b.server.Coordinator.CoordinatorLoop()
-	overlayPending := loop.Waits.Subscriptions.OverlayPromoteDue(ctx, sessionID)
-	proj, hasGen, err := loop.Cycles.WholeSetWait(ctx, sessionID, excludingJobID)
-	if err != nil || !proj.Known {
+	overlayPending, overlayErr := loop.Waits.Subscriptions.OverlayPromoteDue(ctx, sessionID)
+	reading, hasGen, err := loop.Cycles.ReadParent(ctx, sessionID)
+	if err == nil && overlayErr != nil {
+		return coordinatorWatchLevelFacts{}, overlayErr
+	}
+	if err != nil {
 		return coordinatorWatchLevelFacts{
+			reading:         reading,
 			overlayPending:  overlayPending,
 			unknown:         true,
 			interruptReason: workeroutcomes.WaitInterruptUnknown,
 		}, err
 	}
-	var handles []string
-	switch proj.InterruptReason {
-	case workeroutcomes.WaitInterruptDecision:
-		handles = watchHandlesFromWorkerKeys(proj.AskingWorkers)
-	case workeroutcomes.WaitInterruptPrerequisiteAction:
-		handles = watchHandlesFromWorkerKeys(proj.ActionableDependents)
-	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptUnknown:
-		// No interrupt handles to attach.
-	}
-	hasWorkers := len(proj.OutstandingWorkers) > 0 || len(proj.OutstandingDeliveryJobs) > 0 || len(proj.AskingWorkers) > 0 || len(proj.ActionableDependents) > 0
+	proj := reading.WholeSetWait(excludingJobID)
 	return coordinatorWatchLevelFacts{
 		allIdle:          proj.Satisfied,
 		overlayPending:   overlayPending,
-		hasWorkers:       hasWorkers,
+		reading:          reading,
 		interruptReason:  proj.InterruptReason,
-		interruptHandles: handles,
+		interruptHandles: proj.InterruptHandles(),
 		generation:       proj.Generation,
 		hasGeneration:    hasGen,
 	}, nil
 }
 
-func watchHandlesFromWorkerKeys(keys []workeroutcomes.WorkerRoundKey) []string {
-	if len(keys) == 0 {
-		return nil
+// workerName is the name of the worker whose round a job is, "" without one.
+func workerName(b *serveBuilder, ctx context.Context, jobID string) (string, error) {
+	if b.boards == nil || b.boards.WorkerRecords == nil {
+		return "", nil
 	}
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		h := strings.TrimSpace(k.WorkerName)
-		if h == "" {
-			h = strings.TrimSpace(k.JobID)
-		}
-		if h == "" {
-			h = strings.TrimSpace(k.WorkerID)
-		}
-		if h != "" {
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
-func resolveWorkerParentAndName(b *serveBuilder, ctx context.Context, jobID, childSessionID string) (string, string) {
-	var parentID, workerName string
-	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil && strings.TrimSpace(jobID) != "" {
-		if task, ok := b.workerRuntime.Tasks.Lookup(ctx, jobID); ok && task != nil {
-			parentID = strings.TrimSpace(task.ParentSessionID)
-		}
-	}
-	if parentID == "" && strings.TrimSpace(childSessionID) != "" && b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
-		if sess, err := b.storage.Sessions.Sessions.Get(ctx, childSessionID); err == nil && sess != nil {
-			parentID = strings.TrimSpace(sess.ParentSessionID)
-		}
-	}
-	if b.boards != nil && b.boards.WorkerRecords != nil && strings.TrimSpace(jobID) != "" {
-		if names, ok, err := b.boards.WorkerRecords.NamesByJob(ctx, jobID); err == nil && ok {
-			workerName = strings.TrimSpace(names.Worker)
-		}
-	}
-	return parentID, workerName
-}
-
-func resolveChildWorkerIdentity(b *serveBuilder, ctx context.Context, childSessionID string) (string, string, string) {
-	var jobID string
-	if b.storage.Database != nil && strings.TrimSpace(childSessionID) != "" {
-		_ = b.storage.Database.QueryRowContext(ctx,
-			`SELECT id FROM worker_jobs WHERE child_session_id = ? ORDER BY created_at DESC LIMIT 1`,
-			strings.TrimSpace(childSessionID)).Scan(&jobID)
-	}
-	parentID, workerName := resolveWorkerParentAndName(b, ctx, jobID, childSessionID)
-	return parentID, workerName, jobID
+	names, _, err := b.boards.WorkerRecords.NamesByJob(ctx, jobID)
+	return strings.TrimSpace(names.Worker), err
 }

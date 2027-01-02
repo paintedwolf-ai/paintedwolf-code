@@ -3,10 +3,14 @@ package guidance_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -86,24 +90,25 @@ func citationSurfaces() []citationSurface {
 		midTurnNoteCitationSurface(),
 		workerReportCitationSurface(),
 		recordFindingCitationSurface(),
-		submitVerdictCitationSurface(),
+		verdictCitationSurface(),
 		workflowRunReportCitationSurface(),
 		repairDirectiveCitationSurface(),
 	}
 }
 
-// TestCitationSurfacesAgreeInvariant proves GB10 I1: for the same ledger and
-// citation, every citation-accepting surface gives the same grounded or
-// not-grounded class (first cases: W03-10, GB06-F1, V01-07, plus generated).
-func TestCitationSurfacesAgreeInvariant(t *testing.T) {
-	t.Parallel()
-	roots := evidence.CitationRoots{ProjectDir: "/tmp/gb10-i1"}
-	surfaces := citationSurfaces()
+type agreementCase struct {
+	name         string
+	roots        evidence.CitationRoots
+	ev           evidence.Ledger
+	cite         surfaceCitation
+	wantGrounded bool
+}
 
-	obs, err := evidence.ConfirmNumberedWindow("src/app.go", "1\tpackage app\n2\tfunc Run() bool { return true }\n3\t", "resp-1", "deliv-1")
-	testutil.FailErr(t, "ConfirmNumberedWindow", err)
-	deliveredRec := obs.Record()
-	deliveredRec.Handle = "read#1"
+// agreementCases are citations of numbered files, command output, a file read in
+// parts and an attached folder, with generated ones beside them.
+func agreementCases(t *testing.T) []agreementCase {
+	t.Helper()
+	deliveredRec := evidencetest.NumberedDelivery(t, "read#1", "src/app.go", 1, "package app", "func Run() bool { return true }", "")
 	deliveredLedger := evidence.AssembleLedger([]evidence.Record{deliveredRec})
 
 	commandLedger := evidence.AssembleLedger([]evidence.Record{{
@@ -115,12 +120,18 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		Body:       []string{"status_code: 1", "FAIL: unit_x"},
 	}})
 
-	type agreementCase struct {
-		name         string
-		ev           evidence.Ledger
-		cite         surfaceCitation
-		wantGrounded bool
+	numberedPart := func(handle string, start int) evidence.Record {
+		return evidencetest.NumberedDelivery(t, handle, "src/parts.go", start, "part starts", "part ends", "")
 	}
+	partsLedger := evidence.AssembleLedger([]evidence.Record{numberedPart("read#1", 1), numberedPart("read#2", 121)})
+
+	first, second := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write a file of the second folder", os.WriteFile(filepath.Join(second, "guide.md"), []byte("# guide\n"), 0o600))
+	attached := evidence.CitationRoots{ActiveRootID: "first", ProjectDir: first, Roots: []projectroot.RootRef{
+		{ID: "first", Label: "first", Path: first, IsPrimary: true}, {ID: "second", Label: "second", Path: second},
+	}}
+	guide := evidence.Record{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "guide.md", RootID: "second"}
+	evidence.StampDisplayKeys(attached, &guide)
 
 	cases := []agreementCase{
 		// First case W03-10: undelivered line 90 on a 3-line numbered delivery.
@@ -177,6 +188,28 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		},
 	}
 
+	// A path alone names a file: having observed any of it suffices, and nothing less.
+	for name, tc := range map[string]struct {
+		path string
+		want bool
+	}{
+		"path_read_in_parts":    {"src/parts.go", true},
+		"path_never_read":       {"src/never_read.go", false},
+		"folder_of_a_read_path": {"src", false},
+	} {
+		cases = append(cases, agreementCase{name: name, ev: partsLedger, cite: surfaceCitation{Path: tc.path}, wantGrounded: tc.want})
+	}
+
+	for name, tc := range map[string]struct {
+		path string
+		want bool
+	}{
+		"path_of_an_attached_folder":     {"guide.md", true},
+		"unread_path_of_attached_folder": {"other.md", false},
+	} {
+		cases = append(cases, agreementCase{name: name, roots: attached, ev: evidence.AssembleLedger([]evidence.Record{guide}), cite: surfaceCitation{Path: tc.path}, wantGrounded: tc.want})
+	}
+
 	// Deterministic generated cases over varied paths, lines, and excerpts.
 	rng := rand.New(rand.NewPCG(20261127, 0x11))
 	for i := range 10 {
@@ -184,11 +217,7 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		end := start + 2
 		path := fmt.Sprintf("internal/gen/s_%d.go", i)
 		tok := fmt.Sprintf("val_%d_%x", i, rng.Uint32())
-		numbered := fmt.Sprintf("%d\tpackage gen\n%d\tfunc Token_%s() {}\n%d\t", start, start+1, tok, end)
-		genObs, err := evidence.ConfirmNumberedWindow(path, numbered, fmt.Sprintf("resp-%d", i), fmt.Sprintf("deliv-%d", i))
-		testutil.FailErr(t, "ConfirmNumberedWindow", err)
-		genRec := genObs.Record()
-		genRec.Handle = "read#1"
+		genRec := evidencetest.NumberedDelivery(t, "read#1", path, start, "package gen", fmt.Sprintf("func Token_%s() {}", tok), "")
 		ev := evidence.AssembleLedger([]evidence.Record{genRec})
 		cases = append(cases,
 			agreementCase{
@@ -211,13 +240,26 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 			},
 		)
 	}
+	return cases
+}
 
-	for _, tc := range cases {
+// TestCitationSurfacesAgreeInvariant proves GB10 I1: for the same ledger and
+// citation, every citation-accepting surface gives the same grounded or
+// not-grounded class (first cases: W03-10, GB06-F1, V01-07, plus generated).
+func TestCitationSurfacesAgreeInvariant(t *testing.T) {
+	t.Parallel()
+	roots := evidence.CitationRoots{ProjectDir: "/tmp/gb10-i1"}
+	surfaces := citationSurfaces()
+	for _, tc := range agreementCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			caseRoots := roots
+			if len(tc.roots.Roots) > 0 {
+				caseRoots = tc.roots
+			}
 			results := make(map[string]surfaceVerdict, len(surfaces))
 			for _, surface := range surfaces {
-				v := surface.EvalCitation(roots, tc.ev, tc.cite)
+				v := surface.EvalCitation(caseRoots, tc.ev, tc.cite)
 				if !v.Applicable {
 					continue
 				}

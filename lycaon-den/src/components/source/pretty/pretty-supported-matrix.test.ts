@@ -68,6 +68,7 @@ const REPRESENTATIVE_PATHS: Record<string, string> = {
   scheme: "core.scm",
   solidity: "Token.sol",
   swift: "App.swift",
+  tsx: "App.tsx",
   typescript: "index.ts",
   vue: "App.vue",
   xml: "config.xml",
@@ -75,7 +76,6 @@ const REPRESENTATIVE_PATHS: Record<string, string> = {
 };
 
 const EXTRA_PATHS = [
-  "App.tsx",
   "site.css",
   "data.edn",
   "query.sql",
@@ -370,8 +370,8 @@ function fixtureForPath(filePath: string): FixturePair {
 describe("bidirectional supportedLanguages and Pretty catalog matrix", () => {
   const supported = parseSupportedLanguages();
 
-  it("maps all 44 supportedLanguages to grammars and Pretty layouts, and every active catalog entry to a grammar", () => {
-    expect(supported).toHaveLength(44);
+  it("maps every supported language to grammars and Pretty layouts, and every active catalog entry to a grammar", () => {
+    expect(Object.keys(REPRESENTATIVE_PATHS).sort()).toEqual([...supported].sort());
     for (const lang of supported) {
       expect(languageExtensionForBuffer("unknown", lang), lang).not.toBeNull();
       const layout = prettyLayoutForLanguage(lang);
@@ -431,7 +431,7 @@ describe("bidirectional supportedLanguages and Pretty catalog matrix", () => {
     expect(mountWithWidth(configuredWidth)).toBeGreaterThan(mountWithWidth(unavailableWidth));
   });
 
-  it("passes dense, formatted, idempotence, and malformed-edit convergence across all 44 supported languages and extras", () => {
+  it("passes dense, formatted, idempotence, and malformed-edit convergence across every supported language and extras", () => {
     const cases = [
       ...supported.map((lang) => ({ label: lang, filePath: REPRESENTATIVE_PATHS[lang]!, language: lang })),
       ...EXTRA_PATHS.map((filePath) => ({ label: filePath, filePath, language: undefined })),

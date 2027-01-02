@@ -52,7 +52,7 @@ func TestPromptLoopCommandUntilCompleteParksWithZeroIntermediateModelDispatches(
 		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
 		},
-		HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" },
+		HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) { return "", nil },
 		RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
@@ -106,6 +106,9 @@ func TestPromptLoopCommandUntilCompleteParksWithZeroIntermediateModelDispatches(
 	testutil.FailErr(t, "promptloop run", out.err)
 	if len(client.requests) != 1 {
 		t.Fatalf("model dispatches = %d, want 1 (zero intermediate dispatches)", len(client.requests))
+	}
+	if !out.res.Parked {
+		t.Fatal("the run is told as ended while its command waits")
 	}
 	if !wakes.Waits.IsSleeping(sess.ID) {
 		t.Fatal("session was not parked on wait lease")

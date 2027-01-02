@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -44,6 +46,9 @@ type CopyInput struct {
 	// Preserve copies permission bits and access/modification times.
 	Preserve     bool
 	MaxFileBytes int64
+	// Moves reports that the source is removed after the copy, so nothing found
+	// in it stays behind.
+	Moves bool
 }
 
 // CopyResult lists written files in order, including those already written
@@ -127,12 +132,12 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 		return result, err
 	}
 	if op.reads == nil {
-		// Mutation scope still resolves every source; only its held read root is reused.
 		op.reads = projectpaths.NewReadSession(nil, tctx)
 	}
+	op.reads.SetClosedPlaces(tctx.Files.ClosedPlaces)
 	in, t := op.input, op.tool
 	if in.Recursive {
-		source, err := assertCopyWritePath(ctx, t.Boundary, tctx, pair.From, tctx.ProfileID())
+		source, err := assertCopySourcePath(ctx, t.Boundary, tctx, pair.From, tctx.ProfileID())
 		if err != nil {
 			return result, err
 		}
@@ -170,7 +175,7 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	prof := tctx.ProfileID()
 	fromSlash, toSlash := filepath.ToSlash(pair.From), filepath.ToSlash(pair.To)
 	srcResolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, pair.From, prof, "copy",
-		policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
+		policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopySourcePath)
 	if err != nil {
 		return err
 	}
@@ -194,10 +199,19 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	if err := op.retainResult(ctx, pair); err != nil {
 		return err
 	}
-	publication, err := op.copyFileWithinLimit(ctx, tctx, srcResolved, resolvedMutationTarget(dstResolved), maxBytes)
+	target := resolvedMutationTarget(dstResolved)
+	// The caller saved open text at the target, so the file holds it.
+	taken, err := checkTaken(ctx, tctx, op.memory, taking{}, target)
+	if err != nil {
+		return err
+	}
+	replaced := textBeforeMove(ctx, target, op.memory)
+	publication, err := op.copyFileWithinLimit(ctx, tctx, srcResolved, target, maxBytes)
 	if publication.Publication.Committed() {
 		result.Effects++
 		result.Copied = append(result.Copied, copyResult{From: fromSlash, To: toSlash, Bytes: publication.Bytes})
+		captureReplacement(ctx, tctx, dstResolved, replaced, op.memory)
+		sourceview.ReportReplaced(ctx, tctx, taken...)
 		afterSuccessfulMutationResolved(ctx, tctx, dstResolved)
 	}
 	if err != nil {
@@ -263,7 +277,7 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 	}
 	mode := info.Mode().Perm()
 	stage, result, err := stageAgentStream(ctx, tctx, agentStreamRequest{
-		Mode: &mode, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent || op.input.NoClobber,
+		Mode: &mode, Replaces: true, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent || op.input.NoClobber,
 		Target: target, Source: contextio.Reader{Context: ctx, Source: io.LimitReader(in, readLimit)},
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= maxBytes {
@@ -290,7 +304,16 @@ func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolC
 		return result, err
 	}
 	defer staged.Close()
-	return staged.Commit(ctx, tc)
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, From: []string{source.Abs}}
+	record, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return result, err
+	}
+	result, err = staged.Commit(ctx, tc)
+	if result.Publication.Committed() {
+		record(change)
+	}
+	return result, err
 }
 
 // retainResult admits result backing overlap and retained path bytes before the

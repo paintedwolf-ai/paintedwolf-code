@@ -65,8 +65,8 @@ func (s *softStopSequenceLLM) Stream(ctx context.Context, req modelcall.Completi
 
 type softStopToolPolicy struct{}
 
-func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}
+func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "read"}, {Name: "command"}}, nil
 }
 
 func (softStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -136,20 +136,6 @@ func TestApplySpendCeilingGrantsOneCoordinatorWindDown(t *testing.T) {
 	}
 	if decision.WindDown.Content != "bounded landing" || !st.spendSoftStopGranted {
 		t.Fatalf("decision=%+v state=%+v", decision, st)
-	}
-}
-
-// The wind-down round withholds every tool that starts or resumes a worker
-// and keeps the change tools.
-func TestSoftStopDropsWorkerDelegation(t *testing.T) {
-	calls := []api.ToolCall{{Name: "task", ID: "t1"}, {Name: "instruct_worker", ID: "i1"}, {Name: "answer_decision", ID: "a1"}, {Name: "promote_overlay", ID: "p1"}}
-	got := filterSpendSoftStopToolCalls(calls)
-	if len(got) != 1 || got[0].Name != "promote_overlay" {
-		t.Fatalf("filtered calls = %+v", got)
-	}
-	metas := filterSpendSoftStopToolMetas([]tools.ToolMeta{{Name: "task"}, {Name: "instruct_worker"}, {Name: "answer_decision"}, {Name: "read"}}, make(modelcall.ToolSelection))
-	if len(metas) != 1 || metas[0].Name != "read" {
-		t.Fatalf("filtered metadata = %+v", metas)
 	}
 }
 
@@ -227,7 +213,7 @@ func TestPromptLoopSoftStopAllowsOneToolRoundThenClosesOut(t *testing.T) {
 			if tc.guidance != "" && !slices.ContainsFunc(client.requests[1].Messages, func(msg api.Message) bool { return strings.Contains(msg.Content, tc.guidance) }) {
 				t.Fatal("wind-down request missing spend guidance")
 			}
-			if tc.guidance != "" && (client.requests[1].ToolUse != modelcall.ToolUseAllowed || slices.Contains(client.requestTools[1], "task")) {
+			if tc.guidance != "" && client.requests[1].ToolUse != modelcall.ToolUseAllowed {
 				t.Fatalf("wind-down advertised tools = %v", client.requestTools)
 			}
 			if result.LastAssistantContent != "Landed with the best usable result." {
@@ -389,7 +375,9 @@ func TestContextOverflow400TriggersCompactionAndOneRetry(t *testing.T) {
 	if observedWindow != 32768 {
 		t.Fatalf("observedWindow=%d; want 32768", observedWindow)
 	}
-	if cfg, ok := loop.Model.effectiveCompactionConfig(t.Context(), sess); !ok || cfg.ModelContextWindow != staticCompactionConfig(t.Context(), sess).ModelContextWindow {
+	want, err := staticCompactionConfig(t.Context(), sess)
+	testutil.FailErr(t, "read initial context window", err)
+	if cfg, ok := loop.Model.effectiveCompactionConfig(t.Context(), sess); !ok || cfg.ModelContextWindow != want.ModelContextWindow {
 		t.Fatal("one response changed the session's configured compaction window")
 	}
 	if len(observedPrompts) != 2 || observedPrompts[0] != 33442 || observedPrompts[1] != 4096 {
@@ -425,7 +413,7 @@ func TestContextOverflow400RetryFailsTurnAfterSingleRetry(t *testing.T) {
 		Tools: ToolsDeps{
 			PolicyCode:                  stockPolicyCode,
 			CompactOversizedToolResults: func(context.Context, string, *api.Session) error { return nil },
-			ReloadHistory: func(context.Context, string, *api.Session, string) ([]api.Message, error) {
+			ReloadHistory: func(context.Context, string, *api.Session) ([]api.Message, error) {
 				return []api.Message{
 					{ID: "m1", Role: api.MessageRoleUser, Content: "first"},
 					{ID: "m2", Role: api.MessageRoleAssistant, Content: "second"},

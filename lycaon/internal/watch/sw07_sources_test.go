@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -97,6 +98,7 @@ func TestSW07ProcessOutputCursorCatchupBurstCoalescingHostTrailerAndTruncation(t
 
 	// Overflow ring buffer (> 64 bytes) sets truncated=true and explicit cursor=0 catches up from retained head.
 	writeProc([]byte(strings.Repeat("X", 96)))
+	writeProc([]byte(strings.Repeat("Y", 96)))
 	zero := int64(0)
 	wCatchup, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -365,6 +367,39 @@ func TestSW07GitRefLoosePackedWorktreeAndDeletion(t *testing.T) {
 	}
 }
 
+func TestGitRefWatchFollowsReferencesInTables(t *testing.T) {
+	store, clock, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	gittest.Run(t, dir, "init", "--ref-format=reftable", "--initial-branch=main")
+	gittest.Run(t, dir, "commit", "--allow-empty", "-m", "First")
+	rootID := testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-git", dir)
+	watched, err := store.Register(t.Context(), RegisterRequest{
+		Owner:     owner,
+		Authority: Authority{ProjectDir: dir, Roots: []WatchRootGrant{{Label: "workspace", RootID: rootID, Path: dir}}},
+		Repeat:    true,
+		Conditions: []awaitstore.Condition{
+			{Kind: "git_ref", Root: "workspace", Ref: "refs/heads/main"},
+			{Kind: "git_ref", Root: "workspace", Ref: "refs/tags/v1"},
+		},
+	})
+	testutil.FailErr(t, "watch references", err)
+
+	for step, args := range [][]string{
+		{"commit", "--allow-empty", "-m", "Second"},
+		{"tag", "v1"},
+		{"tag", "--delete", "v1"},
+	} {
+		gittest.Run(t, dir, args...)
+		clock.Advance(SamplerMinInterval)
+		testutil.FailErr(t, "sample references", store.AdvanceDue(t.Context()))
+		seen, err := store.Inspect(t.Context(), owner, watched.Handle)
+		testutil.FailErr(t, "inspect watch", err)
+		if seen.PendingMatches != step+1 {
+			t.Fatalf("matches after git %v = %+v, want %d", args, seen, step+1)
+		}
+	}
+}
+
 func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *testing.T) {
 	store, clock, database, coordOwner := openTestWatchStore(t)
 
@@ -373,7 +408,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	testutil.FailErr(t, "mkdir trunk dist", os.MkdirAll(filepath.Join(trunkDir, "dist"), 0o755))
 	testutil.FailErr(t, "mkdir worker dist", os.MkdirAll(filepath.Join(workerOverlayDir, "dist"), 0o755))
 
-	testdbseed.InsertSession(t, database, "worker-walk", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "worker-walk", "session-1")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-walk', ?, 'session-1', 'worker-walk', 'implementer', 'build', 'build', 'running', '2026-11-23T12:00:00Z')`,
@@ -419,13 +454,11 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 
 	// 1. External build writes dist/bundle.js in worker's private overlay while coordinator gets a worker decision.
 	testutil.FailErr(t, "write worker bundle", os.WriteFile(filepath.Join(workerOverlayDir, "dist", "bundle.js"), []byte("console.log(1);\n"), 0o644))
-	_, err = store.RecordWorkerDecisionOpened(t.Context(), coordOwner.SessionID, "builder", "job-walk", api.WorkerDecisionRequest{
-		ChildSessionID: "worker-walk",
-		WorkerID:       "job-walk",
-		Question:       "Minify output?",
-		Options:        []string{"yes", "no"},
+	nameWorker(t, store, "builder", "job-walk")
+	askDecision(t, store, coordOwner.SessionID, "builder", "job-walk", api.WorkerDecisionRequest{
+		Question: "Minify output?",
+		Options:  []string{"yes", "no"},
 	})
-	testutil.FailErr(t, "record worker decision", err)
 
 	// Sampler reconciles the private overlay with no open UI or feed stream; trunk stays isolated.
 	clock.Advance(SamplerMinInterval)
@@ -434,9 +467,9 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	if vTrunk, _ := store.Inspect(t.Context(), coordOwner, coordFileWatch.Handle); vTrunk.PendingMatches != 0 {
 		t.Fatalf("private worker overlay leaked into trunk watch: %+v", vTrunk)
 	}
-	selImmediate, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selImmediate, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
-		Handles:   workerFileWatch.WaitCondition.Handles,
+		Handles:   []string{workerFileWatch.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: workerOwner.SessionID, WorkerJobID: workerOwner.WorkerJobID, ProjectID: workerOwner.ProjectID, ToolCallID: "w-wait-1"},
 	})
@@ -444,9 +477,9 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	if selImmediate.Parked || len(selImmediate.Matches) != 1 {
 		t.Fatalf("expected immediate in-turn delivery for worker file watch, got %+v", selImmediate)
 	}
-	selDec, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selDec, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     coordOwner,
-		Handles:   coordDecWatch.WaitCondition.Handles,
+		Handles:   []string{coordDecWatch.Handle},
 		AllowPark: false,
 	})
 	testutil.FailErr(t, "select independent decision receipt", err)
@@ -471,9 +504,9 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 			wokeWorker <- winner
 		}
 	})
-	parkedWorker, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedWorker, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
-		Handles:   workerFileWatch2.WaitCondition.Handles,
+		Handles:   []string{workerFileWatch2.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{
 			SessionID:   workerOwner.SessionID,
@@ -481,7 +514,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 			ProjectID:   workerOwner.ProjectID,
 			ToolCallID:  "w-wait-2",
 			Deadline:    clock.Now().Add(5 * time.Minute),
-			Conditions:  []awaitstore.Condition{workerFileWatch2.WaitCondition},
+			Conditions:  []awaitstore.Condition{MatchOf(workerFileWatch2.Handle)},
 		},
 	})
 	testutil.FailErr(t, "park worker on re-armed watch", err)

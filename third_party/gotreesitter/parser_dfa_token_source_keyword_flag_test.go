@@ -254,18 +254,6 @@ func unionSameLexKeywordLanguageWithDecoy() *Language {
 	lang := unionSameLexKeywordLanguage()
 	lang.Name = "keyword_union_samelex_decoy_test"
 	lang.SymbolCount = 4
-	// TokenCount stays at the base fixture's 2 (not 4): buildSymbolMaps only
-	// registers a symbol's name in the anonymous-token shape index when its
-	// index is below TokenCount. Registering "if" there would let
-	// promoteActiveLiteralForCurrentState's UNRELATED literal-promotion path
-	// (triggered by matching raw source text against any live-actionable
-	// anonymous token name, not by symbol identity) silently rewrite the
-	// decoy's own Symbol 3 token back to Symbol 2, because both tokens
-	// share the literal source text "if" and Symbol 2 has live actions in
-	// states 1 and 2. Leaving TokenCount at 2 keeps "if" (and "other") out
-	// of that registry, exactly as the base two-state fixture already
-	// relies on, so this decoy exercises only the score-based tie-break
-	// nextGLRUnionDFAToken itself performs.
 	lang.SymbolNames = []string{"end", "identifier", "if", "other"}
 	lang.LexStates = append(lang.LexStates,
 		// state 5: decoy path A start — dispatch 'i'

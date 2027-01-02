@@ -19,9 +19,6 @@ type Part struct {
 	Writes func(ctx context.Context, store DBTX, storeBytes uint64) (uint64, error)
 }
 
-//go:embed worker_presentations.sql
-var workerPresentationsSQL []byte
-
 //go:embed worker_round_changes.sql
 var workerRoundChangesSQL []byte
 
@@ -31,6 +28,36 @@ var turnContinuationHandoffSQL []byte
 //go:embed full_pass_workflow_entry.sql
 var fullPassWorkflowEntrySQL []byte
 
+//go:embed undecided_worker_overlays.sql
+var undecidedWorkerOverlaysSQL []byte
+
+//go:embed worker_outcome_receipts.sql
+var workerOutcomeReceiptsSQL []byte
+
+//go:embed scan_worker_source.sql
+var scanWorkerSourceSQL []byte
+
+var workerDeliveryRetirement = Retirement{
+	Table:   "worker_outcome_deliveries",
+	Capture: "SELECT worker_job_id, delivered_at FROM worker_outcome_deliveries",
+	Rebuild: "SELECT worker_job_id, delivered_at FROM worker_current_outcomes WHERE delivered_at IS NOT NULL",
+}
+
+func workerOutcomeReceipts() Part {
+	return Part{Source: workerOutcomeReceiptsSQL, Apply: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, string(workerOutcomeReceiptsSQL)); err != nil {
+			return err
+		}
+		return DropReleased(ctx, tx, "source-manifests-and-command-records", workerDeliveryRetirement)
+	}}
+}
+
+//go:embed scan_requests.sql
+var scanRequestsSQL []byte
+
+//go:embed content_review_skips.sql
+var contentReviewSkipsSQL []byte
+
 //go:embed landing_undone.sql
 var landingUndoneSQL []byte
 
@@ -39,6 +66,9 @@ DROP INDEX IF EXISTS idx_sessions_active_title;
 DROP INDEX IF EXISTS idx_sessions_archived_title;
 `)
 
+//go:embed released_files.sql
+var releasedFilesSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
@@ -46,9 +76,11 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
-		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0))
+		WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), QueueHolds(),
+		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0), DocumentEntries(), QuestionLedgers(), RecordCommits(), WorkerStartSources(), ReservationRoots(), sqlPart(workerJobRootsSQL, 0), OwedResults(), InvocationReceiptInvoked(), sqlPart(scanRequestsSQL, 0), WorkerDeliveries(), ResultDecisions(),
+		sqlPart(contentReviewSkipsSQL, recoveryStorageWriteBytes), CommandWindowStarts(),
+		sqlPart(releasedFilesSQL, recoveryStorageWriteBytes), SessionIdleDisposition())
 }
 
 func composeStep(step Step, parts ...Part) Step {
@@ -126,3 +158,6 @@ func WorkflowManifestStorage() Part {
 		return err
 	}}
 }
+
+//go:embed worker_job_roots.sql
+var workerJobRootsSQL []byte

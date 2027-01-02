@@ -23,5 +23,6 @@ x-paintedwolf-scenarios:
       reason: cap_reached
       background_limit: 4
       live_terminal_ids: [running-terminal]
+      live_command_handles: [command-1]
       can_terminal_close: true
       tool: terminal_open

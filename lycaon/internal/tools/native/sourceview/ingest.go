@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -70,40 +69,11 @@ func MutationSizeReject(tool, path string, size int64) error {
 	return AccessMutate.SizeReject(tool, path, size, readcaps.MaxMutationBytes)
 }
 
-// ReadContentCapped loads one bounded regular file. compressed marks a
-// resolved path that blobstore.Store wrote as a zstd frame — set only from
-// projectpaths.Resolved.Compressed, a directory-scoped fact, never from
-// sniffing the file's bytes.
-func ReadContentCapped(tool string, access Access, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, error) {
-	return ReadContentCappedFromRoot(tool, access, nil, loc, displayPath, compressed, maxBytes)
-}
-
-// ReadContentCappedFromRoot loads one bounded regular file using an already
-// held ReadRoot when provided, or opening loc.Root when root is nil.
-func ReadContentCappedFromRoot(tool string, access Access, root *fseffect.ReadRoot, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, error) {
-	body, _, err := readContentWithStatCappedFromRoot(tool, access, root, loc, displayPath, compressed, maxBytes)
-	return body, err
-}
-
-// ReadContentWithStatCapped binds content and identity to the same opened descriptor.
-func ReadContentWithStatCapped(tool string, access Access, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
-	return readContentWithStatCappedFromRoot(tool, access, nil, loc, displayPath, compressed, maxBytes)
-}
-
-func readContentWithStatCappedFromRoot(tool string, access Access, root *fseffect.ReadRoot, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
-	var (
-		f   *os.File
-		err error
-	)
-	if root != nil {
-		f, err = root.Open(loc.Rel)
-	} else {
-		f, err = fseffect.OpenRead(loc)
-	}
-	if err != nil {
-		return nil, FileStatFacts{}, err
-	}
-	defer func() { _ = f.Close() }()
+// ReadOpened loads one bounded regular file and binds its content and identity
+// to the open descriptor. compressed marks a file that blobstore.Store wrote as
+// a zstd frame, set only from projectpaths.Resolved.Compressed and never from
+// the file's bytes.
+func ReadOpened(tool string, access Access, f *os.File, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, FileStatFacts{}, err

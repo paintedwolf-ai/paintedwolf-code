@@ -7,24 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// evidenceSummarizeCommit mints summarize#1..#N per anchor, then assigns the parent
-// tool record the next ordinal so anchor handles match the wire fixture.
-func evidenceSummarizeCommit(roots evidence.CitationRoots, content string, rec evidence.Record, startOrdinal int) (parentHandle string, patched string, children []evidence.Record) {
-	ordinalCursor := map[string]int{rec.Kind: startOrdinal - 1}
-	nextOrdinal := func(kind string) int {
-		ordinalCursor[kind]++
-		return ordinalCursor[kind]
-	}
-	patched, children = mintToolHighlightRecords(roots, toolcontract.ToolSummarize, content, nextOrdinal)
-	parentOrd := startOrdinal
-	if len(children) > 0 {
-		parentOrd = startOrdinal + len(children)
-	}
-	return evidence.FormatHandle(rec.Kind, parentOrd), patched, children
-}
-
 // evidenceCaptureFilmstripCommit mints page#1..#N per frame (with frame_index), then
-// assigns the parent aggregate capture the next ordinal (summarize-style).
+// assigns the parent aggregate capture the next ordinal.
 func evidenceCaptureFilmstripCommit(content string, rec evidence.Record, startOrdinal int) (parentHandle string, patched string, children []evidence.Record) {
 	ordinalCursor := map[string]int{rec.Kind: startOrdinal - 1}
 	nextOrdinal := func(kind string) int {
@@ -68,11 +52,10 @@ type highlightMinter struct {
 
 // highlightMinters are keyed by tool identity: each parses that tool's output.
 var highlightMinters = map[string]highlightMinter{
-	toolcontract.ToolRead:      {evidence.ReadHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolListDir:   {evidence.ListHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolGrep:      {evidence.GrepHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolFind:      {evidence.FindHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolSummarize: {evidence.SummarizeAnchorHighlightRecords, evidence.PatchSummarizeAnchorRecords},
+	toolcontract.ToolRead:    {evidence.ReadHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolListDir: {evidence.ListHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolGrep:    {evidence.GrepHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolFind:    {evidence.FindHighlightRecords, evidence.PatchReadHighlightRecords},
 }
 
 func mintToolHighlightRecords(roots evidence.CitationRoots, toolName, content string, nextOrdinal func(kind string) int) (patched string, records []evidence.Record) {

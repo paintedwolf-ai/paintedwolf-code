@@ -1,8 +1,6 @@
 # Coordination
 
-Coordination lets one session use parallel workers without shared scratch, racing writes or a history spread over several transcripts.
-
-A worker is a durable named collaborator whose rounds each settle an immutable result. The coordinator sees its work as ordinary transcript rows and a bounded summary; the person follows it, and any workers it starts, in the **Workers** tab. The record of what a worker changed is complete; what is shown of it is bounded and counted.
+Workers run in separate sessions and private workspaces. Each round settles one immutable result. The coordinator receives transcript rows and a bounded summary. The **Workers** tab shows the worker and its descendants. The host records all changes and counts any it omits from the display.
 
 **See also:** [Worker result contract](worker-result-contract.md) · [Architecture](architecture.md) · [Session](session.md) · [Tools](tools.md) · [Grounding](grounding.md)
 
@@ -12,7 +10,7 @@ A worker is a durable named collaborator whose rounds each settle an immutable r
 
 ## Why workers are isolated
 
-Each worker has its own child session and, for write work, its own private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority merely because the coordinator has it; what the coordinator needs comes back in the result or a message.
+Each worker has its own child session and, for write work, a private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority because the coordinator has it; scratch files it names at a start are copied, and what it needs comes back in the result or a message.
 
 Private workspaces can share a storage folder on a volume. Each worker reserves its place before preparation, so cancelling one worker leaves the others’ files in place.
 
@@ -43,7 +41,7 @@ Machine state, not the request's wording, selects the mode:
 
 **While any worker runs, the coordinator is read-only.** It reads the project and the workers' results, briefs and instructs workers, and lands, rejects or shelves results; it does not write or execute. A coordinator editing alongside its workers turns integration into a race. Read-only serves better than removing tools: briefing workers needs reads, and a refusal can say why and until when, where a missing tool teaches nothing. Every refused write or executing command, by any route, returns `COORDINATOR_ORCHESTRATE_WRITE_DENIED` with the live counts of running workers and pending results and whether direct work returns. The purpose is also stated on entering and leaving the mode.
 
-Direct work returns once no worker runs and every result is landed or set aside. With no worker running and a result pending, the coordinator may run checks on what it lands. Whether direct work returns at all is computed, not assumed: the host evaluates the same flow table with the worker counts at zero. A session a workflow keeps orchestrating, or an Ask or vet session, stays a director, and nothing promises otherwise.
+Direct work returns once no worker runs and every result with changes is landed, rejected or shelved. That is read from the results, never from which agent delivered them; a result without changes only needs acknowledging. With no worker running and changes waiting to land, the coordinator may run checks on what it lands. Whether direct work returns at all is computed, not assumed: the host evaluates the same flow table with the worker counts at zero. A session a workflow keeps orchestrating, or an Ask or vet session, stays a director, and nothing promises otherwise.
 
 The host compiles each turn's tool surface from workflow phase, worker state, pending results and posture. A tool absent from the compiled surface cannot be requested into the turn. Each surface has a **floor**, offered on every call, and a **loadable** set; on the investigate surface every mutating, running or delegating tool is loadable, so mutation is a step the coordinator takes rather than falls into. Loading is a habit boundary, not a permission one ([Decision engine](decision-engine.md)).
 
@@ -68,19 +66,29 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 ## Worker model and rounds
 
-`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
+Only the coordinator starts, instructs and stops workers: no tool profile or workflow opens that to a worker, which finishes its own work and tells the coordinator what should be split off. A row in [`workers`](host-records.md#workers-and-messages) starts one with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
 Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
-**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
+**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. Directing a working worker stays inside what its start was allowed; an instruction that begins a round is judged by the rules for starting a worker, with the agent that the round has. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
-Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
+A note is a row in `notes`, a question one in `decision_requests`. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
 A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
 
+### What follows a round
+
+The host decides whether a worker goes on in the transaction that settles its round, so no moment exists in which a result is stored and its next round is not:
+
+- **Partial result:** the worker continues in a new round without being asked. The part's result is delivered, and it does not wake the coordinator.
+- **Unread instruction:** one that arrived too late for a round that reported, or after the round was stopped, starts the next round.
+- **Otherwise the worker stops,** and so does every round that failed. A result that is not complete asks for the coordinator.
+
+A next round the host does not start is recorded on the settled round with its reason ([`WorkerRoundNextRefused.yaml`](openapi/vocab/WorkerRoundNextRefused.yaml)), and the worker counts as stopped with work left. One reason is the worker's `results_ahead` bound: a worker may not continue by itself while more of its results than that wait to be landed, rejected, shelved or accounted for. An instruction is the coordinator's own decision and is not held by it.
+
 ### Worker scope coordination
 
-Path reservations bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
+Path reservations name a file by its folder and exact path, and bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
 
 ### Worker workspace, refresh, and dispositions
 
@@ -92,6 +100,15 @@ Each write result has an explicit disposition:
 - **Rejected:** the worker starts again without the rejected changes and keeps the conversation.
 - **Shelved:** left unlanded with a stated reason, so the batch can close without discarding the branch.
 - **Open:** awaiting one of the above.
+
+<a id="what-a-result-carries"></a>
+**What a result carries.** A round continues from its worker's earlier changes, and a stacked worker's first round starts on another worker's result, so a result can contain changes that are not in the project yet. Its sealed checkpoint records what it was built on. The host reads that record, down to the first change the project already holds, for every decision about the result:
+
+- Landing a result lands everything it carries in the same transaction. A change that landed before is not applied again.
+- A result that carries rejected work cannot land. Rejecting a result also rejects its worker's later results that carry it, and sets aside other workers' results that do.
+- A worker whose changes were rejected goes on from the newest point that holds no rejected work, or from the project if there is none. If that happens to the result a stacked worker was to start on, its round is told so.
+- A result that shares changes with an unfinished landing waits for it. A landing that was interrupted is undone first.
+- A result whose record cannot be read, or that contains work belonging to no result, cannot land, and no worker starts on it. Only rejected work is ever left out of what a worker starts with.
 
 ---
 
@@ -105,7 +122,9 @@ The root checklist is the single human-visible account. Until the coordinator ac
 
 ## Decisions and human checkpoints
 
-The coordinator reaches the person through a tool checkpoint, `ask_user` or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
+A worker asks its coordinator with a row of `decision_requests`. The row ends the round's turn and holds the round until an answer comes. The coordinator answers with a row of `decision_answers` that names the request by its id. Only an open request takes an answer, and only the first one: applying it removes the request and resumes the round in one transaction. An answer may name the person's answer that it passes on; the host then records the person as its source, and only after that question was answered.
+
+The coordinator reaches the person through a tool checkpoint, a question (a row of `user_questions`) or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
 
 ## Awaiting a person vs. host-managed continuation
 
@@ -113,7 +132,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 | State | Owner | What holds the session |
 |---|---|---|
-| **Awaiting a person (pending decision)** | Person | An explicit `ask_user` prompt, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
+| **Awaiting a person (pending decision)** | Person | An explicit question, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
 | **Host-managed continuation** | Host | Any runnable, running or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. An approval-waiting worker also stays outstanding for the host's round accounting, though the approval itself remains owned by the person. |
 | **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
 
@@ -121,19 +140,12 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 - **An unread instruction ends a parked worker's wait:** whether the instruction or the parked state is stored first, the worker resumes and reads it. A parked command stops first, and the worker resumes with the output it had produced.
 - **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
 - **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
-- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
+- **Genuine holds stay protected:** a worker finish never replaces an open question, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
 
 ## Worker result boundary
 
-A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md).
+A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. A parent row, wake or kick can lag a committed result; it never defines it, and it reflects the obligation current at delivery. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
 
 ## Synthesis
 
 The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and grounding and other closeout gates pass. Verification must pass for a successful closeout. A blocked report may leave a failed verification row open only when a host receipt confirms that failure on the current source. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.
-
-## Invariants
-
-- One visible human request defines one batch and one synthesis.
-- Promotion is the integration boundary; while any worker runs, the coordinator neither writes nor executes.
-- Machine state selects coordinator surfaces; prose does not.
-- A parent row, wake or kick can lag a committed result; it never defines it, and it reflects the obligation current at delivery.

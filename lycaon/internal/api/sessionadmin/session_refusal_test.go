@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -24,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	"github.com/lycaon/lycaon/internal/usernotice"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,7 +74,7 @@ func TestSessionRefusalsPreserveWrappedDomainFailureCodes(t *testing.T) {
 		{store.ErrSessionArchived, wire.ApiErrorCodeSessionArchived, false},
 		{store.ErrSessionNotPinned, wire.ApiErrorCodeSessionNotPinned, false},
 		{chats.ErrSessionBusy, wire.ApiErrorCodeSessionNotIdle, false},
-		{chats.ErrSessionWorktreeBound, wire.ApiErrorCodeWorktreeAlreadyBound, false},
+		{chats.ErrSessionWorktreeBound, wire.ApiErrorCodeSessionHasWorktree, false},
 		{store.ErrSessionNotFound, wire.ApiErrorCodeSessionNotFound, false},
 		{&sourceledger.RewindBlockedError{}, wire.ApiErrorCodeRewindBlocked, true},
 		{checkpointcontrol.ErrRewindPlanChanged, wire.ApiErrorCodeRewindPlanChanged, true},
@@ -220,5 +223,40 @@ func TestSessionReadsAndAbortRefuseMissingChatBeforeProjection(t *testing.T) {
 	workers, checkpoints, err := bootstrap.sessionBootstrapWorkersAndCheckpoints(t.Context(), "project", "session")
 	if err != nil || workers == nil || checkpoints == nil || len(workers) != 0 || len(checkpoints) != 0 {
 		t.Fatalf("optional bootstrap services invented work: workers=%v checkpoints=%v err=%v", workers, checkpoints, err)
+	}
+}
+
+// A chat still opens when one of its stored worker jobs cannot be read.
+func TestSessionBootstrapOpensWithOneDamagedWorkerJob(t *testing.T) {
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
+	p, err := projecttest.CreateWithRoot(t.Context(), deps.Projects, t.TempDir())
+	testutil.FailErr(t, "create session project", err)
+	sess, err := deps.Store.Sessions.CreateWithStatus(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID, wire.SessionStatusIdle)
+	testutil.FailErr(t, "create session", err)
+	services := worker.NewSQLServices(deps.Database, 4)
+	q := services.Queue
+	badJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ParentSessionID: sess.ID, ProjectID: p.ID,
+		AgentType: "implementer", Prompt: "bad", Brief: "Bad", ExecutionTarget: wire.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue bad job", err)
+	goodJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ParentSessionID: sess.ID, ProjectID: p.ID,
+		AgentType: "implementer", Prompt: "good", Brief: "Good", ExecutionTarget: wire.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue good job", err)
+	_, err = deps.Database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, badJob)
+	testutil.FailErr(t, "damage bad job", err)
+
+	bootstrap := &Bootstrap{Tasks: services.Tasks}
+	workers, checkpoints, err := bootstrap.sessionBootstrapWorkersAndCheckpoints(t.Context(), p.ID, sess.ID)
+	testutil.FailErr(t, "session bootstrap with damaged worker job", err)
+	unreadable := map[string]bool{}
+	for _, w := range workers {
+		unreadable[w.ID] = w.WorkspaceKind == wire.WorkerWorkspaceKindUnreadable
+	}
+	if want := map[string]bool{badJob: true, goodJob: false}; !maps.Equal(unreadable, want) || len(checkpoints) != 0 {
+		t.Fatalf("workers=%+v checkpoints=%+v, want unreadable %v", workers, checkpoints, want)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ const (
 
 // ErrWorkBudget reports that a Git relation scan exceeded its work or output
 // budget. It wraps graph.ErrLimit so the SQL shell classifies it as
-// BudgetExceeded with a narrowing hint.
+// BudgetExceeded. A WorkLimitError around it names the filters that help.
 var ErrWorkBudget = fmt.Errorf("git relation work budget exceeded: %w", graph.ErrLimit)
 
 // CommandRunner executes one hermetic read-only Git command in dir, streaming
@@ -119,6 +120,11 @@ func (r *Reader) Bind(readers *recordrelations.Readers) {
 	readers.GitStatus = r.Status
 }
 
+func workLimit(relation recordrelations.Name, req recordrelations.Request, columns ...string) error {
+	columns = slices.DeleteFunc(slices.Clone(columns), func(column string) bool { _, filtered := req.Equal[column]; return filtered })
+	return &recordrelations.WorkLimitError{Relation: relation, NarrowBy: columns, Err: ErrWorkBudget}
+}
+
 func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -126,13 +132,13 @@ func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {
 		return r.repoState, r.repo, r.subPrefix
 	}
 	r.discovered = true
-	repo, ok := gitrepo.Discover(r.cfg.RootDir)
-	if !ok {
+	repo, err := gitrepo.Discover(r.cfg.RootDir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		r.repoState = gitstate.RepoAbsent
 		return r.repoState, r.repo, ""
 	}
 	r.repo = repo
-	if repo.GitDir == "" || repo.CommonDir == "" {
+	if err != nil || repo.GitDir == "" || repo.CommonDir == "" {
 		r.repoState = gitstate.RepoUnreadable
 	} else {
 		r.repoState = gitstate.RepoPresent

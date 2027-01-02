@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -82,7 +83,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) {
 		tc.Host.Databases = frame
 		tc.Source.AskMode = true
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 	}
 	const direct = `ls "$db"`
 	const glob = `ls "$db"/*.db`
@@ -120,7 +121,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			testutil.FailErr(t, "settle stale listing", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode stale listing", json.Unmarshal([]byte(raw), &out))
-			if out.Status != 1 || out.Stdout != "" || out.Stderr != "" || len(out.NonzeroExecutions) != 1 ||
+			if out.Status != 1 || out.Stdout != "" || out.Stderr == "" || len(out.NonzeroExecutions) != 1 ||
 				!out.NonzeroExecutions[0].OwnerInvoked || out.NonzeroExecutions[0].OutputPublishable ||
 				out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)
@@ -203,7 +204,7 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	testutil.FailErr(t, "project marker", os.WriteFile(filepath.Join(f.Dir, "marker"), nil, 0600))
 	var launches atomic.Int32
 	f.Configure = func(tc *tools.ToolContext) {
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 		tc.Source.Roots[0].Variable = "db"
 		tc.Source.Roots[0].Label = "db"
 		tc.Host.Databases = frame
@@ -296,7 +297,7 @@ func TestDatabasePathReview(t *testing.T) {
 		f.Configure = func(tc *tools.ToolContext) {
 			tc.Host.Databases = frame
 			tc.Source.AskMode = ask
-			tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+			tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 		}
 		// An explicit relative path addresses the ordinary project, even
 		// when a pattern is identical to a registered virtual operand.

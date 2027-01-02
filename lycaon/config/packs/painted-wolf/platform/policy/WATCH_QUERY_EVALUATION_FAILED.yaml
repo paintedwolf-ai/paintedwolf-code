@@ -1,0 +1,54 @@
+spec_version: "1.0"
+id: WATCH_QUERY_EVALUATION_FAILED
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.watch_limit, paintedwolf.watch_relation]
+when: paintedwolf.rejection_code == "WATCH_QUERY_EVALUATION_FAILED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+message: The query has no answer ({{ paintedwolf.rejection_reason }})
+what: The command ended without watching the query, because it has no answer.
+cause: '{{ paintedwolf.reason_cause }}'
+why: ''
+fix: '{{ paintedwolf.reason_fix }}'
+instead: Do not assume that the query is being watched
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [budget, records_unavailable, watches_unavailable] # codegen:WatchQueryRefusal.no_answer
+  words:
+    budget:
+      cause: 'Looking at the query went over the limit on {{ paintedwolf.watch_limit }}.'
+      fix: 'Narrow the query so that it reads fewer records.'
+    records_unavailable:
+      cause: 'The host could not read {% if paintedwolf.watch_relation %}{{ paintedwolf.watch_relation }}{% else %}the records that the query needs{% endif %} now.'
+      fix: 'Run the same command again.'
+    watches_unavailable:
+      cause: 'The host does not follow queries for this command.'
+      fix: 'Run the query without the watch to read the rows as they are now.'
+x-paintedwolf-scenarios:
+  - id: budget
+    vars:
+      reason: budget
+      watch_limit: rows
+      profile: coordinator
+      tool: command
+  - id: records_unavailable
+    vars:
+      reason: records_unavailable
+      profile: coordinator
+      tool: command
+  - id: records_unavailable_watch_relation
+    vars:
+      reason: records_unavailable
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: watches_unavailable
+    vars:
+      reason: watches_unavailable
+      profile: coordinator
+      tool: command

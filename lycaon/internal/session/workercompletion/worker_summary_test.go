@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,7 +82,7 @@ func TestEvaluateWorkerSummaryCompleteAfterWrite(t *testing.T) {
 				{ID: "tc1", Name: "write", Args: map[string]any{"path": "game.py"}},
 			},
 		},
-		{Role: api.MessageRoleTool, Content: "wrote game.py", ToolResult: &api.ToolResult{ToolCallID: "tc1", Outcome: api.ToolResultOutcomeCompleted}},
+		{Role: api.MessageRoleTool, Content: "wrote game.py", ToolResult: &api.ToolResult{ToolCallID: "tc1", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}},
 	}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer,
@@ -115,7 +117,7 @@ func TestEvaluateWorkerSummaryGitDirtyAloneIsPartial(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "game.py"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager()}
+	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileImplementer,
 		Report:         workercompletion.WorkerCompletionReport{Brief: strings.Repeat("def game():\n", 80)},
@@ -146,7 +148,7 @@ func TestEvaluateWorkerSummaryCommandWithDirtyWorkspaceIsComplete(t *testing.T) 
 		},
 		{Role: api.MessageRoleTool, Content: "generated 1 file"},
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager()}
+	checker := &workercompletion.GitWorkspaceChangeChecker{Git: git.NewManager(), Scratch: emptyScratch}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileImplementer,
 		Report:         workercompletion.WorkerCompletionReport{Brief: "Ran code generator; new file landed on disk."},
@@ -266,7 +268,7 @@ func TestEvaluateWorkerSummaryImplementerWroteArtifactIsComplete(t *testing.T) {
 				{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}},
 			},
 		},
-		{Role: api.MessageRoleTool, Content: "wrote src/a.go", ToolResult: &api.ToolResult{ToolCallID: "tc1", Content: "wrote src/a.go", Outcome: api.ToolResultOutcomeCompleted}},
+		{Role: api.MessageRoleTool, Content: "wrote src/a.go", ToolResult: &api.ToolResult{ToolCallID: "tc1", Content: "wrote src/a.go", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}},
 	}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer,
@@ -564,6 +566,29 @@ func TestEvaluateWorkerSummaryScoutCompleteWithoutSurveyIsPartial(t *testing.T) 
 	}
 }
 
+type fixedLedger struct{ ledger evidence.Ledger }
+
+func (f fixedLedger) LoadLedger(context.Context, string) (evidence.Ledger, error) {
+	return f.ledger, nil
+}
+
+func TestScoutThatReadTheProjectInAnEarlierRoundMayAnswerWithoutReading(t *testing.T) {
+	binding := evidence.ActiveBinding()
+	if binding == nil || !binding.IsSurveyKind("read") {
+		t.Fatal("reads are not survey evidence")
+	}
+	input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+		AgentType: orchestration.ProfilePathExplorer,
+		Report:    workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "The handler stays in the main package."},
+	})
+	input.SessionLedger = fixedLedger{evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Path: "main.go"}})}
+	eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), input)
+	testutil.FailErr(t, "evaluate worker completion", err)
+	if eval.Status != "complete" {
+		t.Fatalf("eval = %+v", eval)
+	}
+}
+
 func TestEvaluateWorkerSummaryWebResearcherUngroundedURLIsPartial(t *testing.T) {
 	fetchBody := `{"url":"https://docs.example.com/a","content":"ok"}`
 	msgs := []api.Message{
@@ -603,7 +628,7 @@ func implementerSummaryMessages() []api.Message {
 			},
 		},
 		{Role: api.MessageRoleTool, Content: readJSON, ToolResult: &api.ToolResult{ToolCallID: "tc1", Content: readJSON, Outcome: api.ToolResultOutcomeCompleted}},
-		{Role: api.MessageRoleTool, Content: "wrote f.go", ToolResult: &api.ToolResult{ToolCallID: "tc2", Content: "wrote f.go", Outcome: api.ToolResultOutcomeCompleted}},
+		{Role: api.MessageRoleTool, Content: "wrote f.go", ToolResult: &api.ToolResult{ToolCallID: "tc2", Content: "wrote f.go", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}},
 	}
 }
 
@@ -707,6 +732,46 @@ func TestEvaluateWorkerSummaryRewritesCorrectedLines(t *testing.T) {
 	}
 }
 
+// A finding whose file was read keeps the file and loses the line it did not read,
+// which the reader is told; a file never read, or a quote it does not hold, goes back.
+func TestEvaluateWorkerSummaryDropsALineThatWasNotObserved(t *testing.T) {
+	readJSON := `{"path":"queue/run.go","content":"4|drain queue","offset":4,"end_line":4,"limit":1}`
+	msgs := []api.Message{
+		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "queue/run.go", "offset": 4, "limit": 1}}}},
+		{Role: api.MessageRoleTool, Content: readJSON, ToolResult: &api.ToolResult{Content: readJSON, Outcome: api.ToolResultOutcomeCompleted}},
+	}
+	shown := workercompletion.WorkerFinding{Path: "queue/run.go", Evidence: "read#1", Line: 4, Note: "It drains."}
+	for name, tc := range map[string]struct {
+		finding workercompletion.WorkerFinding
+		refused bool
+	}{
+		"line not shown, handle": {finding: workercompletion.WorkerFinding{Path: "queue/run.go", Evidence: "read#1", Line: 90, Note: "It stops."}},
+		"line not shown, path":   {finding: workercompletion.WorkerFinding{Path: "queue/run.go", Line: 90, Note: "It stops."}},
+		"file never read":        {finding: workercompletion.WorkerFinding{Path: "queue/stop.go", Line: 90, Note: "It stops."}, refused: true},
+		"quote not in the file":  {finding: workercompletion.WorkerFinding{Path: "queue/run.go", Evidence: "read#1", Line: 90, Excerpt: "stop the queue", Note: "It stops."}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+				AgentType: orchestration.ProfilePathExplorer, ProjectDir: t.TempDir(), ChildMessages: msgs,
+				Report: workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Read the queue.", Findings: []workercompletion.WorkerFinding{shown, tc.finding}},
+			}))
+			testutil.FailErr(t, "evaluate worker summary", err)
+			told := slices.ContainsFunc(eval.Grounding.Checks, func(c api.CitationGroundingCheck) bool {
+				return c.ID == "unobserved_lines" && c.Status == api.CitationGroundingCheckStatusAdvisory && len(c.Failed) == 1
+			})
+			if tc.refused {
+				if eval.HintCode != policycode.WorkerEvidenceHandleUnknown || told || eval.Report.Findings[1].Line != 90 {
+					t.Fatalf("eval = %+v, want the finding refused as written", eval)
+				}
+				return
+			}
+			if eval.Status != "complete" || !told || eval.Report.Findings[0].Line != 4 || eval.Report.Findings[1].Line != 0 {
+				t.Fatalf("eval = %+v, want the report accepted without the unread line", eval)
+			}
+		})
+	}
+}
+
 func TestEvaluateWorkerSummaryNoBriefStillChecksCitations(t *testing.T) {
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfilePathExplorer,
@@ -741,7 +806,7 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 		{Path: "a.go", Evidence: "output:program:p1:stdout", Line: 3, Cite: "[a.go:3]"},
 		{Note: "no source", Evidence: "read#1"},
 	}}
-	got := report.ParentReport().Findings
+	got := report.ParentReport("").Findings
 	if len(got) != 2 || got[0].Evidence != "" || got[0].Cite != "[a.go:3]" || got[1].Evidence != "read#1" {
 		t.Fatalf("findings = %+v", got)
 	}
@@ -749,26 +814,27 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 
 func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "worker-uncredited-scope"
-	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		RecordID:     "m1",
+		Database:     `"$db/records.db"`,
+		Query:        citedQuery,
 		ProgramID:    "prog-1",
 		Turn:         0,
 	})
 	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
-	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true }))
-	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
-	)
+	authReach := promptstest.RecordsReach(t, recordrelations.Reach{}, "command")
+	narrowedReach := authReach.WithProgramTable(promptstest.DatabasePrograms(recordrelations.Reach{},
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}},
+	).WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }))
 
-	// Bound command#1 with authorized reach populates reason + direct query.
+	// Bound command#1 with authorized reach populates reason + cited query.
 	authInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
@@ -783,16 +849,16 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	if eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("hint code = %q want %q", eval.HintCode, policycode.WorkerEvidenceHandleUnknown)
 	}
-	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != directQuery {
-		t.Fatalf("authorized HintData = %+v want reason=aggregated + directQuery", eval.HintData)
+	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != citedQuery {
+		t.Fatalf("authorized HintData = %+v want reason=aggregated + citedQuery", eval.HintData)
 	}
 	authFeedback, err := eval.FormatFeedback(context.Background(), authInput.Hints)
 	testutil.FailErr(t, "format authorized feedback", err)
-	if !strings.Contains(authFeedback, directQuery) {
-		t.Fatalf("authorized formatted feedback omitted direct query: %q", authFeedback)
+	if !strings.Contains(authFeedback, citedQuery) {
+		t.Fatalf("authorized formatted feedback omitted cited query: %q", authFeedback)
 	}
 
-	// Narrowed reader (sqlite3 still offered, messages denied) omits direct query.
+	// Narrowed reader (sqlite3 still offered, messages denied) omits cited query.
 	narrowedInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
@@ -809,8 +875,8 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	}
 	narrowedFeedback, err := evalNarrowed.FormatFeedback(context.Background(), narrowedInput.Hints)
 	testutil.FailErr(t, "format narrowed feedback", err)
-	if strings.Contains(narrowedFeedback, directQuery) {
-		t.Fatalf("narrowed formatted feedback leaked direct query: %q", narrowedFeedback)
+	if strings.Contains(narrowedFeedback, citedQuery) {
+		t.Fatalf("narrowed formatted feedback leaked cited query: %q", narrowedFeedback)
 	}
 
 	// Unrelated command#999999, same-kind recall#99, and read#9 omit reason and query.
@@ -854,13 +920,13 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		if evalDecorated.HintCode != policycode.WorkerEvidenceHandleUnknown {
 			t.Fatalf("%s: hint code = %q want %q", tc.name, evalDecorated.HintCode, policycode.WorkerEvidenceHandleUnknown)
 		}
-		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != directQuery {
-			t.Fatalf("%s: HintData = %+v want reason=aggregated + directQuery", tc.name, evalDecorated.HintData)
+		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != citedQuery {
+			t.Fatalf("%s: HintData = %+v want reason=aggregated + citedQuery", tc.name, evalDecorated.HintData)
 		}
 		decoratedFeedback, err := evalDecorated.FormatFeedback(context.Background(), decoratedInput.Hints)
 		testutil.FailErr(t, "format decorated feedback "+tc.name, err)
-		if !strings.Contains(decoratedFeedback, directQuery) {
-			t.Fatalf("%s: formatted feedback omitted direct query: %q", tc.name, decoratedFeedback)
+		if !strings.Contains(decoratedFeedback, citedQuery) {
+			t.Fatalf("%s: formatted feedback omitted cited query: %q", tc.name, decoratedFeedback)
 		}
 	}
 }

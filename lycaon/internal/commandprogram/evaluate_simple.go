@@ -3,11 +3,13 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -165,6 +167,9 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	if fn, ok := f.state.functions[fields[0].Value]; ok {
 		return signal{}, f.call(ctx, s, fn, fields, assigns)
 	}
+	if scope := f.io.scope; scope != nil && scope.statementID == s.ID {
+		scope.reader, scope.readerStreams = fields, f.io.RequiredEffects()
+	}
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
 
@@ -290,6 +295,7 @@ func (f *frame) predicates() PredicateRuntime {
 	return PredicateRuntime{
 		Expansion: f.state.expander, Scope: f.scope(), Files: f.state.dispatch.Files().Predicates,
 		Memory: f.e.ports.Memory, Patterns: NativePredicatePatterns{Memory: f.e.ports.Memory},
+		Secrets: f.e.ports.SecretComparison, Marks: f.e.ports.SecretMarks,
 	}
 }
 
@@ -303,12 +309,8 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 			unexpanded = f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			return ownerResult(err), unexpanded
 		}
-		var expErr *ExpansionError
-		if errors.As(err, &expErr) {
-			if expErr.Span.EndByte == 0 {
-				expErr.Span = s.Span
-			}
-			return ownerResult(expErr), f.expansionRefusal(ctx, s.SyntaxLocation, expErr)
+		if stop, stopped := f.unanswered(ctx, s.SyntaxLocation, err); stopped {
+			return ownerResult(err), stop
 		}
 		return res, err
 	})
@@ -386,10 +388,10 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		}
 		gap = f.nativeGap(ctx, spec, argv, fields, assigns)
 		if gap == nil {
-			f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
+			f.hostRefusal(ctx, spec.Name, argv.Word, argv.Expected, argv.Code)
 			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.EffectNone}, bindErr)
 			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, bindErr)
-			refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
+			refusal.Command, refusal.Option, refusal.Form = spec.Name, f.e.ports.SecretMarks.Shown(argv.Word), spec.Argv
 			return refusal
 		}
 		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
@@ -405,10 +407,14 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	defer releaseEnvironment()
 	streams := f.streamsFor(s)
 	if len(fields) > 0 && fields[0].Value != "" {
-		child.displayName = fields[0].Value
+		child.displayName = f.e.ports.SecretMarks.Shown(fields[0].Value)
 	}
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
-		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, StreamPreparation: streams,
+		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
+	request.Marks = f.e.ports.SecretMarks
+	if f.producerPipe != nil {
+		request.Process.ConsumerClosed = f.producerPipe.rejected
+	}
 	var call CallOutcome
 	if !launches && gap == nil {
 		call, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
@@ -444,6 +450,7 @@ func effectMode(spec toolcontract.CommandSpecification, native bool) string {
 // return the owner's own error so its rejection code reaches feedback.
 func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, err error) error {
 	result := call.Producer
+	f.work.note(result.Bookkeeping)
 	var streamLimit *StreamLimitError
 	if errors.As(err, &streamLimit) {
 		loc := commandsurface.SyntaxLocation{ID: commandsurface.NodeID(child.inv.Identity.NodeID), Span: child.inv.Span}
@@ -652,9 +659,7 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 	}
 	if len(assigns) > 0 {
 		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
-		for name, value := range f.prefix {
-			g.prefix[name] = value
-		}
+		maps.Copy(g.prefix, f.prefix)
 		for _, a := range assigns {
 			g.prefix[a.name] = a.scalar()
 		}
@@ -736,8 +741,8 @@ func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecific
 }
 
 // hostRefusal writes a host refusal to the statement's stderr in shell voice.
-func (f *frame) hostRefusal(command string, form string, expected string, code policycode.Code) {
+func (f *frame) hostRefusal(ctx context.Context, command string, form string, expected string, code policycode.Code) {
 	if report := f.e.ports.Refusals; report != nil {
-		report(f.io.streams.Error, RefusalReport{Operation: command, Operand: form, Code: code, Expected: expected})
+		report(ctx, f.io.streams.Error, RefusalReport{Operation: command, Operand: form, Code: code, Expected: expected})
 	}
 }
