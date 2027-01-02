@@ -1,18 +1,32 @@
 package sourcetree
 
 import (
-	"path"
-
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 )
 
-func noteUnread(unread map[Address]bool, address Address, listing sourcecatalog.DirectoryObservation, err error) {
+// unreadFolders are the folders whose last listing failed.
+type unreadFolders map[Address]bool
+
+func (u unreadFolders) note(address Address, listing sourcecatalog.DirectoryObservation, err error) {
 	if err != nil || listing.Failure != "" {
-		unread[address] = true
+		u[address] = true
 	} else {
-		delete(unread, address)
+		delete(u, address)
 	}
+}
+
+// open returns the folders that are still open and forgets the others.
+func (u unreadFolders) open(rules *Rules) []Address {
+	var folders []Address
+	for address := range u {
+		if rules.folderOpen(address) {
+			folders = append(folders, address)
+		} else {
+			delete(u, address)
+		}
+	}
+	return folders
 }
 
 // RereadUnread reads open folders again whose last listing failed, and leases
@@ -24,51 +38,20 @@ func (v *View) RereadUnread() {
 		v.mu.Unlock()
 		return
 	}
-	var folders []Address
-	for address := range v.unread {
-		if v.folderOpenLocked(address) {
-			folders = append(folders, address)
-		} else {
-			delete(v.unread, address)
-		}
-	}
+	folders := v.unread.open(&v.rules)
 	for _, pane := range v.live.panes {
 		for _, address := range pane.unavailable {
-			if v.folderOpenLocked(address) {
+			if v.rules.folderOpen(address) {
 				folders = append(folders, address)
 			}
 		}
 	}
-	for key, mount := range v.workerMounts {
-		for address := range mount.unread {
-			if !v.isWorkerDirOpenLocked(key, address.Root, address.Path, len(mount.roots) == 1) {
-				delete(mount.unread, address)
-				continue
-			}
-			for _, root := range mount.roots {
-				if root.captured.ID == address.Root {
-					mount.loadLocked(v, root, address.Path)
-				}
-			}
-		}
+	for _, mount := range v.workerMounts {
+		mount.rereadLocked(v)
 	}
 	v.remountLocked()
 	v.mu.Unlock()
 	v.relist(folders)
-}
-
-func (v *View) folderOpenLocked(address Address) bool {
-	if _, known := v.roots[address.Root]; !known {
-		return false
-	}
-	for current := address; ; current.Path = path.Dir(current.Path) {
-		if !v.rules.At(current).Open {
-			return false
-		}
-		if current.Path == "." {
-			return true
-		}
-	}
 }
 
 func (v *View) remountLocked() {
