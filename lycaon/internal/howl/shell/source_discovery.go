@@ -155,6 +155,7 @@ func (d sourceDiscovery) record(o admit.Object, deps proof) {
 func (d sourceDiscovery) graph(ctx context.Context, p *admit.Plan, demands map[string][]string, deps proof) (omissions, error) {
 	var left omissions
 	scope := evidence.Recognize(p, d.bindings)
+	d.module.SetNamedPaths(evidence.NamedPaths(p, d.bindings))
 	for alias, names := range demands {
 		lease := d.store.leases[alias]
 		if err := validLease(ctx, lease); err != nil {

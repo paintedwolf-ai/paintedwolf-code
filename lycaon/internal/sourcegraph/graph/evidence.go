@@ -45,6 +45,7 @@ type analysis struct {
 	docByPath map[string]*document
 	modules   map[namespace][]*document
 	layout    sourceLayout
+	defSpans  map[string]relation.DefinitionSpan
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -62,7 +63,7 @@ func (a *analysis) files(files []File, partial bool) {
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
 	if a.request["files"] {
 		for _, f := range files {
-			a.rows.add("files", f.Path, f.Lang, f.Digest)
+			a.rows.add("files", f.Path, f.Lang, f.Digest, nil)
 		}
 	}
 	if partial {
