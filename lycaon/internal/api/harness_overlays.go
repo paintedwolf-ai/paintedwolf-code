@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,7 +29,7 @@ func (s *HarnessPreparation) handleHarnessOverlays(w http.ResponseWriter, r *htt
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "Fixture requires one attached project root")
 		return
 	}
-	evidence, err := harnessfixture.Prepare(r.Context(), s.workers, s.tasks, s.branches, s.sessionStore, parent, project.Roots[0], s.transcriptStore, request.Setup, s.sessions.Workers.Harness.Verify)
+	evidence, err := harnessfixture.Prepare(r.Context(), s.workers, s.tasks, s.branches, workerrecords.NewStore(s.database), s.sessionStore, parent, project.Roots[0], s.transcriptStore, request.Setup, s.sessions.Workers.Harness.Verify)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return

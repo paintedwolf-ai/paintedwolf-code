@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -165,7 +166,7 @@ func TestScriptedContinuationResumesTheSeededChildAndSurvivesRestart(t *testing.
 	h := newScriptedHarness(t, map[string]string{"app.py": "baseline"})
 	setup := Setup{Overlays: []Overlay{{Label: "Change", ResultStatus: "partial", Files: map[string]string{"app.py": "partial"},
 		Script: &WorkerScript{Stages: []WorkerStage{{Kind: StageComplete, Files: map[string]string{"app.py": "complete"}, Verify: "checks"}}}}}}
-	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
+	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, workerrecords.NewStore(h.database), h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare partial return", err)
 	seed := evidence.Overlays[0]
 	testutil.FailErr(t, "install", h.workers().Install(h.parent.ID, setup, evidence))
