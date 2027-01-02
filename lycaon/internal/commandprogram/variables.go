@@ -65,6 +65,9 @@ type Variables struct {
 	// allocations on secret-free programs.
 	secretLoader *lazySecretBindings
 	unsetSecrets map[string]bool
+	// taken is where the content came from that the statement being run has
+	// expanded or read.
+	taken ContentOrigins
 	// changes counts assignments, export marks and removals.
 	changes int
 }
@@ -82,8 +85,10 @@ type variable struct {
 	exported       bool
 	// own marks a variable the program set or exported itself, and source is the
 	// text it did so with.
-	own     bool
-	source  string
+	own    bool
+	source string
+	// origins is where the value came from, one for a whole array.
+	origins ContentOrigins
 	release func()
 }
 
@@ -299,7 +304,7 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 		if err := clone.replace(ctx, name, variableSize(name, entry), func() variable {
 			copied := entry
 			if entry.array {
-				copied = indexedVariable(copyElements(entry), entry.exported)
+				copied = indexedVariable(copyElements(entry), entry.exported, entry.origins)
 			}
 			return copied
 		}); err != nil {

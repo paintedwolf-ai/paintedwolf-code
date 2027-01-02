@@ -24,6 +24,8 @@ func (w procSubstPipeWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (w procSubstPipeWriter) AddOrigins(held bool, urls []string) { w.pipe.AddOrigins(held, urls) }
+
 func (w procSubstPipeWriter) WithActivity(activity *ExecutionWait) io.Writer {
 	w.wait = activity
 	return w
@@ -41,6 +43,10 @@ type procSubstStagedOutput struct {
 	mu     sync.Mutex
 	writer io.WriteCloser
 	closed bool
+}
+
+func (o *procSubstStagedOutput) AddOrigins(held bool, urls []string) {
+	addStreamOrigins(o.writer, held, urls)
 }
 
 // NewProcessSubstitutionStagedOutput adapts a process-substitution writer
@@ -173,6 +179,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 			return procSubstPipeWriter{pipe: pipe}, true
 		})
 	}
+	subst.pipe = pipe
 	entry := &procSubstEntry{
 		part:   part,
 		fd:     fd,

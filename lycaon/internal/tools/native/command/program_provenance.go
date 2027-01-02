@@ -75,8 +75,11 @@ type opProvenanceTracker struct {
 	unchecked map[evidence.OriginFile]struct{}
 	recheck   func(files []evidence.OriginFile) evidence.ExternalContent
 	recheckMu sync.Mutex
-	// inPipe is the upstream pipe this op reads from, if any.
-	inPipe originPipeReader
+	// enclosed is external content that operations run by this one wrote into
+	// its output.
+	enclosed evidence.ExternalContent
+	// inputs are the streams this op reads from.
+	inputs []originPipeReader
 	// beforeOnce captures the pre-write custody snapshot once when the op
 	// begins, shared by both file changes and downloads.
 	beforeOnce   sync.Once
@@ -92,6 +95,12 @@ func withOpTracker(ctx context.Context, t *opProvenanceTracker) context.Context 
 		return ctx
 	}
 	return context.WithValue(ctx, opTrackerContextKey{}, t)
+}
+
+// withoutOpTracker starts a job: its output is its own, not part of what the
+// operation that started it writes.
+func withoutOpTracker(ctx context.Context) context.Context {
+	return context.WithValue(ctx, opTrackerContextKey{}, (*opProvenanceTracker)(nil))
 }
 
 func opTrackerFromContext(ctx context.Context) *opProvenanceTracker {
@@ -166,24 +175,42 @@ func (t *opProvenanceTracker) setInputPipe(p originPipeReader) {
 		return
 	}
 	t.mu.Lock()
-	t.inPipe = p
+	t.inputs = append(t.inputs, p)
 	t.mu.Unlock()
 }
 
-// contentOrigins is where the content came from that the operation has read from
-// files, an upstream pipe, records, or received itself. It may be in anything that the
-// operation writes.
+// AddOrigins takes what an operation run by this one wrote into its output.
+func (t *opProvenanceTracker) AddOrigins(held bool, urls []string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.enclosed.Add(evidence.ExternalContent{Held: held, URLs: urls})
+}
+
+// contentOrigins is where the content came from that may be in anything that
+// the operation writes.
 func (t *opProvenanceTracker) contentOrigins() evidence.ExternalContent {
+	content := t.readOrigins()
+	if t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		content.Add(t.enclosed)
+	}
+	return content
+}
+
+// readOrigins is where the content came from that the operation has read from
+// files, its input streams, records, or received itself.
+func (t *opProvenanceTracker) readOrigins() evidence.ExternalContent {
 	if t == nil {
 		return evidence.ExternalContent{}
 	}
 	t.recheckReads()
 	t.mu.Lock()
 	content := t.origins.Clone()
-	inPipe := t.inPipe
+	inputs := slices.Clone(t.inputs)
 	t.mu.Unlock()
-	if inPipe != nil {
-		if held, urls := inPipe.Origins(); held {
+	for _, input := range inputs {
+		if held, urls := input.Origins(); held {
 			content.Add(evidence.ExternalContent{Held: true, URLs: urls})
 		}
 	}
@@ -299,17 +326,25 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	return evidence.WithFileChangeObserver(ctx, changes)
 }
 
+// followRequest gives the operation what the shell put into its words, and
+// connects the streams that its operands name.
+func (t *opProvenanceTracker) followRequest(request commandprogram.OperationRequest) {
+	t.addOrigins(evidence.ExternalContent(request.Origins))
+	for _, field := range request.Argv {
+		for _, part := range field.Parts() {
+			if part.Substitution.IsInput() {
+				t.setInputPipe(part.Substitution)
+			}
+			part.Substitution.WriteOrigins(func() commandprogram.ContentOrigins {
+				return commandprogram.ContentOrigins(t.contentOrigins())
+			})
+		}
+	}
+}
+
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
 	inPipe := pipeIdentityOf(streams.Input)
 	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
-	if tr, ok := streams.Input.(*trackedInputReader); ok && tr.tracker == nil {
-		streams.Input = &trackedInputReader{
-			ReadCloser: tr.ReadCloser,
-			run:        tr.run,
-			tracker:    tracker,
-			file:       tr.file,
-		}
-	}
 	tracker.setInputPipe(originPipeFromReader(streams.Input))
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output, outClass.pipe, tracker)

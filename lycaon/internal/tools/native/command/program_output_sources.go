@@ -388,6 +388,9 @@ type pipeStageDisposition struct {
 }
 
 func recordSinkForClass(cls outputStreamClass) tools.RecordSink {
+	if _, enclosed := cls.pipe.(*opProvenanceTracker); enclosed {
+		return tools.RecordSinkUnknown
+	}
 	switch {
 	case cls.topLevel:
 		return tools.RecordSinkStdout

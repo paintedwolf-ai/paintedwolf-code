@@ -197,6 +197,8 @@ type descriptorPlan struct {
 	redirect commandsurface.ProgramRedirect
 	target   Field
 	body     string
+	// origins is where the content of target and body came from.
+	origins ContentOrigins
 }
 
 // descriptorScope owns one statement's pre-expanded descriptor plan and staged
@@ -260,6 +262,9 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 	s.frame.publish = newEligibility()
 	for _, r := range statement.Redirects {
 		plan := descriptorPlan{redirect: r}
+		// A redirect's words reach the command only as the text it is fed.
+		taken := f.state.vars.taken
+		f.state.vars.taken = f.written
 		switch r.Operator {
 		case ">&", "<&":
 		case "<<", "<<-", "<<<":
@@ -298,6 +303,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				return true, err
 			}
 		}
+		plan.origins, f.state.vars.taken = f.state.vars.taken, taken
 		// Expansion owns construction; retain its completed value before storing it.
 		release, err := f.e.ports.Memory.ReserveProgramState(ctx, int64(len(plan.target.Value)+len(plan.body)))
 		if err != nil {
@@ -385,7 +391,7 @@ func (s *descriptorScope) open(ctx context.Context) (Streams, error) {
 				return
 			}
 			if r.Operator == "<<" || r.Operator == "<<-" || r.Operator == "<<<" {
-				in := newSharedInput(strings.NewReader(plan.body), nil)
+				in := newSharedInput(originInput{Reader: strings.NewReader(plan.body), origins: plan.origins}, nil)
 				s.inputs = append(s.inputs, in)
 				g.io.streams.SetReader(redirectDescriptor(r), in)
 				continue
