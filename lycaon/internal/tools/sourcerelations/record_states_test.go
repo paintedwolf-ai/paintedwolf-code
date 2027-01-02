@@ -2,6 +2,7 @@ package sourcerelations_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,6 +80,21 @@ func (h *sourceHistory) record(op api.SourceChangeOp, session, from, path, befor
 		in.After = []byte(after)
 	}
 	testutil.FailErr(h.t, string(op)+" "+path, h.store.Record(h.t.Context(), in))
+	h.applyDisk(op, from, path, after)
+}
+
+func (h *sourceHistory) applyDisk(op api.SourceChangeOp, from, path, after string) {
+	h.t.Helper()
+	if op == api.SourceChangeOpRename && from != "" {
+		_ = os.Remove(filepath.Join(h.root.Path, filepath.FromSlash(from)))
+	}
+	abs := filepath.Join(h.root.Path, filepath.FromSlash(path))
+	if op == api.SourceChangeOpDelete {
+		_ = os.Remove(abs)
+		return
+	}
+	testutil.FailErr(h.t, "mkdir "+path, os.MkdirAll(filepath.Dir(abs), 0o755))
+	testutil.FailErr(h.t, "write "+path, os.WriteFile(abs, []byte(after), 0o644))
 }
 
 // recordOutside is a change that another program made to the file.
@@ -90,6 +106,7 @@ func (h *sourceHistory) recordOutside(path, before, after string) {
 		ProjectID:      "p1", Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, TS: h.clock,
 		Before: []byte(before), After: []byte(after),
 	}))
+	h.applyDisk(api.SourceChangeOpWrite, "", path, after)
 }
 
 func (h *sourceHistory) startSession() {
@@ -101,7 +118,9 @@ func (h *sourceHistory) startSession() {
 }
 
 func (h *sourceHistory) readers(windows ...sourceledger.SessionWindow) *recordrelations.Readers {
-	readers := &recordrelations.Readers{}
+	readers := &recordrelations.Readers{
+		FileTextShown: func(context.Context, recordrelations.FileText) error { return nil },
+	}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID: "p1", SessionID: "s1", Root: h.root, AllRoots: []projectroot.RootRef{h.root}, Branch: sourcebranch.Trunk, OutputDir: "/output",
 		History: tools.SourceHistory{Files: h.store.History, Comparison: h.store.Comparisons, Git: h.store.Git, Windows: openWindows(windows)},
@@ -264,5 +283,42 @@ func TestSourceDiffTooLargeIsAGap(t *testing.T) {
 	h.record(api.SourceChangeOpWrite, "s1", "", "big.txt", text("before"), text("after"))
 	recordtest.CheckAnswers(t, h.readers(), false, []recordtest.Answer{
 		{State: "too large", SQL: "SELECT op FROM source_diff('big.txt', 'baseline', 'head')", Lacks: recordrelations.ReasonBudget},
+	})
+}
+
+// When source_diff fails, the real reason reaches the caller rather than only
+// an opaque "statement 1: execution".
+func TestSourceDiffFailureSurfacesRealReason(t *testing.T) {
+	h := newSourceHistory(t)
+	h.record(api.SourceChangeOpCreate, "", "", "src/plain.go", "", "one\n")
+	h.startSession()
+	h.record(api.SourceChangeOpWrite, "s1", "", "src/plain.go", "one\n", "two\n")
+
+	const sql = "SELECT op, text FROM source_diff('src/plain.go', 'baseline', 'head')"
+
+	t.Run("missing FileTextShown", func(t *testing.T) {
+		readers := h.readers()
+		readers.FileTextShown = nil
+		_, _, err := recordtest.Query(t.Context(), readers, false, sql)
+		if err == nil {
+			t.Fatal("expected error when FileTextShown is unset")
+		}
+		if !strings.Contains(err.Error(), "FileTextShown is not set") || !strings.Contains(err.Error(), "source_diff") {
+			t.Fatalf("error = %q, want real reason naming source_diff and FileTextShown", err.Error())
+		}
+	})
+
+	t.Run("FileTextShown error", func(t *testing.T) {
+		readers := h.readers()
+		readers.FileTextShown = func(context.Context, recordrelations.FileText) error {
+			return errors.New("credential ledger closed")
+		}
+		_, _, err := recordtest.Query(t.Context(), readers, false, sql)
+		if err == nil {
+			t.Fatal("expected error when FileTextShown fails")
+		}
+		if !strings.Contains(err.Error(), "credential ledger closed") || !strings.Contains(err.Error(), "source_diff") {
+			t.Fatalf("error = %q, want real reason naming source_diff and underlying failure", err.Error())
+		}
 	})
 }

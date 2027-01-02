@@ -45,7 +45,7 @@ type openAPISourceTree struct {
 
 // sourceTree is the docs/openapi fragment tree, parsed once per corpus.
 func sourceTree(r *invariants.Run) openAPISourceTree {
-	return invariants.Part(r.Corpus, "openapi sources", func() (openAPISourceTree, error) {
+	return invariants.FamilyPart(r.Corpus, "openapi sources", func() (openAPISourceTree, error) {
 		return loadOpenAPISourceTree(r)
 	})
 }

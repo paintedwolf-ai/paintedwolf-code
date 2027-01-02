@@ -83,8 +83,9 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 	testutil.FailErr(t, "status update", rt.UpdateUnit(ctx, "change", batch.ID, statusOnly))
 
 	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, tasks, batch.ID, units[0].ID, api.WorkerResult{
-		Status:  "complete",
-		Summary: "Scanned target tree.",
+		Status:           "complete",
+		Summary:          "Scanned target tree.",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 	})
 	testutil.FailErr(t, "DispatchAndSettle complete", err)
 	readJob, found, err := tasks.ReadTask(ctx, settledRead.JobID)

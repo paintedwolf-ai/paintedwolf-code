@@ -30,6 +30,9 @@ type CoordinatorTurnFrame struct {
 	OverlayRootPaths []string
 	// EvidenceRequirements are the active phase's evidence types.
 	EvidenceRequirements []string
+	// LaterPhaseSurfaces are the coordinator surfaces of non-terminal phases
+	// reachable after RunContext.CurrentPhase in the running workflow.
+	LaterPhaseSurfaces []string
 	// Roster is the turn's agent-availability snapshot.
 	Roster *AgentRoster
 	// Machine is the compiled capability state for this turn.

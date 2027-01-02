@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_CITATIONS_REQUIRED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_observed_handles, paintedwolf.verdict_kept_open]
+requires_facts: [paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_observed_handles, paintedwolf.session_records, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATIONS_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable

@@ -19,6 +19,7 @@ const (
 type RunFailure struct {
 	Code      string
 	Stage     string
+	Detail    string
 	Retryable bool
 	Err       error
 }
@@ -47,6 +48,18 @@ func newRunFailure(code, stage string, err error) error {
 	return &RunFailure{Code: code, Stage: strings.TrimSpace(stage), Err: err}
 }
 
+func newStageFailure(stage, detail string, err error) error {
+	if err == nil {
+		err = fmt.Errorf("topology stage failed")
+	}
+	return &RunFailure{
+		Code:   RunFailureCodeStageFailed,
+		Stage:  strings.TrimSpace(stage),
+		Detail: strings.TrimSpace(detail),
+		Err:    err,
+	}
+}
+
 func workflowFailureFor(err error, phase string) api.WorkflowFailure {
 	failure := api.WorkflowFailure{
 		Code:      RunFailureCodeExecution,
@@ -58,6 +71,9 @@ func workflowFailureFor(err error, phase string) api.WorkflowFailure {
 	if errors.As(err, &runFailure) {
 		if code := strings.TrimSpace(runFailure.Code); code != "" {
 			failure.Code = code
+		}
+		if detail := strings.TrimSpace(runFailure.Detail); detail != "" {
+			failure.Message = detail
 		}
 		failure.Stage = strings.TrimSpace(runFailure.Stage)
 		failure.Retryable = runFailure.Retryable

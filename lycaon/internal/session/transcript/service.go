@@ -81,9 +81,6 @@ type WorkflowTranscript interface {
 	StampMessages(ctx context.Context, sessionID string, msgs []api.Message) error
 }
 
-type Reconciler interface {
-	ReconcileOrphanedRuns(context.Context, string) error
-}
 type Redactor func(context.Context, api.Message) (api.Message, bool)
 
 // VisibleLocationProvider supplies a chat's visible outside anchors without filesystem work.
@@ -107,7 +104,6 @@ type Service struct {
 	Streams                 *stream.State
 	redactMessageForStorage Redactor
 	secretSweeps            sweepQueue
-	reconcile               Reconciler
 	programEffects          pendingProgramEffects
 }
 
@@ -141,8 +137,6 @@ func (m *Service) GetWorkerJobMessages(ctx context.Context, sessionID, jobID str
 	}
 	return m.Streams.StampMessages(sessionID, messages), nil
 }
-
-func (m *Service) SetPageReconciler(reconcile Reconciler) { m.reconcile = reconcile }
 
 // SetVisibleLocations supplies DB-only visible outside anchors for navigation parsing.
 func (m *Service) SetVisibleLocations(provider VisibleLocationProvider) {

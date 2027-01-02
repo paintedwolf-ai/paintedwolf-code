@@ -30,6 +30,4 @@ A worker asks with `question`, optional concrete mutually exclusive `options` (o
 
 {% endif %}{% if can_write.decision_requests_insert %}The coordinator's answer arrives as a message, and the round goes on from there. There is no timeout and no default answer.
 
-{% endif %}
-
-If the user names one tab, surface, file, or target, that is already a decision. Proceed in scope unless a distinct unresolved preference materially changes the requested result.
+{% endif %}If the user names one tab, surface, file, or target, that is already a decision. Proceed in scope unless a distinct unresolved preference materially changes the requested result.

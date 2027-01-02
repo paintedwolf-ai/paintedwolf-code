@@ -1,6 +1,10 @@
 package graph
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
 
 // The digest and preorder ordinals identify a node and its enclosing node
 // inside one exact syntax projection. Rebind IDs to each new generation.
@@ -15,5 +19,9 @@ func filePrefix(root string, f File) string {
 const anonymousName = "<anonymous@"
 
 func (a *analysis) definition(id, name, qualified, kind string, f File, n Node) {
-	a.emit("definitions", id, name, qualified, kind, f.Path, int64(n.Line), int64(n.Column), f.Lang)
+	a.emit("definitions", id, name, qualified, kind, f.Path, int64(n.Line), int64(n.Column), f.Lang, nil, f.Digest)
+	if a.defSpans == nil {
+		a.defSpans = make(map[string]relation.DefinitionSpan)
+	}
+	a.defSpans[id] = relation.DefinitionSpan{Path: f.Path, StartByte: n.Start, EndByte: n.End, FileVersion: f.Digest}
 }

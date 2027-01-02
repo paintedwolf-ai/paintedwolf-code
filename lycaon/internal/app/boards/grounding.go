@@ -235,7 +235,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	roster := workerroster.Source{
 		Reader:         r.WorkerReader(),
 		Preparation:    r.deps.Workers.Queue.Branches.WorkspacePreparation,
-		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
+		ReadPaths:      r.deps.Storage.Sessions.Evidence.ReadPaths,
 		Shown:          shown,
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Changed.Summary,
 

@@ -183,6 +183,9 @@ host_facts:
  - name: paintedwolf.session_mode
    type: string
    observation: The root session's capability mode.
+ - name: paintedwolf.session_records
+   type: string
+   observation: The command word for the session records database.
  - name: paintedwolf.ask_worker_writes
    type: bool
  - name: paintedwolf.active_worker_count
@@ -1862,6 +1865,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_nested_repository
    type: string
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_link
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_entry
+   type: bool
    diagnostic: true
  - name: paintedwolf.git_replaced_folder
    type: string

@@ -90,20 +90,25 @@ func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result e
 			return ErrPostcondition
 		}
 	}
-	if r.Entries != nil && os.FileMode(opened.Mode).Perm() != r.Entries[rel].Mode {
-		return ErrPostcondition
+	if r.Entries != nil {
+		recorded := r.Entries[rel].Mode
+		actual := os.FileMode(opened.Mode).Perm()
+		if actual != recorded && actual != recorded|0o700 {
+			return ErrPostcondition
+		}
 	}
 	if opened.Mode&0o700 != 0o700 {
 		if err := unix.Fchmod(fd, uint32(opened.Mode)|0o700); err != nil {
 			return err
 		}
-		if r.Entries != nil {
-			defer func() {
-				if result != nil {
-					result = errors.Join(result, unix.Fchmod(fd, uint32(opened.Mode)))
-				}
-			}()
-		}
+	}
+	if r.Entries != nil && r.Entries[rel].Mode&0o700 != 0o700 {
+		restoreMode := (uint32(opened.Mode) &^ 0o777) | uint32(r.Entries[rel].Mode)
+		defer func() {
+			if result != nil {
+				result = errors.Join(result, unix.Fchmod(fd, restoreMode))
+			}
+		}()
 	}
 	var kept error
 	for {

@@ -35,6 +35,10 @@ const stepCallBinding = "call"
 // of the reader's one folder. A reader without one cannot make the call.
 const stepFolderBinding = "folder_database"
 
+// stepRecordsBinding is the command word, in a step's program, for the session
+// records database.
+const stepRecordsBinding = "session_records"
+
 // stepLoadBinding is the exact loader call the reader must make before the
 // step's call, or empty when the call's tool is already loaded.
 const stepLoadBinding = "load"
@@ -394,7 +398,7 @@ func (step NextStep) FactReferences() ([]string, error) {
 			return nil, err
 		}
 		for _, binding := range bindings {
-			if binding.Name != stepCallBinding && binding.Name != stepLoadBinding && binding.Name != stepFolderBinding {
+			if binding.Name != stepCallBinding && binding.Name != stepLoadBinding && binding.Name != stepFolderBinding && binding.Name != stepRecordsBinding {
 				refs = append(refs, binding.Name)
 			}
 		}
@@ -685,7 +689,7 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		return recordCall(step, gc, facts)
 	}
 	if len(step.Program) > 0 {
-		bound := map[string]any{stepFolderBinding: gc.Reach.FolderDatabase()}
+		bound := map[string]any{stepFolderBinding: gc.Reach.FolderDatabase(), stepRecordsBinding: gc.Reach.RecordsOperand()}
 		maps.Copy(bound, facts)
 		facts = bound
 		words, ok := renderProgramWords(step.Program, facts)

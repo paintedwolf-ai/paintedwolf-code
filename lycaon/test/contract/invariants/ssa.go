@@ -4,14 +4,97 @@ import (
 	"go/ast"
 	"go/types"
 	"slices"
+	"sync"
 
 	"golang.org/x/tools/go/ssa"
 )
 
+var (
+	sharedSSAMu sync.Mutex
+	activeSSA   *sharedSSAState
+)
+
+type sharedSSAState struct {
+	union   func(*Program) func(*TypedPackage) bool
+	typed   *Program
+	prog    *ssa.Program
+	covered map[*types.Package]bool
+}
+
+// WithSharedSSA shares one SSA program across BuildSSA calls made during fn
+// for the same typed program, then releases the program when fn returns.
+// The SSA program is built lazily on the first BuildSSA call inside fn.
+func WithSharedSSA(union func(*Program) func(*TypedPackage) bool, fn func()) {
+	state := &sharedSSAState{union: union}
+	sharedSSAMu.Lock()
+	prev := activeSSA
+	activeSSA = state
+	sharedSSAMu.Unlock()
+	defer func() {
+		sharedSSAMu.Lock()
+		activeSSA = prev
+		sharedSSAMu.Unlock()
+		state.typed = nil
+		state.prog = nil
+		state.covered = nil
+	}()
+	fn()
+}
+
 // BuildSSA builds the call graph's program from the typed one. Only the chosen
 // packages have bodies; the others are known by what they declare.
+// When a shared SSA scope is active and covers every chosen package, BuildSSA
+// reuses that program instead of building a second one.
 func BuildSSA(typed *Program, chosen func(*TypedPackage) bool) (*ssa.Program, []*ssa.Package) {
-	prog := ssa.NewProgram(typed.Fset, ssa.InstantiateGenerics)
+	sharedSSAMu.Lock()
+	state := activeSSA
+	sharedSSAMu.Unlock()
+	if state != nil {
+		if prog, built, ok := state.getOrBuild(typed, chosen); ok {
+			return prog, built
+		}
+	}
+	return buildSSAProgram(typed, chosen)
+}
+
+func (s *sharedSSAState) getOrBuild(typed *Program, chosen func(*TypedPackage) bool) (*ssa.Program, []*ssa.Package, bool) {
+	sharedSSAMu.Lock()
+	defer sharedSSAMu.Unlock()
+	if s.prog == nil {
+		base := s.union(typed)
+		unionChosen := func(pkg *TypedPackage) bool {
+			return (base != nil && base(pkg)) || chosen(pkg)
+		}
+		prog, built := buildSSAProgram(typed, unionChosen)
+		covered := make(map[*types.Package]bool, len(built))
+		for _, pkg := range built {
+			if pkg != nil && pkg.Pkg != nil {
+				covered[pkg.Pkg] = true
+			}
+		}
+		s.typed = typed
+		s.prog = prog
+		s.covered = covered
+	}
+	if s.typed != typed {
+		return nil, nil, false
+	}
+	var matching []*ssa.Package
+	for _, path := range typed.Order {
+		pkg := typed.Packages[path]
+		if !chosen(pkg) {
+			continue
+		}
+		if !s.covered[pkg.Types] {
+			return nil, nil, false
+		}
+		matching = append(matching, s.prog.Package(pkg.Types))
+	}
+	return s.prog, matching, true
+}
+
+func buildSSAProgram(typed *Program, chosen func(*TypedPackage) bool) (*ssa.Program, []*ssa.Package) {
+	prog := ssa.NewProgram(typed.Fset, ssa.InstantiateGenerics|ssa.BuildSerially)
 	created := map[*types.Package]bool{}
 	var create func(*types.Package)
 	create = func(tp *types.Package) {

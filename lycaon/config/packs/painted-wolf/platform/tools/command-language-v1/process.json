@@ -217,7 +217,7 @@
           "sample_values": []
         }
       ],
-      "operands": "JOB is a session job (%1 or its number); HANDLE is what subscribe printed. SELECT is one read-only statement; DATABASE defaults to $db/records.db.",
+      "operands": "JOB is a session job (%1 or its number); HANDLE is what subscribe printed. SELECT is one read-only statement; DATABASE defaults to the session records database.",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -488,7 +488,7 @@
           ]
         }
       ],
-      "operands": "DATABASE is a listed $db path. SELECT is one read-only statement. HANDLE is what subscribe printed.",
+      "operands": "DATABASE is a listed session database path. SELECT is one read-only statement. HANDLE is what subscribe printed.",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "The query is being watched, or the change to HANDLE is stored.",

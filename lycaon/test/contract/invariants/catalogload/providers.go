@@ -12,7 +12,7 @@ import (
 const providersFile = "lycaon/config/" + string(config.Providers)
 
 func providerConfig(r *invariants.Run) *llm.ProviderConfig {
-	return invariants.Part(r.Corpus, "provider config", func() (*llm.ProviderConfig, error) {
+	return invariants.FamilyPart(r.Corpus, "provider config", func() (*llm.ProviderConfig, error) {
 		var cfg llm.ProviderConfig
 		return &cfg, config.DecodeYAML(r.Bytes(providersFile), &cfg)
 	})

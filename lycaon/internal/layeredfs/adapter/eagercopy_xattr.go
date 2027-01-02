@@ -264,6 +264,42 @@ func chmodPath(p string, mode fs.FileMode) error {
 	return nil
 }
 
+// ReadPortableXattrs reads non-system, non-mode-equivalent extended attributes
+// from path without following a final symlink. If the filesystem does not
+// support extended attributes, it returns (nil, nil).
+func ReadPortableXattrs(p string, mode fs.FileMode) (map[string][]byte, error) {
+	raw, err := readPathXattrs(p)
+	if err != nil {
+		if isXattrUnsupported(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out map[string][]byte
+	for k, v := range raw {
+		if layeredfs.SystemXattr(k) || isModeEquivalentTransportACL(k, v, mode) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string][]byte, len(raw))
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+// WritePathXattrs writes every attribute in xattrs to p without following a
+// final symlink. An attribute the target filesystem cannot store returns an error.
+func WritePathXattrs(p string, xattrs map[string][]byte) error {
+	if len(xattrs) == 0 {
+		return nil
+	}
+	return writePathXattrs(p, xattrs)
+}
+
 // replacePathXattrs leaves p with exactly the given attributes, besides the system's own.
 func replacePathXattrs(p string, xattrs map[string][]byte) error {
 	present, err := readPathXattrs(p)

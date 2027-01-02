@@ -145,6 +145,7 @@ var queryTables = []QueryTable{
 	{Name: "investigation_sources", Database: "root"},
 	{Name: "investigations", Database: "root"},
 	{Name: "landings", Database: "records"},
+	{Name: "lines", Database: "root"},
 	{Name: "listening_ports", Database: "records"},
 	{Name: "message_parts", Database: "records"},
 	{Name: "messages", Database: "records"},

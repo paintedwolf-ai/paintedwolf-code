@@ -7549,6 +7549,8 @@ func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
 
 // ProjectPromotion
 type ProjectPromotion struct {
+	// Identifier of this save attempt; send back when retrying a stopped save.
+	PromotionID     string `json:"promotion_id"`
 	DestinationPath string `json:"destination_path"`
 	InitGit         bool   `json:"init_git"`
 	Phase           string `json:"phase"`
@@ -7911,6 +7913,8 @@ type PromoteProjectRequest struct {
 	RootPath string `json:"root_path"`
 	// Initialise a git repository in the staged workspace before installation.
 	InitGit bool `json:"init_git,omitempty"`
+	// Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
+	PromotionID string `json:"promotion_id,omitempty"`
 }
 
 // PromptAcceptedResponse
@@ -11609,6 +11613,8 @@ type SourceTreeSelectChat struct {
 	Kind string `json:"kind"`
 	// Chat whose outside locations are shown. Omit for project folders only.
 	ChatID string `json:"chat_id,omitempty"`
+	// Saved open folders for the selected chat, applied only to folders without a rule in this view.
+	Disclosures []SourceTreeDisclosure `json:"disclosures,omitempty"`
 }
 
 // SourceTreeToggle

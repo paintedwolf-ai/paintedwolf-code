@@ -93,6 +93,7 @@ export function createProjectLifecycle(options: {
       const updated = await client.promoteProject(current.id, {
         root_path: promotion.destination_path,
         init_git: promotion.init_git,
+        promotion_id: promotion.promotion_id,
       });
       options.projects.upsert(updated);
     } catch (err) {

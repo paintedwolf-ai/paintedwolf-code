@@ -50,6 +50,7 @@ type Dependencies struct {
 func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.SetDependencies(deps)
 	r.Topology.Coordination = coordinationProfiles(deps)
+	r.Topology.Decisions = deps.Sessions.Decisions
 
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
 	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.WorkerRecords, deps.Sessions.Manager.Workers.Cancellations)
@@ -105,13 +106,6 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Reports:       r.Cancel.Reports,
 		Records:       r.Records,
-	}
-	deps.Workflows.Manager.Recovery.Busy = func(c context.Context, sessionID string) bool {
-		sess, err := deps.Storage.Sessions.Sessions.Get(c, sessionID)
-		if err != nil || sess == nil {
-			return false
-		}
-		return sess.Status == wire.SessionStatusBusy
 	}
 	r.Executor.Reports = r.Cancel.Reports
 	r.Queue.SetCancellationReports(r.Cancel.Reports)

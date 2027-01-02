@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -689,6 +690,9 @@ func (o *OrchestratorImpl) executePipelineStage(
 		case api.LegStatusComplete:
 			return nil
 		case api.LegStatusFailed, api.LegStatusCanceled:
+			if detail := strings.TrimSpace(unit.Summary); detail != "" {
+				return newStageFailure(stage.Name, detail, fmt.Errorf("pipeline stage %q %s: %s", stage.Name, unit.Status, detail))
+			}
 			return newRunFailure(RunFailureCodeStageFailed, stage.Name, fmt.Errorf("pipeline stage %q %s", stage.Name, unit.Status))
 		case api.LegStatusDispatched, api.LegStatusRunning, api.LegStatusHeld, api.LegStatusRetryPending:
 		}

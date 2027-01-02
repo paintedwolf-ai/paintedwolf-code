@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -115,11 +116,15 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 	return nil
 }
 
+var errSurvivingManifestMismatch = errors.New("folder manifest does not match recorded digest")
+
 type survivingFolder struct {
-	path, identity string
+	path           string
+	identity       string
+	manifestSHA256 string
 }
 
-func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, nonce string) error {
+func (e *PromotionEngine) remove(ctx context.Context, tree *promotionTree, other survivingFolder, nonce string) error {
 	if e.stageHooks != nil && e.stageHooks.removeTree != nil {
 		return e.stageHooks.removeTree(tree.StagePath)
 	}
@@ -131,7 +136,7 @@ func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, non
 	removal := fseffect.TreeRemoval{Entries: entries, Nonce: nonce}
 	if len(tree.Entries) != 0 && !tree.EmptyDraft {
 		removal.BeforeFirstUnlink = func() error {
-			if err := other.verify(tree.identity); err != nil {
+			if err := other.verify(ctx, tree.identity); err != nil {
 				return fmt.Errorf("cannot confirm another copy at %s: %w", other.path, err)
 			}
 			return nil
@@ -213,7 +218,7 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := e.remove(tree, survivingFolder{p.SourcePath, tree.SourceID}, state.TempName); err != nil {
+	if err := e.remove(ctx, tree, survivingFolder{path: p.SourcePath, identity: tree.SourceID}, state.TempName); err != nil {
 		if errors.Is(err, fseffect.ErrPostcondition) {
 			markStageRemovalRefused(p, e.stageHooks)
 		}
@@ -225,7 +230,7 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 	return nil
 }
 
-func (other survivingFolder) verify(removing string) error {
+func (other survivingFolder) verify(ctx context.Context, removing string) error {
 	path := other.path
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -256,6 +261,22 @@ func (other survivingFolder) verify(removing string) error {
 	}
 	if empty {
 		return errors.New("folder is empty")
+	}
+	if other.manifestSHA256 != "" {
+		digest, err := workspace.TreeSHA256(ctx, path)
+		if err != nil {
+			return fmt.Errorf("hash folder: %w", err)
+		}
+		afterID, err := fspath.EntryIdentity(path)
+		if err != nil {
+			return fmt.Errorf("re-identify folder: %w", err)
+		}
+		if !fspath.SameEntryAcrossRestart(id, afterID) {
+			return errors.New("folder changed during verification")
+		}
+		if digest != other.manifestSHA256 {
+			return errSurvivingManifestMismatch
+		}
 	}
 	return nil
 }

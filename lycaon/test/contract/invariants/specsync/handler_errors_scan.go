@@ -129,10 +129,12 @@ func (c *codeSet) merge(other *codeSet) {
 	}
 }
 
-// load builds the SSA program from the type-checked packages reachable from
-// tree.httpLayer (within tree.scope) that can reference tree.codeType or live
-// in tree.httpLayer.
-func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *handlerErrorProgram {
+// NeedsSSA returns the package predicate for the spec-sync handler-errors SSA program.
+func NeedsSSA(typed *invariants.Program) func(*invariants.TypedPackage) bool {
+	return lycaonHandlers.needsSSA(typed)
+}
+
+func (tree handlerErrorTree) needsSSA(typed *invariants.Program) func(*invariants.TypedPackage) bool {
 	reachable := map[string]bool{}
 	var markImports func(*types.Package)
 	markImports = func(tp *types.Package) {
@@ -219,7 +221,7 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 		}
 	}
 
-	hasErrorType := func(pkg *invariants.TypedPackage) bool {
+	return func(pkg *invariants.TypedPackage) bool {
 		if pkg == nil || pkg.Types == nil || !tree.inScope(pkg.Path) || !reachable[pkg.Path] {
 			return false
 		}
@@ -234,10 +236,28 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 		}
 		return packageMentionsType(pkg, tree.codeType, tree.errorBody)
 	}
+}
 
-	prog, ssaPkgs := invariants.BuildSSA(typed, hasErrorType)
+// load builds the SSA program from the type-checked packages reachable from
+// tree.httpLayer (within tree.scope) that can reference tree.codeType or live
+// in tree.httpLayer.
+func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *handlerErrorProgram {
+	prog, ssaPkgs := invariants.BuildSSA(typed, tree.needsSSA(typed))
+	ssaPkgSet := make(map[*ssa.Package]bool, len(ssaPkgs))
+	for _, pkg := range ssaPkgs {
+		if pkg != nil {
+			ssaPkgSet[pkg] = true
+		}
+	}
+	allFuncs := ssautil.AllFunctions(prog)
+	funcs := make(map[*ssa.Function]bool, len(allFuncs))
+	for fn := range allFuncs {
+		if fnInSSAPackages(fn, ssaPkgSet) {
+			funcs[fn] = true
+		}
+	}
 	p := &handlerErrorProgram{
-		tree: tree, moduleDir: moduleDir, prog: prog, funcs: ssautil.AllFunctions(prog),
+		tree: tree, moduleDir: moduleDir, prog: prog, funcs: funcs,
 		fieldStores: map[string][]storedValue{}, mapStores: map[string][]storedValue{},
 		globalStores: map[*ssa.Global][]storedValue{},
 		errorStores:  map[errorField][]storedValue{},
@@ -264,6 +284,22 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 	}
 	p.indexStores()
 	return p
+}
+
+func fnInSSAPackages(fn *ssa.Function, pkgs map[*ssa.Package]bool) bool {
+	if fn == nil {
+		return false
+	}
+	if fn.Pkg != nil {
+		return pkgs[fn.Pkg]
+	}
+	if orig := fn.Origin(); orig != nil && orig.Pkg != nil {
+		return pkgs[orig.Pkg]
+	}
+	if parent := fn.Parent(); parent != nil {
+		return fnInSSAPackages(parent, pkgs)
+	}
+	return true
 }
 
 func (tree handlerErrorTree) inScope(path string) bool {

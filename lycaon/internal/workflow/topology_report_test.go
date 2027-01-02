@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
@@ -212,16 +215,57 @@ func TestSuccessfulTurnWithoutCloseoutDoesNotDeliverReport(t *testing.T) {
 	}
 }
 
-func TestOrphanRecoveryPreservesCommittedReportDelivery(t *testing.T) {
+func TestRecoverOpenRunsStartupUsefulSteps(t *testing.T) {
+	t.Run("resumes_answered_request", func(t *testing.T) {
+		mgr, _, _, _ := testManagerWithRegistry(t)
+		manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+			ID: "startup-resume-req", Version: "1.0.0",
+			Request: &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What next?"},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "work", ActivityLabel: "Work", Next: "done"},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"startup-resume-req@1.0.0": manifest})
+		run, err := mgr.Starts.StartHuman(t.Context(), "sess-1", api.StartWorkflowRunRequest{
+			WorkflowID: "startup-resume-req", WorkflowVersion: "1.0.0",
+		})
+		testutil.FailErr(t, "StartHuman", err)
+
+		wakeCount := 0
+		mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+			if active.ID == run.ID && req.NudgeCoordinator {
+				wakeCount++
+				return WakeOutcomeWoken, nil
+			}
+			return WakeOutcomeHeld, nil
+		}
+		vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "ship it", "explicit", 1, false)
+		testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(t.Context(), run, "", vars))
+
+		testutil.FailErr(t, "RecoverOpenRuns", mgr.Children.RecoverOpenRuns(t.Context()))
+
+		vars, err = mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars after RecoverOpenRuns", err)
+		if !runstate.RequestPhaseActive(vars) {
+			t.Fatal("expected RequestPhaseActive after RecoverOpenRuns")
+		}
+		if wakeCount != 1 {
+			t.Fatalf("wake count after RecoverOpenRuns = %d, want 1", wakeCount)
+		}
+	})
+
 	for _, tc := range []struct {
 		name      string
 		edit      func(*api.Message)
 		want      api.WorkflowRunStatus
 		available bool
 	}{
-		{"earlier phase", func(m *api.Message) { m.CompletionReport.Phase = "research" }, api.WorkflowRunStatusInterrupted, false},
-		{"committed report", nil, api.WorkflowRunStatusComplete, true},
-		{"unaccepted report", withDefects, api.WorkflowRunStatusFailed, true},
+		{"earlier_phase_stays_running", func(m *api.Message) { m.CompletionReport.Phase = "research" }, api.WorkflowRunStatusRunning, false},
+		{"delivers_committed_report", nil, api.WorkflowRunStatusComplete, true},
+		{"fails_unaccepted_report", withDefects, api.WorkflowRunStatusFailed, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, _, _, _ := testManagerWithRegistry(t)
@@ -232,8 +276,7 @@ func TestOrphanRecoveryPreservesCommittedReportDelivery(t *testing.T) {
 			testutil.FailErr(t, "start report run", err)
 			seedTopologyCompletion(t, mgr, run, true, tc.edit)
 			testutil.FailErr(t, "ack initial wake", mgr.Children.AcknowledgePhaseEntry(t.Context(), run.ID, 1, run.CurrentPhase))
-			mgr.Recovery.Before = time.Now().UTC().Add(time.Second)
-			testutil.FailErr(t, "recover after committed message", mgr.Recovery.ReconcileOrphanedRuns(t.Context(), run.SessionID))
+			testutil.FailErr(t, "RecoverOpenRuns", mgr.Children.RecoverOpenRuns(t.Context()))
 			after, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 			testutil.FailErr(t, "read recovered run", err)
 			if after.Status != tc.want {
@@ -245,5 +288,92 @@ func TestOrphanRecoveryPreservesCommittedReportDelivery(t *testing.T) {
 				t.Fatalf("recovered report available = %v, want %v", available, tc.available)
 			}
 		})
+	}
+}
+
+func TestRecoverReportDeliveryWithSecondUnmetGateSettlesAndWakes(t *testing.T) {
+	mgr, sessStore, blueprintMgr, _ := testManagerWithRegistry(t)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "report-two-gates",
+		Version: "1.0.0",
+		Controls: workflowdef.ManifestControls{
+			PhaseAdvance: workflowdef.PhaseAdvanceHost,
+			Report:       &workflowdef.ReportControls{Enabled: true},
+		},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "report",
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"topology_report_delivered", "human_approval"},
+				Next:         "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	overlay := workflowdef.NewRegistry(map[string]workflowdef.Manifest{"report-two-gates@1.0.0": manifest})
+	mgr.Resolver.Overlay = overlay
+
+	ctx := t.Context()
+	run, err := startRun(ctx, mgr, "sess-1", manifest.ID, manifest.Version)
+	testutil.FailErr(t, "startRun", err)
+	seedTopologyCompletion(t, mgr, run, true, nil)
+
+	runningWakes := 0
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if active.ID == run.ID && req.NudgeCoordinator {
+			runningWakes++
+			return WakeOutcomeWoken, nil
+		}
+		return WakeOutcomeHeld, nil
+	}
+
+	// Reconcile twice while running: first delivers the report gate, second sees it already satisfied.
+	for i := 1; i <= 2; i++ {
+		got, err := mgr.Children.ReconcileRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("ReconcileRun #%d error = %v, want nil", i, err)
+		}
+		if got == nil || got.Status != api.WorkflowRunStatusRunning || got.CurrentPhase != "report" {
+			t.Fatalf("ReconcileRun #%d run = %+v, want running in report", i, got)
+		}
+	}
+	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars", err)
+	if !workflowgates.SatisfiedInVars(vars, "topology_report_delivered") {
+		t.Fatal("topology_report_delivered gate should be satisfied")
+	}
+	if workflowgates.SatisfiedInVars(vars, "human_approval") {
+		t.Fatal("human_approval gate should still be unmet")
+	}
+	if runningWakes != 1 {
+		t.Fatalf("wakes while running = %d, want 1", runningWakes)
+	}
+
+	// Simulate a process restart with a fresh RunManager on the same store.
+	rawDB, ok := testManagerDBs.Load(mgr)
+	if !ok {
+		t.Fatal("missing test DB handle")
+	}
+	restarted := NewManager(testRunStore(t, rawDB.(db.Handle)), sessStore, overlay, nil)
+	restarted.Resolver.Overlay = overlay
+	setTestRegistry(t, restarted, blueprintMgr, conditionstest.Dependencies())
+
+	restartWakes := 0
+	restarted.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if active.ID == run.ID && req.NudgeCoordinator {
+			restartWakes++
+			return WakeOutcomeWoken, nil
+		}
+		return WakeOutcomeHeld, nil
+	}
+
+	testutil.FailErr(t, "RecoverOpenRuns after restart", restarted.Children.RecoverOpenRuns(ctx))
+	after, err := restarted.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "Get after restart", err)
+	if after.Status != api.WorkflowRunStatusRunning || after.CurrentPhase != "report" {
+		t.Fatalf("after restart run = %+v, want running in report (pause_reason=%q)", after, after.PauseReason)
+	}
+	if restartWakes != 1 {
+		t.Fatalf("wakes after restart = %d, want 1", restartWakes)
 	}
 }
