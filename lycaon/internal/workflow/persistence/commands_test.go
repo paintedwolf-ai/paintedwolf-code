@@ -203,7 +203,7 @@ func TestCancelActiveTreeAfterAnInterveningWrite(t *testing.T) {
 				SessionID: "session-intervening", WorkflowID: "plan", WorkflowVersion: "1",
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 			}
-			testutil.FailErr(t, "create workflow run", store.State.CreateState(t.Context(), run, "", nil))
+			testutil.FailErr(t, "create workflow run", runstatetest.Start(t.Context(), store, run, "", nil))
 			read := *run
 			testutil.FailErr(t, "intervening write", store.State.UpdateVars(t.Context(), run, "", map[string]any{"note": "later"}))
 
