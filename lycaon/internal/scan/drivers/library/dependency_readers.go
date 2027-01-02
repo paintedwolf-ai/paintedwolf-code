@@ -21,13 +21,18 @@ import (
 	"github.com/google/osv-scalibr/extractor/filesystem/language/dotnet/packageslockjson"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/dotnet/projectassetsjson"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/elixir/mixlock"
+	"github.com/google/osv-scalibr/extractor/filesystem/language/java/gradlelockfile"
+	"github.com/google/osv-scalibr/extractor/filesystem/language/javascript/pnpmlock"
+	"github.com/google/osv-scalibr/extractor/filesystem/language/javascript/yarnlock"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/php/composerlock"
+	"github.com/google/osv-scalibr/extractor/filesystem/language/python/pipfilelock"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/ruby/gemfilelock"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/ruby/gemspec"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/rust/cargolock"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/rust/cargotoml"
 	"github.com/google/osv-scalibr/extractor/filesystem/language/swift/packageresolved"
 	"github.com/google/osv-scalibr/inventory"
+	"gopkg.in/yaml.v3"
 )
 
 // lockedLanguage is a language that the scan reads from its lock files, beside
@@ -95,14 +100,26 @@ func (r accountingReader) Extract(ctx context.Context, input *filesystem.ScanInp
 
 // lossChecks find what the lenient readers pass over.
 var lossChecks = map[string]func(content []byte, found []*extractor.Package) error{
-	gemfilelock.Name: checkGemfileLock,
-	mixlock.Name:     checkMixLock,
-	depsjson.Name:    checkDepsJSON,
+	gemfilelock.Name:       checkGemfileLock,
+	mixlock.Name:           checkMixLock,
+	depsjson.Name:          checkDepsJSON,
+	packageslockjson.Name:  checkJSONObject,
+	projectassetsjson.Name: checkJSONObject,
+	packageresolved.Name:   checkJSONObject,
+	pipfilelock.Name:       checkJSONObject,
+	pnpmlock.Name:          checkYAMLMap,
+	yarnlock.Name:          checkLines(yarnLine),
+	gradlelockfile.Name:    checkLines(gradleLine),
 }
 
 var (
 	gemfileSection = regexp.MustCompile(`^[A-Z]+( [A-Z]+)*$`)
 	mixEntry       = regexp.MustCompile(`^\s+"[^"]+": *\{`)
+	// yarnLine is a comment, the heading of an entry, or a line of an entry.
+	yarnLine = regexp.MustCompile(`^(\s.*|#.*|.*:)?$`)
+	// gradleLine is a comment, one module with its configurations, or the
+	// configurations without modules.
+	gradleLine = regexp.MustCompile(`^\s*(#.*|[^:=]+:[^:=]+:[^=]+=.*|empty=.*)?$`)
 )
 
 // checkGemfileLock accepts only lines under a section heading. Conflict markers
@@ -148,6 +165,42 @@ func checkMixLock(content []byte, found []*extractor.Package) error {
 func checkDepsJSON(content []byte, _ []*extractor.Package) error {
 	var value any
 	return json.Unmarshal(content, &value)
+}
+
+func checkJSONObject(content []byte, _ []*extractor.Package) error {
+	var object map[string]any
+	if err := json.Unmarshal(content, &object); err != nil {
+		return err
+	}
+	if object == nil {
+		return errors.New("not a JSON object")
+	}
+	return nil
+}
+
+func checkYAMLMap(content []byte, _ []*extractor.Package) error {
+	var document yaml.Node
+	if err := yaml.Unmarshal(content, &document); err != nil {
+		return err
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return errors.New("not a YAML map")
+	}
+	return nil
+}
+
+// checkLines accepts a file whose every line has the form of its format.
+func checkLines(form *regexp.Regexp) func([]byte, []*extractor.Package) error {
+	return func(content []byte, _ []*extractor.Package) error {
+		number := 0
+		for line := range strings.Lines(string(content)) {
+			number++
+			if !form.MatchString(strings.TrimRight(line, "\r\n")) {
+				return fmt.Errorf("line %d is not part of a lock file", number)
+			}
+		}
+		return nil
+	}
 }
 
 // languageOf returns the index of the language whose list holds the reader, or -1.
