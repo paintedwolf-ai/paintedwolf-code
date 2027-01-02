@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 // pythonProtectedPaths decides for one program where it reaches protected
@@ -21,10 +22,12 @@ type pythonProtectedPaths struct {
 
 	mu       sync.Mutex
 	reviewed map[string]bool
+	// repositories holds the entries of .git that go with a whole repository.
+	repositories map[string]bool
 }
 
 func newPythonProtectedPaths(tc tools.ToolContext) *pythonProtectedPaths {
-	return &pythonProtectedPaths{asks: tc.Files.FileAsks, reviewed: map[string]bool{}}
+	return &pythonProtectedPaths{asks: tc.Files.FileAsks, reviewed: map[string]bool{}, repositories: map[string]bool{}}
 }
 
 // review records the files whose changes passed the review. A link that leads
@@ -39,11 +42,29 @@ func (p *pythonProtectedPaths) review(paths ...string) {
 	}
 }
 
+// reviewRepositories records the entries of .git whose repository the program
+// removes as a whole.
+func (p *pythonProtectedPaths) reviewRepositories(paths ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, path := range paths {
+		p.repositories[fspath.CanonicalPath(path)] = true
+	}
+}
+
+// removesWithRepository reports such an entry. Recorded changes passed a review
+// that refuses every other change in a .git.
+func (p *pythonProtectedPaths) removesWithRepository(path string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.recorded && native.InRepositoryMetadata(path) || p.repositories[path]
+}
+
 // admits reports whether the program may use the entry at canonical, a path
 // below root.
 func (p *pythonProtectedPaths) admits(root, rel, canonical string, use pythondocuments.PathUse, directory bool) bool {
 	protected := portablepython.ProtectedPath(root, canonical)
-	if p.recorded && (use == pythondocuments.PathReplace || use == pythondocuments.PathWrite) {
+	if p.recorded && (use != pythondocuments.PathLook && use != pythondocuments.PathContent) {
 		return !protected && ordinaryWrite(canonical) || filepath.Join(root, filepath.FromSlash(rel)) == canonical
 	}
 	switch use {
@@ -52,7 +73,7 @@ func (p *pythonProtectedPaths) admits(root, rel, canonical string, use pythondoc
 		return !protected || directory || p.asks != nil && p.asks(canonical, false)
 	case pythondocuments.PathReplace:
 		return !protected || directory || p.asks != nil && p.asks(canonical, true)
-	case pythondocuments.PathWrite:
+	case pythondocuments.PathWrite, pythondocuments.PathRemove:
 		if !protected && ordinaryWrite(canonical) {
 			return true
 		}

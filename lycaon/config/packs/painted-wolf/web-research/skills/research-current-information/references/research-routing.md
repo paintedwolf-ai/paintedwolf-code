@@ -27,7 +27,7 @@ Prefer a source that directly establishes the fact. A high-ranking summary does 
 
 ## Fetch and page
 
-{% if profile_has_web_search %}`web_search` identifies candidates.{% else %}Without search, work from URLs the user or coordinator supplies.{% endif %} {% if profile_has_fetch_url %}`fetch_url` supplies the evidence.{% else %}Without a page fetch, a search result stays a lead: report it unverified rather than as evidence.{% endif %}
+{% if profile_has_web_search %}`web_search` identifies candidates.{% elif profile_can_request.web_search %}Call `request_tools(need="web_search")` first to load `web_search` for identifying candidates.{% else %}Without search, work from URLs the user or coordinator supplies.{% endif %} {% if profile_has_fetch_url %}`fetch_url` supplies the evidence.{% elif profile_can_request.fetch_url %}Call `request_tools(need="fetch_url")` first to load `fetch_url` for fetching evidence.{% else %}Without a page fetch, a search result stays a lead: report it unverified rather than as evidence.{% endif %}
 
 - Read the page section that contains the relevant fact, not a page dump.
 - If the first fetch returns a head and symbol map, request the relevant range with `offset` and `limit`; repeating the same unpaged request only repeats the map.

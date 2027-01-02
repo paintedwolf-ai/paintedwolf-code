@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,7 +38,12 @@ func checkAgentMutationPolicies(ctx context.Context, tc tools.ToolContext, mutat
 	return tc.CheckPolicyTargets(ctx, targets)
 }
 
-func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, target, from fseffect.Location, metadata bool) (sourceeffect.Pending, error) {
+// prepareAgentMutation records a change before it is made. checked says why the
+// change may take away what its path holds.
+func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, mutation agentMutation, target, from fseffect.Location, metadata bool) (sourceeffect.Pending, error) {
+	if err := mutation.admit(checked, metadata); err != nil {
+		return nil, err
+	}
 	if err := checkAgentMutationPolicies(ctx, tctx, mutation); err != nil {
 		return nil, err
 	}
@@ -55,6 +61,10 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 		tctx.Effects.Out.OwnerRef = journal.ID()
 	}
 	return journal, err
+}
+
+func (m agentMutation) admit(checked sourceview.Checked, metadata bool) error {
+	return checked.Admit(sourceview.Effect{Path: m.AbsPath, MovedTo: m.MovedToAbsPath, Op: m.Op, Folder: m.IsDir, Recursive: m.Recursive, Metadata: metadata})
 }
 
 var errMutationUnchanged = errors.New("file entry unchanged")
@@ -177,6 +187,8 @@ type agentMutation struct {
 	IsLink          bool
 	Recursive       bool
 	Unrecoverable   bool
+	// Repositories counts the Git repositories a person is asked about.
+	Repositories int
 	// Replaces is set when After is no edit of Before.
 	Replaces        bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot

@@ -49,39 +49,45 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 	return r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
 }
 
+// continueParkedAsJob promotes a parked program to a running background job
+// with its handle and output so far, without stopping it.
+func (r *ProgramRuntime) continueParkedAsJob(ctx context.Context, e *programEvaluation, ending *programEnding) (tools.PromotedProgram, error) {
+	select {
+	case <-ending.done:
+		return tools.PromotedProgram{}, tools.ErrWaitEnded
+	default:
+	}
+	delivery := make(chan bool, 1)
+	var told []api.ToolFeedback
+	published := func(won bool) {
+		if won {
+			ending.told = told
+		}
+		delivery <- won
+	}
+	job, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
+	if err != nil {
+		published(false)
+		return tools.PromotedProgram{}, err
+	}
+	body, err := literaljson.Marshal(r.runningProgram(ctx, e, job))
+	if err != nil {
+		published(false)
+		return tools.PromotedProgram{}, err
+	}
+	// One read serves the result and what the end leaves out, so nothing raised meanwhile is told twice.
+	raised := raisedFacts(e.run)
+	told = raised.Feedback
+	facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, job.stamped)
+	content := r.renderParkedResult(ctx, e.run, string(body), raised, facts)
+	return tools.PromotedProgram{Handle: job.handle, Result: content, Delivery: published}, nil
+}
+
 // promoteParked continues a program as a job and ends its wait, so that the agent
 // learns of a refused program that failed while the command goes on.
 func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation, ending *programEnding, parked tools.ParkedProgram) {
 	err := parked.Promote(ctx, func() (tools.PromotedProgram, error) {
-		select {
-		case <-ending.done:
-			return tools.PromotedProgram{}, tools.ErrWaitEnded
-		default:
-		}
-		delivery := make(chan bool, 1)
-		var told []api.ToolFeedback
-		published := func(won bool) {
-			if won {
-				ending.told = told
-			}
-			delivery <- won
-		}
-		job, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
-		if err != nil {
-			published(false)
-			return tools.PromotedProgram{}, err
-		}
-		body, err := literaljson.Marshal(r.runningProgram(ctx, e, job))
-		if err != nil {
-			published(false)
-			return tools.PromotedProgram{}, err
-		}
-		// One read serves the result and what the end leaves out, so nothing raised meanwhile is told twice.
-		raised := raisedFacts(e.run)
-		told = raised.Feedback
-		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, job.stamped)
-		content := r.renderParkedResult(ctx, e.run, string(body), raised, facts)
-		return tools.PromotedProgram{Handle: job.handle, Result: content, Delivery: published}, nil
+		return r.continueParkedAsJob(ctx, e, ending)
 	})
 	if err != nil && !errors.Is(err, tools.ErrWaitEnded) {
 		slog.WarnContext(ctx, "could not continue parked program", "program_id", e.run.root.Identity.ProgramID, "error", err)

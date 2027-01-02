@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -28,8 +29,8 @@ var errCheckUnderAgentLaunch = errors.New("privategit: repository checks need th
 // indexes and retained objects through it and never opens a repository a worker can write, so
 // nothing in such a repository decides what Git does.
 type checkRepo struct {
-	dir        string
-	objectsDir string
+	dir     string
+	borrows []string
 }
 
 const checkRepoPrefix = "verify-repo-"
@@ -55,15 +56,15 @@ func removeAbandonedCheckRepos(storeDir string) error {
 	return nil
 }
 
-func newCheckRepo(objectsDir string) (*checkRepo, error) {
-	return newCheckRepoIn(filepath.Dir(objectsDir), objectsDir)
+func newCheckRepo(objectsDir string, project ...string) (*checkRepo, error) {
+	return newCheckRepoIn(filepath.Dir(objectsDir), append([]string{objectsDir}, project...)...)
 }
 
 func newStandaloneCheckRepo(storeDir string) (*checkRepo, error) {
-	return newCheckRepoIn(storeDir, "")
+	return newCheckRepoIn(storeDir)
 }
 
-func newCheckRepoIn(storeDir, objectsDir string) (_ *checkRepo, err error) {
+func newCheckRepoIn(storeDir string, borrows ...string) (_ *checkRepo, err error) {
 	var name [8]byte
 	_, _ = rand.Read(name[:])
 	dir := filepath.Join(storeDir, checkRepoPrefix+hex.EncodeToString(name[:]))
@@ -77,17 +78,13 @@ func newCheckRepoIn(storeDir, objectsDir string) (_ *checkRepo, err error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return nil, err
 	}
-	r := &checkRepo{dir: dir, objectsDir: objectsDir}
+	r := &checkRepo{dir: dir, borrows: borrows}
 	defer func() {
 		if err != nil {
 			r.close()
 		}
 	}()
-	var borrow []string
-	if objectsDir != "" {
-		borrow = []string{objectsDir}
-	}
-	if err := gitrepo.CreateBorrowing(dir, borrow...); err != nil {
+	if err := gitrepo.CreateBorrowing(dir, borrows...); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -159,14 +156,10 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 		private = filepath.Dir(r.dir)
 	}
 	writable := []string{r.dir}
-	var readPaths []string
-	if r.objectsDir != "" {
-		readPaths = []string{r.objectsDir}
-	}
 	box, applied := confine.DefaultConfinement(confine.Request{
 		Roots: writable, OwnRootsOnly: true, Egress: confine.EgressDeny,
 		View: confine.ViewBoundary{
-			DeniedPaths: []string{private}, ReopenedPaths: writable, ReopenedReadPaths: readPaths,
+			DeniedPaths: []string{private}, ReopenedPaths: writable, ReopenedReadPaths: r.borrows,
 		},
 	})
 	if err := confine.RequireApplied(applied); err != nil {
@@ -195,4 +188,29 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 		return because(CauseCheckNotConfined, err)
 	}
 	return because(CauseCheckFailed, err)
+}
+
+// present gives those of oids that the repository can read.
+func (r *checkRepo) present(ctx context.Context, oids []string) (map[string]bool, error) {
+	if len(oids) == 0 {
+		return nil, nil
+	}
+	present := make(map[string]bool)
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		if fields := bytes.Fields(line); len(fields) == 1 {
+			oid := string(fields[0])
+			if isHexString(oid) {
+				present[oid] = true
+			}
+		}
+		return nil
+	})
+	input := []byte(strings.Join(oids, "\n") + "\n")
+	if err := r.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: input}, sink); err != nil {
+		return nil, err
+	}
+	if err := sink.Flush(); err != nil {
+		return nil, err
+	}
+	return present, nil
 }

@@ -33,6 +33,7 @@ var _ WorkerRuntimeSettler = (*workspace.Manager)(nil)
 // CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
 type CanceledWorkRetainer interface {
 	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error)
+	RetainHeldCanceledWork(ctx context.Context, held workspace.HeldFolder, jobID, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error)
 }
 
 // UnkeptSpecialsRecorder names what no checkpoint can hold of a canceled worker's saved work.

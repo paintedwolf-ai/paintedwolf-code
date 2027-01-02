@@ -81,6 +81,7 @@ it("persists, restores, filters, and clears per-chat worker tree disclosures saf
 
   const valid = [
     { address: { workspace_key: "wk-1", root_id: "wk-1", path: "." }, open: true, recursive: false },
+    { address: { root_id: "loc-scratch", path: "." }, open: true, recursive: false },
   ];
   saveWorkerTreeDisclosures("ws", "chat-1", valid);
   expect(restoredWorkerTreeDisclosures("ws", "chat-1")).toEqual(valid);
@@ -88,7 +89,7 @@ it("persists, restores, filters, and clears per-chat worker tree disclosures saf
   // Filters malformed entries and handles corrupt JSON without throwing.
   localStorage.setItem(
     "den:files-tree-worker-disclosures:ws:chat-1",
-    JSON.stringify([...valid, { address: { root_id: "r1", path: "." }, open: true, recursive: false }, null]),
+    JSON.stringify([...valid, { address: { workspace_key: "", root_id: "r1", path: "." }, open: true, recursive: false }, null]),
   );
   expect(restoredWorkerTreeDisclosures("ws", "chat-1")).toEqual(valid);
 

@@ -422,7 +422,7 @@
     "COMMAND_DATABASE_NAME_UNKNOWN": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "No session database in this view has that name."
+      "summary": "{% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}"
     },
     "COMMAND_DATABASE_OPERAND_PROTECTED": {
       "category": "recoverable",
@@ -1174,6 +1174,12 @@
       "category": "recoverable",
       "emit": "guard:command_git_remote",
       "summary": "The Git remote's host was not authorized."
+    },
+    "GIT_REPOSITORY_IN_USE": {
+      "branch_instruction": "If it has to go, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that {{ paintedwolf.repository_user }} depends on it.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{{ paintedwolf.path }} was not removed."
     },
     "GIT_REPO_CONFIG_UNSAFE": {
       "branch_instruction": "Report the refusal to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %}; do not retry the git tool for this repository",
@@ -2401,6 +2407,16 @@
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
     },
+    "SANDBOX_ONE_USE_TEMP_PATH": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_capability",
+      "summary": "The requested path `{{ paintedwolf.path }}` is a per-run generated temporary path."
+    },
+    "SANDBOX_ONE_USE_TEMP_PATH_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "In `{{ tool }}`, the sandbox refused access to one-use temporary paths {{ paintedwolf.refused_one_use_temp_paths }}."
+    },
     "SANDBOX_PATH_RULE_REFUSED": {
       "branch_instruction": "Do not retry with another program, spelling, link or copy",
       "category": "control-plane",
@@ -2652,7 +2668,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in the folder's database."
+      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in `\"$db/\u003cfolder\u003e.db\"`."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
@@ -2839,6 +2855,11 @@
       "category": "recoverable",
       "emit": "guard:command",
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
+    },
+    "SNAPSHOT_NOT_CAPTURED": {
+      "category": "informational",
+      "emit": "guard:snapshot_not_captured",
+      "summary": "{% if paintedwolf.snapshot_interrupted %}The snapshot run was interrupted before producing a picture, so no snapshot is attached.{% else %}The snapshot command ended with a nonzero status, so no snapshot is attached.{% endif %}"
     },
     "SNAPSHOT_PROGRAM_RUNNING": {
       "category": "informational",
@@ -3312,7 +3333,7 @@
       "branch_instruction": "If the new content already includes the change, no step is needed",
       "category": "informational",
       "emit": "guard:unread_change_replaced",
-      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}"
+      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}{% if paintedwolf.unread_staged_unknown %} This command may have taken staged text of {{ paintedwolf.unread_staged_unknown }} out of the index. The index could not be read after the command.{% endif %}"
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",
@@ -3557,7 +3578,7 @@
       "branch_instruction": "Send the same row with those findings changed and everything else as it was.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed. The round stays open."
+      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this worker observed. The round stays open."
     },
     "WORKER_EXCERPT_HANDLE_MISMATCH": {
       "branch_instruction": "Traced findings complete the leg; prefer verbatim excerpts to reduce reviewer-confirm noise",
@@ -3690,7 +3711,7 @@
       "branch_instruction": "Keep the rows that were right.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}."
+      "summary": "{% if paintedwolf.plan_faults %}The plan was refused with multiple faults: {{ paintedwolf.plan_faults }}.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}"
     },
     "WORKFLOW_FANOUT_UNAVAILABLE": {
       "branch_instruction": "Do not start a workflow only to plan workers.",

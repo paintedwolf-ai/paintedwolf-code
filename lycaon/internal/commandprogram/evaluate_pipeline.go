@@ -120,7 +120,9 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		g.parent, g.loops, g.returnable = run.inv, 0, false
 		g.pipelinePosition = pipelinePosition(stages, i).Within(f.pipelinePosition)
 		g.io.streams = f.io.streams
-		g.io.setWriter(2, stderr)
+		if !f.io.redirected(2) {
+			g.io.setWriter(2, stderr)
+		}
 		if i > 0 {
 			pipe := pipes[i-1]
 			in := newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)

@@ -48,6 +48,7 @@ func newHostileRepo(t *testing.T) *hostileRepo {
 	h.mgr = newTestManager(t, tmp)
 	h.mount(h.trunk)
 	testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
+	waitForKeepers(t, h.mgr, h.viewID)
 	h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
 	h.head = h.commit("worker's own", h.run("rev-parse", "HEAD"))
 	h.run("update-ref", "HEAD", h.head)
@@ -60,7 +61,7 @@ func (h *hostileRepo) mount(trunk string, authorized ...string) {
 	newMountedViewWithManager(h.t, h.mgr, h.viewID, trunk, authorized...)
 	view, err := getManagedView(h.mgr, h.viewID)
 	testutil.FailErr(h.t, "find view", err)
-	view.kernelMounted = true
+	showProject(h.t, view)
 }
 
 func (h *hostileRepo) operation(ctx context.Context) error {
@@ -205,6 +206,7 @@ func TestAWorkerContinuesAPersonsBorrowingClone(t *testing.T) {
 			h := &hostileRepo{t: t, mgr: newTestManager(t, tmp), viewID: "view-borrowing", trunk: trunk}
 			h.mount(trunk, base)
 			testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
+			waitForKeepers(t, h.mgr, h.viewID)
 			h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
 			borrowed := h.run("rev-parse", "HEAD")
 			h.head = h.commit("worker's own", borrowed)
@@ -246,14 +248,14 @@ func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	testutil.FailErr(t, "read tips", err)
 	testutil.FailErr(t, "move repository away", os.Rename(h.git, h.git+".old"))
 	testutil.FailErr(t, "put another in its place", os.CopyFS(h.git, os.DirFS(filepath.Join(h.secret, ".git"))))
-	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	if _, _, err := opened.retain(t.Context(), h.mgr.store, retainRequest{tips: tips}); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository after a command: %v", err)
 	}
 	_, named, err := opened.checkpointState()
 	testutil.FailErr(t, "read the opened repository", err)
 	tips, err = named.tips(t.Context(), h.mgr.store.ObjectsDir())
 	testutil.FailErr(t, "read its tips", err)
-	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	if _, _, err := opened.retain(t.Context(), h.mgr.store, retainRequest{tips: tips}); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository at a checkpoint: %v", err)
 	}
 	if storeHasObjectOnDisk(h.mgr.store, h.secretHead) {
