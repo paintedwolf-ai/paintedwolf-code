@@ -91,8 +91,13 @@ func ExtractCommandGuidanceFacts(vars map[string]any) (map[string]any, error) {
 			continue
 		}
 		family, member, nested := strings.Cut(key, ".")
-		if members, ok := vars[family].(map[string]bool); nested && ok {
-			out[key] = members[member]
+		if nested {
+			switch members := vars[family].(type) {
+			case map[string]bool:
+				out[key] = members[member]
+			case map[string]string:
+				out[key] = members[member]
+			}
 		}
 	}
 	return out, err

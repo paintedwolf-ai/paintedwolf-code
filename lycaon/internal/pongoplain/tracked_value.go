@@ -144,8 +144,8 @@ func rewriteOutputs(filename, source string) string {
 				} else {
 					advance("{% _v ")
 				}
-				// "_v " adds 3 bytes to the column position on this line.
-				shifts[line] = append(shifts[line], colShift{rewrittenCol: startCol, delta: 3})
+				// "{% _v " (6 bytes) replaces "{{" (2 bytes): +4 bytes to column position.
+				shifts[line] = append(shifts[line], colShift{rewrittenCol: startCol, delta: 4})
 				advance(inner)
 				if trimRight {
 					advance("-%}")
