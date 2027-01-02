@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -48,6 +49,9 @@ func TestPrepareStdioCommandRefusesUnsafeProjectRoot(t *testing.T) {
 func TestPrepareStdioCommandConfinedWhenAvailable(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	admissiontest.Enable(t)
+	_, err := confine.StartEgressBroker(t.TempDir(), net.Listen)
+	testutil.FailErr(t, "start egress broker", err)
+	t.Cleanup(func() { _ = confine.StopEgressBroker() })
 	root := t.TempDir()
 	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", []string{"hi"}, stdioEnv{base: []string{"PATH=/usr/bin"}}, hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: []string{root}}))
 	testutil.FailErr(t, "prepare", err)
@@ -91,16 +95,15 @@ func TestRegisterStdioEgressAttributesTheServerLineage(t *testing.T) {
 func TestPrepareStdioCommandHandsTheServerNoCredential(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	admissiontest.Enable(t)
-	restore := bindEgress
-	bindEgress = func(context.Context, *confine.Confinement, confine.EgressCommand) (func(), error) {
-		return func() {}, nil
-	}
-	t.Cleanup(func() { bindEgress = restore })
+	_, err := confine.StartEgressBroker(t.TempDir(), net.Listen)
+	testutil.FailErr(t, "start egress broker", err)
+	t.Cleanup(func() { _ = confine.StopEgressBroker() })
 
 	root := t.TempDir()
 	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: []string{root}}))
 	testutil.FailErr(t, "prepare", err)
 	defer spawn.cleanup()
+	defer spawn.releaseEgress()
 
 	for _, kv := range spawn.cmd.Env {
 		value, ok := strings.CutPrefix(kv, "HTTPS_PROXY=")
