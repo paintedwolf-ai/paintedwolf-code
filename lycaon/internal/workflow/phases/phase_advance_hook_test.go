@@ -545,7 +545,7 @@ func TestFinishPhaseEntryThreadsUpdatedEntryIDAfterImmediateChild(t *testing.T) 
 				Gates:        []string{"child_run_complete"},
 				Next:         "review",
 			},
-			{ID: "review", Next: "done"},
+			{ID: "review", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"human_approval"}, Next: "done"},
 			{ID: "done", Terminal: true},
 		},
 	})
