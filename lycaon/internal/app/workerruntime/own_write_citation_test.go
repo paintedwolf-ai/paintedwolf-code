@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -23,6 +24,7 @@ func TestAWorkerCitesTheLinesItWroteInItsCopy(t *testing.T) {
 	if !ok {
 		t.Fatal("worker job is missing")
 	}
+	runtime.deps.Sessions.Manager.Workspace.SetProjects(project.NewSQLRegistry(runtime.deps.Storage.Database))
 	roots, err := runtime.deps.Sessions.Manager.Workspace.ProjectRoots(t.Context(), task.ProjectID)
 	testutil.FailErr(t, "project roots", err)
 	root := roots[0]
