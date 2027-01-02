@@ -2,6 +2,7 @@ package gotreesitter
 
 import (
 	"bytes"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -440,7 +441,9 @@ func swiftOwnershipWordChoice(lang *Language, source []byte, s *glrStack, tok To
 	rest := source[min(int(tok.StartByte), len(source)):]
 	first, _ := utf8.DecodeRune(rest)
 	if symbolHasName(lang, word, "unsafe") && tok.StartByte > s.byteOffset {
-		operand := bytes.TrimLeft(rest, "/=-+!*%<>&|^~?")
+		operand := bytes.TrimLeftFunc(rest, func(r rune) bool {
+			return strings.ContainsRune("/-!*%&?.", r) || unicode.IsSymbol(r)
+		})
 		if next, _ := utf8.DecodeRune(operand); !unicode.IsSpace(next) {
 			return shift, true
 		}
