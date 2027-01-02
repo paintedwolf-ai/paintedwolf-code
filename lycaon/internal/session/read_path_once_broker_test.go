@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -19,9 +20,9 @@ func TestAuthorizeReadAllowOnceOnFolderReturnsTreeReadAccess(t *testing.T) {
 	fileInside := filepath.Join(dir, "inside.txt")
 	testutil.FailErr(t, "write file inside folder", os.WriteFile(fileInside, []byte("ok"), 0o600))
 
-	ruleGate := settings.NewRuleApprovalGate(nil, nil)
-	writeRT := approvalstate.NewSandboxPathGrantRuntime(ruleGate, pathgrant.AccessWrite)
-	readRT := approvalstate.NewSandboxPathGrantRuntime(ruleGate, pathgrant.AccessRead)
+	ruleGate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
 	chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: hitl.ApprovalRungOnce}
 	broker := &WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
