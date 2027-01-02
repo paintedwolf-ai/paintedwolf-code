@@ -502,6 +502,7 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
+	SnapshotNotCaptured                         = Code{"SNAPSHOT_NOT_CAPTURED", api.ToolResultUiVisibilityBenign}
 	SnapshotProgramRunning                      = Code{"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceRecoveryApprovalUnavailable           = Code{"SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}

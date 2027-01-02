@@ -2840,6 +2840,11 @@
       "emit": "guard:command",
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
     },
+    "SNAPSHOT_NOT_CAPTURED": {
+      "category": "informational",
+      "emit": "guard:snapshot_not_captured",
+      "summary": "{% if paintedwolf.snapshot_interrupted %}The snapshot run was interrupted before producing a picture, so no snapshot is attached.{% else %}The snapshot command ended with a nonzero status, so no snapshot is attached.{% endif %}"
+    },
     "SNAPSHOT_PROGRAM_RUNNING": {
       "category": "informational",
       "emit": "guard:snapshot_program_running",

@@ -585,6 +585,7 @@ var stock = map[string]Code{
 	"SKILL_TEMPLATE_INVALID":                           {"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign},
 	"SKILL_UNKNOWN":                                    {"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"SNAPSHOT_FILE_NOT_PRODUCED":                       {"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign},
+	"SNAPSHOT_NOT_CAPTURED":                            {"SNAPSHOT_NOT_CAPTURED", api.ToolResultUiVisibilityBenign},
 	"SNAPSHOT_PROGRAM_RUNNING":                         {"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign},
 	"SOURCE_ANALYSIS_UNAVAILABLE":                      {"SOURCE_ANALYSIS_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT":            {"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign},

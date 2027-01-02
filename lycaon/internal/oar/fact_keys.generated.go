@@ -1001,6 +1001,8 @@ var (
 	KeyShellMetacharacters                      = NewFactKey[bool]("paintedwolf.shell_metacharacters", oarcore.TypeBool)
 	KeySide                                     = NewFactKey[string]("paintedwolf.side", oarcore.TypeString)
 	KeySize                                     = NewFactKey[string]("paintedwolf.size", oarcore.TypeString)
+	KeySnapshotInterrupted                      = NewFactKey[bool]("paintedwolf.snapshot_interrupted", oarcore.TypeBool)
+	KeySnapshotNotCaptured                      = NewFactKey[bool]("paintedwolf.snapshot_not_captured", oarcore.TypeBool)
 	KeySnapshotProgramRunning                   = NewFactKey[bool]("paintedwolf.snapshot_program_running", oarcore.TypeBool)
 	KeySnapshotWritten                          = NewFactKey[bool]("paintedwolf.snapshot_written", oarcore.TypeBool)
 	KeySocketPathReferences                     = NewFactKey[string]("paintedwolf.socket_path_references", oarcore.TypeString)
