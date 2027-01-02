@@ -163,12 +163,12 @@ func TestAReaderThatIsGoneLeavesNamedGaps(t *testing.T) {
 	t.Parallel()
 	files, err := newDependencyFiles(nil, &pluginconfig.PluginConfig{ClientFactories: advisoryClients()})
 	testutil.FailErr(t, "list files", err)
+	file := filepath.Join(t.TempDir(), "file")
+	testutil.FailErr(t, "write file", os.WriteFile(file, nil, 0o600))
+	info, err := os.Stat(file)
+	testutil.FailErr(t, "look at file", err)
 	var want []string
 	for reader, sample := range lockSamples {
-		path := filepath.Join(t.TempDir(), sample.file)
-		testutil.FailErr(t, "write "+sample.file, os.WriteFile(path, []byte(sample.body), 0o600))
-		info, err := os.Stat(path)
-		testutil.FailErr(t, "look at "+sample.file, err)
 		name := reader + "/" + sample.file
 		files.observe(simplefileapi.New(name, info))
 		want = append(want, name)

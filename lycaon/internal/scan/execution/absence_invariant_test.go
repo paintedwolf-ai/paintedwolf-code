@@ -91,12 +91,14 @@ type historySeries struct {
 	store  *scanbase.SQLStore
 	runner *Runner
 	notes  map[string][2]int
+	// rule is the finding to check, base the scan that scans of named files follow.
+	rule, base string
 }
 
 func newHistorySeries(t *testing.T) *historySeries {
 	root := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
-	series := &historySeries{t: t, root: root, store: store, notes: map[string][2]int{}}
+	series := &historySeries{t: t, root: root, store: store, notes: map[string][2]int{}, rule: "rule-a", base: "first"}
 	series.runner = &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	series.runner.OnDelta = func(_ context.Context, scan api.CodeScan, delta DeltaAttribution) {
 		series.notes[scan.ID] = [2]int{
@@ -112,7 +114,7 @@ func (s *historySeries) record(id string, target api.ScanTargetKind, admission s
 	job.ExecutionFingerprint, job.SourceAdmissionMode = "execution-1", string(admission)
 	baseSnapshot := ""
 	if target == api.ScanTargetPaths {
-		baseSnapshot = "snapshot-first"
+		baseSnapshot = "snapshot-" + s.base
 	}
 	testutil.FailErr(s.t, "insert scan", s.store.Runs.Insert(s.t.Context(), job, []string{"a.go", "b.go"}, baseSnapshot))
 	claimed, err := s.store.Runs.ClaimNext(s.t.Context())
@@ -130,7 +132,7 @@ func (s *historySeries) record(id string, target api.ScanTargetKind, admission s
 // check compares everything that tells of the finding after one scan.
 func (s *historySeries) check(step, id string, state api.FindingLedgerState, introduced, fixed, noteIntroduced, noteFixed int) {
 	s.t.Helper()
-	if got := ledgerStates(s.t, s.store, s.root)["rule-a"]; got != state {
+	if got := ledgerStates(s.t, s.store, s.root)[s.rule]; got != state {
 		s.t.Errorf("%s: ledger state %s, want %s", step, got, state)
 	}
 	gotIntroduced, gotFixed, err := s.store.Findings.FindingChangesSince(s.t.Context(), s.root, time.Time{})
@@ -212,6 +214,7 @@ func TestAnUnseenFindingNeedsAllItsFiles(t *testing.T) {
 	finding.Locations = append(finding.Locations, api.SecurityFindingLocation{URI: "d.go", StartLine: 1})
 	series.record("first", api.ScanTargetFull, sourcesnapshot.AdmissionScope, &scanoutput.Result{Findings: []api.SecurityFinding{finding}})
 	series.record("bounded", api.ScanTargetFull, sourcesnapshot.AdmissionScopeBounded, &scanoutput.Result{})
+	series.base = "bounded"
 	series.record("named", api.ScanTargetPaths, sourcesnapshot.AdmissionScope, &scanoutput.Result{ScannedPaths: []string{"a.go", "b.go"}})
 	series.check("a.go is clean", "named", api.FindingLedgerNotObserved, 1, 0, 0, 0)
 
@@ -243,6 +246,7 @@ func TestASharedFindingOutlivesTheRepairOfOneFile(t *testing.T) {
 	if len(both) != 1 {
 		t.Fatalf("one package in two files = %d findings", len(both))
 	}
+	series.rule = both[0].RuleID
 	series.record("first", api.ScanTargetFull, sourcesnapshot.AdmissionScope, &scanoutput.Result{Findings: both})
 	for id, found := range map[string][]api.SecurityFinding{"repaired": nil, "still there": {in("a.go")}} {
 		scan := series.record(id, api.ScanTargetPaths, sourcesnapshot.AdmissionScope, &scanoutput.Result{Findings: found, ScannedPaths: []string{"a.go", "b.go"}})
