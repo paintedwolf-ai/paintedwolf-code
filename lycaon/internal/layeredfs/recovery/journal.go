@@ -37,15 +37,14 @@ type CoordinatorConfig struct {
 
 // Coordinator manages durable worker lifecycle journals, mount identities and retention.
 type Coordinator struct {
+	mountIdentities
+	spaceReserve
 	cfg            CoordinatorConfig
 	journalsDir    string
-	mountsDir      string
 	interruptedDir string
 	retentionDir   string
 	mu             sync.Mutex
-	// identityMu serializes read-modify-write of a mount identity, since commands start concurrently.
-	identityMu sync.Mutex
-	seq        atomic.Uint64
+	seq            atomic.Uint64
 }
 
 // NewCoordinator creates or opens a durable recovery Coordinator at cfg.RootDir.
@@ -62,7 +61,7 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
 		}
 	}
-	c.ensureSpaceReserve()
+	c.spaceReserve.ensure()
 	if c.cfg.GitStore != nil {
 		if err := reconcileOrphanedCheckpointLeases(c); err != nil {
 			slog.Warn("recovery: skipped startup checkpoint lease reconciliation", "root", c.cfg.RootDir, "err", err)
@@ -73,9 +72,12 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 
 func coordinatorPaths(cfg CoordinatorConfig) *Coordinator {
 	return &Coordinator{
+		mountIdentities: mountIdentities{
+			mountsDir: filepath.Join(cfg.RootDir, "mounts"), bootID: cfg.CurrentBootID, writeHook: cfg.WriteHook,
+		},
+		spaceReserve:   spaceReserve{root: cfg.RootDir},
 		cfg:            cfg,
 		journalsDir:    filepath.Join(cfg.RootDir, "journals"),
-		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
 		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
 		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
 	}
@@ -141,7 +143,7 @@ func saveWorkerJournalLocked(c *Coordinator, j WorkerLifecycleJournal) error {
 		j.BootID = c.cfg.CurrentBootID
 	}
 	j.UpdatedAt = time.Now().UTC()
-	return writeAtomicJSON(c, c.journalsDir, j.WorkerID+".json", j)
+	return writeAtomicJSON(c.cfg.WriteHook, c.journalsDir, j.WorkerID+".json", j)
 }
 
 // LoadWorkerJournal reads and strictly validates a persisted WorkerLifecycleJournal.
@@ -224,97 +226,6 @@ func recordTransition(
 	return injectFault(c, phase, "after_journal_"+string(state))
 }
 
-// RecordMountIdentity persists runtime mount and process lineage identity for a worker view.
-func (c *Coordinator) RecordMountIdentity(rec MountIdentityRecord) error {
-	return recordMountIdentity(c, rec)
-}
-
-func recordMountIdentity(c *Coordinator, rec MountIdentityRecord) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if rec.WorkerID == "" || rec.ViewID == "" {
-		return fmt.Errorf("%w: worker_id and view_id required", ErrCorruptRecoveryMetadata)
-	}
-	rec.FormatVersion = FormatVersion
-	if rec.BootID == "" {
-		rec.BootID = c.cfg.CurrentBootID
-	}
-	rec.UpdatedAt = time.Now().UTC()
-	return writeAtomicJSON(c, c.mountsDir, mountKey(rec.WorkerID, rec.ViewID)+".json", rec)
-}
-
-// LoadMountIdentity loads a worker view's recorded mount identity.
-func (c *Coordinator) LoadMountIdentity(workerID, viewID string) (MountIdentityRecord, bool, error) {
-	return loadMountIdentity(c, workerID, viewID)
-}
-
-func loadMountIdentity(c *Coordinator, workerID, viewID string) (MountIdentityRecord, bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	p := filepath.Join(c.mountsDir, mountKey(workerID, viewID)+".json")
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return MountIdentityRecord{}, false, nil
-		}
-		return MountIdentityRecord{}, false, err
-	}
-	var rec MountIdentityRecord
-	if err := decodeVersionedJSON(raw, &rec); err != nil {
-		return MountIdentityRecord{}, false, err
-	}
-	if rec.WorkerID != workerID || rec.ViewID != viewID {
-		return MountIdentityRecord{}, false, fmt.Errorf("%w: mount identity mismatch", ErrCorruptRecoveryMetadata)
-	}
-	return rec, true, nil
-}
-
-// ListMountIdentities returns every recorded view identity of workerID. An unreadable record
-// is refused: it may name a mount, so its absence cannot be assumed.
-func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecord, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entries, err := os.ReadDir(c.mountsDir)
-	if err != nil {
-		return nil, err
-	}
-	prefix := workerID + "__"
-	var out []MountIdentityRecord
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(c.mountsDir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		var rec MountIdentityRecord
-		if err := decodeVersionedJSON(raw, &rec); err != nil {
-			return nil, err
-		}
-		// Worker ids may themselves contain the separator, so the prefix only narrows.
-		if rec.WorkerID == workerID {
-			out = append(out, rec)
-		}
-	}
-	return out, nil
-}
-
-// RemoveMountIdentity deletes a settled worker view's mount identity record.
-func (c *Coordinator) RemoveMountIdentity(workerID, viewID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	err := os.Remove(filepath.Join(c.mountsDir, mountKey(workerID, viewID)+".json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
-}
-
-func mountKey(workerID, viewID string) string {
-	return workerID + "__" + viewID
-}
-
 func decodeVersionedJSON(raw []byte, dst any) error {
 	var hdr struct {
 		FormatVersion *int `json:"format_version"`
@@ -339,13 +250,13 @@ func decodeVersionedJSON(raw []byte, dst any) error {
 	return nil
 }
 
-func writeAtomicJSON(c *Coordinator, dir, name string, val any) error {
+func writeAtomicJSON(hook func(dir, name string, raw []byte) error, dir, name string, val any) error {
 	raw, err := json.MarshalIndent(val, "", "  ")
 	if err != nil {
 		return err
 	}
-	if c.cfg.WriteHook != nil {
-		if err := c.cfg.WriteHook(dir, name, raw); err != nil {
+	if hook != nil {
+		if err := hook(dir, name, raw); err != nil {
 			return err
 		}
 	}

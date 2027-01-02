@@ -124,7 +124,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	rec.FormatVersion, rec.ID, rec.QuarantineDir, rec.CreatedAt = FormatVersion, id, quarantineDir, time.Now().UTC()
 	rec.InterruptedOp, rec.AffectedPaths, rec.UnknownScope = work.op, work.paths, work.unknownScope
 	rec.LinkedPaths, rec.UnkeptPaths = work.linked, work.unkept
-	if err := writeAtomicJSON(c, dir, id+".json", rec); err != nil {
+	if err := writeAtomicJSON(c.cfg.WriteHook, dir, id+".json", rec); err != nil {
 		return nil, err
 	}
 	return &rec, nil

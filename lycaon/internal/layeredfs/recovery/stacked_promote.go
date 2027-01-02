@@ -279,5 +279,5 @@ func saveManifestToCheckpointStore(c *Coordinator, m checkpoint.Manifest) error 
 	if err := os.MkdirAll(cpDir, 0o700); err != nil {
 		return err
 	}
-	return writeAtomicJSON(c, cpDir, "manifest.json", m)
+	return writeAtomicJSON(c.cfg.WriteHook, cpDir, "manifest.json", m)
 }

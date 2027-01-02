@@ -109,7 +109,7 @@ func acquireClaim(c *Coordinator, claim RetentionClaim) error {
 	if claim.CreatedAt.IsZero() {
 		claim.CreatedAt = time.Now().UTC()
 	}
-	return writeAtomicJSON(c, c.retentionDir, claim.ClaimID+".json", claim)
+	return writeAtomicJSON(c.cfg.WriteHook, c.retentionDir, claim.ClaimID+".json", claim)
 }
 
 // ReleaseClaim removes a settled retention claim and releases any stacked-child Git lease it holds.

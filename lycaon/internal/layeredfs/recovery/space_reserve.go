@@ -22,14 +22,17 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// ensureSpaceReserve sets room aside while there is some. A worker that fills the volume leaves
+// spaceReserve is the room in root that only finishing a cancel may use.
+type spaceReserve struct{ root string }
+
+// ensure sets room aside while there is some. A worker that fills the volume leaves
 // no block for even the record of its own retention, and without one its cancel can never finish.
-func (c *Coordinator) ensureSpaceReserve() {
-	if _, err := os.Lstat(filepath.Join(c.cfg.RootDir, spaceReserveName)); err == nil {
+func (r spaceReserve) ensure() {
+	if _, err := os.Lstat(filepath.Join(r.root, spaceReserveName)); err == nil {
 		return
 	}
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: c.cfg.RootDir, Rel: spaceReserveName},
+		Location: fseffect.Location{Root: r.root, Rel: spaceReserveName},
 		Source:   io.LimitReader(zeroReader{}, spaceReserveBytes),
 		Mode:     0o600,
 	})
@@ -39,13 +42,13 @@ func (c *Coordinator) ensureSpaceReserve() {
 }
 
 // ReleaseSpaceReserve reports whether it freed anything. The next engine start sets it aside again.
-func (c *Coordinator) ReleaseSpaceReserve() bool {
-	return os.Remove(filepath.Join(c.cfg.RootDir, spaceReserveName)) == nil
+func (r spaceReserve) ReleaseSpaceReserve() bool {
+	return os.Remove(filepath.Join(r.root, spaceReserveName)) == nil
 }
 
 // HasSpaceReserve reports whether cancellation still has its dedicated space.
 // Once it has been released, optional work must leave that room for the job record.
-func (c *Coordinator) HasSpaceReserve() bool {
-	info, err := os.Lstat(filepath.Join(c.cfg.RootDir, spaceReserveName))
+func (r spaceReserve) HasSpaceReserve() bool {
+	info, err := os.Lstat(filepath.Join(r.root, spaceReserveName))
 	return err == nil && info.Mode().IsRegular() && info.Size() == spaceReserveBytes
 }

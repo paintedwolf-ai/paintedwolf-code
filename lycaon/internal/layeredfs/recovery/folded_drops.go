@@ -61,7 +61,7 @@ func indexFoldedDrops(c *Coordinator, tx *checkpoint.Transaction, plan *StackedP
 			return err
 		}
 		index[rec.TransactionID] = offsets
-		if err := writeAtomicJSON(c, filepath.Dir(file), filepath.Base(file), index); err != nil {
+		if err := writeAtomicJSON(c.cfg.WriteHook, filepath.Dir(file), filepath.Base(file), index); err != nil {
 			return err
 		}
 	}
