@@ -2,6 +2,7 @@ package workers
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,7 +42,11 @@ func TestLandingRunsAfterCommandAndSaysWhenSameCallReadsIt(t *testing.T) {
 			scripts := wiring.NewQueuedWorkerScripts()
 			h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
 			f := workerFlowOn(t, h, "landing-order", func(dir string) {
+				if err := os.MkdirAll(filepath.Join(dir, "site"), 0o755); err != nil {
+					t.Fatal(err)
+				}
 				(&workerFlow{t: t, dir: dir}).seed("README.md", "site\n")
+				(&workerFlow{t: t, dir: dir}).seed("site/.keep", "\n")
 				if tc.hasInitial {
 					(&workerFlow{t: t, dir: dir}).seed("site/index.html", tc.initial)
 				}
