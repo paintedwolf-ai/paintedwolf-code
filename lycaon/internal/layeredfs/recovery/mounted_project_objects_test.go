@@ -85,8 +85,10 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 		t.Errorf("the checkpoint holds the project's own refs: %v %v", saved.Refs, saved.Tags)
 	}
 
-	// Removing the repository is the worker's right, and reaches nothing of the project.
-	testutil.FailErr(t, "remove .git", os.RemoveAll(filepath.Join(dir, ".git")))
+	// A worker may remove all it finds in .git, which reaches nothing of the project.
+	for _, entry := range entries {
+		testutil.FailErr(t, "remove "+entry.Name(), os.RemoveAll(filepath.Join(dir, ".git", entry.Name())))
+	}
 	if after := folderNames(t, objects); after != before {
 		t.Errorf("removing .git changed the project's objects from %s to %s", before, after)
 	}
