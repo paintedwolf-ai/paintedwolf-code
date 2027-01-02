@@ -34,6 +34,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/catalog-discovery":           readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/command-result-missing":      readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/commit-message-system":       readerfactspec.ReaderFreeKind("utility"),
+	"utility/parked-program-worker-wake":  readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/pick-seeds-system":           readerfactspec.ReaderFreeKind("utility"),
 	"utility/pick-seeds-user":             readerfactspec.ReaderFreeKind("utility"),
 	"utility/project-name-system":         readerfactspec.ReaderFreeKind("utility"),
