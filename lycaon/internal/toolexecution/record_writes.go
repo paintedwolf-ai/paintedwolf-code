@@ -192,8 +192,10 @@ func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequ
 				noteWorkerStart(out, requests[i].Operation, part.Rows[i])
 				noteCoordinatorNote(out, part.Rows[i])
 			}
-			state := part.Rows[i].ResultWorker
-			out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithResultWorkers(state) })
+			row := part.Rows[i]
+			out.WithLock(func(out *tools.ToolInvocationOut) {
+				out.Facts = out.Facts.WithResultWorkers(row.ResultWorker).WithScratchWorkers(row.ScratchWorker)
+			})
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
@@ -445,7 +446,11 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	if err != nil {
 		return recordcommits.RowResult{}, fmt.Errorf("encode worker start outcome: %w", err)
 	}
-	return recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts, ResultWorker: start.Reviewed}, nil
+	result := recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts, ResultWorker: start.Reviewed}
+	if scope := start.Task.EffectiveScope(); scope.IsWrite() && projectroot.OnlyScratch(scope.Paths) {
+		result.ScratchWorker = out.Worker
+	}
+	return result, nil
 }
 
 // update carries out the one operation that the statement was authorized for.

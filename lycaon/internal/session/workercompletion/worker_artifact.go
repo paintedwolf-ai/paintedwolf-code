@@ -38,16 +38,28 @@ type WorkspaceChangeObservation struct {
 	Err   error
 }
 
-// WorkspaceChangeChecker reports whether the worker's checkout differs from
-// baseRevision through uncommitted changes or commits since baseRevision.
+// WorkspaceChangeChecker reads what a worker changed.
 type WorkspaceChangeChecker interface {
+	// HasChanges reports whether the worker's checkout differs from baseRevision
+	// through uncommitted changes or commits since baseRevision.
 	HasChanges(ctx context.Context, projectDir, baseRevision string) (bool, error)
+	// ScratchChanged reports whether a change in the worker's scratch is recorded.
+	ScratchChanged(ctx context.Context, childSessionID string) (bool, error)
 }
 
 // GitWorkspaceChangeChecker compares a Git checkout against the leg's recorded
 // base revision (uncommitted changes or commits since the base).
 type GitWorkspaceChangeChecker struct {
 	Git git.GitManager
+	// Scratch reads the recorded changes of a session's scratch.
+	Scratch func(ctx context.Context, sessionID string) (bool, error)
+}
+
+func (c *GitWorkspaceChangeChecker) ScratchChanged(ctx context.Context, childSessionID string) (bool, error) {
+	if c == nil || c.Scratch == nil {
+		return false, ErrWorkspaceCheckerUnavailable
+	}
+	return c.Scratch(ctx, childSessionID)
 }
 
 func (c *GitWorkspaceChangeChecker) HasChanges(ctx context.Context, projectDir, baseRevision string) (bool, error) {
@@ -86,9 +98,30 @@ const (
 	artifactAbsent artifactProof = iota
 	// artifactPresent means a mutation ledger or workspace change proves one.
 	artifactPresent
+	// artifactInScratch means the worker's only changes lie in its scratch.
+	artifactInScratch
 	// artifactUndetermined means the workspace probe could not answer.
 	artifactUndetermined
 )
+
+// implementerArtifact decides what the worker changed: files of the project, or
+// else files in its own scratch. Landing takes only the former.
+func implementerArtifact(ctx context.Context, childSessionID, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {
+	proof := childHadImplementerArtifact(ctx, projectDir, baseRevision, msgs, wc, changes)
+	if proof == artifactPresent || wc == nil {
+		return proof
+	}
+	changed, err := wc.ScratchChanged(ctx, childSessionID)
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "worker scratch changes unread; artifact undetermined",
+			"component", "worker_completion", "session_id", childSessionID, "error", err)
+		return artifactUndetermined
+	case changed:
+		return artifactInScratch
+	}
+	return proof
+}
 
 // childHadImplementerArtifact checks for mutation ledger records or workspace modifications.
 func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {

@@ -314,7 +314,7 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", catalog.OutcomeNoticesUnknown)
 	fmt.Fprintf(&b, "// RowCounts is what a result says of the rows that a call wrote.\nvar RowCounts = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
 	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q, Rows: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add, catalog.Unmatched.Rows)
-	fmt.Fprintf(&b, "// ResultWorker is what a result says of the worker whose result a row took.\nvar ResultWorker = ResultWorkerText{Stopped: %q, Unread: %q}\n\n", catalog.ResultWorker.Stopped, catalog.ResultWorker.Unread)
+	fmt.Fprintf(&b, "// ResultWorker is what a result says of the worker that a row started or whose result it took.\nvar ResultWorker = ResultWorkerText{Stopped: %q, Unread: %q, Scratch: %q}\n\n", catalog.ResultWorker.Stopped, catalog.ResultWorker.Unread, catalog.ResultWorker.Scratch)
 	b.WriteString("var databaseLabels = map[Database]DatabaseLabels{\n")
 	for _, database := range slices.Sorted(maps.Keys(catalog.DatabaseLabels)) {
 		labels := catalog.DatabaseLabels[database]

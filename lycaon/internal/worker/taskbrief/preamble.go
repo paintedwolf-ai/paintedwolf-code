@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -22,6 +23,8 @@ type PreambleData struct {
 	ScopePaths     []string
 	ScopeAbsent    bool
 	LinkedCheckout bool
+	// OnlyScratch means every suggested path lies in the worker's own scratch.
+	OnlyScratch bool
 }
 
 func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskScope) PreambleData {
@@ -39,18 +42,22 @@ func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskSc
 	if norm.Mode == api.TaskScopeModeWrite {
 		data.ScopeAbsent = scopeAbsentOnDisk(projectDir, norm.Paths)
 		data.LinkedCheckout = gitrepo.ScopeIncludesLinkedCheckout(projectDir, norm.Paths)
+		data.OnlyScratch = projectroot.OnlyScratch(norm.Paths)
 	}
 	return data
 }
 
 // scopeAbsentOnDisk reports whether every concrete suggestion is known not to
-// exist on disk. Any top-folder wildcard pattern or non-ErrNotExist stat error
-// leaves absence unknown and returns false.
+// exist on disk. A path outside the project, a top-folder wildcard pattern or a
+// non-ErrNotExist stat error leaves absence unknown and returns false.
 func scopeAbsentOnDisk(projectDir string, paths []string) bool {
 	if strings.TrimSpace(projectDir) == "" || len(paths) == 0 {
 		return false
 	}
 	for _, p := range paths {
+		if _, _, session := projectroot.SessionAddress(p); session {
+			return false
+		}
 		base := globBase(p)
 		if base == "" || base == "." {
 			return false
@@ -86,6 +93,7 @@ func PreambleToMap(data PreambleData) map[string]any {
 		"scope_paths":     data.ScopePaths,
 		"scope_absent":    data.ScopeAbsent,
 		"linked_checkout": data.LinkedCheckout,
+		"only_scratch":    data.OnlyScratch,
 	}
 }
 

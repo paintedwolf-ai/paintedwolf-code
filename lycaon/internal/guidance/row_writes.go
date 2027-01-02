@@ -47,6 +47,18 @@ func (f ToolResultFacts) WithResultWorkers(states ...api.ResultWorkerState) Tool
 	return f
 }
 
+// WithScratchWorkers adds workers that were started to write only in their scratch.
+func (f ToolResultFacts) WithScratchWorkers(names ...string) ToolResultFacts {
+	out := slices.Clone(f.ScratchWorkers)
+	for _, name := range names {
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	f.ScratchWorkers = out
+	return f
+}
+
 // RenderRowFacts says what the rows of a call did, what became of them and how
 // the workers stand whose results they were about.
 func RenderRowFacts(f ToolResultFacts) []string {
@@ -62,6 +74,9 @@ func RenderRowFacts(f ToolResultFacts) []string {
 			lines = append(lines, recordrelations.ResultWorker.Unread)
 		}
 	}
+	for _, name := range f.ScratchWorkers {
+		lines = append(lines, strings.ReplaceAll(recordrelations.ResultWorker.Scratch, "{worker}", name))
+	}
 	return lines
 }
 
@@ -70,11 +85,11 @@ func (f *ToolResultFacts) TakeRowFacts() ToolResultFacts {
 	taken := ToolResultFacts{
 		HostNote: f.HostNote, WorkflowAdvanced: f.WorkflowAdvanced, RowWrites: f.RowWrites, RowSecrets: f.RowSecrets,
 		RecordOutcomeNotices: f.RecordOutcomeNotices, RecordOutcomesUnknown: f.RecordOutcomesUnknown, RecordOutcomeUnknownRelations: f.RecordOutcomeUnknownRelations,
-		ResultWorkers: f.ResultWorkers,
+		ResultWorkers: f.ResultWorkers, ScratchWorkers: f.ScratchWorkers,
 	}
 	f.HostNote, f.WorkflowAdvanced, f.RowWrites, f.RowSecrets = "", nil, nil, rowsecrets.Found{}
 	f.RecordOutcomeNotices, f.RecordOutcomesUnknown, f.RecordOutcomeUnknownRelations = nil, false, nil
-	f.ResultWorkers = nil
+	f.ResultWorkers, f.ScratchWorkers = nil, nil
 	return taken
 }
 

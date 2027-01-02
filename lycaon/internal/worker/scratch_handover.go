@@ -140,6 +140,7 @@ func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContex
 		}
 		charter.Supplement = &supplement
 	}
+	placeScratchScope(tctx.Host.SessionScratchDir, p.Task.Scope)
 	if len(p.Handover) == 0 {
 		return nil
 	}
@@ -159,6 +160,20 @@ func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContex
 		}
 	}
 	return nil
+}
+
+// placeScratchScope names the coordinator's scratch paths in scope as paths of the
+// worker's own scratch, the only one it can write.
+func placeScratchScope(scratchDir string, scope *api.TaskScope) {
+	if scope == nil {
+		return
+	}
+	scope.Paths = slices.Clone(scope.Paths)
+	for i, name := range scope.Paths {
+		if rel, refusal, ok := scratchOperand(scratchDir, name); ok && refusal == "" {
+			scope.Paths[i] = workerScratchPrefix + filepath.ToSlash(rel)
+		}
+	}
 }
 
 // handoverEntry resolves one named path. ok is false for a path that is not in

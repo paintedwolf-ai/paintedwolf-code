@@ -77,6 +77,9 @@ type ToolResultFacts struct {
 	// ResultWorkers are the workers whose results these rows were about, where
 	// one has stopped with work left or could not be read.
 	ResultWorkers []api.ResultWorkerState
+	// ScratchWorkers are workers that this call started to write only in their
+	// own scratch, which their coordinator cannot open.
+	ScratchWorkers []string
 }
 
 // WithRowSecrets adds the columns in which the host replaced a secret value.
@@ -412,6 +415,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithRowSecrets(other.RowSecrets)
 	next = next.WithRowWrites(other.RowWrites...)
 	next = next.WithResultWorkers(other.ResultWorkers...)
+	next = next.WithScratchWorkers(other.ScratchWorkers...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

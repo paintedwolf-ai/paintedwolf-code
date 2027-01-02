@@ -117,6 +117,7 @@ unmatched:
 result_worker:
   stopped: 'The worker `{worker}` behind this result has stopped with work left.'
   unread: 'Whether the worker behind this result has stopped with work left could not be read. `workers` shows its state.'
+  scratch: 'The worker `{worker}` writes only in its own `$scratch`. You cannot open that folder, and nothing in it can be landed. What it writes reaches you as text in its delivery and notes.'
 
 database_labels:
   records:

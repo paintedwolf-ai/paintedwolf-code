@@ -64,6 +64,8 @@ type RowResult struct {
 	Facts json.RawMessage `json:"facts,omitempty"`
 	// ResultWorker is the state of the worker whose result the row is about.
 	ResultWorker api.ResultWorkerState `json:"result_worker,omitzero"`
+	// ScratchWorker names a started worker that is to write only in its own scratch.
+	ScratchWorker string `json:"scratch_worker,omitempty"`
 }
 
 // Outcome is the recorded decision about one part of a commit.

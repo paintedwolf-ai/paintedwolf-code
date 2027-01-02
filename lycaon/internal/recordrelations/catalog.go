@@ -297,7 +297,7 @@ func Load() (Catalog, error) {
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
 	}
-	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows, c.ResultWorker.Stopped, c.ResultWorker.Unread} {
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows, c.ResultWorker.Stopped, c.ResultWorker.Unread, c.ResultWorker.Scratch} {
 		if err == nil && strings.TrimSpace(text) == "" {
 			err = errors.New("record relations: row_counts, unmatched or result_worker has no words")
 		}

@@ -7,15 +7,15 @@ requires_facts: [paintedwolf.agent_is_implementer, paintedwolf.next_steps, paint
 when: paintedwolf.session_role == "worker" && paintedwolf.agent_is_implementer && !paintedwolf.worker_artifact_present && paintedwolf.worker_summary_present
 effect: block
 x-paintedwolf-audience:
-  - coordinator
+  - implement
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
-message: Worker round finished without disk proof of implementation
-what: 'Worker round finished without disk proof of implementation (no successful file mutation or workspace change)'
-cause: The completion report has no observed artifact evidence; its prose alone does not establish an applied implementation.
-why: An implementation claim must be supported by the worker's recorded changes or inspected workspace, not inferred from the report's wording.
-fix: 'Inspect the worker outcome and any existing workspace or overlay first. {{ paintedwolf.next_steps }} If no change was necessary, preserve that outcome and report the evidence rather than inventing a mutation.'
-instead: Treat the implementation claim as unverified until the actual artifact evidence or no-change justification is established
+message: The delivery says complete, but no file was changed
+what: The delivery was refused. It says `complete`, but this worker has changed no file. The round stays open.
+cause: The host found no changed file in your copy of the project or in your `$scratch`.
+why: The coordinator and the user take `complete` from a worker that may write as work they can look at.
+fix: 'If the assignment needs a change, make it and send the same row again. {{ paintedwolf.next_steps }}'
+instead: Do not change a file only to get past this check.
 x-paintedwolf-scenarios:
   - id: default
     vars:

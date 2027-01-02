@@ -20,7 +20,14 @@ import (
 // stubWorkspaceChecker answers the workspace probe without shelling out to git.
 type stubWorkspaceChecker struct {
 	changed bool
+	scratch bool
 	err     error
+
+	scratchErr error
+}
+
+func (s stubWorkspaceChecker) ScratchChanged(context.Context, string) (bool, error) {
+	return s.scratch, s.scratchErr
 }
 
 func (s stubWorkspaceChecker) HasChanges(context.Context, string, string) (bool, error) {
@@ -377,5 +384,31 @@ func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.
 	}
 	if check := artifactCheck(t, eval.Grounding); check.Status != api.CitationGroundingCheckStatusFailed {
 		t.Fatalf("implementer_artifact status=%q, want failed (check=%+v)", check.Status, check)
+	}
+}
+
+// A worker that changed only its own scratch did change something. A scratch
+// whose record cannot be read leaves the question open.
+func TestChangesInTheWorkersScratchCount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		checker stubWorkspaceChecker
+		want    api.CitationGroundingCheckStatus
+	}{
+		"changed": {stubWorkspaceChecker{scratch: true}, api.CitationGroundingCheckStatusPassed},
+		"unread":  {stubWorkspaceChecker{scratchErr: errors.New("store closed")}, api.CitationGroundingCheckStatusAdvisory},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+				AgentType:        orchestration.ProfileImplementer,
+				Report:           workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Wrote the list."},
+				ChildMessages:    commandRanMessages(),
+				WorkspaceCheck:   tc.checker,
+				WorkspaceChanges: &workercompletion.WorkspaceChangeObservation{},
+			}))
+			testutil.FailErr(t, "evaluate the delivery", err)
+			if check := artifactCheck(t, eval.Grounding); eval.Status != "complete" || check.Status != tc.want {
+				t.Errorf("status %s, check %+v", eval.Status, check)
+			}
+		})
 	}
 }

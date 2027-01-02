@@ -300,7 +300,7 @@ func TestActingOnAResultTellsThatItsWorkerStoppedWithWorkLeft(t *testing.T) {
 	f.scripts.Push("code-reviewer", reads("deploy.go"), delivers("complete", "The change is right."))
 	started, err := f.h.StartWorker(t, f.newCall(), map[string]any{
 		"name": "reviewer", "agent_type": "code-reviewer", "review_of": result,
-		"brief": map[string]any{"goal": "Review the staged change."}, "scope": map[string]any{"mode": "read"},
+		"brief": map[string]any{"goal": "Review the staged change.", "done_when": []any{"The change is judged."}}, "scope": map[string]any{"mode": "read"},
 	})
 	testutil.FailErr(t, "start the reviewer", err)
 	if started.ResultWorker != want {
@@ -315,5 +315,31 @@ func TestActingOnAResultTellsThatItsWorkerStoppedWithWorkLeft(t *testing.T) {
 	testutil.FailErr(t, "shelve the result", err)
 	if got := call.Effects.Out.Facts.ResultWorkers; len(got) != 1 || got[0] != want {
 		t.Errorf("the decision states %+v, want %+v", got, want)
+	}
+}
+
+// A worker whose assigned file lies in its scratch delivers as complete: the
+// file counts as its change, its starter is told that the file stays with it,
+// and its result brings nothing into the project.
+func TestAWorkerDeliversWhatItWroteInItsScratch(t *testing.T) {
+	f := newWorkerFlow(t, "scratch-delivery")
+	f.seed("main.go", "package main\n")
+	f.scripts.Push("implementer",
+		commandCall("write-list", `printf 'eggs\nflour\n' > "$scratch/list.md"`),
+		delivers("complete", "The list: eggs, flour."))
+	args := wiring.TaskToolArgs("implementer", "Write the list.", "$scratch/list.md")
+	args["name"] = "writer"
+	started, err := f.h.StartWorker(t, f.newCall(), args)
+	testutil.FailErr(t, "start the writer", err)
+	if started.ScratchWorker != "writer" {
+		t.Errorf("the start names %q as the worker that keeps its files", started.ScratchWorker)
+	}
+	f.drain()
+	got := f.settledReport("writer")
+	if got.Status != "complete" || got.HintCode != "" || got.CompletionReport == nil || got.CompletionReport.Brief != "The list: eggs, flour." {
+		t.Errorf("the round settled as %s %s with %+v", got.Status, got.HintCode, got.CompletionReport)
+	}
+	if changes := got.ChangeReport; changes != nil && len(changes.ChangedPaths) > 0 {
+		t.Errorf("the result would land %v", changes.ChangedPaths)
 	}
 }
