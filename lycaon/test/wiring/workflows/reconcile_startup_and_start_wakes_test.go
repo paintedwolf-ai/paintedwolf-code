@@ -222,6 +222,13 @@ func TestRestartOpenChatKeepsRunningWorkflowsAndContinues(t *testing.T) {
 			testutil.FailErr(t, "admit follow-up message", err)
 			_, err = after.Sessions.Manager.Submissions.RunPromptSubmission(afterCtx, row.ID)
 			testutil.FailErr(t, "run follow-up message", err)
+			if tc.name == "waiting_worker" {
+				// While a worker is waiting, a new message queues until the person sends it now.
+				draft := after.Sessions.Manager.Chats.Drafts.Snapshot(tc.sessionID)
+				_, err = after.Sessions.Manager.Chats.Drafts.Send(afterCtx, tc.sessionID, draft.Revision)
+				testutil.FailErr(t, "send queued follow-up message", err)
+				testutil.FailErr(t, "drain follow-up message", after.Sessions.Manager.Submissions.DrainPromptSubmissions(afterCtx, tc.sessionID))
+			}
 
 			sub, err := after.Sessions.Manager.Submissions.GetPromptSubmission(afterCtx, row.ID)
 			testutil.FailErr(t, "read follow-up submission", err)
