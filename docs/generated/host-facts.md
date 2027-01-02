@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1158 |
+| OAR host facts | 1159 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 90 |
 | Reader fact families | 9 |
@@ -263,6 +263,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.code` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `DOOM_LOOP_CODE_REPEAT (copy)`, `DOOM_LOOP_REPEAT (copy)` |
 | `paintedwolf.code_instead` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)`, `DOOM_LOOP_CODE_REPEAT (copy)` |
 | `paintedwolf.code_reject_responses` | `int` | `internal/oar.CountersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `DOOM_LOOP_CODE_REPEAT` |
+| `paintedwolf.code_same_response_success` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `DOOM_LOOP_CODE_REPEAT (copy)` |
 | `paintedwolf.column_forms` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_ARGS_INVALID (copy)` |
 | `paintedwolf.command` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)`, `COMMAND_EFFECT_NOT_ALLOWED (copy)`, `COMMAND_FAILURE_LOOP (copy)`, `COMMAND_NATIVE_FORM_UNSUPPORTED (copy)`, `COMMAND_NOT_ARGV (copy)`, `COMMAND_NOT_ARGV (next-steps)`, `COMMAND_NOT_FOUND (copy)`, `COMMAND_OPTION_UNSUPPORTED (copy)`, `COMMAND_RECORDS_NOT_AVAILABLE (copy)`, `DESKTOP_CAPTURE_DISALLOWED (copy)`, `GIT_OBJECTS_BORROWED (copy)`, `GIT_OBJECTS_NOT_KEPT (copy)`, `REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED (copy)`, `REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY (copy)`, `REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY (next-steps)`, `SESSION_ASK_MODE_ACTIVE (copy)` |
 | `paintedwolf.command_exit_recorded` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_FAILED (copy)` |

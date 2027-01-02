@@ -212,6 +212,7 @@ var (
 	KeyCode                                     = NewFactKey[string]("paintedwolf.code", oarcore.TypeString)
 	KeyCodeInstead                              = NewFactKey[string]("paintedwolf.code_instead", oarcore.TypeString)
 	KeyCodeRejectResponses                      = NewFactKey[int64]("paintedwolf.code_reject_responses", oarcore.TypeInt)
+	KeyCodeSameResponseSuccess                  = NewFactKey[bool]("paintedwolf.code_same_response_success", oarcore.TypeBool)
 	KeyColumnForms                              = NewFactKey[string]("paintedwolf.column_forms", oarcore.TypeString)
 	KeyCommand                                  = NewFactKey[string]("paintedwolf.command", oarcore.TypeString)
 	KeyCommandExitRecorded                      = NewFactKey[bool]("paintedwolf.command_exit_recorded", oarcore.TypeBool)
