@@ -117,7 +117,14 @@ func publishAllReaderFamilies(
 	if err != nil {
 		return err
 	}
-	return publishDeliveryFormFamily(deliveryPub, vocab, writable, deps)
+	if err := publishDeliveryFormFamily(deliveryPub, vocab, writable, deps); err != nil {
+		return err
+	}
+	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
+	if err != nil {
+		return err
+	}
+	return publishAgentHasSkillFamily(skillPub, vocab, nil)
 }
 
 func publishProfileHasFamily(

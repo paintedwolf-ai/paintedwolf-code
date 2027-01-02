@@ -395,7 +395,7 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 	}
 	r.Recovery = RefusalRecovery(recovery.Capability)
 	r.Grant = recovery.GrantPath(r.Target, rules.roots...)
-	if !rules.grantAdmits(access, r.Layer, r.Grant, r.Target, r.Operation) {
+	if (r.Recovery == RecoverWriteRoot || r.Recovery == RecoverReadPath) && !rules.grantAdmits(access, r.Layer, r.Grant, r.Target, r.Operation) {
 		r.Recovery = RecoverNone
 		r.Grant = ""
 	}
