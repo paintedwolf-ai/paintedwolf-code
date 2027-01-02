@@ -50,7 +50,7 @@ func MergeWorkerRoundEvidence(roots evidence.CitationRoots, round, session evide
 	hasDiskRoots := strings.TrimSpace(roots.ProjectDir) != "" || len(roots.Roots) > 0 || len(roots.Checkout) > 0 ||
 		strings.TrimSpace(roots.Areas.Scratch) != "" || strings.TrimSpace(roots.Areas.Output) != ""
 	var unavailable []UncheckableObservation
-	for _, handle := range session.HandlesSorted() {
+	for _, handle := range evidence.HandlesSorted(session) {
 		rec := session.Handles[handle]
 		if _, inRound := round.Handles[handle]; inRound {
 			continue
