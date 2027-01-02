@@ -360,6 +360,9 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 }
 
 func sendFailure(ctx context.Context, spec requestSpec, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
 	var exErr *outboundhttp.ExchangeError
 	if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
 		(reject.Code == policycode.OutboundSecretDenied || reject.Code == policycode.OutboundSecretScreenFailed || toolrejection.IsSecretCapabilityCode(reject.Code.String())) {
@@ -633,7 +636,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	if errors.As(err, &reject) {
 		return withExchangeFacts(err, reject)
 	}
-	retryable := !outboundhttp.Permanent(err)
+	retryable := !outboundhttp.Permanent(err) && !errors.Is(err, context.Canceled)
 	data := map[string]any{"reason": err.Error(), "retryable": retryable}
 	var redirect *outboundhttp.RedirectError
 	var protected *toolrejection.ProtectedRedirect

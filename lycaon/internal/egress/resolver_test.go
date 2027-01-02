@@ -41,6 +41,12 @@ func TestResolverRequiresEveryAddressToBePublic(t *testing.T) {
 				if err != nil || !reflect.DeepEqual(got, ips) {
 					t.Fatalf("resolved %v, %v", got, err)
 				}
+			} else if len(tc.addresses) == 0 {
+				var lookupErr *DestinationLookupError
+				var denied *DestinationDeniedError
+				if !errors.As(err, &lookupErr) || errors.As(err, &denied) || got != nil {
+					t.Fatalf("empty lookup result = %v, %v; want DestinationLookupError and not DestinationDeniedError", got, err)
+				}
 			} else {
 				var denied *DestinationDeniedError
 				if !errors.As(err, &denied) || got != nil {
@@ -55,9 +61,10 @@ func TestResolverRetainsFailureCause(t *testing.T) {
 	for _, failure := range []error{errors.New("resolver unavailable"), context.DeadlineExceeded, context.Canceled} {
 		lookup := func(context.Context, string, string) ([]netip.Addr, error) { return nil, failure }
 		_, err := resolveIPsWithPolicy(t.Context(), "feed.example", IPPublic, lookup)
+		var lookupErr *DestinationLookupError
 		var denied *DestinationDeniedError
-		if !errors.As(err, &denied) || !errors.Is(err, failure) {
-			t.Fatalf("lookup cause lost: %v", err)
+		if !errors.As(err, &lookupErr) || errors.As(err, &denied) || !errors.Is(err, failure) {
+			t.Fatalf("lookup failure = %v; want DestinationLookupError wrapping %v and not DestinationDeniedError", err, failure)
 		}
 	}
 }

@@ -28,3 +28,6 @@ type AfterCommandText struct {
 	Outcome           string `yaml:"outcome"`
 	ReadBeforeLanding string `yaml:"read_before_landing"`
 }
+
+// AfterCommand is populated by relations.generated.go from record-relations.yaml.
+var AfterCommand AfterCommandText

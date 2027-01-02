@@ -344,6 +344,17 @@ func (p *EnginePort) taken(ctx context.Context, handle string, route queryengine
 	return res, true, nil
 }
 
+type beforeBlockKey struct{}
+
+func withBeforeBlock(ctx context.Context, before func(context.Context) error) context.Context {
+	return context.WithValue(ctx, beforeBlockKey{}, before)
+}
+
+func beforeBlockFrom(ctx context.Context) func(context.Context) error {
+	before, _ := ctx.Value(beforeBlockKey{}).(func(context.Context) error)
+	return before
+}
+
 // awaitFire returns what take reserves, now or after a later offer. It calls
 // begin once before it waits for one.
 func awaitFire(
@@ -356,6 +367,11 @@ func awaitFire(
 ) (WaitResult, error) {
 	if res, ok, err := take(); ok || err != nil {
 		return res, err
+	}
+	if before := beforeBlockFrom(ctx); before != nil {
+		if err := before(ctx); err != nil {
+			return WaitResult{}, err
+		}
 	}
 	state := begin()
 	limited, release := ctx, func() bool { return false }
