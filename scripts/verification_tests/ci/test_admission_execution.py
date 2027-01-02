@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from ci_policy import hosted_plan as ci
 from ci_policy import impact, evidence, resources
+from verification_lifecycle.stage_events import StageEvents
 
 
 class AdmissionTests(unittest.TestCase):
@@ -462,7 +463,7 @@ class AdmissionTests(unittest.TestCase):
                            'consumers': ['req'], 'log': str(log)},
                 'result_path': result_path,
                 'events_path': events_path,
-                'events': execution.StageEvents(events_path, raw_path),
+                'events': StageEvents(events_path, raw_path),
                 'failures': {},
                 'future': types.SimpleNamespace(result=lambda: 1),
                 'reservation': types.SimpleNamespace(entry={'started_at': 100, 'admitted_workers': 2}),

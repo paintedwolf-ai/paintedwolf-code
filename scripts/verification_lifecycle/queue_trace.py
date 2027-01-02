@@ -4,27 +4,45 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 
 from verification_lifecycle.admission import batch_limit, host_memory_mib
+from artifact_paths import user_cache_base
 from verification_lifecycle.grants import minimum
+from verification_lifecycle.io_pressure import (
+    WARM_BUILD_FILE,
+    advance_io_state,
+    is_build_operation,
+    is_cold_build,
+    read_io_some_avg60,
+    read_stored_io_state_path,
+    read_warm_builds_path,
+)
 from verification_lifecycle.thinmint import scheduler_revision
 from verification_plan import stage_key
-from verification_resources import capacity
+from verification_resources import capacity, dedicated_host
 
 
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
-          "requested_max", "effective_min", "scheduler_revision", "lock_source",
+          "requested_max", "effective_min", "memory_mib", "memory_source", "memory_floor_mib",
+          "admitted_memory_mib", "build_cache_paths", "cold_build", "scheduler_revision", "lock_source",
           "blocked_on", "stage_id")
 
 
-def project(entry):
+def project(entry, *, warm_builds=None, record_cold=False):
     """Omit the invoking environment, absolute source paths, command lines and process data."""
     row = {key: entry[key] for key in FIELDS if key in entry}
     if type(row.get("workers")) is int and row["workers"] > 0:
         row.setdefault("requested_max", row["workers"])
         row.setdefault("effective_min", minimum(row))
+    # Running/finished entries already carry their admission-time `cold_build` decision verbatim.
+    # For waiting entries, evaluate with the same warm-build list; omit when unreadable (None).
+    if record_cold and row.get("state") not in ("running", "finished") and is_build_operation(row):
+        cold = is_cold_build(row, warm_builds=warm_builds)
+        if isinstance(cold, bool):
+            row["cold_build"] = cold
     if entry.get("kind") == "request":
         admissions = []
         for spec in entry.get("admissions", []):
@@ -32,6 +50,10 @@ def project(entry):
             if type(projected.get("workers")) is int and projected["workers"] > 0:
                 projected.setdefault("requested_max", projected["workers"])
                 projected.setdefault("effective_min", minimum(projected))
+            if record_cold and is_build_operation(projected):
+                cold = is_cold_build(projected, warm_builds=warm_builds)
+                if isinstance(cold, bool):
+                    projected["cold_build"] = cold
             admissions.append(projected)
         row["admissions"] = admissions
         row["stages"] = [stage["name"] for stage in entry["plan"]["stages"]]
@@ -47,24 +69,44 @@ def project_assignment(entry):
     return {"ticket": entry["ticket"]}
 
 
-def _sample_pressure():
+def _sample_pressure(root=None, *, now=None, fallback_state=None):
     mem = host_memory_mib()
-    if mem["available_mib"] is None and mem["total_mib"] is None:
-        return None
-    return {"available_memory_mib": mem["available_mib"], "memory_total_mib": mem["total_mib"]}
+    io_state = None
+    if root is not None:
+        state_path = Path(root) / "io-pressure.json"
+        if state_path.is_file():
+            io_state = read_stored_io_state_path(state_path)
+    if io_state is None:
+        io_avg60 = read_io_some_avg60()
+        if io_avg60 is not None or fallback_state is not None:
+            sample_at = time.time() if now is None else float(now)
+            io_state = advance_io_state(fallback_state, sample_at, io_avg60)
+    if mem["available_mib"] is None and mem["total_mib"] is None and io_state is None:
+        return None, fallback_state
+    sample = {"available_memory_mib": mem["available_mib"], "memory_total_mib": mem["total_mib"]}
+    if io_state is not None:
+        sample["io_pressure_state"] = io_state
+        if io_state.get("last_avg60") is not None:
+            sample["io_some_avg60"] = io_state["last_avg60"]
+    return sample, io_state
 
 
-def observations(root, seconds, *, include_pressure=False):
+def observations(root, seconds, *, include_pressure=False, history_root=None):
     """Publish an initial snapshot, changes and a final boundary, including any paused intervals."""
+    root = Path(root)
+    warm_path = (Path(history_root) if history_root is not None else user_cache_base() / "verification") / WARM_BUILD_FILE
     start_mono = time.monotonic()
     until = start_mono + seconds
     previous = {}
     previous_assignments = {}
     stamps = {}
+    last_pressure_mono = start_mono
+    fallback_io_state = None
     first = True
     while True:
         current = {}
         current_assignments = {}
+        warm_builds = read_warm_builds_path(warm_path) if include_pressure else None
         for path in root.glob("*"):
             is_assignment = path.name.endswith(".batch.json")
             if (path.suffix not in {".lease", ".resource"} and not is_assignment) or path.is_symlink():
@@ -76,7 +118,8 @@ def observations(root, seconds, *, include_pressure=False):
                 stamp = path.stat().st_mtime_ns
                 if stamp != stamps.get(key):
                     raw = json.loads(path.read_bytes())
-                    target[key] = project_assignment(raw) if is_assignment else project(raw)
+                    target[key] = (project_assignment(raw) if is_assignment
+                                   else project(raw, warm_builds=warm_builds, record_cold=include_pressure))
                     stamps[key] = stamp
                 elif key in prev_target:
                     target[key] = prev_target[key]
@@ -94,15 +137,20 @@ def observations(root, seconds, *, include_pressure=False):
         }
         now_mono = time.monotonic()
         remaining = until - now_mono
-        if first or changes or assignment_changes or remaining <= 0:
-            row = {"at": time.time(), "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
+        pressure_due = include_pressure and (now_mono - last_pressure_mono) >= 10.0
+        if first or changes or assignment_changes or pressure_due or remaining <= 0:
+            now_wall = time.time()
+            row = {"at": now_wall, "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
                    "changes": changes}
             if assignment_changes:
                 row["assignments"] = assignment_changes
             if include_pressure:
-                pressure = _sample_pressure()
+                pressure, fallback_io_state = _sample_pressure(
+                    root, now=now_wall, fallback_state=fallback_io_state,
+                )
                 if pressure is not None:
                     row["pressure"] = pressure
+                    last_pressure_mono = now_mono
             yield row
         if remaining <= 0:
             return
@@ -112,21 +160,28 @@ def observations(root, seconds, *, include_pressure=False):
         time.sleep(min(.1, remaining))
 
 
-def record(seconds):
+def record(seconds, *, history_root=None):
     default = f"/tmp/test-execution-{os.getuid()}"
     root = Path(os.environ.get("PW_TEST_EXECUTION_ROOT", default))
     cap = capacity()
     mem = host_memory_mib()
+    is_dedicated = dedicated_host()
+    state_path = root / "io-pressure.json"
+    stored_io = read_stored_io_state_path(state_path) if state_path.is_file() else None
     header = {
         "version": 1,
         "capacity": cap,
         "batch_limit": batch_limit(),
+        "platform": sys.platform,
+        "dedicated": is_dedicated,
         "scheduler_revision": scheduler_revision(),
     }
+    if stored_io is not None:
+        header["io_pressure_state"] = stored_io
     if mem["total_mib"] is not None:
         header["memory_total_mib"] = mem["total_mib"]
     print(json.dumps(header), flush=True)
-    for row in observations(root, seconds, include_pressure=True):
+    for row in observations(root, seconds, include_pressure=True, history_root=history_root):
         print(json.dumps(row, separators=(",", ":")), flush=True)
 
 
@@ -138,16 +193,17 @@ def validate(row, *, admission=False):
         value = row.get(field)
         if value is not None and (type(value) not in (float, int) or not math.isfinite(value) or value < 0):
             raise ValueError(f"invalid {field}")
-    for field in ("floor", "admitted_workers", "requested_max", "effective_min"):
+    for field in ("floor", "admitted_workers", "requested_max", "effective_min",
+                  "memory_mib", "memory_floor_mib", "admitted_memory_mib"):
         if field in row and row[field] is not None and (type(row[field]) is not int or row[field] <= 0):
             raise ValueError(f"invalid {field}")
-    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id"):
+    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id", "memory_source"):
         if field in row and row[field] is not None and not isinstance(row[field], str):
             raise ValueError(f"invalid {field}")
-    for key in ("locks", "shared_locks", "members", "stages", "admissions"):
+    for key in ("locks", "shared_locks", "members", "stages", "admissions", "build_cache_paths"):
         if key in row and not isinstance(row[key], list):
             raise ValueError(f"expected list for {key}")
-    for key in ("locks", "shared_locks", "members", "stages"):
+    for key in ("locks", "shared_locks", "members", "stages", "build_cache_paths"):
         if any(not isinstance(item, str) for item in row.get(key, [])):
             raise ValueError(f"expected strings for {key}")
     if admission:
@@ -172,6 +228,10 @@ def _validate_pressure(pressure):
     for key, value in pressure.items():
         if not isinstance(key, str):
             raise ValueError("invalid pressure key")
+        if key == "io_pressure_state":
+            if value is not None and not isinstance(value, dict):
+                raise ValueError("invalid io_pressure_state")
+            continue
         if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
             raise ValueError(f"invalid pressure value for {key}")
 
@@ -199,6 +259,12 @@ def read_trace_full(lines):
                 mem_total = row.get("memory_total_mib")
                 if mem_total is not None and (type(mem_total) is not int or mem_total < 0):
                     raise ValueError("invalid memory_total_mib")
+                platform = row.get("platform")
+                if platform is not None and (not isinstance(platform, str) or not platform):
+                    raise ValueError("invalid platform")
+                dedicated = row.get("dedicated")
+                if dedicated is not None and type(dedicated) is not bool:
+                    raise ValueError("invalid dedicated")
                 header = {
                     "version": 1,
                     "capacity": cap,
@@ -206,6 +272,15 @@ def read_trace_full(lines):
                     "memory_total_mib": mem_total,
                     "scheduler_revision": row.get("scheduler_revision"),
                 }
+                if platform is not None:
+                    header["platform"] = platform
+                if dedicated is not None:
+                    header["dedicated"] = dedicated
+                io_state = row.get("io_pressure_state")
+                if io_state is not None:
+                    if not isinstance(io_state, dict):
+                        raise ValueError("invalid io_pressure_state")
+                    header["io_pressure_state"] = io_state
                 continue
             at = row["at"]
             if type(at) not in (int, float) or not math.isfinite(at) or last is not None and at < last:

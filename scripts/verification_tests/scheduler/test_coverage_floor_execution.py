@@ -189,6 +189,7 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
             "workers": "shared",
             "floor": 2,
             "continuable": True,
+            "build_caches": ["go"],
         })
         base = json.loads(plan.CATALOG.read_text())
         with tempfile.TemporaryDirectory() as root:
@@ -212,6 +213,12 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
                     load(mutated)
 
     def test_replay_recorded_d_e_g_fixtures(self):
+        from verification_lifecycle.admission import choose_grant, memory_context
+
+        def blocker_reason(candidate, records, now):
+            _, blocker = choose_grant(candidate, records, mem_ctx=memory_context(dedicated=True), now=now)
+            return blocker["reason"] if blocker is not None else None
+
         catalog = plan.catalog()
         stage = {"name": "coverage:changes", "kind": "task"}
 
@@ -219,23 +226,26 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
         with patch.object(resources, "capacity", return_value=RECORDED_D["cap"]), \
                 patch.object(resources, "dedicated_host", return_value=False):
             first, *others = copy.deepcopy(RECORDED_D["ops"])
-            self.assertEqual(resources.blocked_reason(dict(first), others, RECORDED_D["now"]), "worker capacity")
+            self.assertEqual(blocker_reason(dict(first), others, RECORDED_D["now"]), "worker capacity")
             profile = resources.stage_profile(None, stage, catalog, 12, {})
             self.assertEqual(profile["floor"], 2)
             flexible = {**first, "floor": profile["floor"]}
             granted = allocated(flexible, others, RECORDED_D["cap"])
             self.assertEqual(granted["workers"], 2)
             self.assertIsNone(granted["estimate"])
-            self.assertIsNone(resources.blocked_reason(granted, others, RECORDED_D["now"]))
+            self.assertIsNone(blocker_reason(granted, others, RECORDED_D["now"]))
             held11 = [{**others[0], "workers": 5}, others[1]]
             blocked = allocated(flexible, held11, RECORDED_D["cap"])
             self.assertEqual(blocked["workers"], 6)
             self.assertEqual(blocked["estimate"], first["estimate"])
-            self.assertEqual(resources.blocked_reason(blocked, held11, RECORDED_D["now"]), "worker capacity")
+            self.assertEqual(blocker_reason(blocked, held11, RECORDED_D["now"]), "worker capacity")
 
         # Case E: 7 held leaves 5 free; older 6-worker lint:full keeps priority and is named as blocker.
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
         with patch.object(resources, "capacity", return_value=RECORDED_E["cap"]), \
-                patch.object(resources, "dedicated_host", return_value=False):
+                patch.object(resources, "dedicated_host", return_value=False), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             runs = copy.deepcopy(RECORDED_E["runs"])
             ops = copy.deepcopy(RECORDED_E["ops"])
             for run in runs:
@@ -256,7 +266,7 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
         with patch.object(resources, "capacity", return_value=RECORDED_G["cap"]), \
                 patch.object(resources, "dedicated_host", return_value=False):
             self.assertEqual(batch.batch_prefix(RECORDED_G["runs"], RECORDED_G["ops"]), [])
-            reason = resources.blocked_reason(RECORDED_G["ops"][1], RECORDED_G["ops"][:1], RECORDED_G["now"])
+            reason = blocker_reason(RECORDED_G["ops"][1], RECORDED_G["ops"][:1], RECORDED_G["now"])
             self.assertEqual(reason, "resource held by test:digest (01797986957452934229-g-dig)")
 
     def test_fixed_flags_explicit_one_worker_and_dedicated_host_stay_fixed(self):
@@ -285,6 +295,7 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
         test_shared_grants_execution.py (`test_catalog_limits_propagate_from_queued_request_to_the_admitted_stage`),
         which loops over every catalog resource declaring `floor`.
         """
+        from verification_lifecycle.admission import choose_grant, memory_context
         catalog = plan.catalog()["resources"]
         self.assertTrue(any("floor" in spec for spec in catalog.values()))
         self.assertTrue(any("floor" not in spec and spec["workers"] == "shared" for spec in catalog.values()))
@@ -308,7 +319,10 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
                                             "locks": ["__unrelated__"], "shared_locks": [],
                                             "workers": held, "order": 1}] if held else [])
                             chosen = allocated(candidate, compatible, cap)
-                            reason = resources.blocked_reason(candidate, compatible, 100.0)
+                            _, blocker = choose_grant(
+                                candidate, compatible, mem_ctx=memory_context(dedicated=True), now=100.0,
+                            )
+                            reason = blocker["reason"] if blocker is not None else None
                             with self.subTest(recipe=name, capacity=cap, requested=requested, free=free):
                                 self.assertLessEqual(chosen["workers"], nominal)
                                 self.assertLessEqual(chosen["workers"], cap)
@@ -331,7 +345,10 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
                                 conflicting = [{"ticket": "run", "name": "holder", "state": "running",
                                                 "locks": ["*"], "shared_locks": [],
                                                 "workers": held, "order": 1}]
-                                conflict_reason = resources.blocked_reason(candidate, conflicting, 100.0)
+                                _, conflict_blocker = choose_grant(
+                                    candidate, conflicting, mem_ctx=memory_context(dedicated=True), now=100.0,
+                                )
+                                conflict_reason = conflict_blocker["reason"] if conflict_blocker is not None else None
                                 self.assertEqual(conflict_reason, "resource held by holder (run)")
 
 
@@ -339,10 +356,10 @@ class CoverageFloorBatchTests(BatchFixture):
     def _configure_coverage_fixture(self, *, fail_phase2=False):
         for key in ("GOFLAGS", "GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS"):
             self.env.pop(key, None)
-        self.env.update(PW_TEST_WORKERS="12", PW_TEST_CAPACITY="12")
+        self.env.update(PW_TEST_WORKERS="5", PW_TEST_CAPACITY="5", PW_TEST_HOST="shared")
         live = plan.catalog()
         self.catalog["resources"]["coverage:changes"] = live["resources"]["coverage:changes"]
-        self.catalog["resources"]["busy"] = {"workers": 10, "locks": ["busy-lock"]}
+        self.catalog["resources"]["busy"] = {"workers": 3, "locks": ["busy-lock"]}
         self.catalog["tasks"]["coverage:changes"] = ["coverage:changes"]
         self.catalog["tasks"]["busy"] = ["busy"]
         self.save_catalog()
@@ -415,28 +432,28 @@ sys.exit(0)
         self.queued(1)
         self.queue.resume()
         self.await_condition(lambda: self.busy_started.exists(), busy)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 10)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 3)
 
-        # With 10 held and 2 free, coverage:changes (floor: 2) starts phase 1 at 2 workers.
+        # With 3 held and 2 free, coverage:changes (floor: 2) starts phase 1 at 2 workers.
         cov = self.start("coverage:changes")
         self.await_condition(lambda: self.p1_building.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         self.p1_built.touch()
         self.await_condition(lambda: self.p1_started.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         p1_tickets = [op["ticket"] for op in self.queue.status().get("operations", [])
                       if op.get("name") == "coverage:changes" and op.get("state") == "running"]
         self.assertEqual(len(p1_tickets), 1)
 
         # Settling one of two started packages narrows the tail from 2 to 1.
         self.p1_tail.touch()
-        self.await_condition(lambda: self.queue.status()["capacity"]["reserved"] == 11, cov)
+        self.await_condition(lambda: self.queue.status()["capacity"]["reserved"] == 4, cov)
 
-        # Finishing phase 1 releases its reservation; with 10 held and 2 free,
+        # Finishing phase 1 releases its reservation; with 3 held and 2 free,
         # phase 2 legitimately reacquires a fresh 2-worker grant beside busy.
         self.p1_release.touch()
         self.await_condition(lambda: self.p2_started.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         p2_tickets = [op["ticket"] for op in self.queue.status().get("operations", [])
                       if op.get("name") == "coverage:changes" and op.get("state") == "running"]
         self.assertEqual(len(p2_tickets), 1)
@@ -499,7 +516,7 @@ sys.exit(0)
         self.await_condition(lambda: self.p1_started.exists(), cov)
         self.p1_release.touch()
         self.await_condition(lambda: self.p2_started.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         cov.terminate()
         self.collect(cov, 130)
         self.release.touch()

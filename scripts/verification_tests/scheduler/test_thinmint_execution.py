@@ -50,7 +50,7 @@ class ThinmintCatalogAndDemandTests(unittest.TestCase):
         real = plan.catalog()
         self.assertEqual(
             real["resources"]["thinmint"],
-            {"locks": ["go"], "shared_locks": ["go"], "workers": "quarter"},
+            {"locks": ["go"], "shared_locks": ["go"], "workers": "quarter", "build_caches": ["go"]},
         )
         # Prefix variants, explicit exclusive, and unknown names stay outside shared catalog.
         for name in ("thinmint-exclusive", "thinmint-LC01", "thinmint-LC03-timing", "ThinMint", "thinmint2"):
@@ -271,6 +271,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             "PATH": f"{self.bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
             "PW_TEST_EXECUTION_ROOT": str(self.queue_root),
             "PW_TEST_CAPACITY": "12",
+            "PW_TEST_HOST": "dedicated",
             "GOCACHE": str(self.root / "gocache"),
         })
 
@@ -493,13 +494,13 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         history_path = queue.history / "durations.json"
         history_path.write_text(json.dumps({"thinmint": [999.0, 999.0, 999.0]}))
         spec = plan.catalog()["resources"]["thinmint"]
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 resources.Reservation(queue, execution.lock_file, "b", "thinmint", spec, 12) as res:
             self.assertIsNone(res.entry["estimate"])
 
     def test_legacy_status_record_reports_unknown_scheduler_revision_and_capacity_block(self):
         queue = execution.Queue(self.queue_root, self.root / "history")
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "legacy-job", 10, {"kind": "invocation", "state": "running"}) as busy_lease, \
                 resources.Reservation(queue, execution.lock_file, busy_lease.entry["ticket"], "legacy-job",
                                       {"locks": [], "workers": 10}, 12, order=1) as busy_res, \
@@ -524,7 +525,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
     def test_status_reports_retained_grant_after_release_excess_and_simultaneous_reservations(self):
         queue = execution.Queue(self.queue_root, self.root / "history")
         spec = plan.catalog()["resources"]["thinmint"]
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "thinmint", 3, {"kind": "invocation", "state": "running"}) as lease, \
                 resources.Reservation(queue, execution.lock_file, lease.entry["ticket"], "thinmint",
                                       spec, 12, order=1) as res_a, \
@@ -549,7 +550,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         spec = plan.catalog()["resources"]["thinmint"]
         q_dir = self.root / "queued-batch"
         q_dir.mkdir(exist_ok=True)
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "busy", 10, {"kind": "invocation", "state": "running"}) as busy_lease, \
                 resources.Reservation(queue, execution.lock_file, busy_lease.entry["ticket"], "busy",
                                       {"locks": ["other"], "workers": 10}, 12, order=1) as busy_res, \
@@ -573,7 +574,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         for queued_first in (True, False):
             with self.subTest(queued_first=queued_first), \
                     tempfile.TemporaryDirectory(prefix="tm-mixed-") as tmp, \
-                    patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}):
+                    patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}):
                 b_dir = Path(tmp) / "batch"
                 b_dir.mkdir()
                 mq = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
@@ -664,7 +665,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         # created directly via Queue + Lease + Reservation to test shared custody enforcement.
         queue = execution.Queue(self.queue_root, self.root / "history")
         spec = plan.catalog()["resources"]["thinmint"]
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "thinmint", 3, {"kind": "invocation", "label": "SAME"}) as parent_lease, \
                 resources.Reservation(queue, execution.lock_file, parent_lease.entry["ticket"], "thinmint",
                                       spec, 12, order=1, metadata={"label": "SAME"}) as parent_res:
@@ -731,7 +732,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
         # (a) Wide 12-worker parent with go lock still caps nested thinmint at quarter (3).
         wide_rec = self.root / "wide.json"
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "wide-parent", 12, {"kind": "invocation"}) as wide_lease, \
                 resources.Reservation(queue, execution.lock_file, wide_lease.entry["ticket"], "wide-parent",
                                       {"locks": ["*"], "workers": 12}, 12, order=1) as wide_res:
@@ -762,7 +763,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         # (c) With PW_TEST_RESOURCE_FD pointing to the 1-slot non-Go sibling, thinmint cannot borrow Go sibling.
         bp_dir = self.root / "batch-parent"
         bp_dir.mkdir(exist_ok=True)
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "batch-parent", 4, {"kind": "batch", "directory": str(bp_dir)}) as batch_lease, \
                 resources.Reservation(queue, execution.lock_file, batch_lease.entry["ticket"], "go-sib",
                                       spec, 12, order=1) as go_res, \
@@ -813,7 +814,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             self.assertEqual(native_ok.returncode, 0, native_ok.stderr)
 
         # (d) Missing admission metadata without reservations fails closed for thinmint (never invents '*').
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "dedicated"}), \
                 execution.Lease(queue, "bare-parent", 4, {"kind": "invocation"}) as bare_lease:
             bare_lease.entry.update(state="running")
             bare_lease.write()

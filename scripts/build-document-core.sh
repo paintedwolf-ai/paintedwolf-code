@@ -23,7 +23,7 @@ command -v cargo >/dev/null || { echo "error: cargo required" >&2; exit 1; }
 if [[ "$(uname -s)" == Darwin ]]; then
   export MACOSX_DEPLOYMENT_TARGET="$(tr -d '[:space:]' < "${ROOT}/lycaon/internal/platformfloor/macos_floor.txt")"
 fi
-export CARGO_TARGET_DIR="${PW_COMPILER_CACHE_DIR}/document-core"
+export CARGO_TARGET_DIR="$(python3 "${ROOT}/scripts/artifact_paths.py" compiler-cache document-core "${ROOT}")"
 # Keep the compiler output stable until its executable has been copied.
 # shellcheck source=digest-run-lock.sh
 source "${ROOT}/scripts/digest-run-lock.sh"

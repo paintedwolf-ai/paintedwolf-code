@@ -16,13 +16,23 @@ import time
 import uuid
 
 from verification_advisories import admission_notice
+from verification_lifecycle.admission import (
+    check_schedulable,
+    decide_operation,
+    memory_context,
+    memory_context_with_rss,
+    ran_at_full_width,
+)
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
-from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, admission_identity, bounded_environment,
-                                    foreground_git_environment, inherited_resources, order_of, worker_budget)
+from verification_history import read_memory_peaks, record_duration, record_memory_peak
+from verification_lifecycle.io_pressure import read_warm_builds, record_io_sample, record_warm_builds
+from verification_lifecycle.memory import RSS_SAMPLE_INTERVAL_SECONDS, process_tree_rss_mib
+from verification_resources import (EXCLUSIVE, Reservation, UnschedulableError, admission_identity,
+                                    bounded_environment, demand, foreground_git_environment,
+                                    inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
 if os.name == "nt":
@@ -391,20 +401,45 @@ class Lease:
         last_notice = 0.0
         last_state = None
         while True:
+            base_ctx = memory_context()
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
-                from verification_lifecycle.admission import decide_operation
-                from verification_resources import entries as reservations
-                decision = decide_operation(reservation.entry, reservations(self.queue, lock_file), paused=paused)
+                from verification_resources import dedicated_host, entries as reservations
+                records = reservations(self.queue, lock_file)
+                io_state = record_io_sample(self.queue, dedicated=dedicated_host())
+                decision = decide_operation(
+                    reservation.entry, records,
+                    paused=paused, memory_history=read_memory_peaks(self.queue),
+                    mem_ctx=memory_context_with_rss(base_ctx, records),
+                    io_state=io_state, warm_builds=read_warm_builds(self.queue),
+                )
+                blocker = decision["first_blocker"]
+                if decision["admission_state"] == "unschedulable":
+                    reservation.entry["blocked_on"] = blocker["reason"]
+                    reservation.entry["unschedulable"] = blocker
+                    reservation.write()
+                    raise UnschedulableError(blocker)
                 if decision["admission_state"] == "admissible":
                     started = time.time()
-                    reservation.entry.update(state="running", started_at=started, blocked_on=None)
+                    workers = decision["planned_grant"]
+                    update = {"workers": workers, "admitted_workers": workers,
+                              "state": "running", "started_at": started, "blocked_on": None}
+                    if workers != reservation.entry["workers"]:
+                        update["estimate"] = None
+                    if decision.get("planned_memory_mib") is not None:
+                        update["memory_mib"] = decision["planned_memory_mib"]
+                        update["admitted_memory_mib"] = decision["planned_memory_mib"]
+                    if decision.get("memory_source") is not None:
+                        update["memory_source"] = decision["memory_source"]
+                        update["admitted_memory_source"] = decision["memory_source"]
+                    if isinstance(decision.get("cold_build"), bool):
+                        update["cold_build"] = decision["cold_build"]
+                    reservation.entry.update(update)
                     reservation.write()
-                    self.entry.update(state="running", started_at=started)
+                    self.entry.update(workers=workers, state="running", started_at=started)
                     self.write()
                     return
-                blocker = decision["first_blocker"]
-                reason = blocker["reason"] if blocker is not None else "paused"
+                reason = blocker["reason"] if blocker is not None else "waiting"
                 reservation.entry["blocked_on"] = reason
                 reservation.write()
             if reason != last_state:
@@ -480,14 +515,13 @@ def _assert_within_parent(name, spec, parent_admission):
         )
 
 
-def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None):
+def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None, repo_root=None):
     """Run outside a shared batch, holding `spec` for the whole command; nested requests inherit it.
     `record` keeps the duration of a passing run under `name`."""
     from verification_lifecycle.thinmint import admission_ceiling, lock_source, prepare_execution, scheduler_revision
     parent = queue.inherited_entry()
     if parent is not None:
         if thinmint_plan is not None:
-            from verification_resources import demand
             parent_admission = queue.inherited_admission(parent)
             _assert_within_parent(name, spec, parent_admission)
             ceiling = min(int(parent_admission["workers"]), worker_budget(os.environ))
@@ -502,6 +536,12 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
     ceiling = worker_budget(os.environ)
     if thinmint_plan is not None:
         ceiling = admission_ceiling(thinmint_plan, ceiling)
+    planned_workers = demand(spec, ceiling)
+    permanent = check_schedulable({**spec, "name": name, "workers": planned_workers})
+    if permanent is not None:
+        print(f"test execution: {name}: Unschedulable on this host: {permanent['reason']}",
+              file=sys.stderr, flush=True)
+        return 2
     metadata = {"kind": "invocation", "scheduler_revision": scheduler_revision()}
     if label is not None:
         metadata["label"] = label
@@ -510,7 +550,8 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
         metadata["lock_source"] = source
     with Lease(queue, name, ceiling, metadata) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
-                        order_of(lease.entry), metadata=metadata) as reservation, \
+                        order_of(lease.entry), metadata=metadata,
+                        repo_root=repo_root or Path.cwd(), environment=os.environ) as reservation, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
         with queue.locked():
@@ -518,7 +559,12 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                                admission=admission_identity(reservation.entry))
             lease.write()
         print(admission_notice(queue, queue.status(), name, reservation.entry), file=sys.stderr, flush=True)
-        lease.acquire(reservation)
+        try:
+            lease.acquire(reservation)
+        except UnschedulableError as error:
+            print(f"test execution: {name}: Unschedulable on this host: {error}", file=sys.stderr, flush=True)
+            return 2
+        workers = reservation.entry["workers"]
         if thinmint_plan is not None:
             child_env, command = prepare_execution(thinmint_plan, command, os.environ, workers)
             env = foreground_git_environment(child_env)
@@ -562,15 +608,27 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                 if progress is not None:
                     reservation.entry["activity_paths"] = [str(progress)]
                 reservation.write()
+            peak_rss = None
+            last_report = time.monotonic()
             while True:
+                sample = process_tree_rss_mib(child.pid)
+                if sample is not None:
+                    peak_rss = sample if peak_rss is None else max(peak_rss, sample)
+                    reservation.record_rss(sample)
                 try:
-                    code = child.wait(timeout=SAMPLE_SECONDS)
+                    code = child.wait(timeout=RSS_SAMPLE_INTERVAL_SECONDS)
                     terminal = True
                 except subprocess.TimeoutExpired:
-                    report(queue, lease.entry["ticket"])
+                    if time.monotonic() - last_report >= SAMPLE_SECONDS:
+                        report(queue, lease.entry["ticket"])
+                        last_report = time.monotonic()
                     continue
-                if code == 0 and record:
+                if code == 0:
+                    record_warm_builds(queue, reservation.entry)
+                if code == 0 and record and ran_at_full_width(reservation.entry):
                     record_duration(queue, [name], time.time() - started)
+                    if peak_rss is not None:
+                        record_memory_peak(queue, name, sys.platform, workers, peak_rss)
                 break
         finally:
             if child is not None and child.poll() is None:
@@ -728,7 +786,8 @@ def main():
         parser.error("a command is required after --")
     if task_request:
         # A selection measures part of a target, so only a whole-target run joins its history.
-        return reported_run(queue, args.name, command, spec, record="--" not in task_request[2])
+        return reported_run(queue, args.name, command, spec, record="--" not in task_request[2],
+                            repo_root=task_request[0])
     thinmint_plan = None
     if args.action == "run" and args.name == "thinmint":
         from verification_lifecycle.thinmint import validate_command
@@ -736,17 +795,17 @@ def main():
     return run(queue, args.name, command, spec, label=args.label, thinmint_plan=thinmint_plan)
 
 
-def reported_run(queue, name, command, spec, record):
+def reported_run(queue, name, command, spec, record, *, repo_root=None):
     """A requested target outside a shared batch ends with the same block; a nested one execs away in run."""
     from verification_lifecycle.digest import deliver, invocation_digest
     from verification_plan import EXIT_UNVERIFIED, outcome_exit
     try:
-        code = run(queue, name, command, spec, record)
+        code = run(queue, name, command, spec, record, repo_root=repo_root)
     except KeyboardInterrupt:
         deliver(invocation_digest(name, 130, status="unverified", reason="Interrupted before a result"))
         raise
     if code:
-        # run returns 2 when it could not settle the command's cleanup.
+        # run returns 2 when it could not settle the command's cleanup or the target cannot run on this host.
         unverified = code == EXIT_UNVERIFIED or outcome_exit(code) == EXIT_UNVERIFIED
         deliver(invocation_digest(name, code, status="unverified" if unverified else "failed"))
     return code

@@ -1,6 +1,10 @@
 """Choose the width of a bounded stage before launching any of its children."""
 
 
+def allocation(locks, workers, shared_locks=()):
+    return {"locks": locks, "shared_locks": list(shared_locks), "workers": workers}
+
+
 def minimum(candidate):
     """A caller may have explicitly requested fewer workers than the profile floor."""
     return min(candidate.get("floor", candidate["workers"]), candidate["workers"])
@@ -34,6 +38,8 @@ def allocated(candidate, records, capacity):
 
 def useful_width(workers, packages, bounds, durations):
     """Release rounding slack only when no measured package could use a wider share."""
+    if not packages:
+        return 1
     slots = min(len(packages), int(bounds["GO_TEST_P"]))
     width = int(bounds["GOMAXPROCS"])
     assigned = slots * width
@@ -42,4 +48,17 @@ def useful_width(workers, packages, bounds, durations):
     measured = [durations[name] for name in packages if name in durations]
     if len(measured) >= 2 and max(measured) * len(measured) > sum(measured):
         return workers
-    return assigned
+    return max(1, assigned)
+
+
+def phase_spec(spec, requested_workers=None, *, serial=False, fixed=False,
+               packages=None, bounds=None, durations=None):
+    """Compute the effective resource spec for one stage phase before launching children."""
+    if serial:
+        return allocation(list(spec.get("locks", ())), 1, spec.get("shared_locks", ()))
+    if fixed and "floor" in spec:
+        return {k: v for k, v in spec.items() if k != "floor"}
+    if "floor" not in spec or requested_workers is None or not packages or bounds is None:
+        return dict(spec)
+    width = useful_width(requested_workers, packages, bounds, durations or {})
+    return {**spec, "workers": min(requested_workers, max(spec["floor"], width))}

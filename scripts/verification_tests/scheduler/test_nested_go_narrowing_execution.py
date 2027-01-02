@@ -14,7 +14,8 @@ import budgets
 import change_report
 import coverage_changes
 import verification_plan
-from verification_execute import Executor, StageEvents
+from verification_execute import Executor
+from verification_lifecycle.stage_events import StageEvents
 from verification_resources import Reservation
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
 from verification_tests.support import BatchFixture, execution
@@ -89,7 +90,9 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
                 print(json.dumps(event), file=stream)
             Executor.early_failures(None, job)
 
-        with patch("verification_resources.capacity", return_value=8), patch("verification_resources.time.time", return_value=100):
+        with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), \
+                patch("verification_resources.capacity", return_value=8), \
+                patch("verification_resources.time.time", return_value=100):
             with self._reserve("first", "coverage:changes", "cov", 8) as stage, \
                     self._reserve("second", "lint", "lint", 4) as waiting:
                 self.assertTrue(stage.try_acquire())
@@ -135,7 +138,9 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
                 print(json.dumps(event), file=stream)
             Executor.early_failures(None, job)
 
-        with patch("verification_resources.capacity", return_value=8), patch("verification_resources.time.time", return_value=100):
+        with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), \
+                patch("verification_resources.capacity", return_value=8), \
+                patch("verification_resources.time.time", return_value=100):
             with self._reserve("first", "test:digest", "go", 8) as stage:
                 self.assertTrue(stage.try_acquire())
                 job = {"events": watcher, "reservation": stage, "failures": {}, "needs": [],
@@ -153,7 +158,8 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
 
     def test_task_stage_without_nested_go_run_keeps_its_grant(self):
         watcher = StageEvents(self.root / "events", self.root / "raw")
-        with patch("verification_resources.capacity", return_value=8), self._reserve("first", "lint", "lint", 6) as stage:
+        with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), \
+                patch("verification_resources.capacity", return_value=8), self._reserve("first", "lint", "lint", 6) as stage:
             self.assertTrue(stage.try_acquire())
             job = {"events": watcher, "reservation": stage, "result": {"workers": 6}}
             Executor.early_failures(None, job)
@@ -351,7 +357,7 @@ class NestedGoNarrowingBatchTests(BatchFixture):
     def test_two_nested_runs_keep_grant_on_first_and_narrow_on_second_preserving_lock_and_result(self):
         for key in ("GOFLAGS", "GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS"):
             self.env.pop(key, None)
-        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6")
+        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6", PW_TEST_HOST="dedicated")
         self.catalog["resources"]["nested"] = {"workers": 6, "locks": ["nested-lock"]}
         self.catalog["resources"]["waiter"] = {"workers": 4, "locks": ["other-lock"]}
         self.catalog["resources"]["contender"] = {"workers": 1, "locks": ["nested-lock"]}

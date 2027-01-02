@@ -46,6 +46,23 @@ def failures(root):
         found += stages or [{"stage": ", ".join(record.get("names", [])), "subject": "", "status": record.get("status"),
                              "tests": [], "output": None, "log": None, "reason": record.get("reason")}]
         found += retained_go_failures.failures(root, record, stages)
+    for batch_dir in sorted((root / "verification").glob("*")):
+        if not batch_dir.is_dir() or (batch_dir / "finished.json").exists():
+            continue
+        if any(not p.name.endswith(".progress.json") for p in batch_dir.glob("[0-9]*.json")):
+            continue
+        stage_logs = sorted(batch_dir.glob("stage-*.log"))
+        if not stage_logs:
+            continue
+        plan_path = batch_dir / "plan.json"
+        plan_data = json.loads(plan_path.read_text()) if plan_path.is_file() else {}
+        names = [name for req in plan_data.get("requests", []) for name in (req.get("plan", {}).get("names") or ())]
+        stage_name = ", ".join(dict.fromkeys(names)) or stage_logs[-1].stem
+        found.append({
+            "stage": stage_name, "subject": stage_logs[-1].stem, "status": "unverified",
+            "exit_code": None, "tests": [], "output": None, "log": str(stage_logs[-1]),
+            "reason": "Stage did not finish before the job stopped",
+        })
     return found
 
 

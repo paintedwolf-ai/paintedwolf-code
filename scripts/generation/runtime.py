@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from artifact_paths import artifact_root, bin_dir, compiler_cache_dir
+from artifact_paths import artifact_root, bin_dir, compiler_cache_dir, compiler_cache_path
 from sources import ensure_source, source_identity
 import swift_toolchain
 import vulkan_tools
@@ -31,7 +31,7 @@ def paths(backend):
         source_slot = hashlib.sha256(str(ROOT.resolve()).encode()).hexdigest()[:16]
         build = compiler_cache_dir(ROOT) / "generation" / source_identity(pin) / platform.system() / source_slot
         return source, build
-    return ROOT / "lycaon/internal/generation/native", compiler_cache_dir(ROOT) / "generation-rust"
+    return ROOT / "lycaon/internal/generation/native", compiler_cache_path("generation-rust", ROOT)
 
 
 def run(command, **kwargs):
