@@ -339,24 +339,50 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     )
     available_mib = mem_ctx.get("available_mib")
     reserve_mib = mem_ctx.get("reserve_mib")
-    if not running and measured_peak_mib is not None:
-        # Summed process-tree RSS can double-count shared pages above host memory; cap at budget so
-        # a measured peak forces a stage to run alone rather than making it permanently impossible.
-        effective_peak = min(measured_peak_mib, budget) if budget is not None else measured_peak_mib
-        if available_mib is not None and available_mib < effective_peak:
+    if not running:
+        if measured_peak_mib is not None:
+            # Summed process-tree RSS can double-count shared pages above host memory; cap at budget so
+            # a measured peak forces a stage to run alone rather than making it permanently impossible.
+            effective_peak = min(measured_peak_mib, budget) if budget is not None else measured_peak_mib
+            if available_mib is not None and available_mib < effective_peak:
+                return {
+                    "kind": "memory",
+                    "memory_reason": "available_memory",
+                    "reason": (f"available memory ({available_mib} MiB < "
+                               f"{effective_peak} MiB measured peak)"),
+                    "required_memory_mib": effective_peak,
+                    "measured_peak_mib": effective_peak,
+                    "memory_source": cand_source,
+                    "available_memory_mib": available_mib,
+                    "unconsumed_memory_mib": 0,
+                    "system_reserve_mib": reserve_mib,
+                    "projected_available_mib": available_mib - effective_peak,
+                }
+        live_demand = cand_charge_mib if live_charge_mib is None else live_charge_mib
+        # Budget already sets aside the system reserve and available_mib already excludes non-queue usage,
+        # so an operation running alone only needs available_mib >= live_demand.
+        if available_mib is not None and available_mib < live_demand:
             return {
                 "kind": "memory",
                 "memory_reason": "available_memory",
-                "reason": (f"available memory ({available_mib} MiB < "
-                           f"{effective_peak} MiB measured peak)"),
-                "required_memory_mib": effective_peak,
-                "measured_peak_mib": effective_peak,
+                "reason": (f"available memory ({available_mib} MiB free < "
+                           f"{live_demand} MiB required)"),
+                "required_memory_mib": live_demand,
                 "memory_source": cand_source,
                 "available_memory_mib": available_mib,
                 "unconsumed_memory_mib": 0,
                 "system_reserve_mib": reserve_mib,
-                "projected_available_mib": available_mib - effective_peak,
+                "projected_available_mib": available_mib - live_demand,
             }
+        if available_mib is None and mem_ctx.get("critical_pressure"):
+            return {
+                "kind": "memory",
+                "memory_reason": "os_critical_pressure",
+                "reason": "critical OS memory pressure",
+                "required_memory_mib": cand_charge_mib,
+                "memory_source": cand_source,
+            }
+        return None
     if attribution_valid and available_mib is not None and reserve_mib is not None:
         unconsumed_mib = sum(max(0, charge - rss_map[op["ticket"]]) for op, charge in running_charges)
         live_demand = cand_charge_mib if live_charge_mib is None else live_charge_mib

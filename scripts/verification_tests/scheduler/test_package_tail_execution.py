@@ -133,7 +133,7 @@ class PackageTailTests(TerminalFixture):
 class TailCancellationTests(BatchFixture):
     def test_cancelling_one_request_keeps_the_reduced_stage_and_other_receipt(self):
         self.hold.touch()
-        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6", PW_TEST_HOST="dedicated")
+        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6")
         self.catalog["resources"]["go"] = {"workers": 6, "locks": ["go"]}
         self.save_catalog()
         first = self.start("test:digest", "--", "./good", "./shared")
@@ -174,7 +174,7 @@ class TailCancellationTests(BatchFixture):
 
     def test_failed_package_releases_tail_while_keeping_early_answer_and_stage_result(self):
         self.hold.touch()
-        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6", PW_TEST_HOST="dedicated", FIXTURE_EARLY="1")
+        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6", FIXTURE_EARLY="1")
         self.catalog["resources"]["go"] = {"workers": 6, "locks": ["go"]}
         self.save_catalog()
         first = self.start("test:digest", "--", "./bad", "./shared")

@@ -475,18 +475,28 @@ class MemoryAdmissionTests(unittest.TestCase):
                         mem_16["operation_rss_mib"] = {}
                         self.assertTrue(peer.try_acquire())
 
-        # On a genuinely tight host (12.5 GiB = 12800 MiB available; 12800 - 11264 = 1536 < 2458),
-        # even an empty queue still blocks on available_memory to protect the system reserve.
+        # On a 16 GiB host with 12.5 GiB (12800 MiB) free (non-queue usage 3.5 GiB > reserve 2.4 GiB,
+        # yet still >= 11264 MiB floor), lint:full starts when alone without double-counting the reserve.
         tight_peaks = history.read_memory_peaks(
             execution.Queue(self.root / "q-near_budget_10963", self.root / "h-near_budget_10963")
         )
-        tight = decide_operation(
+        enough_solo = decide_operation(
             {"ticket": "q1", "name": "lint:full", "state": "queued", "order": 1, **lint_spec},
             [], capacity_limit=8, memory=_mem(16, 12.5, rss={}), memory_history=tight_peaks, dedicated=False,
         )
-        self.assertEqual(tight["admission_state"], "blocked")
-        self.assertEqual(tight["first_blocker"]["kind"], "memory")
-        self.assertEqual(tight["first_blocker"]["memory_reason"], "available_memory")
+        self.assertEqual(enough_solo["admission_state"], "admissible")
+
+        # When external programs leave less free than the stage needs (10 GiB = 10240 MiB < 11264 MiB),
+        # the solo operation waits and states both how much is free and how much it needs.
+        low_solo = decide_operation(
+            {"ticket": "q1", "name": "lint:full", "state": "queued", "order": 1, **lint_spec},
+            [], capacity_limit=8, memory=_mem(16, 10, rss={}), dedicated=False,
+        )
+        self.assertEqual(low_solo["admission_state"], "blocked")
+        self.assertEqual(low_solo["first_blocker"]["kind"], "memory")
+        self.assertEqual(low_solo["first_blocker"]["memory_reason"], "available_memory")
+        self.assertIn("10240 MiB free", low_solo["first_blocker"]["reason"])
+        self.assertIn("11264 MiB required", low_solo["first_blocker"]["reason"])
 
         # Solo job with 1 worker and no floor (2 GiB fixed charge) measured at 11 GiB peak:
         # 5 GiB free passes fixed + reserve (5 - 2 = 3 >= 2.4 GiB) yet must wait on the measured peak,
@@ -964,33 +974,73 @@ class MemoryAdmissionTests(unittest.TestCase):
         for cpus in (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48):
             for total_gib in (4, 6, 8, 12, 16, 24, 32, 64, 128, 256):
                 total_mib = total_gib * MIB_PER_GIB
+                reserve_mib = system_reserve_mib(total_mib)
                 cap = max(1, min(cpus * 3 // 4, total_gib // 2))
-                mem = _mem(total_gib, total_gib, rss={})
-                for name, spec in cat["resources"].items():
-                    workers = spec["workers"]
-                    if workers == "shared":
-                        w = max(1, cap // 2)
-                    elif workers == "quarter":
-                        w = max(1, cap // 4)
-                    elif workers == "all":
-                        w = cap
-                    else:
-                        w = workers
-                    if spec.get("ceiling") is not None:
-                        w = min(w, spec["ceiling"])
-                    w = min(w, cap)
-                    cand = {
-                        **resources.allocated_resources(spec, workers=w),
-                        "ticket": f"q-{name}", "name": name, "state": "queued", "order": 1,
+                for used_label, used_mib in (
+                    ("none", 0),
+                    ("half_reserve", reserve_mib // 2),
+                    ("full_reserve", reserve_mib),
+                ):
+                    avail_mib = total_mib - used_mib
+                    mem = {
+                        "total_mib": total_mib,
+                        "available_mib": avail_mib,
+                        "reserve_mib": reserve_mib,
+                        "budget_mib": memory_budget_mib(total_mib),
+                        "critical_pressure": False,
+                        "operation_rss_mib": {},
                     }
-                    if "floor" in spec:
-                        cand["floor"] = spec["floor"]
-                    dec = decide_operation(cand, [], capacity_limit=cap, memory=mem, dedicated=False)
-                    self.assertIn(
-                        dec["admission_state"], ("admissible", "unschedulable"),
-                        f"solo catalog operation waited: cpus={cpus} total={total_gib}GiB cap={cap} "
-                        f"op={name} w={w} dec={dec}",
+                    for name, spec in cat["resources"].items():
+                        workers = spec["workers"]
+                        if workers == "shared":
+                            w = max(1, cap // 2)
+                        elif workers == "quarter":
+                            w = max(1, cap // 4)
+                        elif workers == "all":
+                            w = cap
+                        else:
+                            w = workers
+                        if spec.get("ceiling") is not None:
+                            w = min(w, spec["ceiling"])
+                        w = min(w, cap)
+                        cand = {
+                            **resources.allocated_resources(spec, workers=w),
+                            "ticket": f"q-{name}", "name": name, "state": "queued", "order": 1,
+                        }
+                        if "floor" in spec:
+                            cand["floor"] = spec["floor"]
+                        dec = decide_operation(cand, [], capacity_limit=cap, memory=mem, dedicated=False)
+                        self.assertIn(
+                            dec["admission_state"], ("admissible", "unschedulable"),
+                            f"solo catalog operation waited: cpus={cpus} total={total_gib}GiB "
+                            f"used={used_label} cap={cap} op={name} w={w} dec={dec}",
+                        )
+        # Also verify with measured-peak history across none / half-reserve / full-reserve non-queue usage.
+        for total_gib in (4, 8, 16, 32, 64):
+            total_mib = total_gib * MIB_PER_GIB
+            reserve_mib = system_reserve_mib(total_mib)
+            q_hist = execution.Queue(self.root / f"sweep-q-{total_gib}", self.root / f"sweep-h-{total_gib}")
+            for w in (1, 2, 4):
+                for _ in range(5):
+                    history.record_memory_peak(
+                        q_hist, "test:digest", sys.platform, w, total_mib + 2048, total_mib=total_mib,
                     )
+            peaks = history.read_memory_peaks(q_hist)
+            for used_mib in (0, reserve_mib // 2, reserve_mib):
+                mem = {
+                    "total_mib": total_mib,
+                    "available_mib": total_mib - used_mib,
+                    "reserve_mib": reserve_mib,
+                    "budget_mib": memory_budget_mib(total_mib),
+                    "critical_pressure": False,
+                    "operation_rss_mib": {},
+                }
+                for w in (1, 2, 4):
+                    cand = {"ticket": "q-hist", "name": "test:digest", "state": "queued",
+                            "workers": w, "locks": ["go"], "shared_locks": ["go"], "order": 1}
+                    dec = decide_operation(cand, [], capacity_limit=8, memory=mem,
+                                           memory_history=peaks, dedicated=False)
+                    self.assertIn(dec["admission_state"], ("admissible", "unschedulable"))
 
     def test_memory_workers_respects_linux_cgroup_limit(self):
         import verification_lifecycle.memory as memory_mod

@@ -320,7 +320,7 @@ class StageContinuationBatchTests(BatchFixture):
     def _configure_continuation_fixture(self, *, fail_phase2=False, write_cont=True):
         for key in ("GOFLAGS", "GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS"):
             self.env.pop(key, None)
-        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6", PW_TEST_HOST="dedicated")
+        self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6")
         self.catalog["resources"]["cov"] = {"workers": 6, "locks": ["cov-lock"], "continuable": True}
         self.catalog["resources"]["waiter"] = {"workers": 4, "locks": ["other-lock"]}
         self.catalog["resources"]["later"] = {"workers": 6, "locks": ["later-lock"]}
