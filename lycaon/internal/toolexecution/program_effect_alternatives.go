@@ -42,7 +42,7 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 	}
 	if tc.Source.AskMode {
 		if cause, err := tools.AskModeRefusalCause(ctx, tc, nil); err == nil {
-			upgradeAskRefusalCause(rejected.Data, cause)
+			toolrejection.UpgradeAskRefusalCause(rejected.Data, cause)
 		}
 	}
 
@@ -267,20 +267,4 @@ func extractSingleTargetPath(effect NativeEffect) string {
 		return path
 	}
 	return ""
-}
-
-func upgradeAskRefusalCause(data map[string]any, cause toolrejection.RefusalCause) {
-	if data == nil {
-		return
-	}
-	if cur, _ := data[commandsurface.RejectRefusalCause].(string); cur == string(toolrejection.RefusalCauseAskMode) {
-		data[commandsurface.RejectRefusalCause] = string(cause)
-	}
-	if mixed, _ := data["refusal_cause_mixed"].(bool); mixed {
-		for _, key := range []string{"denied_mutation_cause", "denied_external_exec_cause", "denied_network_egress_cause"} {
-			if cur, _ := data[key].(string); cur == string(toolrejection.RefusalCauseAskMode) {
-				data[key] = string(cause)
-			}
-		}
-	}
 }

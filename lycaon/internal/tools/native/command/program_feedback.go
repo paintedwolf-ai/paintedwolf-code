@@ -244,16 +244,7 @@ func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrej
 		reject.Data[commandsurface.RejectRefusalCause] = string(cause)
 		return reject
 	}
-	if cur, _ := reject.Data[commandsurface.RejectRefusalCause].(string); cur == string(toolrejection.RefusalCauseAskMode) {
-		reject.Data[commandsurface.RejectRefusalCause] = string(cause)
-	}
-	if mixed, _ := reject.Data["refusal_cause_mixed"].(bool); mixed {
-		for _, key := range []string{"denied_mutation_cause", "denied_external_exec_cause", "denied_network_egress_cause"} {
-			if cur, _ := reject.Data[key].(string); cur == string(toolrejection.RefusalCauseAskMode) {
-				reject.Data[key] = string(cause)
-			}
-		}
-	}
+	toolrejection.UpgradeAskRefusalCause(reject.Data, cause)
 	return reject
 }
 

@@ -206,12 +206,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := toolsurface.Compile(tc.offered, tc.requestable)
-			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:    profiles,
-				RootCount:   1,
-				WebSearch:   true,
-				SessionMode: "agent",
-			}, prompts.TurnProjection{
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 				ProfileID: tc.profileID,
 				SurfaceID: tc.surfaceID,
 				Plan:      plan,
