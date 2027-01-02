@@ -30,13 +30,14 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 	if err != nil {
 		return result, err
 	}
-	originalCheck := check
-	check = func() error {
+	// The exceptions are read again only before output leaves.
+	checkSource := check
+	checkRelease := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if originalCheck != nil {
-			if err := originalCheck(); err != nil {
+		if checkSource != nil {
+			if err := checkSource(); err != nil {
 				return err
 			}
 		}
@@ -67,7 +68,7 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 	if len(prefix) > window {
 		return result, &StreamLimitError{"screen_label_bytes", int64(window), int64(len(prefix))}
 	}
-	state := streamScreen{matcher: m, memory: memory, needles: needles, hits: streamHits{memory: memory}, bounds: bounds, policy: policy, check: check, observe: observe}
+	state := streamScreen{matcher: m, memory: memory, needles: needles, hits: streamHits{memory: memory}, bounds: bounds, policy: policy, check: checkRelease, observe: observe}
 	state.result.ClassificationRevision = revision
 	state.result.LongestMatch = int64(max(longest, overlap))
 	if err := state.grow(len(prefix) + streamReadBytes); err != nil {
@@ -85,8 +86,10 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 		if err := ctx.Err(); err != nil {
 			return state.result, err
 		}
-		if err := check(); err != nil {
-			return state.result, err
+		if checkSource != nil {
+			if err := checkSource(); err != nil {
+				return state.result, err
+			}
 		}
 		// A complete detector window plus the largest exact spelling and token
 		// context makes every candidate beginning in the next committed prefix whole.
@@ -130,7 +133,7 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 			return state.result, err
 		}
 		if eof && state.catalog == state.base+int64(len(state.buffer)) {
-			return state.result, check()
+			return state.result, checkRelease()
 		}
 	}
 }

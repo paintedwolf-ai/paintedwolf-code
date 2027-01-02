@@ -31,7 +31,7 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 	}
 	for _, v := range local {
 		if m.fingerprinter != nil {
-			values = append(values, HarvestedValue{Secret: v.Secret, Name: v.Name, Container: v.Origin, RuleID: v.RuleID, Title: v.Title, Source: v.Source, Reference: v.Reference, Retired: v.Retired, NonDisclosable: v.NonDisclosable, Fingerprint: m.fingerprinter.Fingerprint(v.Secret)})
+			values = append(values, HarvestedValue{Secret: v.Secret, Spellings: v.Spellings, Name: v.Name, Container: v.Origin, RuleID: v.RuleID, Title: v.Title, Source: v.Source, Reference: v.Reference, Retired: v.Retired, NonDisclosable: v.NonDisclosable, Fingerprint: m.fingerprinter.Fingerprint(v.Secret)})
 		}
 	}
 	var out []streamNeedle
@@ -48,7 +48,7 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 		if err := memory.take(allowance); err != nil {
 			return nil, err
 		}
-		needles := harvestNeedles(v.Secret, MinNeedleRunes(v.NonDisclosable))
+		needles := v.needles()
 		retained := int64(len(needles)) * 512
 		for _, n := range needles {
 			retained += int64(len(n.text))
