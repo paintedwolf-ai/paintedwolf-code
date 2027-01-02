@@ -498,10 +498,6 @@ host_facts:
    type: bool
  - name: paintedwolf.worker_summary_present
    type: bool
- - name: paintedwolf.worker_artifact_present
-   type: bool
- - name: paintedwolf.worker_artifact_measured
-   type: bool
  - name: paintedwolf.repeat_count
    type: int
  - name: paintedwolf.fruitless_search_run
@@ -530,6 +526,8 @@ host_facts:
    type: string
  - name: paintedwolf.profile_mutation_capable
    type: bool
+ - name: paintedwolf.roster_has_file_reader
+   type: bool
  - name: paintedwolf.base_overlay_id
    type: string
  - name: paintedwolf.base_overlay_resolves
@@ -557,8 +555,6 @@ host_facts:
  - name: paintedwolf.page_measure_ungrounded
    type: bool
  - name: paintedwolf.agent_is_scout
-   type: bool
- - name: paintedwolf.agent_is_implementer
    type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
@@ -1096,6 +1092,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_values_given
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_value_pairs
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_values_from_select
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_calls_needed
    type: int

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -60,6 +63,9 @@ func (f *rowsFixture) HeadSHA(context.Context, string) (string, error) {
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
 	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), head: "first", guard: func([]api.WorkerTask) error { return nil }}
+	for _, name := range []string{"a.go", "with space.go", "plan.go", "other.go"} {
+		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(f.root, name), []byte("package fixture\n"), 0o644))
+	}
 	plan := plantest.Deps(f.records)
 	plan.Approvals = f
 	deps := StartDeps{Coordination: admissiontest.Allow(),
@@ -1039,5 +1045,212 @@ func TestInstructionStopsOnUnreadablePriorJob(t *testing.T) {
 	testutil.FailErr(t, "count jobs", f.db.QueryRowContext(t.Context(), "SELECT count(*) FROM worker_jobs").Scan(&count))
 	if count != 1 {
 		t.Fatalf("failed read left %d jobs", count)
+	}
+}
+
+func TestWorkerStartRefusesMissingFileAndNamesScratch(t *testing.T) {
+	f := newRowsFixture(t)
+	scratchDir := t.TempDir()
+	otherRoot := t.TempDir()
+	testutil.FailErr(t, "write scratch file", os.WriteFile(filepath.Join(scratchDir, "seating.md"), []byte("seats"), 0o644))
+	testutil.FailErr(t, "write other root file", os.WriteFile(filepath.Join(otherRoot, "spec.md"), []byte("spec"), 0o644))
+	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(f.root, "present.go"), []byte("package main"), 0o644))
+
+	prepareWithFiles := func(files []any) error {
+		tc := f.toolContext("missing-file")
+		tc.Host.SessionScratchDir = scratchDir
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "docs-id", Label: "docs", Path: otherRoot})
+		preparer := WorkerRowPreparer{Rows: f.rows, Tool: tc}
+		row := workerRequest(t, "workers.insert", recordrelations.WriteRequest{
+			Op:       recordrelations.RequestInsert,
+			Position: 1,
+			Values: rowOf(t, map[string]any{
+				"name":       "reader",
+				"agent_type": "repo-researcher",
+				"scope":      map[string]any{"mode": "read"},
+				"files":      files,
+				"brief":      map[string]any{"goal": "Read the file", "done_when": []any{"File read"}},
+			}),
+		})
+		_, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
+		return err
+	}
+
+	t.Run("missing_in_project_found_in_scratch", func(t *testing.T) {
+		err := prepareWithFiles([]any{"seating.md"})
+		rej := toolrejection.AsToolReject(err)
+		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "files" {
+			t.Fatalf("got %v, want TOOL_ARGS_INVALID at files", err)
+		}
+		reason, _ := rej.Data["reason"].(string)
+		if !strings.Contains(reason, "$scratch") || !strings.Contains(reason, "$scratch/seating.md") {
+			t.Fatalf("reason = %q, want $scratch/seating.md named", reason)
+		}
+	})
+
+	t.Run("missing_in_project_found_in_other_root", func(t *testing.T) {
+		err := prepareWithFiles([]any{"spec.md"})
+		rej := toolrejection.AsToolReject(err)
+		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "files" {
+			t.Fatalf("got %v, want TOOL_ARGS_INVALID at files", err)
+		}
+		reason, _ := rej.Data["reason"].(string)
+		if !strings.Contains(reason, "@docs/spec.md") {
+			t.Fatalf("reason = %q, want @docs/spec.md named", reason)
+		}
+	})
+
+	t.Run("missing_everywhere", func(t *testing.T) {
+		err := prepareWithFiles([]any{"nowhere.md"})
+		rej := toolrejection.AsToolReject(err)
+		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "files" {
+			t.Fatalf("got %v, want TOOL_ARGS_INVALID at files", err)
+		}
+		reason, _ := rej.Data["reason"].(string)
+		if !strings.Contains(reason, "does not exist in the project") {
+			t.Fatalf("reason = %q, want missing file message", reason)
+		}
+	})
+
+	t.Run("present_in_project_accepted", func(t *testing.T) {
+		testutil.FailErr(t, "prepare with existing project file", prepareWithFiles([]any{"present.go"}))
+	})
+
+	t.Run("scratch_handover_path_accepted", func(t *testing.T) {
+		testutil.FailErr(t, "prepare with $scratch path", prepareWithFiles([]any{"$scratch/seating.md"}))
+	})
+}
+
+func TestCheckStartFilesExistPolicyAndResolver(t *testing.T) {
+	parentDir := t.TempDir()
+	rootDir := filepath.Join(parentDir, "project")
+	otherRoot := filepath.Join(parentDir, "docs")
+	scratchDir := filepath.Join(parentDir, "scratch")
+	outsideExists := filepath.Join(parentDir, "outside-exists.txt")
+	outsideMissing := filepath.Join(parentDir, "outside-missing.txt")
+	for _, dir := range []string{rootDir, otherRoot, scratchDir} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o755))
+	}
+	testutil.FailErr(t, "write outside", os.WriteFile(outsideExists, []byte("secret"), 0o644))
+	testutil.FailErr(t, "write scratch", os.WriteFile(filepath.Join(scratchDir, "seating.md"), []byte("seats"), 0o644))
+	testutil.FailErr(t, "write docs", os.WriteFile(filepath.Join(otherRoot, "spec.md"), []byte("spec"), 0o644))
+	testutil.FailErr(t, "write present", os.WriteFile(filepath.Join(rootDir, "present.go"), []byte("package main"), 0o644))
+
+	home := project.ProjectScope{
+		ProjectID:       "p1",
+		WorkspaceRootID: "root-id",
+		WorkspacePath:   rootDir,
+		HasRoots:        true,
+		Roots: []projectroot.RootRef{
+			{ID: "root-id", Label: "project", Path: rootDir, IsPrimary: true},
+			{ID: "docs-id", Label: "docs", Path: otherRoot},
+		},
+	}
+	var tctx tools.ToolContext
+	tctx.Host.SessionScratchDir = scratchDir
+
+	for _, tc := range []struct {
+		name           string
+		task           api.WorkerTask
+		reviewOf       string
+		workflowWorkID string
+		wantRefused    bool
+	}{
+		{
+			name:        "write_worker_allows_missing_even_when_in_scratch",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, Files: []string{"seating.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "after_workers_allows_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AfterWorkers: []string{"job-1"}, Files: []string{"seating.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "base_result_allows_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead, BaseOverlayID: "job-base"}, Files: []string{"seating.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "review_of_allows_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"seating.md"}},
+			reviewOf:    "result-1",
+			wantRefused: false,
+		},
+		{
+			name:           "planned_leg_allows_missing",
+			task:           api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"seating.md"}},
+			workflowWorkID: "leg-1",
+			wantRefused:    false,
+		},
+		{
+			name:        "escaping_relative_existing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"../outside-exists.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "escaping_relative_missing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"../outside-missing.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "escaping_label_existing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/../outside-exists.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "escaping_label_missing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/../outside-missing.txt"}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_outside_existing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{outsideExists}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_outside_missing_not_statd",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{outsideMissing}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_inside_root_present_not_double_joined",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{filepath.Join(rootDir, "present.go")}},
+			wantRefused: false,
+		},
+		{
+			name:        "absolute_inside_root_missing_refused",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{filepath.Join(rootDir, "missing.go")}},
+			wantRefused: true,
+		},
+		{
+			name:        "label_present_accepted",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/spec.md"}},
+			wantRefused: false,
+		},
+		{
+			name:        "label_missing_refused",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"@docs/absent.md"}},
+			wantRefused: true,
+		},
+		{
+			name:        "non_not_exist_stat_error_not_reported_missing",
+			task:        api.WorkerTask{Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, Files: []string{"present.go/child.txt"}},
+			wantRefused: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkStartFilesExist(tctx, home, &tc.task, tc.reviewOf, tc.workflowWorkID)
+			rej := toolrejection.AsToolReject(err)
+			if tc.wantRefused {
+				if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "files" {
+					t.Fatalf("got %v, want TOOL_ARGS_INVALID at files", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("got %v, want accepted", err)
+			}
+		})
 	}
 }

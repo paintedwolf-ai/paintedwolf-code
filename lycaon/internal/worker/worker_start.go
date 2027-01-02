@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -254,6 +257,9 @@ func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, ident
 	if err := s.selectHandover(ctx, tctx, &identity.Charter, p); err != nil {
 		return err
 	}
+	if err := checkStartFilesExist(tctx, home, task, identity.ReviewOf, identity.WorkflowWorkID); err != nil {
+		return err
+	}
 	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
 	if err != nil {
 		return err
@@ -409,4 +415,92 @@ func startOutcome(start PreparedStart, round StartedRound) StartOutcome {
 		WorkerID: round.WorkerID, Worker: round.Worker, AgentType: start.Task.AgentType,
 		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID, Waiting: outcome == workerQueued,
 	}
+}
+
+// checkStartFilesExist refuses a read-only worker start whose files come from
+// the row itself when a named project file does not exist, naming other chat
+// folders (such as $scratch or another attached root) where a file of that name
+// exists.
+func checkStartFilesExist(tctx tools.ToolContext, home project.ProjectScope, task *api.WorkerTask, reviewOf, workflowWorkID string) error {
+	if task == nil || len(task.Files) == 0 || !home.HasRoots {
+		return nil
+	}
+	if task.EffectiveScope().IsWrite() || len(task.AfterWorkers) > 0 {
+		return nil
+	}
+	if strings.TrimSpace(reviewOf) != "" || strings.TrimSpace(task.EffectiveScope().BaseOverlayID) != "" {
+		return nil
+	}
+	if strings.TrimSpace(workflowWorkID) != "" || strings.TrimSpace(task.WorkflowWorkID) != "" {
+		return nil
+	}
+	roots := home.Roots
+	if len(roots) == 0 && strings.TrimSpace(home.WorkspacePath) != "" {
+		roots = []projectroot.RootRef{{ID: home.WorkspaceRootID, Path: home.WorkspacePath, IsPrimary: true}}
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	for _, raw := range task.Files {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, _, ok := projectroot.SessionAddress(name); ok {
+			continue
+		}
+		target, chosen, err := projectroot.ResolveAbs(roots, home.WorkspaceRootID, name)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(target); err == nil || !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		rel := projectroot.ScopeRel(chosen, target)
+		foundIn := findStartFileElsewhere(tctx.Host.SessionScratchDir, roots, chosen, rel)
+		reason := fmt.Sprintf("%s does not exist in the project", name)
+		if len(foundIn) > 0 {
+			reason = fmt.Sprintf("%s does not exist in the project; found in %s", name, strings.Join(foundIn, ", "))
+		}
+		return &toolrejection.ToolReject{
+			Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{
+				"field":  "files",
+				"reason": reason,
+				"path":   name,
+			},
+		}
+	}
+	return nil
+}
+
+func findStartFileElsewhere(scratchDir string, roots []projectroot.RootRef, checked projectroot.RootRef, rel string) []string {
+	if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return nil
+	}
+	var found []string
+	if dir := strings.TrimSpace(scratchDir); dir != "" {
+		if cand, err := projectroot.SessionPath(dir, rel); err == nil {
+			if _, err := os.Stat(cand); err == nil {
+				found = append(found, "$scratch ("+workerScratchPrefix+rel+")")
+			}
+		}
+	}
+	checkedPath := filepath.Clean(strings.TrimSpace(checked.Path))
+	for _, r := range roots {
+		rp := strings.TrimSpace(r.Path)
+		if rp == "" || (checked.ID != "" && r.ID == checked.ID) || filepath.Clean(rp) == checkedPath {
+			continue
+		}
+		cand, _, err := projectroot.ResolveAbs([]projectroot.RootRef{{ID: r.ID, Label: r.Label, Path: rp, IsPrimary: true}}, r.ID, rel)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(cand); err == nil {
+			if label := strings.TrimSpace(r.Label); label != "" {
+				found = append(found, "@"+label+" (@"+label+"/"+rel+")")
+			}
+		}
+	}
+	return found
 }
