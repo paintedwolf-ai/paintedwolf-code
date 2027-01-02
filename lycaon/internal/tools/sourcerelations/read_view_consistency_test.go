@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,6 +71,9 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 				},
 			}))
 
+			testutil.FailErr(t, "write v1 a.txt", os.WriteFile(filepath.Join(tctx.Source.Roots[0].Path, "a.txt"), []byte("a-v1\n"), 0o644))
+			testutil.FailErr(t, "write v1 b.txt", os.WriteFile(filepath.Join(tctx.Source.Roots[0].Path, "b.txt"), []byte("b-v1\n"), 0o644))
+
 			var fired atomic.Bool
 			commitTwoFileUpdate := func(view *sourceledger.ReadView) error {
 				if !fired.CompareAndSwap(false, true) {
@@ -121,7 +125,7 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 				SettleBudget: time.Millisecond,
 			})
 
-			assertRelationConsistentState(t, ctx, readers, relation, &fired)
+			assertRelationConsistentState(t, ctx, readers, relation, tctx.Source.Roots[0].Path, &fired)
 		})
 	}
 }
@@ -157,6 +161,7 @@ func assertRelationConsistentState(
 	ctx context.Context,
 	readers *recordrelations.Readers,
 	relation string,
+	rootPath string,
 	fired *atomic.Bool,
 ) {
 	t.Helper()
@@ -257,6 +262,7 @@ func assertRelationConsistentState(
 		if len(rows) != 1 || rows[0].Text != "a-v1" || rows[0].Actor == nil || *rows[0].Actor != string(sourceledger.ActorUser) {
 			t.Fatalf("SourceDiff rows = %+v, want single v1 user line", rows)
 		}
+		testutil.FailErr(t, "write v2 a.txt", os.WriteFile(filepath.Join(rootPath, "a.txt"), []byte("a-v1\na-v2\n"), 0o644))
 		afterRows, afterGaps, err := readers.SourceDiff(ctx, recordrelations.Request{
 			Equal: map[string]any{
 				"path":            "a.txt",

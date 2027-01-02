@@ -59,6 +59,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	}
 	if reason == shell.RecordsFailed {
 		slog.Error("record change failed", "error", causes(err))
+	} else if reason == shell.Execution {
+		if _, ok := shell.RecoveryDatabase(err); ok {
+			slog.Error("record read failed", "error", causes(err))
+		}
 	}
 	code := policycode.CommandDatabaseStateUnverified
 	if reason.IsStopped() {
