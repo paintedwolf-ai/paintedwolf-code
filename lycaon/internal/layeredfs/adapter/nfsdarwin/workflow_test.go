@@ -123,15 +123,9 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	if err != nil || !strings.Contains(statusOut, "README.md") || !strings.Contains(statusOut, "pkg/") {
 		t.Fatalf("unexpected git status over mounted view: err=%v\n%s", err, statusOut)
 	}
-	if _, err := gitExec.Run(t.Context(), ".", "add", "README.md", "pkg/feature.go"); err != nil {
-		t.Fatalf("git add over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit over real nfsdarwin mount"); err != nil {
-		t.Fatalf("git commit over mounted view: %v", err)
-	}
-	if _, err := gitExec.Run(t.Context(), ".", "branch", "worker/feature"); err != nil {
-		t.Fatalf("git branch over mounted view: %v", err)
-	}
+	gittest.Run(t, mountPath, "add", "README.md", "pkg/feature.go")
+	gittest.Run(t, mountPath, "commit", "-m", "worker commit over real nfsdarwin mount")
+	gittest.Run(t, mountPath, "branch", "worker/feature")
 	workerHeadOID, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatalf("git rev-parse HEAD in worker view: %v", err)
