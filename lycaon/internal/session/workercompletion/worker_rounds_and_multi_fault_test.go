@@ -63,7 +63,7 @@ func TestWorkerEarlierRoundObservationsAndFileFreshness(t *testing.T) {
 	round1Web := evidence.Record{
 		Handle:     "web#1",
 		Kind:       "web",
-		Shape:      evidence.ShapeWeb,
+		Shape:      evidence.ShapeURL,
 		SourceTool: "fetch_url",
 		URL:        "https://example.com/round1",
 		Body:       []string{"Round 1 color palette"},
@@ -80,7 +80,7 @@ func TestWorkerEarlierRoundObservationsAndFileFreshness(t *testing.T) {
 	otherWorkerWeb := evidence.Record{
 		Handle:     "other:web#9",
 		Kind:       "web",
-		Shape:      evidence.ShapeWeb,
+		Shape:      evidence.ShapeURL,
 		SourceTool: "fetch_url",
 		URL:        "https://example.com/other-worker",
 		Body:       []string{"Other worker observation"},
@@ -88,7 +88,7 @@ func TestWorkerEarlierRoundObservationsAndFileFreshness(t *testing.T) {
 	round2Web := evidence.Record{
 		Handle:     "web#2",
 		Kind:       "web",
-		Shape:      evidence.ShapeWeb,
+		Shape:      evidence.ShapeURL,
 		SourceTool: "fetch_url",
 		URL:        "https://example.com/round2",
 		Body:       []string{"Round 2 typography"},
@@ -165,7 +165,7 @@ func TestWorkerEarlierRoundObservationsAndFileFreshness(t *testing.T) {
 // repair in one refusal.
 func TestWorkerDeliveryRefusalNamesThreeFaultsAtOnce(t *testing.T) {
 	roundLedger := evidence.AssembleLedger([]evidence.Record{
-		{Handle: "web#1", Kind: "web", Shape: evidence.ShapeWeb, SourceTool: "fetch_url", URL: "https://example.com/seen"},
+		{Handle: "web#1", Kind: "web", Shape: evidence.ShapeURL, SourceTool: "fetch_url", URL: "https://example.com/seen"},
 	})
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileWebResearcher,

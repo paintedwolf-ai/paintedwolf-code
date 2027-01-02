@@ -360,7 +360,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 }
 
 func sendFailure(ctx context.Context, spec requestSpec, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) && resp.Bytes == 0 && !resp.BodyComplete {
 		return err
 	}
 	var exErr *outboundhttp.ExchangeError
