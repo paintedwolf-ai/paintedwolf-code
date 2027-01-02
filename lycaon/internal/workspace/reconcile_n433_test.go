@@ -39,7 +39,7 @@ func TestStopAfterReleaseBeforeRebuildMarkerRecovers(t *testing.T) {
 	meta.AdapterID = adapter.AdapterFUSELinux
 	meta.PreparationKind = adapter.PreparationMounted
 	meta.SnapshotComplete = true
-	meta.FolderState = folderMounted
+	meta.Settled = false
 	testutil.FailErr(t, "write mounted meta", WriteJobMeta(metaDir, meta))
 
 	// Record a committed release in the journal without a mount identity (as after ForgetReleasedView).

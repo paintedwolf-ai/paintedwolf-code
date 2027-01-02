@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/gittest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func TestClearedAndRebuiltWorkerFolderKeepsGitTagsStashesAndStagedIndex(t *testing.T) {
