@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lyexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // keywords are the version 1 reserved words; they are syntax, never programs.
@@ -36,7 +35,7 @@ func (inv *invocation) discover(name string, needPath bool) (discovery, error) {
 	if d.keyword || (d.native && !needPath) {
 		return d, nil
 	}
-	cwd, _, err := projectpaths.CommandCwd(inv.ctx, inv.tc, inv.request.Invocation.Scope.Directory)
+	cwd, err := inv.launchDirectory()
 	if err != nil {
 		return d, err
 	}

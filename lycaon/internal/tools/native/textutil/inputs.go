@@ -39,7 +39,7 @@ func (inv *invocation) openInputs(operands commandprogram.Fields) ([]source, err
 		} else if operand.Value != "-" {
 			if paths == nil {
 				var err error
-				paths, err = projectpaths.NewProgramPaths(inv.ctx, inv.owners.Revisions.Boundary, inv.ports.ToolContext, inv.request.Invocation.Scope.Directory)
+				paths, err = newPaths(inv)
 				if err != nil {
 					closeSources(out)
 					return nil, err

@@ -149,6 +149,26 @@ var compiledProgramPathFacts = sync.OnceValues(func() (catalogPathFacts, error) 
 	return facts, nil
 })
 
+// ProgramPathsFrame is implemented by a running program's directory frame.
+// Utilities that need the program's current working directory or path authority
+// take it from here instead of re-admitting Scope.Directory.
+type ProgramPathsFrame interface {
+	ProgramPaths() *ProgramPaths
+}
+
+// FramePaths returns the running program's already-bound ProgramPaths when
+// frame carries one, avoiding a second admission of the directory the program
+// already stands in. When no running frame is attached (such as a direct
+// utility unit test), it binds fallbackCwd through NewProgramPaths.
+func FramePaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, frame any, fallbackCwd string) (*ProgramPaths, error) {
+	if carrier, ok := frame.(ProgramPathsFrame); ok && carrier != nil {
+		if paths := carrier.ProgramPaths(); paths != nil {
+			return paths, nil
+		}
+	}
+	return NewProgramPaths(ctx, boundary, tc, fallbackCwd)
+}
+
 // NewProgramPaths binds the invocation directory through current path authority.
 func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, cwd string) (*ProgramPaths, error) {
 	facts, err := compiledProgramPathFacts()

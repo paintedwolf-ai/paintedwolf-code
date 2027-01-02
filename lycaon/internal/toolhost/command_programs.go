@@ -175,10 +175,9 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			owners.Natives[name] = command.NativeOperation{Tool: name, ClosedForms: name == "sed", SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
 				currentTC := frame.ToolContext()
 				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: currentTC, Admission: directProgramOutputAdmission(&currentTC)}
-				ports := textutil.Ports{ToolContext: currentTC, Memory: memory, Admission: admission, Publication: publication, Spills: spills}
+				ports := textutil.Ports{ToolContext: currentTC, Paths: frame, Memory: memory, Admission: admission, Publication: publication, Spills: spills}
 				prepared, err := textOwners.PrepareNative(ctx, frame, ports, request)
 				if err != nil {
 					return command.NativePrepared{}, err
@@ -195,6 +194,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 						publication.Program.Paths = admittedPaths
 						publication.Tools = admitted
 						ports.ToolContext = admitted
+						ports.Paths = admittedPaths
 						return prepared.InvokeOwner(ctx, ports, streams)
 					},
 				}, nil

@@ -93,6 +93,26 @@ func TestCommandCwdWorkerBranchAcceptsInRootAbsolute(t *testing.T) {
 	// An absolute cwd outside every attached root stays out of scope.
 	_, _, err = projectpaths.CommandCwd(ctx, tctx, filepath.Join(t.TempDir(), "elsewhere"))
 	requireReject(t, err, "CWD_OUT_OF_SCOPE")
+
+	// An absolute cwd inside the worker's own branch copy is accepted directly.
+	branchPrimarySrc := filepath.Join(branch, primaryDir, "src")
+	abs, display, err = projectpaths.CommandCwd(ctx, tctx, branchPrimarySrc)
+	testutil.FailErr(t, "CommandCwd branch primary", err)
+	if abs != branchPrimarySrc || display != "@lycaon/src" {
+		t.Fatalf("CommandCwd(branch primary) = (%q, %q), want (%q, @lycaon/src)", abs, display, branchPrimarySrc)
+	}
+	branchSecondarySrc := filepath.Join(branch, secondaryDir, "src")
+	abs, display, err = projectpaths.CommandCwd(ctx, tctx, branchSecondarySrc)
+	testutil.FailErr(t, "CommandCwd branch secondary", err)
+	if abs != branchSecondarySrc || display != "src" {
+		t.Fatalf("CommandCwd(branch secondary) = (%q, %q), want (%q, src)", abs, display, branchSecondarySrc)
+	}
+
+	// An unknown root-scoped branch directory stays out of scope.
+	unknownBranchDir := filepath.Join(branch, filepath.Dir(primaryDir), "unknown-root", "src")
+	testutil.FailErr(t, "mkdir unknown branch dir", os.MkdirAll(unknownBranchDir, 0o755))
+	_, _, err = projectpaths.CommandCwd(ctx, tctx, unknownBranchDir)
+	requireReject(t, err, "CWD_OUT_OF_SCOPE")
 }
 
 // Host spill paths resolve identically through the bare wire form and the

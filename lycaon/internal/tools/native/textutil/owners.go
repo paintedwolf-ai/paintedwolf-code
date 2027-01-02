@@ -112,9 +112,11 @@ func (o *Owners) Commands() []string {
 // reserved against Admission before any byte is written.
 type Ports struct {
 	ToolContext tools.ToolContext
-	Memory      *toolcontract.ProgramMemory
-	Spills      SpillStorage
-	Admission   tooloutput.SpillAdmission
+	// Paths is the running program's already-bound directory frame when known.
+	Paths     *projectpaths.ProgramPaths
+	Memory    *toolcontract.ProgramMemory
+	Spills    SpillStorage
+	Admission tooloutput.SpillAdmission
 	// Publication is the program's redirect owner (mutation.Publication); sed
 	// -i files and uniq OUTPUT stage and publish through it.
 	Publication commandprogram.OutputPublication

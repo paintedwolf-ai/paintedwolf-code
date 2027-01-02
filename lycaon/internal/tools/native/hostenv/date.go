@@ -161,7 +161,7 @@ func (inv *invocation) dateInstant(now time.Time, input *commandprogram.Field) (
 // referenceTime reads -r: a file's modification time through read authority,
 // or, when no such file exists, a count of seconds since the epoch.
 func (inv *invocation) referenceTime(now time.Time, value string) (time.Time, bool, error) {
-	paths, err := projectpaths.NewProgramPaths(inv.ctx, inv.owners.Boundary, inv.tc, inv.request.Invocation.Scope.Directory)
+	paths, err := inv.programPaths()
 	if err != nil {
 		return now, false, err
 	}

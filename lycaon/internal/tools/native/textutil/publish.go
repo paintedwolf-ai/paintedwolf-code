@@ -15,7 +15,10 @@ import (
 )
 
 func newPaths(inv *invocation) (*projectpaths.ProgramPaths, error) {
-	return projectpaths.NewProgramPaths(inv.ctx, inv.owners.Revisions.Boundary, inv.ports.ToolContext, inv.request.Invocation.Scope.Directory)
+	if inv.ports.Paths != nil {
+		return inv.ports.Paths, nil
+	}
+	return projectpaths.FramePaths(inv.ctx, inv.owners.Revisions.Boundary, inv.ports.ToolContext, inv.request.Nested, inv.request.Invocation.Scope.Directory)
 }
 
 // openDestination stages one sed -i file, sort or iconv -o, or uniq OUTPUT

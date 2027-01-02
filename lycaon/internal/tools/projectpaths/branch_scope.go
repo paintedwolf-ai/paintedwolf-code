@@ -175,16 +175,21 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 	}
 	var branchRel, displayPath string
 	if filepath.IsAbs(cwdArg) {
-		// An in-root absolute cwd maps into the worker branch; anything
-		// outside the attached roots stays out of scope.
-		mappedRel, mappedDisplay, mapErr := branchCwdFromAbs(tctx, cwdArg)
-		if mapErr != nil {
-			return "", "", &toolrejection.ToolReject{
-				Code: policycode.CwdOutOfScope,
-				Data: map[string]any{"cwd": cwdArg},
+		if rel, relErr := relativeUnderBranch(branch, cwdArg); relErr == nil {
+			branchRel = rel
+			displayPath = workerBranchDisplayPath(tctx, branchRel)
+		} else {
+			// An in-root absolute cwd maps into the worker branch; anything
+			// outside the attached roots stays out of scope.
+			mappedRel, mappedDisplay, mapErr := branchCwdFromAbs(tctx, cwdArg)
+			if mapErr != nil {
+				return "", "", &toolrejection.ToolReject{
+					Code: policycode.CwdOutOfScope,
+					Data: map[string]any{"cwd": cwdArg},
+				}
 			}
+			branchRel, displayPath = mappedRel, mappedDisplay
 		}
-		branchRel, displayPath = mappedRel, mappedDisplay
 	} else {
 		if tctx.Source.BranchWorkspace == nil {
 			return "", "", fmt.Errorf("worker branch workspace not configured")
@@ -207,6 +212,20 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 	}
 	if scopeRel == "." {
 		scopeRel = ""
+	}
+	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(scopeRel) {
+		return "", "", &toolrejection.ToolReject{
+			Code: policycode.CwdOutOfScope,
+			Data: map[string]any{"cwd": cwdArg},
+		}
+	}
+	if len(tctx.Source.Roots) > 1 && projectroot.IsRootScopedBranchRel(branchRel) {
+		if _, ok := projectroot.RootForBranchRel(tctx.Source.Roots, branchRel); !ok {
+			return "", "", &toolrejection.ToolReject{
+				Code: policycode.CwdOutOfScope,
+				Data: map[string]any{"cwd": cwdArg},
+			}
+		}
 	}
 	if branchErr := prepareBranchPath(ctx, tctx, scopeRel, sandbox.PathOpRead); branchErr != nil {
 		if os.IsNotExist(branchErr) || errors.Is(branchErr, os.ErrNotExist) {

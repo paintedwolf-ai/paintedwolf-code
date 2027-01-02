@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // invocation is one utility run: bound argv, buffered output and status.
@@ -66,4 +67,25 @@ func (inv *invocation) unavailable(capability string, cause error) error {
 		return reject
 	}
 	return fmt.Errorf("%w: %w", reject, cause)
+}
+
+// programPaths returns the running program's already-bound directory frame
+// when present, avoiding a second admission of Scope.Directory.
+func (inv *invocation) programPaths() (*projectpaths.ProgramPaths, error) {
+	return projectpaths.FramePaths(inv.ctx, inv.owners.Boundary, inv.tc, inv.request.Nested, inv.request.Invocation.Scope.Directory)
+}
+
+// launchDirectory returns the directory the running program already stands in,
+// falling back to FramePaths only when invoked outside a program frame.
+func (inv *invocation) launchDirectory() (string, error) {
+	if dir, ok := inv.request.Nested.(commandprogram.DirectoryFrame); ok && dir != nil {
+		if cwd := dir.Directory(); cwd != "" {
+			return cwd, nil
+		}
+	}
+	paths, err := inv.programPaths()
+	if err != nil {
+		return "", err
+	}
+	return paths.Directory(), nil
 }
