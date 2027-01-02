@@ -125,7 +125,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 			if basename == "" {
 				basename = "src.db"
 			}
-			return portablepython.Databases{Namespace: namespace, Order: []string{basename, "other.db"}, Roots: map[string]string{basename: "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context) error {
+			return portablepython.Databases{Namespace: namespace, Order: []string{basename, "other.db"}, Roots: map[string]string{basename: "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context, _ ...string) error {
 				if h.revokeAfterLoad && h.loaded.Load() {
 					return errors.New("private-a")
 				}
@@ -182,7 +182,6 @@ print("ok")
 func TestWorkspaceFrameAuthority(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
 import json, sqlite3
-from sqlite3 import dbapi2 as _workspace
 for payload in (b"{}", b"\xff", b'{"Action":"roots"}', b'{"action":"roots","sql":""}', b'{"action":"connect","action":"roots"}', b'{"action":"roots","authorized":true}', b'{"action":"roots"} {}', b'{"action":"connect","root":"private-a"}'):
     with open("/.pw_workspace/query","r+b",buffering=0) as f:
         f.write(payload)
@@ -200,7 +199,7 @@ with sqlite3.connect("$db/src.db") as db:
     except sqlite3.Error:
         pass
     try:
-        _workspace._request("fetch",connection=db._id,cursor=key,count=1)
+        db._call("fetch", connection=db._id, cursor=key, count=1)
         raise AssertionError("old handle")
     except sqlite3.Error:
         pass
@@ -217,7 +216,7 @@ with sqlite3.connect("$db/src.db") as db:
     c = db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 65) SELECT x FROM n")
     assert c.fetchmany(33) + c.fetchall() == [(i,) for i in range(1,66)]
 `)
-	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Refused != 13 || resp.Workspace.Rows != 70 || resp.Workspace.Statements != 11 {
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Refused != 13 || resp.Workspace.Rows != 70 || resp.Workspace.Statements != 12 {
 		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
 	}
 }
@@ -385,6 +384,7 @@ for path in ("$db/src.db", "@db/src.db", os.path.join(os.environ["db"], "src.db"
         assert row.keys()==["A","a","extra"] and row["a"]==row[0]=="main"
         assert tuple(row)==("main","parse","a;b") and row["EXTRA"]==row[-1]
         assert cursor.fetchone() is None
+    db.close()
 os.environ["db"]="@db_2"
 for path in ("$db", "@db/../src.db", "@db/src.db-wal", "@db/hidden.db", "file:%40db/src.db", Path(os.environ["db"])/"src.db"):
     try:

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -37,10 +38,9 @@ func TestCheckRuleFiles_TutorialPackBaselineAndYAMLOnlyMutation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read copied tutorial rule: %v", err)
 	}
-	orig := `when: paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"`
-	mutated := strings.Replace(string(raw), orig, `when: 'false'`, 1)
+	mutated := regexp.MustCompile(`(?m)^when: .*$`).ReplaceAllString(string(raw), `when: 'false'`)
 	if mutated == string(raw) {
-		t.Fatalf("expected %s to contain original when predicate", rulePath)
+		t.Fatalf("expected %s to have a when predicate", rulePath)
 	}
 	if err := os.WriteFile(rulePath, []byte(mutated), 0o600); err != nil {
 		t.Fatalf("write mutated tutorial rule: %v", err)

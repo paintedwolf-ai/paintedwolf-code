@@ -36,6 +36,13 @@ UPDATE workflow_runs
 SET project_dir = ?, vars_json = ?, updated_at = ?, revision = revision + 1
 WHERE id = ? AND revision = ?;
 
+-- AcknowledgeWorkflowRunWake keeps the revision: what the host has delivered
+-- does not change the run a person decides about.
+-- name: AcknowledgeWorkflowRunWake :execrows
+UPDATE workflow_runs
+SET vars_json = sqlc.arg(vars_json)
+WHERE id = sqlc.arg(id) AND revision = sqlc.arg(revision);
+
 -- name: SetWorkflowRunVarsProjection :exec
 UPDATE workflow_runs
 SET vars_json = sqlc.arg(vars_json)

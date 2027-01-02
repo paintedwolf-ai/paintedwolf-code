@@ -64,12 +64,10 @@ func TestReadTransactionKeepsAConsistentSnapshot(t *testing.T) {
 	tx, err := store.BeginReadTx(t.Context())
 	testutil.FailErr(t, "begin read", err)
 	t.Cleanup(func() { _ = tx.Rollback() })
-	var value string
-	testutil.FailErr(t, "establish snapshot",
-		tx.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'visible'`).Scan(&value))
 
 	_, err = store.ExecContext(t.Context(), `UPDATE store_meta SET value = 'after' WHERE key = 'visible'`)
 	testutil.FailErr(t, "update through writer", err)
+	var value string
 	testutil.FailErr(t, "read snapshot",
 		tx.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'visible'`).Scan(&value))
 	if value != "before" {
@@ -385,7 +383,7 @@ func TestWriterAcknowledgementsUseSyncedWALCommits(t *testing.T) {
 
 // TestReadScopeSingleReaderNeverReentersPool proves with a deliberately
 // single-reader (MaxOpenConns=1) pool that QueryContext, QueryRowContext,
-// PinReadSnapshot, and InReadSnapshot inside one ReadScope share one pinned
+// OpenReadSnapshot, and InReadSnapshot inside one ReadScope share one pinned
 // read-only transaction, see one WAL snapshot across concurrent writes, and
 // release the connection cleanly on Close.
 func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
@@ -405,18 +403,15 @@ func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
 	store.reader.SetMaxOpenConns(1)
 
 	scopedCtx, scope := WithReadScope(ctx)
-	tx, owned, err := PinReadSnapshot(scopedCtx, store)
-	testutil.FailErr(t, "PinReadSnapshot", err)
-	if owned {
-		t.Fatal("PinReadSnapshot reported owned=true inside active ReadScope")
-	}
-
+	view, err := OpenReadSnapshot(scopedCtx, store)
+	testutil.FailErr(t, "OpenReadSnapshot", err)
 	var first string
-	testutil.FailErr(t, "initial tx read", tx.QueryRowContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&first))
+	testutil.FailErr(t, "initial tx read", view.Tx.QueryRowContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&first))
 	if first != "v1" {
 		t.Fatalf("first read = %q, want v1", first)
 	}
 
+	testutil.FailErr(t, "release nested read", view.Release())
 	_, err = store.ExecContext(context.Background(), `UPDATE scope_probe SET val = 'v2' WHERE id = 'k1'`)
 	testutil.FailErr(t, "concurrent update", err)
 

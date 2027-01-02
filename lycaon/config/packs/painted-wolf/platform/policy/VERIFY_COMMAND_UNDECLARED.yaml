@@ -1,23 +1,23 @@
 spec_version: "1.0"
 id: VERIFY_COMMAND_UNDECLARED
 kind: policy
-on: coordinator.pre_invoke
+on: tool.rejected
 selector:
   tools:
-    - verify
-requires_facts: [paintedwolf.verify_declared, paintedwolf.verify_has_command]
-when: tool == "verify" && !paintedwolf.verify_has_command && !paintedwolf.verify_declared
+    - command
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "VERIFY_COMMAND_UNDECLARED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:coordinator
-message: '`verify()` has no command to run'
-what: No verification command was supplied, and this project has no declared check.
-cause: There is no selected check for verify to execute.
+x-paintedwolf-emit: guard:verify
+message: '`verify` has no check to run'
+what: This project has no selected check, and `verify` was not given one.
+cause: By itself `verify` runs the project's check. At the end of a pipeline it judges the command before it.
 why: ''
-fix: 'Pass the intended project check in the command field.'
+fix: 'Put the intended check before it: `CHECK | verify`.'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
-      tool: verify
+      tool: command

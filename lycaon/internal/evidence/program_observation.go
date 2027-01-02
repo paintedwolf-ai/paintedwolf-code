@@ -20,9 +20,13 @@ type ExchangeProvenance struct {
 	ObservedURLs []string
 	WroteStdout  bool
 	WroteStderr  bool
-	WrittenFiles []string
+	// JoinedFiles may hold what was read beside other content.
+	JoinedFiles []string
 	// WrittenTrees are directories whose whole contents the read placed.
 	WrittenTrees []string
+	// AnyOutput says that the receiver was a program, which may have put what
+	// it received in anything the operation wrote.
+	AnyOutput bool
 	// Page is the remote HTML document the read wrote to its stdout.
 	Page *DeliveredPage
 }
@@ -53,31 +57,18 @@ func WithExchangeProvenanceObserver(ctx context.Context, fn func(ExchangeProvena
 	return context.WithValue(ctx, exchangeProvenanceObserverKey{}, fn)
 }
 
-// ContentFlow is stored content an operation delivered: Source is what it
-// read, and Files, when set, now hold content derived from it.
-type ContentFlow struct {
-	Source string
-	Files  []string
+type contentReadObserverKey struct{}
+
+// WithContentReadObserver attaches a callback to ctx that receives the absolute
+// path of stored content that an owner reads for what it writes.
+func WithContentReadObserver(ctx context.Context, fn func(path string)) context.Context {
+	return context.WithValue(ctx, contentReadObserverKey{}, fn)
 }
 
-type contentFlowObserverKey struct{}
-
-// WithContentFlowObserver attaches a callback to ctx that receives each
-// content flow reported within that context.
-func WithContentFlowObserver(ctx context.Context, fn func(ContentFlow)) context.Context {
-	if ctx == nil || fn == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, contentFlowObserverKey{}, fn)
-}
-
-// ReportContentFlow notifies any observer attached to ctx.
-func ReportContentFlow(ctx context.Context, flow ContentFlow) {
-	if ctx == nil || flow.Source == "" {
-		return
-	}
-	if fn, ok := ctx.Value(contentFlowObserverKey{}).(func(ContentFlow)); ok && fn != nil {
-		fn(flow)
+// ReportContentRead notifies any observer attached to ctx.
+func ReportContentRead(ctx context.Context, path string) {
+	if fn, ok := ctx.Value(contentReadObserverKey{}).(func(string)); ok {
+		fn(path)
 	}
 }
 
@@ -113,10 +104,7 @@ const (
 )
 
 func isProgramObservationTool(tool string) bool {
-	if family, ok := toolcontract.FamilyOf(tool); ok && family == toolcontract.FamilyCommandJob {
-		return true
-	}
-	return toolcontract.ProgramResultTool(tool)
+	return toolcontract.StoredProgramResultTool(tool)
 }
 
 func formatProgramObservation(receipt *api.CommandProgramReceipt, content string) string {
@@ -159,15 +147,12 @@ func programObservationExcerptBodies(rec Record) []string {
 			output = append(output, body)
 			continue
 		}
-		receipt, content, ok := parseProgramObservation(body)
-		if !ok {
-			continue
-		}
-		if !toolpresentation.CommandResultProjectsStreams(rec.SourceTool) {
+		content, result, ok := decodeProgramObservation(body)
+		switch {
+		case !ok:
+		case !toolpresentation.CommandResultProjectsStreams(rec.SourceTool):
 			output = append(output, content)
-			continue
-		}
-		if result, _, ok := toolpresentation.DecodeCommandResult(content, &receipt); ok {
+		case result != nil:
 			stdout, stderr := result.Streams()
 			output = append(output, stdout, stderr)
 		}
@@ -175,108 +160,160 @@ func programObservationExcerptBodies(rec Record) []string {
 	return output
 }
 
+// decodeProgramObservation splits a stored program observation. result is nil
+// when content is not the whole outcome of a program.
+func decodeProgramObservation(stored string) (content string, result *toolpresentation.CommandResult, ok bool) {
+	receipt, content, ok := parseProgramObservation(stored)
+	if !ok {
+		return "", nil, false
+	}
+	if decoded, _, whole := toolpresentation.DecodeCommandResult(content, &receipt); whole {
+		result = &decoded
+	}
+	return content, result, true
+}
+
 // ProgramPublicationKey locates an unfinished publication.
 type ProgramPublicationKey struct {
 	SessionID string
 	ProgramID string
+	State     string
 }
 
 // ProgramProvenanceTarget binds the program's evidence and any shared chat custody.
 type ProgramProvenanceTarget struct {
 	SessionID     string
 	ChatSessionID string
-	ProjectDir    string
-	// WriterID is the session whose folder the paths start from, if that is
-	// not SessionID.
-	WriterID string `json:",omitempty"`
 }
 
-// PathSession is the session whose folder the provenance's paths start from.
-func (t ProgramProvenanceTarget) PathSession() string {
-	return cmp.Or(t.WriterID, t.SessionID)
+// AnnouncedUnpackFile records a file an archive extraction is about to write
+// together with its pre-extraction disk identity so recovery only records
+// origins for files that were actually created or replaced.
+type AnnouncedUnpackFile struct {
+	AbsPath            string     `json:"abs_path"`
+	File               OriginFile `json:"-"`
+	URLs               []string   `json:"urls"`
+	PreExists          bool       `json:"pre_exists,omitempty"`
+	PreDevIno          string     `json:"pre_dev_ino,omitempty"`
+	PreSize            int64      `json:"pre_size,omitempty"`
+	PreModTimeUnixNano int64      `json:"pre_mod_time_unix_nano,omitempty"`
 }
 
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes
 // observed during a command program run.
 type ProgramHTTPProvenance struct {
+	DirectWriteID    string `json:",omitempty"`
 	ProgramID        string
+	Tool             string `json:",omitempty"` // the tool that ran, when it is not command
 	UntrustedContent bool
-	ObservedURLs     []string
-	CustodyPaths     []string
-	CustodyTrees     []string
-	ClearedPaths     []string
+	ObservedURLs     []string // where the content in the output came from
+	Origins          []FileOrigin
+	AnnouncedFiles   []AnnouncedUnpackFile `json:",omitempty"`
+	// Origin is the result that placed the custody, when no program did.
+	Origin Origin `json:",omitzero"`
 }
 
-// BuildProgramHTTPRecord constructs an http_response ledger record for a command
-// program that observed external HTTP traffic or wrote external custody files.
-func BuildProgramHTTPRecord(roots CitationRoots, prov ProgramHTTPProvenance) Record {
-	if !prov.UntrustedContent && len(prov.ObservedURLs) == 0 && len(prov.CustodyPaths) == 0 {
-		return Record{}
+// WriteID identifies the journal for a command or a direct call.
+func (p ProgramHTTPProvenance) WriteID() string {
+	if p.ProgramID != "" {
+		return p.ProgramID
 	}
-	rec := Record{
-		Kind:             "http_response",
-		Shape:            ShapeSurfaceSnapshot,
-		Fidelity:         FidelityStructured,
-		Surface:          SurfaceHTTP,
-		SourceTool:       "command",
-		UntrustedContent: prov.UntrustedContent,
-		Custody:          FileCustody{External: len(prov.CustodyPaths) > 0},
-	}
-	for _, u := range prov.ObservedURLs {
-		rec.touchURL(u)
-	}
-	for _, p := range prov.CustodyPaths {
-		addRecordPath(roots, &rec, p, FidelityStructured)
-	}
-	if strings.TrimSpace(prov.ProgramID) != "" {
-		captureRecordBody(&rec, "program_id: "+strings.TrimSpace(prov.ProgramID))
-	}
-	return rec
+	return p.DirectWriteID
 }
 
-// BuildProgramTreeRecord constructs the custody record for directories a
-// command program filled from the network, such as a clone.
-func BuildProgramTreeRecord(roots CitationRoots, prov ProgramHTTPProvenance) Record {
-	if len(prov.CustodyTrees) == 0 {
-		return Record{}
+// FileOrigin records outside content even when its address is unknown.
+type FileOrigin struct {
+	File OriginFile
+	// Folder extends the origin to everything in the folder that has no nearer one.
+	Folder bool
+	// External marks content from outside the workspace even when no URL is named.
+	External bool `json:",omitempty"`
+	URLs     []string
+	// ObservedCustodySeqs records the per-session custody sequence number last
+	// observed when a local ("no outside origin") replacement was recorded, so
+	// publication skips clearing any origin recorded later for the same path.
+	ObservedCustodySeqs map[string]int `json:",omitempty"`
+}
+
+// IsExternal reports whether o records content from outside the workspace,
+// with or without a named address.
+func (o FileOrigin) IsExternal() bool {
+	return o.External || len(o.URLs) > 0
+}
+
+// Content returns o's external content state.
+func (o FileOrigin) Content() ExternalContent {
+	return ExternalContent{Held: o.IsExternal(), URLs: slices.Clone(o.URLs)}
+}
+
+// BuildProgramProvenanceRecordsForSession constructs the ledger records of one
+// command program for sessionID, stamping CoversUpTo on local ("no origin")
+// records from ObservedCustodySeqs[sessionID] so readers never let them cover
+// a concurrent newer origin record.
+func BuildProgramProvenanceRecordsForSession(sessionID string, prov ProgramHTTPProvenance) []Record {
+	var recs []Record
+	if prov.UntrustedContent || len(prov.ObservedURLs) > 0 {
+		rec := programHTTPRecord(prov, prov.ObservedURLs)
+		rec.UntrustedContent = prov.UntrustedContent
+		recs = append(recs, rec)
 	}
+	shared := map[string]int{}
+	for _, origin := range prov.Origins {
+		id := origin.File.identityFor(sessionID)
+		var covers *int
+		coversKey := ""
+		if sessionID != "" && origin.ObservedCustodySeqs != nil {
+			if obsSeq, ok := origin.ObservedCustodySeqs[sessionID]; ok {
+				v := obsSeq
+				covers = &v
+				coversKey = strconv.Itoa(obsSeq)
+			}
+		}
+		isExternal := origin.External || len(origin.URLs) > 0
+		// A record can hold one path of each name, so every root has its own.
+		key := strconv.FormatBool(origin.Folder) + "\n" + strconv.FormatBool(isExternal) + "\n" + id.RootID + "\n" + coversKey + "\n" + strings.Join(origin.URLs, "\n")
+		at, ok := shared[key]
+		if !ok {
+			rec := programLocalRecord(prov)
+			if isExternal {
+				rec = programHTTPRecord(prov, origin.URLs)
+				rec.Custody.External = true
+			}
+			rec.Custody.Tree = origin.Folder
+			rec.Custody.CoversUpTo = covers
+			at = len(recs)
+			shared[key] = at
+			recs = append(recs, rec)
+		}
+		recs[at].touchIdentity(id, FidelityStructured)
+	}
+	return recs
+}
+
+func programHTTPRecord(prov ProgramHTTPProvenance, urls []string) Record {
 	rec := Record{
 		Kind:       "http_response",
 		Shape:      ShapeSurfaceSnapshot,
 		Fidelity:   FidelityStructured,
 		Surface:    SurfaceHTTP,
-		SourceTool: "command",
-		Custody:    FileCustody{External: true, Tree: true},
+		SourceTool: cmp.Or(prov.Tool, "command"),
 	}
-	for _, u := range prov.ObservedURLs {
+	for _, u := range urls {
 		rec.touchURL(u)
 	}
-	for _, p := range prov.CustodyTrees {
-		addRecordPath(roots, &rec, p, FidelityStructured)
-	}
-	if strings.TrimSpace(prov.ProgramID) != "" {
-		captureRecordBody(&rec, "program_id: "+strings.TrimSpace(prov.ProgramID))
-	}
+	captureProgramID(&rec, prov.ProgramID)
 	return rec
 }
 
-// BuildProgramCustodyReplacementRecord constructs a whole-file local write record
-// when a command program overwrites or removes paths that previously held external custody.
-func BuildProgramCustodyReplacementRecord(roots CitationRoots, prov ProgramHTTPProvenance) Record {
-	if len(prov.ClearedPaths) == 0 {
-		return Record{}
-	}
-	rec := Record{
-		Kind:       "write",
-		Shape:      ShapeStructuredEvent,
-		Fidelity:   FidelityStructured,
-		SourceTool: "command",
-	}
-	for _, p := range prov.ClearedPaths {
-		addRecordPath(roots, &rec, p, FidelityStructured)
-	}
-	if strings.TrimSpace(prov.ProgramID) != "" {
-		captureRecordBody(&rec, "program_id: "+strings.TrimSpace(prov.ProgramID))
-	}
+// programLocalRecord replaces whatever origin its paths had with none.
+func programLocalRecord(prov ProgramHTTPProvenance) Record {
+	rec := Record{Kind: "write", Shape: ShapeStructuredEvent, Fidelity: FidelityStructured, SourceTool: cmp.Or(prov.Tool, "command")}
+	captureProgramID(&rec, prov.ProgramID)
 	return rec
+}
+
+func captureProgramID(rec *Record, programID string) {
+	if id := strings.TrimSpace(programID); id != "" {
+		captureRecordBody(rec, programIDField+id)
+	}
 }

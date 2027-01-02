@@ -36,9 +36,7 @@ func (t programOwnerTools) httpOperation(mutations *mutation.Owners) (command.Na
 	if err != nil {
 		return command.NativeOperation{}, err
 	}
-	// curl's unsupported forms refuse rather than run an installed curl
-	// outside the http_request owner.
-	return command.NativeOperation{Tool: owner.Operation(), ClosedForms: true, SecretSlots: owner.SecretSlots(), SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+	return command.NativeOperation{Tool: owner.Operation(), SecretSlots: owner.SecretSlots(), SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 		return owner.SelectMode(argv)
 	}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		prepared, err := owner.Prepare(mutation.Program{Paths: frame}, request)

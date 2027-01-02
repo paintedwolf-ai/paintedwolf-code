@@ -7,8 +7,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
-
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const HostFactNamespace = "paintedwolf"
@@ -95,6 +96,13 @@ var nextActionFlags = map[string]string{
 	"inspect_target":      "paintedwolf.purpose_inspect_target",
 }
 
+// deniedEffectFlags names each effect class a command was refused.
+var deniedEffectFlags = map[string]string{
+	string(toolcontract.CommandMutation):      "paintedwolf.denied_mutation",
+	string(toolcontract.CommandExternalExec):  "paintedwolf.denied_external_exec",
+	string(toolcontract.CommandNetworkEgress): "paintedwolf.denied_network_egress",
+}
+
 var toolPropertyFactNames = buildToolPropertyFactNames()
 
 func buildToolPropertyFactNames() map[string]bool {
@@ -175,6 +183,13 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.mcp_tool_removed"] = true
 		}
 	}
+	if classes, ok := data["class"].(string); ok {
+		for _, class := range strings.Split(classes, ", ") {
+			if flag, known := deniedEffectFlags[class]; known {
+				out[flag] = true
+			}
+		}
+	}
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {
 		out["paintedwolf.redirect"] = true
 	}
@@ -184,22 +199,24 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.secret_request_"+position] = true
 		}
 	}
+	if surface, _ := data["surface"].(string); surface == string(api.ApprovalSecretSurfaceComparison) {
+		out["paintedwolf.secret_comparison"] = true
+	}
 	if place, ok := data["secret_place"].(string); ok && place != "" {
 		switch place {
 		case "builtin_argument":
 			out["paintedwolf.secret_place_builtin_argument"] = true
 		case "path":
 			out["paintedwolf.secret_place_path"] = true
-		case "here_document":
-			out["paintedwolf.secret_place_here_document"] = true
+		case "found_text":
+			out["paintedwolf.secret_place_found_text"] = true
+		case "replacement":
+			out["paintedwolf.secret_place_replacement"] = true
 		case "redirect":
 			out["paintedwolf.secret_place_redirect"] = true
 		case "non_sink_option":
 			out["paintedwolf.secret_place_non_sink_option"] = true
 		}
-	}
-	if cmd, ok := data["native_command"].(string); ok && cmd == "printf" {
-		out["paintedwolf.secret_place_printf"] = true
 	}
 	if mode, ok := data["session_mode"].(string); ok && mode == "agent" {
 		out["paintedwolf.mode_denied"] = true
@@ -214,11 +231,6 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out[flag] = true
 		}
 	}
-	if operation, _ := out["paintedwolf.native_operation"].(string); operation != "" {
-		if form := CommandFormOf(operation); form != "" {
-			out["paintedwolf.command_form"] = form
-		}
-	}
 	return out
 }
 
@@ -227,29 +239,9 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 func FactsFromData(data map[string]any) map[string]any {
 	out := DiagnosticFactsFromData(data)
 	if tool, _ := data["tool"].(string); tool != "" {
-		PublishToolProperties(out, toolcontract.InvocationClassesOf(tool))
+		PublishToolProperties(out, recordrelations.InvocationClassesOf(tool))
 	}
 	return out
-}
-
-// CommandFormOf returns the single catalog command spelling for an operation
-// or form-tool id. Operations with several command forms (or none) have no
-// canonical spelling and map to "".
-func CommandFormOf(operation string) string {
-	operation = strings.TrimSpace(operation)
-	if operation == "" {
-		return ""
-	}
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		return ""
-	}
-	for _, disposition := range catalog.Tools {
-		if disposition.Tool == operation && len(disposition.CommandForms) == 1 {
-			return disposition.CommandForms[0]
-		}
-	}
-	return ""
 }
 
 func publishKey(key string) string {

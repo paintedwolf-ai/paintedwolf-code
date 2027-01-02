@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
@@ -30,13 +29,10 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 )
 
 // Dependencies holds the domain runtimes and services needed by boards.
@@ -59,7 +55,6 @@ type Dependencies struct {
 	GitRepoSets              *git.RepoSetCache
 	WorkersCfg               worker.WorkersConfig
 	TestSecretMatcher        *secretmatch.Matcher
-	DecodeCompleteLeg        workertools.CompleteLegDecoder
 	EnsureSecretCapabilities func() error
 }
 
@@ -108,8 +103,8 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	}
 	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 
-	r.deps.Sessions.Manager.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: r.Snapshot, Projects: r.deps.Storage.Projects}, board.DefaultInjectFormatter(), r.deps.Sessions.Manager.Promotion)
-	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Digests.ChangedSummary)
+	r.deps.Sessions.Manager.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: r.Snapshot, Projects: r.deps.Storage.Projects}, board.DefaultInjectFormatter())
+	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Changed.Summary)
 	r.deps.Sessions.Manager.Coordinator.Runtime.SetIncludeScanLegend(func() bool {
 		if r.deps.Settings.Service == nil || r.deps.Settings.Service.SecurityScanners == nil {
 			return true
@@ -117,21 +112,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return r.deps.Settings.Service.SecurityScanners.Effective().Enabled
 	})
 
-	if err := board.RegisterBoardTools(r.deps.Execution.Host.Registry, board.ToolDeps{
-		Builder:            r.Snapshot,
-		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
-		Findings:           func() findings.Store { return r.Findings },
-		RootSession:        r.rootSessionKey,
-		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
-		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
-		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
-		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
-	}); err != nil {
-		return fmt.Errorf("board tools: %w", err)
-	}
-	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
-		return fmt.Errorf("read_review tool: %w", err)
-	}
 	if r.deps.Sessions != nil && r.deps.Sessions.Manager != nil && r.deps.Sessions.Manager.Workers != nil && r.deps.Sessions.Manager.Workers.Workspaces != nil &&
 		r.deps.Workflows != nil && r.deps.Workflows.Manager != nil && r.deps.Workflows.Manager.Store != nil {
 		r.deps.Sessions.Manager.Workers.Workspaces.SetReviewAssignments(r.deps.Workflows.Manager.Store.Assignments)
@@ -274,10 +254,6 @@ func (r *Runtime) ProjectRootPaths(ctx context.Context) ([]string, error) {
 		out = append(out, project.RootPaths(&projects[i])...)
 	}
 	return out, nil
-}
-
-func (r *Runtime) rootSessionKey(ctx context.Context, sessionID string) string {
-	return sessiontree.RootID(ctx, r.deps.Storage.Sessions.Sessions, sessionID)
 }
 
 // addressOrigin maps how evidence knows an address onto what a retrieval

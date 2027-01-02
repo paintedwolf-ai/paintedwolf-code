@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -168,8 +169,10 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx := t.Context()
 	var store db.Handle
+	var sessions *sessionstore.Repositories
 	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
-		store = deps.Core.Store.DB()
+		sessions = deps.Core.Store
+		store = sessions.DB()
 	})
 	promotion := srv.Admin.Project.Promotion
 	requireSaved := func(id string) {
@@ -185,7 +188,7 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	healthy, _ := queuePromotion(t, srv, reg)
 
 	testutil.FailErr(t, "hold mutation gate", promotion.MutationGate.BeginMutation(gateBusy.ID))
-	session, err := promotion.Sessions.Chats.CreateForProject(ctx, sessionBusy.ID, wire.SessionPostureBuild)
+	session, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: sessionBusy.ID, Posture: wire.SessionPostureBuild}, sessionBusy.ID)
 	testutil.FailErr(t, "create session", err)
 	setStatus := func(status string) {
 		t.Helper()
@@ -707,8 +710,8 @@ func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
 	hook := &getHookRegistry{
 		Registry: reg,
 		onGet: func(got *project.Project) {
-			// Pause on the first Get after PromotionEngine.Create has stored destination A.
-			if got != nil && got.Promotion != nil {
+			// Pause before the mutation lock, while the queued save can still be canceled.
+			if got != nil && got.Promotion != nil && got.Promotion.Phase == project.PromotionQueued {
 				triggered := false
 				enterOnce.Do(func() {
 					triggered = true
@@ -733,8 +736,11 @@ func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
 	}
 
 	// Cancel destination A and queue destination B while request A is paused.
-	_, err = reg.CancelPromotion(t.Context(), p.ID)
-	testutil.FailErr(t, "cancel promotion A", err)
+	cancel := httptest.NewRecorder()
+	srv.ServeHTTP(cancel, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
+	if cancel.Code != http.StatusNoContent {
+		t.Fatalf("cancel promotion A: status %d, body %s", cancel.Code, cancel.Body.String())
+	}
 	_, err = project.NewPromotionEngine(reg, nil).Create(t.Context(), p.ID, destB, false)
 	testutil.FailErr(t, "queue promotion B", err)
 

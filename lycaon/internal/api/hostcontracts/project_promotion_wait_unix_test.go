@@ -44,11 +44,12 @@ func (w *projectWork) set(tasks ...wire.WorkerTask) {
 	w.tasks = tasks
 }
 
+// List answers like the store: without statuses it lists every task.
 func (w *projectWork) List(_ context.Context, _ string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(w.tasks), func(task wire.WorkerTask) bool {
-		return !slices.Contains(statuses, task.Status)
+		return len(statuses) > 0 && !slices.Contains(statuses, task.Status)
 	}), nil
 }
 
@@ -85,8 +86,12 @@ func newBusyProject(t *testing.T, opts ...contractfixture.TestDeps) *busyProject
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	b := &busyProject{T: t, work: &projectWork{}, settled: make(chan struct{}, 1), destination: t.TempDir()}
+	var sessions interface {
+		Create(context.Context, wire.CreateSessionRequest, string) (*wire.Session, error)
+	}
 	srv, reg := contractfixture.NewProjectOverlayTestServer(t, append(opts, func(deps *hostapi.Dependencies) {
 		b.store = deps.Core.Store.DB()
+		sessions = deps.Core.Store.Sessions
 	})...)
 	b.srv = srv
 	b.host = srv.Admin.Project.Promotion.Sessions
@@ -105,7 +110,7 @@ func newBusyProject(t *testing.T, opts ...contractfixture.TestDeps) *busyProject
 	testutil.FailErr(t, "create draft", err)
 	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
 	b.project = p
-	b.session, err = host.Chats.CreateForProject(t.Context(), p.ID, wire.SessionPostureBuild)
+	b.session, err = sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create chat", err)
 	return b
 }

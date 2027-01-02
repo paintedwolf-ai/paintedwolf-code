@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 var errQuietMatch = errors.New("quiet match")
@@ -105,7 +106,7 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 		}
 		if r.mode == modeFileList {
 			_ = reader.Close()
-			return inv.out.text(operand, "\n")
+			return inv.out.text(operand, r.nameEnd("\n"))
 		}
 		data, err := inv.readAll(reader)
 		_ = reader.Close()
@@ -116,7 +117,7 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 	}
 	e, err := r.walker.operand(operand, true)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err); ok {
 			if err := r.flushFiles(); err != nil {
 				return err
 			}
@@ -148,6 +149,18 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 	if implicit {
 		e.display = ""
 	}
+	if r.rg && r.mode == modeFileList {
+		if !multiple {
+			handled, err := r.tryRgFilesTypedPipeline(e)
+			if err != nil || handled {
+				return err
+			}
+		}
+		handled, err := r.newIndexedRgTraversal().run(e)
+		if err != nil || handled {
+			return err
+		}
+	}
 	return r.walk(e, map[[2]uint64]bool{})
 }
 
@@ -168,7 +181,7 @@ func (r *grepRun) walk(dir entry, ancestors map[[2]uint64]bool) error {
 	children, release, err := r.walker.children(dir, r.follow)
 	defer release()
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, displayOr(dir.display), err); ok {
 			if err := r.flushFiles(); err != nil {
 				return err
 			}
@@ -200,6 +213,9 @@ func (r *grepRun) walk(dir entry, ancestors map[[2]uint64]bool) error {
 				return err
 			}
 		case child.file():
+			if child.leavesOut() {
+				continue
+			}
 			if err := r.searchFile(child, r.forcedNames(true), true); err != nil {
 				return err
 			}
@@ -243,7 +259,7 @@ func (r *grepRun) noMatchIsSilent() bool {
 
 func (r *grepRun) searchFileLive(e entry, names, walked bool) error {
 	if r.mode == modeFileList {
-		return r.inv.out.text(e.display, "\n")
+		return r.inv.out.text(e.display, r.nameEnd("\n"))
 	}
 	if r.index.canPrune(r.inv, e) {
 		return r.searchNoMatch(e.display, names)
@@ -255,7 +271,7 @@ func (r *grepRun) searchUnpruned(e entry, names, walked bool) error {
 	checkBinary := r.rg && walked && r.selection.unrestricted < 3 && r.binaryMode != "text"
 	streamed, pin, err := r.inv.openWalkedPinnedStream(e, r.walker)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 			r.inv.fail(r.quietErrors, "%s: %s", e.display, reason)
 			return nil
 		}

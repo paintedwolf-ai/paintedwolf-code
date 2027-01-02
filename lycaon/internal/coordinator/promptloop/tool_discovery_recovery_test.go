@@ -15,11 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -231,7 +234,7 @@ func TestUnknownToolDiscoveryGuidanceRequiresProjectedCurrentCatalog(t *testing.
 func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	active := tools.NewMemoryActivation()
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"command", "request_tools"}, nil)}}
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"command", "request_tools"}, nil), TurnPrograms: toolreach.TableFromPrograms(func(string) bool { return true })}}
 	loop := discoveryRecoveryLoop(t, reg, active.Active)
 	rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "read", Args: map[string]any{"path": "a"}}, tctx, policycode.ToolNotOffered, nil)
 	data := toolrejection.AsToolReject(rejected).Data
@@ -239,8 +242,95 @@ func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	if data["tool_retired_to_command"] != true || !slices.Contains(forms, "cat") || data["tool_loadable"] != false {
 		t.Fatalf("retired facts = %+v", data)
 	}
-	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "task"}, tctx, policycode.ToolNotOffered, nil)
+	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "web_search"}, tctx, policycode.ToolNotOffered, nil)
 	if _, retired := toolrejection.AsToolReject(current).Data["tool_retired_to_command"]; retired {
 		t.Fatal("a current tool was reported as retired")
+	}
+}
+
+// A retired name whose work is a row now gets the command that does what the
+// call asked for, and only a command that this request can run.
+func TestRetiredToolNameReportsItsStatement(t *testing.T) {
+	database := recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	call := api.ToolCall{Name: "handoff_reserve", Args: map[string]any{"paths": []any{"a's.go"}, "agent": "w"}}
+	for _, tc := range []struct {
+		name               string
+		reads, runs        bool
+		command, described bool
+	}{
+		{"the request can run it", true, true, true, false},
+		{"it reads the table and cannot write the row", true, false, false, true},
+		{"it reads no records", false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRecordsDatabase(database).
+				WithRecordRelations(func(string, string) bool { return tc.reads }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return tc.runs })
+			tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "implement"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs}}
+			loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+			rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)
+			data := toolrejection.AsToolReject(rejected).Data
+			command, _ := data["tool_record_command"].(string)
+			schema, _ := data["tool_record_schema"].(string)
+			if data["tool_retired_to_records"] != true || data["tool_retired_to_command"] != false || (command != "") != tc.command || (schema != "") != tc.described {
+				t.Fatalf("facts = %+v", data)
+			}
+			if tc.command && (command != recordrelations.SQLiteCommand(database, "INSERT INTO path_reservations(path)\nVALUES ('a''s.go');") || !slices.Equal(data["tool_record_unplaced"].([]string), []string{"agent"})) {
+				t.Fatalf("command = %s\nwithout %v", command, data["tool_record_unplaced"])
+			}
+			// The reader copies the command out of the refusal.
+			if !strings.Contains(rejected.Copy["fix"], command) || !strings.Contains(rejected.Copy["fix"], schema) {
+				t.Fatalf("fix = %s", rejected.Copy["fix"])
+			}
+		})
+	}
+}
+
+// A worker that calls the tool which started workers is sent to its coordinator
+// and to no statement.
+func TestAWorkersCallToStartAWorkerNamesTheCoordinator(t *testing.T) {
+	programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+		WithRecordsDatabase(`"$db/records.db"`).
+		WithRecordRelations(func(string, string) bool { return true }).
+		WithDatabaseCommands(func(context.Context, []string) bool { return true })
+	for _, parent := range []string{"", "chat"} {
+		tctx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "s", ParentSessionID: parent, Agent: "implementer"},
+			Turn:     tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs},
+		}
+		loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+		call := api.ToolCall{Name: "worker_cancel", Args: map[string]any{"task_id": "parser"}}
+		data := toolrejection.AsToolReject(loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)).Data
+		worker := parent != ""
+		offered := data["tool_record_command"] != nil || data["tool_record_schema"] != nil
+		if (data["records_directs_workers"] == true) != worker || offered == worker {
+			t.Errorf("worker %t: facts = %+v", worker, data)
+		}
+	}
+}
+
+// A removed reading tool leads to its query on the folder that it read, or says
+// nothing of a query that this request cannot run.
+func TestRetiredReadingToolReportsItsQuery(t *testing.T) {
+	call := api.ToolCall{Name: "source_history", Args: map[string]any{"path": "a's.go", "mode": "mine"}}
+	for _, reads := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reads=%t", reads), func(t *testing.T) {
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRootDatabases(map[string]string{"r1": `"$db/app.db"`}).
+				WithRecordRelations(func(string, string) bool { return reads }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return true })
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: "s", Agent: "implement"},
+				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r1"},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs},
+			}
+			loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+			rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)
+			command, _ := toolrejection.AsToolReject(rejected).Data["tool_record_command"].(string)
+			if (command != "") != reads || !strings.Contains(rejected.Copy["fix"], command) {
+				t.Fatalf("command = %q in %q", command, rejected.Copy["fix"])
+			}
+		})
 	}
 }

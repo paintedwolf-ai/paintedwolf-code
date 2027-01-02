@@ -38,6 +38,9 @@ components:
         preview:
           x-go-pointer: true
           $ref: "#/components/schemas/ActionPreview"
+        host_note:
+          type: string
+          description: What the host says about the result, apart from the result's own text in the preview.
         links:
           type: array
           maxItems: 3
@@ -191,7 +194,7 @@ components:
           description: "worker: the worker's role."
         state:
           type: string
-          description: "worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state."
+          description: "worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state."
         used:
           type: integer
           format: int64

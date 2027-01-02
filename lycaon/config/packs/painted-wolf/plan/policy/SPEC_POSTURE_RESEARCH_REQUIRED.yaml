@@ -3,7 +3,7 @@ id: SPEC_POSTURE_RESEARCH_REQUIRED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SPEC_POSTURE_RESEARCH_REQUIRED"
 effect: block
 x-paintedwolf-audience:
@@ -15,7 +15,7 @@ message: Research still open — finish it before critics
 what: Critic tasks are blocked until research is satisfied and you have left research.
 cause: Research still open — finish it before critics
 why: Critic tasks are blocked while research is still open.
-fix: '{{ paintedwolf.next_steps }} On research, leave per Phase exit (host stamps research_satisfied). Continue expand, then approve, on the default path (optional critique returns when that path is available).'
+fix: 'Gather the facts the plan still needs. On research, leave per Phase exit (host stamps research_satisfied). Continue expand, then approve, on the default path (optional critique returns when that path is available).'
 instead: Finish research → leave research → expand
 x-paintedwolf-scenarios:
   - id: default
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: task
+      tool: command

@@ -12,7 +12,6 @@ featured: true
 initial_posture: spec
 agents:
   - { id: coordinator, tools: all, spawn: false }
-  - { id: plan-writer, tools: profile }
   - { id: repo-researcher, tools: profile }
   - { id: path-explorer, tools: profile }
   - { id: plan-reviewer, tools: profile }

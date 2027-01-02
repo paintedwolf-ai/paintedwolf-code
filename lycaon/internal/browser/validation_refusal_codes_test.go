@@ -84,7 +84,7 @@ func resolveTargetErr(req CaptureRequest) error {
 }
 
 func attachErr(ctx context.Context) error {
-	_, err := AttachCaptureFetch(ctx, nil, "", nil, nil)
+	_, err := AttachCaptureFetch(ctx, nil, "", nil, nil, nil)
 	return err
 }
 

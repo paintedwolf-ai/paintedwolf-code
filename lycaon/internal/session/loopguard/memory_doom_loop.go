@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
@@ -28,11 +29,8 @@ type doomLoopState struct {
 	responseID     string
 	beforeResponse responseCounts
 	// seenEffectSeq is the session effect sequence at this bucket's last attempt.
-	seenEffectSeq    int64
-	readDocumentID   string
-	pendingProgress  bool
-	seenProgressSeq  int64
-	progressRecovery progressRecovery
+	seenEffectSeq  int64
+	readDocumentID string
 }
 
 // sessionEffects tracks consecutive effectful calls. Read-only calls preserve the count.
@@ -40,8 +38,7 @@ type sessionEffects struct {
 	// seq counts effectful invocations in this session.
 	seq int64
 	// key is the doom-loop key of the most recent effectful invocation.
-	key         string
-	progressSeq int64
+	key string
 }
 
 // MemoryDoomLoopGuard keeps bounded per-session counters in memory.
@@ -57,7 +54,8 @@ type MemoryDoomLoopGuard struct {
 	states scopedstore.LRU[map[string]*doomLoopState]
 	// fruitless groups empty searches by question across scope changes.
 	fruitless scopedstore.LRU[map[string]int]
-	// codeRuns counts rejected responses by tool and code across argument changes.
+	// codeRuns counts rejected responses by tool and code across argument changes,
+	// since the tool last succeeded.
 	codeRuns scopedstore.LRU[map[string]rejectedResponses]
 	// effects distinguishes repetition from calls made after another mutation.
 	effects scopedstore.LRU[sessionEffects]
@@ -152,11 +150,9 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	st := sess[key]
 	if st != nil {
 		resolved := st.lastCode == policycode.ToolNotOffered.String() && offered ||
-			strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && st.progressRecovery.matches(args) ||
 			resolvedProgressCode != "" && st.lastCode == resolvedProgressCode
 		if st.lastCode == policycode.EditorDocumentReadRequired.String() && st.readDocumentID != "" {
-			basis, known := reads.Basis(st.readDocumentID)
-			resolved = known && basis.Revision > 0 && (basis.Whole || len(basis.Spans) > 0)
+			_, resolved = reads.Basis(st.readDocumentID)
 		}
 		if resolved {
 			delete(sess, key)
@@ -179,12 +175,8 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	return counts.count < DoomLoopMaxAttempts, counts.count, "", nil
 }
 
-// Pending progress retains its no-op history across unrelated mutations.
 func (g *MemoryDoomLoopGuard) supersededLocked(sessionID, key string, st *doomLoopState) bool {
 	effects, _ := g.effects.Load(sessionID)
-	if st.pendingProgress {
-		return effects.progressSeq > st.seenProgressSeq && effects.key != key
-	}
 	return effects.seq > st.seenEffectSeq && effects.key != key
 }
 
@@ -240,25 +232,21 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	}
 	st := sess[key]
 	if st == nil {
-		m, parseErr := progress.PrepareMutation(args)
-		terminal := parseErr == nil && mutationAllTerminal(m)
-		st = &doomLoopState{pendingProgress: strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && !terminal}
+		st = &doomLoopState{}
 		sess[key] = st
 	}
 	g.states.Store(sessionID, sess)
+	if failure == nil {
+		g.endCodeRunsLocked(sessionID, responseID, tool)
+	}
 	g.recordCodeRejectLocked(sessionID, responseID, tool, rejectCode)
 	if g.supersededLocked(sessionID, key, st) {
-		*st = doomLoopState{pendingProgress: st.pendingProgress}
+		*st = doomLoopState{}
 	}
 	effects, _ := g.effects.Load(sessionID)
 	st.seenEffectSeq = effects.seq
-	st.seenProgressSeq = effects.progressSeq
 	if mutated {
 		effects.seq++
-		if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) {
-			effects.progressSeq++
-			st.seenProgressSeq = effects.progressSeq
-		}
 		effects.key = key
 		st.seenEffectSeq = effects.seq
 		g.effects.Store(sessionID, effects)
@@ -267,10 +255,6 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	st.recordResponse(responseID, rejectCode)
 	if ignoredSuccess {
 		return nil
-	}
-	st.progressRecovery = progressRecovery{}
-	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) {
-		st.progressRecovery = progressRecoveryFromFailure(failure)
 	}
 	st.readDocumentID = ""
 	if rejectCode == policycode.EditorDocumentReadRequired.String() && failure != nil {
@@ -304,7 +288,8 @@ func doomLoopCodeKey(tool, code string) string {
 	return strings.ToLower(strings.TrimSpace(tool)) + "\x00" + strings.TrimSpace(code)
 }
 
-// CodeRejectResponses counts rejected responses up to the escalation threshold.
+// CodeRejectResponses counts rejected responses with no success in between, up to the
+// escalation threshold.
 func (g *MemoryDoomLoopGuard) CodeRejectResponses(sessionID, tool, code string) int {
 	if g == nil || strings.TrimSpace(code) == "" {
 		return 0
@@ -316,6 +301,22 @@ func (g *MemoryDoomLoopGuard) CodeRejectResponses(sessionID, tool, code string) 
 }
 
 type rejectedResponses map[string]struct{}
+
+// endCodeRunsLocked ends the tool's runs at a success: the rejections before it were
+// worked out. Those of the same response stay, since its calls cannot react to each
+// other. Caller holds mu.
+func (g *MemoryDoomLoopGuard) endCodeRunsLocked(sessionID, responseID, tool string) {
+	totals, _ := g.codeRuns.Load(sessionID)
+	for run, responses := range totals {
+		if !strings.HasPrefix(run, doomLoopCodeKey(tool, "")) {
+			continue
+		}
+		maps.DeleteFunc(responses, func(response string, _ struct{}) bool { return response != responseID })
+		if len(responses) == 0 {
+			delete(totals, run)
+		}
+	}
+}
 
 // Each response contributes once per tool and code. Caller holds mu.
 func (g *MemoryDoomLoopGuard) recordCodeRejectLocked(sessionID, responseID, tool, code string) {

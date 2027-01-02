@@ -5,11 +5,14 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/outsideaccess"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/definition"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -179,7 +182,7 @@ func (s *Analysis) HandleListProjectSourceSymbols(w http.ResponseWriter, r *http
 	fileID := strings.TrimSpace(query.Get("file_id"))
 	rawPath := query.Get("path")
 	rootID := strings.TrimSpace(query.Get("root_id"))
-	if fileID == "" && strings.TrimSpace(rawPath) == "" {
+	if fileID == "" && rawPath == "" {
 		s.responses.InvalidQueryParam(w, "path", "is required")
 		return
 	}
@@ -229,7 +232,7 @@ func (s *Analysis) HandleResolveProjectSourceDefinition(w http.ResponseWriter, r
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	pathQuery := strings.TrimSpace(req.Path)
+	pathQuery := req.Path
 	symbol := strings.TrimSpace(req.Symbol)
 	if pathQuery == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path is required")
@@ -239,17 +242,25 @@ func (s *Analysis) HandleResolveProjectSourceDefinition(w http.ResponseWriter, r
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "symbol is required")
 		return
 	}
-	excludeDirs := SearchDependencyPatterns()
-	if req.IncludeDependencies {
-		excludeDirs = nil
+	root, err := projectsource.SelectSourceRoot(p, strings.TrimSpace(req.RootID))
+	if err != nil {
+		s.writeSourceAnalysisError(w, r, err)
+		return
 	}
-	result, err := projectsource.ResolveProjectSourceDefinitions(r.Context(), p, projectsource.SourceDefinitionRequest{
-		RootID:      strings.TrimSpace(req.RootID),
-		Path:        pathQuery,
-		Symbol:      symbol,
-		Line:        req.Line,
-		ExcludeDirs: excludeDirs,
-	}, declarationSearchIn(nil, nil, nil, req.IncludeDependencies))
+	unsaved, err := s.unsavedText(r.Context(), p, root.ID)
+	if err != nil {
+		s.writeSourceAnalysisError(w, r, err)
+		return
+	}
+	result, err := definition.Resolve(r.Context(), sourcecatalog.Process(), definition.Question{
+		Project: p,
+		RootID:  root.ID,
+		Path:    pathQuery,
+		Name:    symbol,
+		Line:    req.Line,
+		Column:  req.Column,
+		Unsaved: unsaved,
+	}, declarationsNamed(p, root.ID, req.IncludeDependencies))
 	if err != nil {
 		s.writeSourceAnalysisError(w, r, err)
 		return

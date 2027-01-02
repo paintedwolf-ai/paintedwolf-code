@@ -58,11 +58,20 @@ func newExecutionStack(t *testing.T) (*session.Host, *SQLQueue, *LocalWorkerExec
 	wireExecutionCloseoutPolicy(t, mgr)
 	cfg := DefaultWorkersConfig()
 	queue.SetWorkersConfig(cfg)
-	exec := NewLocalWorkerExecutor(mgr.Workers, queue, mgr.Workspace, mgr.Submissions, mgr.Runner.Transcript, mgr.Runner.Execution, mgr.Workers.Cancel, mgr.Workers.Cancellations)
+	exec := NewLocalWorkerExecutor(mgr.Workers, queue, mgr.Workspace, mgr.Submissions, mgr.Runner.Transcript, mgr.Runner.Execution, mgr.WorkerRecords, mgr.Workers.Cancellations)
 	exec.SetPromptInjects(promptstest.InjectRenderer(t))
 	poller := NewLocalWorkerPoller(queue, queue.reads, exec, cfg, discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
 	return mgr, queue, exec, poller
+}
+
+func createParentSession(t *testing.T, queue *SQLQueue, posture api.SessionPosture) *api.Session {
+	t.Helper()
+	parent, err := store.NewSQL(queue.store.db.(db.ReadHandle)).Sessions.Create(t.Context(), api.CreateSessionRequest{
+		ProjectID: testdbseed.DefaultProjectID, Posture: posture,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	return parent
 }
 
 func TestCancelMidRun(t *testing.T) {
@@ -185,12 +194,11 @@ func (c *countingExecutor) Execute(ctx context.Context, task api.WorkerTask, run
 
 func TestParentMessageCapAfterWorkers(t *testing.T) {
 	mgr, queue, _, poller := newExecutionStack(t)
-	poller.Outcomes = &SessionOutcomeBridge{Results: mgr.Workers.Results}
+	poller.Outcomes = NewOutcomeDelivery(queue, queue.reads, &SessionOutcomeBridge{Results: mgr.Workers.Results})
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
-	testutil.FailErr(t, "mgr.Create failed", err)
+	parent := createParentSession(t, queue, api.SessionPostureOrchestrate)
 	pollCtx, stopPolling := context.WithCancel(t.Context())
 	polled := make(chan struct{})
 	go func() {

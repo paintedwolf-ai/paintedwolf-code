@@ -1,8 +1,10 @@
 package toolcontract
 
 import (
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
@@ -12,13 +14,13 @@ type ResourcePresence struct {
 	CommandJobs bool
 	Terminals   bool
 	Pages       bool
-	HeldCalls   bool
-	Watches     bool
 }
 
 var (
 	familyOf        = map[string]string{}
 	resourceControl = map[string]bool{}
+	// startedControls lists the controls of every resource a launcher starts.
+	startedControls = map[string][]string{}
 )
 
 func init() {
@@ -32,12 +34,22 @@ func init() {
 			resourceControl[name] = true
 		}
 	}
+	for _, fact := range slices.Sorted(maps.Keys(compiledResourceLaunchers)) {
+		for _, launcher := range compiledResourceLaunchers[fact] {
+			startedControls[launcher] = append(startedControls[launcher], compiledResourceImplied[fact]...)
+		}
+	}
 }
 
-// ResourceControl reports a tool that acts only on one kind of live resource
-// and arrives with it, such as terminal_send for an open terminal.
+// ResourceControl reports a tool that acts only on one kind of live resource,
+// such as terminal_send on an open terminal.
 func ResourceControl(name string) bool {
 	return resourceControl[strings.TrimSpace(name)]
+}
+
+// StartsResourceOf reports whether launcher starts a resource control acts on.
+func StartsResourceOf(launcher, control string) bool {
+	return slices.Contains(startedControls[strings.TrimSpace(launcher)], strings.TrimSpace(control))
 }
 
 // IsCatalog reports whether name has a compiled stock contract.
@@ -46,10 +58,25 @@ func IsCatalog(name string) bool {
 	return ok
 }
 
+// WritesDeclaredPaths reports whether a tool writes the paths its own arguments
+// name. Any other tool names them to read.
+func WritesDeclaredPaths(name string) bool {
+	_, ok := compiledMutatesPath[strings.TrimSpace(name)]
+	return ok
+}
+
 // MutatesContent reports tools whose arguments carry model-authored file content.
 func MutatesContent(name string) bool {
 	_, ok := compiledMutatesContent[strings.TrimSpace(strings.ToLower(name))]
 	return ok
+}
+
+// ReviewNameCovers reports whether a saved review rule naming ruleTool covers a
+// content change by tool. The operations that changed part of a file are
+// retired. A rule for one covers every content change, because the same change
+// now runs as another tool.
+func ReviewNameCovers(ruleTool, tool string) bool {
+	return ruleTool == tool || ClassesOf(ruleTool).Has(ClassPartialFileChange)
 }
 
 // FamilyOf returns the control family that contains name.
@@ -91,7 +118,8 @@ func ContractNames() []string {
 	return out
 }
 
-// ExpandFamilies grants every member of a family when any member is listed.
+// ExpandFamilies grants every member of a family when any member is listed, and
+// a launcher's controls with the launcher.
 func ExpandFamilies(names []string) []string {
 	seen := make(map[string]struct{}, len(names))
 	out := make([]string, 0, len(names))
@@ -108,6 +136,9 @@ func ExpandFamilies(names []string) []string {
 	}
 	for _, name := range names {
 		add(name)
+		for _, control := range startedControls[strings.TrimSpace(name)] {
+			add(control)
+		}
 		if family, ok := FamilyOf(name); ok {
 			for _, member := range compiledFamilies[family] {
 				add(member)
@@ -120,20 +151,11 @@ func ExpandFamilies(names []string) []string {
 // Implied returns the control tools required by live resources.
 func Implied(presence ResourcePresence) []string {
 	var facts []string
-	if presence.CommandJobs {
-		facts = append(facts, nativemanifest.ResourceFactCommandJobs)
-	}
 	if presence.Terminals {
 		facts = append(facts, nativemanifest.ResourceFactTerminals)
 	}
 	if presence.Pages {
 		facts = append(facts, nativemanifest.ResourceFactPages)
-	}
-	if presence.HeldCalls {
-		facts = append(facts, nativemanifest.ResourceFactHeldCalls)
-	}
-	if presence.Watches {
-		facts = append(facts, nativemanifest.ResourceFactWatches)
 	}
 	var out []string
 	seen := map[string]struct{}{}
@@ -145,27 +167,6 @@ func Implied(presence ResourcePresence) []string {
 			seen[member] = struct{}{}
 			out = append(out, member)
 		}
-	}
-	return out
-}
-
-// AppendImplied expands listed names, then adds resource-implied control tools.
-func AppendImplied(names []string, presence ResourcePresence) []string {
-	out := ExpandFamilies(names)
-	seen := make(map[string]struct{}, len(out))
-	for _, name := range out {
-		seen[name] = struct{}{}
-	}
-	for _, name := range Implied(presence) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
 	}
 	return out
 }
@@ -206,10 +207,14 @@ func ChangesFiles(name string) bool {
 // InvocationClasses are the class facts published for one invoked tool. OAR
 // facts and workflow conditions both read them, so the two always agree.
 type InvocationClasses struct {
-	Task, Delegation, State, Handoff bool
-	Python, Program                  bool
-	PayloadChunkable                 bool
-	ChangesFiles                     bool
+	Task, Delegation, State bool
+	Python, Program         bool
+	// StartsRound starts a round of a worker.
+	StartsRound bool
+	// WritesContent carries text that becomes the content of a file.
+	WritesContent    bool
+	PayloadChunkable bool
+	ChangesFiles     bool
 }
 
 // InvocationClassesOf derives the class facts of name from its contract and
@@ -221,12 +226,47 @@ func InvocationClassesOf(name string) InvocationClasses {
 		Delegation: classes.Has(ClassDelegation),
 		Python:     classes.Has(ClassPythonExecution),
 		Program:    classes.Has(ClassProgramExecution),
+
+		StartsRound:   classes.Has(ClassStartsWorkerRound),
+		WritesContent: MutatesContent(name),
 	}
 	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
-		out.State = contract.Owner == OwnerWorkflowState
-		out.Handoff = contract.Owner == OwnerHandoff
 		out.PayloadChunkable = contract.ChunkablePayload
 		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}
 	return out
 }
+
+// CanChangeFiles reports whether a reader that holds these tools can change
+// project files.
+func CanChangeFiles(holds func(tool string) bool, effects CommandEffects) bool {
+	return len(FileChangingTools(holds, effects)) > 0
+}
+
+// FileChangingTools are the held tools that can change project files. command
+// and python do so only with the mutation effect, and a terminal only where its
+// program may start.
+func FileChangingTools(holds func(tool string) bool, effects CommandEffects) []string {
+	var out []string
+	for _, tool := range workerBranchTools() {
+		if (tool == ToolCommand || tool == ToolPython) && !effects.Allows(commandEffectBit(CommandMutation)) {
+			continue
+		}
+		if IsClass(tool, ClassTerminalProgram) && !effects.Allows(commandEffectBit(CommandExternalExec)) {
+			continue
+		}
+		if holds(tool) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// workerBranchTools are the tools that need a private branch in a worker.
+var workerBranchTools = sync.OnceValue(func() []string {
+	cfg, err := nativemanifest.Load()
+	if err != nil {
+		return nil
+	}
+	return cfg.WorkerBranchTools()
+})

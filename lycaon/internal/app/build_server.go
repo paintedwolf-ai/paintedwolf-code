@@ -2,9 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/api"
@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
+	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -45,14 +46,13 @@ import (
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
-	"github.com/lycaon/lycaon/internal/workerops"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func (b *serveBuilder) wireRuntimeServices() error {
 	b.events.Publisher.Board = b.boards.Snapshot
 	b.interactions = *interactions.New(b.events.Publisher, b.startup.resources)
-	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
+	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
@@ -61,7 +61,6 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	}
 	b.sessions.Manager.SetBackgroundRegistry(b.interactions.Processes)
 	wireProcessOutputWatchProducer(b, b.watchStore())
-	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
@@ -73,7 +72,7 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 	b.sessions.Manager.SetEventPublisher(b.events.Publisher)
 	b.workerRuntime.Queue.SetEventPublisher(b.events.Publisher)
 	releaseObservers := observations.Bind(b.events.Publisher, b.boards.RepoProvider, b.providers.Service)
-	b.startup.resources.Track("runtime-observers", 22, releaseObservers)
+	b.startup.resources.TrackInput("runtime-observers", 22, releaseObservers)
 	return nil
 }
 
@@ -91,7 +90,7 @@ func (b *serveBuilder) wireServer() error {
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
-		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
+		Checkpoints: b.sessions.Checkpoints, ReviewSkips: b.sessions.ReviewSkips, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
@@ -108,6 +107,7 @@ func (b *serveBuilder) wireServer() error {
 		MCP: b.server.MCP, WebResearch: b.boards.WebRuntime, WebDiscoverer: b.boards.WebDiscoverer, WebIndex: b.storage.WebIndex}, Harness: api.HarnessDependencies{ManualLLM: b.providers.Manual, HarnessWorkers: b.worker.harnessWorkers}}
 	if commands := b.execution.Host.Commands; commands.PortablePython() != nil {
 		deps.Core.PythonEvidence = commands
+		b.sessions.Manager.Chats.SetSettlements(commands.PortablePython())
 	}
 	if b.security.Authority != nil {
 		deps.Approvals.Authority.AuthzRecorder = b.security.Authority.Recorder
@@ -134,7 +134,7 @@ func (b *serveBuilder) wireServer() error {
 			},
 		},
 	})
-	b.startup.resources.Track("project-liveness", 85, func(context.Context) error {
+	b.startup.resources.TrackInput("project-liveness", 85, func(context.Context) error {
 		b.server.ProjectLiveness.Close()
 		return nil
 	})
@@ -164,7 +164,10 @@ func (b *serveBuilder) wireServer() error {
 	if err != nil {
 		return fmt.Errorf("extension subsystem owner: %w", err)
 	}
-	deps.Extensions.ExtensionScanners = scan.RequirementChecker{ModuleRoot: b.catalog.ModuleRoot, HomeDir: homeDir}
+	deps.Extensions.ExtensionScanners = scan.RequirementChecker{
+		ModuleRoot: b.catalog.ModuleRoot, HomeDir: homeDir,
+		ProjectApplies: b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects).PathApplies,
+	}
 	b.server.HistoryStorage = historyretention.New(b.storage.Database, b.storage.Path, b.boards.Visual)
 	deps.External.HistoryStorage = b.server.HistoryStorage
 	// HTTP and SSE share one attention source.
@@ -204,7 +207,7 @@ func (b *serveBuilder) wireServer() error {
 		return nil
 	})
 	watch := b.server.Server.Sources.Watch
-	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
+	b.startup.resources.TrackInput("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
 	return registerServerHooks(b, extensionJournal, readinessProbes)
 }
 
@@ -233,6 +236,9 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if b.workerRuntime != nil {
 		b.server.Server.Admin.Project.Sandboxes.SettleWorker = b.workerRuntime.SandboxSettler()
 		b.server.Server.Admin.Project.Sandboxes.Records = b.workerRuntime.Records
+		b.sessions.Manager.Workers.Summaries.SetProgramsLeft(func(task *wire.WorkerTask) bool {
+			return b.workerRuntime.Workspace.ProgramsLeft(task.WorkspaceRoot)
+		})
 		if err := b.registerRecovery(bootrecovery.Entry{
 			Name: "worker-views", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 			Run: b.workerRuntime.RecoverWorkerViews,
@@ -245,11 +251,27 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		}); err != nil {
 			return err
 		}
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name: "scratch-handovers", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			After: []string{"held-worker-jobs"}, Run: func(ctx context.Context) error {
+				return b.sessions.Scratch.SweepHandovers(ctx, b.workerRuntime.Tasks.HandoverLeft)
+			},
+		}); err != nil {
+			return err
+		}
 	}
 	// Serve recovery begins after runtime gates are sealed.
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "prompt-submissions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
-		Run: b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
+		// A next turn would take the place of one that still lacks its closeout.
+		After: []string{"answered-turns"},
+		Run:   b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "scan-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.scanning.Requests.Recover,
 	}); err != nil {
 		return err
 	}
@@ -280,6 +302,14 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	}); err != nil {
 		return err
 	}
+	// Chats are told of a removal before the serve phase starts turns in them, and
+	// after the calls that a stopped turn left open have ended.
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "project-removals", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		After: []string{"tool-invocations", "session-turns"}, Run: b.server.Server.Admin.Project.Removal.ResumeRemovals,
+	}); err != nil {
+		return err
+	}
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "source-file-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		After: []string{"source-mutations", "editor-documents"}, Run: b.server.Server.Sources.Mutations.RecoverFileOperations,
@@ -302,10 +332,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
-			if err := extpacks.RecoverMetaPackTransactions(ctx); err != nil {
-				return err
-			}
-			return extensionJournal.Recover(ctx, owner.Publisher, owner.Events)
+			return errors.Join(extpacks.RecoverMetaPackTransactions(ctx), extensionJournal.Recover(ctx, owner.Publisher, owner.Events))
 		},
 	}); err != nil {
 		return err
@@ -350,8 +377,8 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects, documentcore.New)
-	if b.worker.merge != nil {
-		b.worker.merge.Documents = editorDocuments
+	if b.workerRuntime.Merge != nil {
+		b.workerRuntime.Merge.Documents = editorDocuments
 	}
 	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
 	if err := b.registerRecovery(bootrecovery.Entry{
@@ -393,6 +420,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(NewEditorDocumentsAdapter(editorDocuments))
 	b.wireRecordReaders()
+	if b.sessions.Manager.Coordinator.Workers != nil {
+		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -417,7 +447,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	orchDeps := orchestration.OrchestratorDeps{
 		Workers:   b.workerRuntime.Topology,
 		Agents:    b.agents.Registry,
-		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases},
+		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases, UnreadWaits: b.workflows.Manager.UnreadWaits},
 		Catalog:   extpacks.CatalogForConsumers,
 	}
 	if b.startup.cfg.TestOrchestrator != nil {
@@ -430,7 +460,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	if err := b.sessions.Manager.Workers.Results.ValidateWorkflow(); err != nil {
 		return err
 	}
-	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Loop: b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: b.sessions.Manager.Workers.Results, State: b.sessions.Manager.Workers.State, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
+	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Results: b.sessions.Manager.Workers.Results}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {
@@ -442,70 +472,11 @@ func (b *serveBuilder) wireOrchestrator() error {
 		executor = scripted
 	}
 	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
+	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
-	b.worker.poller.Quiet = b.quietRounds()
-	b.worker.poller.Blocked = b.blockedPrerequisites()
-	b.worker.poller.Parked = b.wakeParkedWorker
+	b.worker.poller.Quiet = newQuietRounds(b.storage.Database, b.workerRuntime.Tasks, b.sessions, b.worker.cfg)
+	b.worker.poller.Blocked = newBlockedPrerequisites(b.storage.Database, b.sessions)
 	return nil
-}
-
-// blockedPrerequisites lists waiting jobs whose prerequisite can no longer be
-// met, for their coordinators' attention.
-func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
-	queries := db.New(b.storage.Database)
-	return &worker.BlockedPrerequisites{
-		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			out := make([]worker.BlockedPrerequisite, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Jobs:   b.workerRuntime.Tasks,
-		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
-	}
-}
-
-// quietRounds measures working rounds against their turns' durable progress.
-func (b *serveBuilder) quietRounds() *worker.QuietRounds {
-	queries := db.New(b.storage.Database)
-	quiet := &worker.QuietRounds{
-		Jobs: func(ctx context.Context) ([]wire.WorkerTask, error) {
-			return b.workerRuntime.Tasks.List(ctx, "", wire.WorkerStatusPending, wire.WorkerStatusRunning)
-		},
-		Progress: func(ctx context.Context, childSessionID string) (time.Time, error) {
-			raw, err := queries.GetLatestTurnProgressForSession(ctx, childSessionID)
-			if err != nil || raw == "" {
-				return time.Time{}, err
-			}
-			return db.ParseTime(raw)
-		},
-		PauseEnded: func(ctx context.Context, runID string) time.Time {
-			raw, err := queries.GetLatestWorkflowResumeAt(ctx, runID)
-			if err != nil || raw == "" {
-				return time.Time{}
-			}
-			at, err := db.ParseTime(raw)
-			if err != nil {
-				return time.Time{}
-			}
-			return at
-		},
-		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
-		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
-		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Tasks.Get, *task)
-			return err == nil && pending
-		},
-	}
-	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {
-		quiet.AwaitingApproval = func(ctx context.Context, childSessionID string) bool {
-			pending, err := checkpoints.ListPending(ctx, childSessionID, nil)
-			return err == nil && len(pending) > 0
-		}
-	}
-	return quiet
 }
 
 func (b *serveBuilder) serveApp() *ServeApp {
@@ -585,12 +556,12 @@ func restoreWorkerDrafts(b *serveBuilder, ctx context.Context) error {
 	if b.workerRuntime == nil || b.workerRuntime.Promotions == nil {
 		return nil
 	}
-	pending, err := b.workerRuntime.Promotions.ListPendingOverlays(ctx)
+	landable, err := b.workerRuntime.Promotions.ListLandableOverlays(ctx)
 	if err != nil {
 		return err
 	}
-	jobs := make([]agentpresence.ReadyJob, 0, len(pending))
-	for _, job := range pending {
+	jobs := make([]agentpresence.ReadyJob, 0, len(landable))
+	for _, job := range landable {
 		if job.ParentSessionID != "" {
 			jobs = append(jobs, agentpresence.ReadyJob{ChatSessionID: job.ParentSessionID, JobID: job.JobID})
 		}

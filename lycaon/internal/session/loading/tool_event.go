@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,6 +50,11 @@ func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx 
 	} else {
 		turnLoadLog.Warn("tool event has no request reader; skills withheld", "session_id", sess.ID, "tool", tool)
 		roster = nil
+	}
+	if sess.IsWorkerChild() {
+		ctx = toolpolicy.WithPythonSource(ctx, toolcontract.PythonSource{
+			Worker: true, OnBranch: tctx.Source.WorkerBranchRoot != "", ReadOnly: tctx.Source.ReadOnly,
+		})
 	}
 	card := turnload.ToolCard{Name: tool, Description: m.toolDescription(ctx, sess, tctx.Identity.Agent, tctx.Turn.TurnSurfaceID, tool)}
 	finishDeciding := m.beginDeciding(ctx, sess, sess.ID, api.TurnLoadTriggerToolEvent, tctx.Identity.ToolCallID)
@@ -139,7 +145,12 @@ func (m *Service) toolDescription(ctx context.Context, sess *api.Session, profil
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
-	for _, meta := range policy.ListForPrompt(listCtx, sess, profileID) {
+	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		turnLoadLog.Warn("tool description unreadable", "session_id", sess.ID, "tool", tool, "error", err)
+		return ""
+	}
+	for _, meta := range metas {
 		if meta.Name == tool {
 			return meta.Description
 		}

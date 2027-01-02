@@ -3,17 +3,17 @@ id: MID_TURN_NOTE_INVALID_SYNTAX
 kind: invariant
 on: coordinator.mid_turn_note
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation]
+requires_facts: [paintedwolf.mid_turn_repair_moot, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation]
 when: paintedwolf.reject_observation == "mid_turn_note_invalid_syntax"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
-message: A mid-turn citation node was malformed and the text was withheld.
-what: '[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation or directive node(s) could not be read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
-cause: 'A reserved bracket form was malformed, unterminated, too long, or a repair directive outside an active repair, or the response was only JSON. Updates are Markdown text.'
-why: 'Unpublished draft: the user has not received this text as an assistant update. The tools in this response already ran and their results appear above; do not re-run them.'
-fix: 'Correct the named node. Write literal syntax as inline code so it stays text. Continue from the tool results above without re-running completed tool calls. Publish a brief update with valid inline citations, or include the relevant explanation in your final reply.'
-instead: 'Branch on Code MID_TURN_NOTE_INVALID_SYNTAX; continue from the tool results above and correct the node without re-running completed tool calls'
+message: A citation node or repair directive beside tool calls could not be used.
+what: '{% if paintedwolf.mid_turn_repair_moot %}[HOST: REPAIR NOT APPLIED] {{ paintedwolf.offender_count }} directive(s) changed nothing: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% else %}[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation or directive node(s) could not be read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% endif %}'
+cause: '{% if paintedwolf.mid_turn_repair_moot %}A call beside them may have changed something, so the host dropped the kept answer they correct.{% else %}A reserved bracket form was malformed, unterminated, too long, or a repair directive outside an active repair, or the response was only JSON. Updates are Markdown text.{% endif %}'
+why: '{% if paintedwolf.mid_turn_repair_moot %}The user has not received that answer. The results above say which calls ran; do not repeat those.{% else %}Unpublished draft: the user has not received this text as an assistant update. The results above say which of the calls beside it ran. Do not repeat a call that ran.{% endif %}'
+fix: '{% if paintedwolf.mid_turn_repair_moot %}Write the answer anew from the results above, with inline citations.{% else %}Correct the named node. Write literal syntax as inline code so it stays text. Continue from the tool results above without re-running completed tool calls. Publish a brief update with valid inline citations, or include the relevant explanation in your final reply.{% endif %}'
+instead: '{% if paintedwolf.mid_turn_repair_moot %}Write the answer anew instead of correcting the dropped one{% else %}Continue from the tool results above and correct the node without re-running completed tool calls{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -21,3 +21,10 @@ x-paintedwolf-scenarios:
       offender_count: 1
       offenders_omitted: 0
       offenders_sample: '[read#3:9-2]'
+  - id: repair_moot
+    vars:
+      session_role: 'coordinator'
+      mid_turn_repair_moot: true
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: '[cite: c1 => read#3:2-9]'

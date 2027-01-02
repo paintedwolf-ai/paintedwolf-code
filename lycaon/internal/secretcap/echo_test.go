@@ -31,7 +31,7 @@ func TestReferenceEchoesRewritesEveryEncodedEcho(t *testing.T) {
 		{"json-in-json", string(nested), `"token=` + ref + `"`},
 		{"base64", "b64 " + base64.StdEncoding.EncodeToString([]byte(value)), "b64 " + ref},
 		{"base64url", base64.RawURLEncoding.EncodeToString([]byte(value)), ref},
-		{"basic-embedded", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+value)), "Authorization: Basic ***"},
+		{"basic-embedded", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+value)), "Authorization: Basic dXNl***"},
 		{"escaped-newline", `line\n` + base64.StdEncoding.EncodeToString([]byte(value)), `line\n` + ref},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,5 +69,32 @@ func TestReferenceEchoesInRewritesStructuredStrings(t *testing.T) {
 	}
 	if strings.Count(string(encoded), secretmatch.ReferenceToken(id)) != 3 {
 		t.Errorf("structured echoes were not written as references: %s", encoded)
+	}
+}
+
+// A diff or an excerpt shows the lines of a value one by one. They are hidden
+// too, and an edited review does not save what stands in their place.
+func TestLinesOfAValueAreHiddenAlone(t *testing.T) {
+	t.Parallel()
+	const id = "9451ac87-2ef0-4647-b55d-92fda6921ec9"
+	const value = "-----BEGIN SYNTHETIC-----\nfirst/PartA1b2C3+\nsecond PartE5f6G7\n-----END SYNTHETIC-----\n"
+	r := &Resolution{values: map[string]resolvedValue{id: {id: id, value: value}}}
+	ref := secretmatch.ReferenceToken(id)
+	for name, shown := range map[string]string{
+		"diff":        "@@ -0,0 +1,4 @@\n+" + strings.ReplaceAll(value, "\n", "\n+"),
+		"head":        strings.Join(strings.SplitAfter(value, "\n")[:3], ""),
+		"grep":        "key.pem:2:first/PartA1b2C3+",
+		"percent":     "?q=" + url.QueryEscape("first/PartA1b2C3+") + "&r=" + strings.ReplaceAll(url.QueryEscape("second PartE5f6G7"), "+", "%20"),
+		"numbered":    "     2\tfirst/PartA1b2C3+\n     3\tsecond PartE5f6G7",
+		"crlf":        strings.ReplaceAll(value, "\n", "\r\n"),
+		"json string": `"first/PartA1b2C3+\nsecond PartE5f6G7"`,
+	} {
+		exposure.Absent(t, r.ReferenceEchoes(shown), "PartA1b2C3", "PartE5f6G7")
+		if got, err := r.RestoreReviewed(r.ReferenceEchoes(shown)+" edited", shown); err != nil || got != shown+" edited" {
+			t.Errorf("%s: an edit beside the hidden lines did not bring them back: %v", name, err)
+		}
+	}
+	if got := r.ReferenceEchoes("tls:\n" + value + "port: 1"); got != "tls:\n"+ref+"port: 1" {
+		t.Errorf("the whole value became %q", got)
 	}
 }

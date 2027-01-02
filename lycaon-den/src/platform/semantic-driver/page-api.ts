@@ -26,6 +26,12 @@ declare global {
   }
 }
 
+/** `waited_ms` is how much of `timeout_ms` the document before this one already used. */
+export interface WaitBudget {
+  timeout_ms?: number;
+  waited_ms?: number;
+}
+
 /** What an aim needs from its target before the host sends input to the point. */
 export type AimRequirement = "receive" | "visible";
 
@@ -33,14 +39,17 @@ export interface LycaonDriverApi {
   state(): Json;
   snapshot(): Json;
   /** Finds, reveals, and hit-tests a target; the host dispatches trusted input at `point`. */
-  aim(opts: TargetOpts & { require?: AimRequirement; timeout_ms?: number }): Promise<Json>;
+  aim(opts: TargetOpts & WaitBudget & { require?: AimRequirement }): Promise<Json>;
   /** Aims at a fillable field: an input, textarea, or editable region, or one nested in the target. */
-  aimField(opts: TargetOpts & { timeout_ms?: number }): Promise<Json>;
+  aimField(opts: TargetOpts & WaitBudget): Promise<Json>;
   /** Selects the focused field's contents so typed input replaces them. */
   selectFocusedContents(): Json;
   /** The focused field and its current value. */
   focusedField(): Json;
-  select(opts: TargetOpts & { value: string; timeout_ms?: number }): Promise<Json>;
+  /** Waits until a select step's target is on the page. */
+  awaitSelect(opts: TargetOpts & WaitBudget): Promise<Json>;
+  /** Selects an option now: with no wait in it, its answer is out before a page it navigates is gone. */
+  select(opts: TargetOpts & { value: string }): Json;
   /** Pointer reach for each selector's single match, for geometry reports. */
   reach(opts: { selectors: string[] }): Json;
   /** Starts recording what the next drive step changes on the page. */
@@ -50,8 +59,8 @@ export interface LycaonDriverApi {
   /** Streams timeline telemetry through a host binding until stopped or the document unloads. */
   startRecording(opts: RecordOptions): Json;
   stopRecording(): Json;
-  waitFor(opts: { selector?: string; text?: string; gone?: boolean; timeout_ms?: number }): Promise<Json>;
-  waitIdle(opts?: { timeout_ms?: number; settle_ms?: number }): Promise<Json>;
+  waitFor(opts: { selector?: string; text?: string; gone?: boolean } & WaitBudget): Promise<Json>;
+  waitIdle(opts?: WaitBudget & { settle_ms?: number }): Promise<Json>;
 }
 
 const DEFAULT_AIM_TIMEOUT_MS = 10_000;
@@ -165,6 +174,7 @@ function readCompactState(): Json {
     title: document.title.slice(0, MAX_TITLE_LENGTH),
     busy: pending > 0,
     pending_requests: pending,
+    document_loading: document.readyState !== "complete" || undefined,
     interactive: interactive.items,
     interactive_truncated: interactive.truncated || undefined,
   };
@@ -443,12 +453,12 @@ function reachFailure(reach: PointerReach): Json {
 
 /** Waits for element to be visible/enabled, reveals it, and resolves target input point. */
 async function aimAt(
-  opts: TargetOpts & { timeout_ms?: number },
+  opts: TargetOpts & WaitBudget,
   require: AimRequirement,
   pick: (el: HTMLElement) => HTMLElement | null,
 ): Promise<Json> {
   const timeoutMs = opts.timeout_ms ?? DEFAULT_AIM_TIMEOUT_MS;
-  const start = Date.now();
+  const start = Date.now() - (opts.waited_ms ?? 0);
   const deadline = start + timeoutMs;
   let last: Json = { error: "target not found" };
   while (Date.now() < deadline) {
@@ -524,15 +534,20 @@ export function installLycaonDriver(): LycaonDriverApi {
       };
     },
 
-    async select(opts) {
+    async awaitSelect(opts) {
       const found = await waitUntil(() => !!findTarget(opts), {
         timeoutMs: opts.timeout_ms ?? DEFAULT_AIM_TIMEOUT_MS,
+        waitedMs: opts.waited_ms,
         label: "select target",
       });
+      if (found.ok) return found;
+      return { ...found, error: "select target not found", locators: locatorView(opts), state: readCompactState() };
+    },
+
+    select(opts) {
       const target = findTarget(opts);
-      if (!found.ok || !target) {
-        const { deadline_ms, elapsed_ms, deadline_expired } = found;
-        return { ok: false, error: "select target not found", deadline_ms, elapsed_ms, deadline_expired, locators: locatorView(opts), state: readCompactState() };
+      if (!target) {
+        return { ok: false, error: "select target not found", locators: locatorView(opts), state: readCompactState() };
       }
       const el = target instanceof HTMLSelectElement ? target : target.querySelector("select");
       if (!(el instanceof HTMLSelectElement)) {
@@ -652,9 +667,9 @@ export function installLycaonDriver(): LycaonDriverApi {
         return { ok: false, error: "wait_for requires selector or text" };
       }
       if (opts.gone) {
-        return waitUntil(() => !present(), { timeoutMs, label: `${label} to be gone` });
+        return waitUntil(() => !present(), { timeoutMs, waitedMs: opts.waited_ms, label: `${label} to be gone` });
       }
-      return waitUntil(present, { timeoutMs, label });
+      return waitUntil(present, { timeoutMs, waitedMs: opts.waited_ms, label });
     },
 
     async waitIdle(opts = {}) {
@@ -664,7 +679,7 @@ export function installLycaonDriver(): LycaonDriverApi {
       return waitUntil(
         () => {
           const pending = window.__lycaonPending ?? 0;
-          if (pending > 0) return false;
+          if (pending > 0 || document.readyState !== "complete") return false;
           const mut = window.__lycaonMutations ?? 0;
           if (mut !== lastMut) {
             lastMut = mut;
@@ -672,7 +687,7 @@ export function installLycaonDriver(): LycaonDriverApi {
           }
           return true;
         },
-        { timeoutMs, settleMs, label: "idle" },
+        { timeoutMs, settleMs, waitedMs: opts.waited_ms, label: "idle" },
       ).then((r) => ({ ...r, state: readCompactState() }));
     },
   };

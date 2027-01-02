@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"strings"
 )
 
 const (
@@ -19,22 +18,17 @@ const (
 
 // ExecDeniedError is a resolved argv0 that syscall.Exec refused with EACCES or EPERM.
 type ExecDeniedError struct {
-	Path string
+	Path  string
+	cause error
 }
+
+func (e *ExecDeniedError) Unwrap() error { return e.cause }
 
 func (e *ExecDeniedError) Error() string {
 	if e == nil {
 		return execDeniedText
 	}
 	return fmt.Sprintf("%s: %q", execDeniedText, e.Path)
-}
-
-// ReportsExecDenied requires both the helper's exec-denied marker and its exit code.
-func ReportsExecDenied(exitCode int, output string) bool {
-	if exitCode != HelperFailureExit {
-		return false
-	}
-	return strings.Contains(output, HelperStderrPrefix+execDeniedText+":")
 }
 
 // ClassifyExecError maps EACCES/EPERM from syscall.Exec to ExecDeniedError;
@@ -44,12 +38,12 @@ func ClassifyExecError(path string, err error) error {
 		return nil
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return &ExecDeniedError{Path: path}
+		return &ExecDeniedError{Path: path, cause: err}
 	}
 	return fmt.Errorf("exec %q: %w", path, err)
 }
 
-// Helper failures cross the process boundary through an exit code and marker.
+// Helper diagnostics are for display only. The ready pipe reports launch errors.
 const (
 	// HelperStderrPrefix heads every line the helper writes before exiting.
 	HelperStderrPrefix = "confine: "
@@ -59,8 +53,7 @@ const (
 	CommandNotFoundExit = 127
 )
 
-// HelperFailureLine is the one line the helper writes for err before exiting;
-// ReportsExecDenied and ReportsCommandNotFound parse it.
+// HelperFailureLine renders a diagnostic before the helper exits.
 func HelperFailureLine(err error) string {
 	return HelperStderrPrefix + err.Error() + "\n"
 }
@@ -82,12 +75,4 @@ func (e *CommandNotFoundError) Error() string {
 func IsCommandNotFound(err error) bool {
 	var nf *CommandNotFoundError
 	return errors.As(err, &nf)
-}
-
-// ReportsCommandNotFound requires both the helper marker and its exit code.
-func ReportsCommandNotFound(exitCode int, output string) bool {
-	if exitCode != CommandNotFoundExit {
-		return false
-	}
-	return strings.Contains(output, HelperStderrPrefix+commandNotFoundText)
 }

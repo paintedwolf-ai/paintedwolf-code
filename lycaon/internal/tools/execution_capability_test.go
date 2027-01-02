@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -53,8 +52,7 @@ func TestExecutionPermitCannotMoveBetweenProgramChildren(t *testing.T) {
 	req := confine.Request{HostExecution: true}
 	args := map[string]any{"argv": []string{"fixture-program", "same-operand"}}
 	tc := ToolContext{Identity: InvocationIdentity{SessionID: "session", ToolCallID: "actual-model-call"}, Invocation: Invocation{ID: "first-child"}, Execution: InvocationExecution{HostExecution: true}, Effects: InvocationEffects{CanonicalArgs: args}}
-	action := hitl.ProposedAction{Execution: hitl.ActionExecution{ExecutionBoundaryDigest: ExecutionBoundaryDigest(req)}}
-	tc.StampExecutionApproval(args, action)
+	tc.StampExecutionApproval(args, req)
 	other := tc
 	other.Invocation.ID = "second-child"
 	if reject := finalizeExecutionCapability(other, req); reject == nil {
@@ -76,7 +74,7 @@ func TestExecutionPermitBindsBoundaryAndIsSingleUse(t *testing.T) {
 		Execution: InvocationExecution{ProcessControl: true},
 	}
 	permit := func() *executionPermit {
-		return &executionPermit{session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, processControl: true, boundary: ExecutionBoundaryDigest(req), arguments: executionArgumentsDigest(tc.Effects.CanonicalArgs)}
+		return &executionPermit{session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, processControl: true, launch: &reviewedLaunch{boundary: req}, arguments: executionArgumentsDigest(tc.Effects.CanonicalArgs)}
 	}
 	tc.Execution.executionPermit = permit()
 	changed := req
@@ -109,7 +107,7 @@ func TestExecutionPermitBindsBoundaryAndIsSingleUse(t *testing.T) {
 		session:         credTC.Identity.SessionID,
 		call:            credTC.Identity.ToolCallID,
 		credentialStore: true,
-		boundary:        ExecutionBoundaryDigest(credReq),
+		launch:          &reviewedLaunch{boundary: credReq},
 		arguments:       executionArgumentsDigest(credTC.Effects.CanonicalArgs),
 	}
 	if reject := finalizeExecutionCapability(credTC, credReq); reject != nil {
@@ -144,7 +142,7 @@ func TestProgramStageInheritsItsOwnExecutionPermit(t *testing.T) {
 		Invocation: Invocation{ID: "entry"},
 		Execution:  InvocationExecution{CredentialStore: true},
 	}
-	entry.StampExecutionApproval(entryArgs, hitl.ProposedAction{Execution: hitl.ActionExecution{ExecutionBoundaryDigest: ExecutionBoundaryDigest(req)}})
+	entry.StampExecutionApproval(entryArgs, req)
 	stage := func(executionID string) ToolContext {
 		child := ToolContext{Identity: entry.Identity, Invocation: Invocation{ID: executionID}}
 		child.InheritExecutionApproval(entry, executionID)

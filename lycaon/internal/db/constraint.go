@@ -35,6 +35,16 @@ func IsUniqueConstraint(err error) bool {
 	}
 }
 
+// isCorrupt reports SQLite finding its own file damaged.
+func isCorrupt(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	code := sqliteErr.Code() & 0xff
+	return code == sqlite3.SQLITE_CORRUPT || code == sqlite3.SQLITE_NOTADB
+}
+
 // IsDiskFull reports SQLite refusing a write because its volume has no room.
 func IsDiskFull(err error) bool {
 	var sqliteErr *sqlite.Error

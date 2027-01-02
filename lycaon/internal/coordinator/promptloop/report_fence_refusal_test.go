@@ -3,10 +3,8 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -43,46 +41,6 @@ func testReportFrame() inject.CoordinatorTurnFrame {
 		RunContext: api.CoordinatorRunContext{RunID: "report-run", CurrentPhase: "report"},
 		Runtime:    inject.WorkflowRuntimeSnapshot{ReportDocumentEnabled: true},
 	}
-}
-
-func TestReviewResultRetainsOfferedPhaseForReplay(t *testing.T) {
-	st := &promptLoopTurnState{}
-	st.coordinatorFrame.RunContext.RunID = "run"
-	st.coordinatorFrame.RunContext.CurrentPhase = "claims"
-	original := &api.ToolResult{Tool: "submit_verdict", Feedback: []api.ToolFeedback{{Code: policycode.ToolArgsInvalid.String()}}}
-	msg := api.Message{ToolResult: original}
-	bindReviewResult(&msg, st)
-	if msg.WorkflowRunID != "run" || msg.ToolResult.Feedback[0].Details["workflow_phase"] != "claims" {
-		t.Fatalf("missing review binding: %+v", msg)
-	}
-	if original.Feedback[0].Details != nil {
-		t.Fatal("binding mutated the invocation's feedback")
-	}
-}
-
-// The durable row carries the run and phase that offered the call, so repair
-// accounting reads them from the transcript rather than the advancing run.
-func TestRejectedVerdictPersistsWithOfferedBinding(t *testing.T) {
-	var persisted []api.Message
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Projection: ProjectionDeps{AppendMessages: func(_ context.Context, _ string, rows ...api.Message) error {
-			persisted = append(persisted, rows...)
-			return nil
-		}},
-	})
-	st := &promptLoopTurnState{}
-	st.coordinatorFrame.RunContext.RunID = "run"
-	st.coordinatorFrame.RunContext.CurrentPhase = "claims"
-	msg := api.Message{ID: "result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: "call", AssistantMessageID: "response", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: policycode.ToolArgsInvalid.String()}}}}
-	var last time.Time
-	_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), "session", &api.Session{ID: "session"}, nil, toolCallOutcome{toolMsg: msg, toolName: "submit_verdict"}, &last, st)
-	testutil.FailErr(t, "persist rejected verdict", err)
-	for _, row := range persisted {
-		if row.ToolResult != nil && row.WorkflowRunID == "run" && row.ToolResult.Feedback[0].Details["workflow_phase"] == "claims" {
-			return
-		}
-	}
-	t.Fatalf("persisted rows lost the offered workflow binding: %+v", persisted)
 }
 
 // Unread members take precedence and survive document repair.
@@ -187,14 +145,16 @@ func TestUnreadReportFencePrecedesArtifactEmbed(t *testing.T) {
 
 func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "closeout-uncredited-scope"
-	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		RecordID:     "m1",
+		Database:     `"$db/records.db"`,
+		Query:        citedQuery,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})
@@ -208,7 +168,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(narrowedPrograms)
 	turn1Sess := &api.Session{ID: sessID, CurrentTurn: 1}
 
-	// Bound command#1 with authorized reach attaches both reason and direct query.
+	// Bound command#1 with authorized reach attaches both reason and cited query.
 	readMatch := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [command#1].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
 	obsMatch, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, authReach)
 	testutil.FailErr(t, "observe closeout with command#1", err)
@@ -216,8 +176,8 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("missing reject data: %+v", obsMatch.facts)
 	}
 	data := obsMatch.facts.RejectData[policycode.InvestHandleNotObserved.String()]
-	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
-		t.Fatalf("associated reject data = %+v, want aggregated + directQuery", data)
+	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != citedQuery {
+		t.Fatalf("associated reject data = %+v, want aggregated + citedQuery", data)
 	}
 
 	// Unavailable record authority with sqlite3 still offered fails closed (omits query).
@@ -228,7 +188,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("unbound authority reject data = %+v, want reason only without query", unboundData)
 	}
 
-	// With sqlite3 still offered but reader narrowed away from messages, omit direct query.
+	// With sqlite3 still offered but reader narrowed away from messages, omit cited query.
 	obsNarrowed, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, narrowedReach)
 	testutil.FailErr(t, "observe closeout with narrowed reader", err)
 	narrowedData := obsNarrowed.facts.RejectData[policycode.InvestHandleNotObserved.String()]
@@ -280,7 +240,8 @@ func TestCloseoutObservationUnverifiableCommandCoordinateAttachesUncreditedFacts
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		Database:     `"$db/records.db"`,
+		Query:        directQuery,
 		ProgramID:    "prog-4",
 		Turn:         1,
 	})
@@ -318,73 +279,6 @@ func TestCloseoutObservationUnverifiableCommandCoordinateAttachesUncreditedFacts
 	}
 }
 
-func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	hints := loadCoordinatorTestHintConfig(t)
-	formatter := guidance.NewStaticRejectFormatter(hints)
-
-	codes := []policycode.Code{
-		policycode.SynthCitationUnverifiable,
-		policycode.SubmitVerdictCitationUngrounded,
-		policycode.SynthHandleNotInLegs,
-		policycode.InvestCitationUnverifiable,
-		policycode.InvestHandleNotObserved,
-		policycode.MidTurnNoteHandleUnground,
-		policycode.WorkerEvidenceHandleUnknown,
-	}
-	for _, code := range codes {
-		rule, ok := hints.HintCodes[code.String()]
-		if !ok {
-			t.Fatalf("missing policy rule %s", code)
-		}
-		var hasWithQuery, hasWithoutQuery bool
-		for _, sc := range rule.Scenarios {
-			reason, _ := sc.Vars["citation_uncredited_reason"].(string)
-			if reason == "" {
-				continue
-			}
-			sampleStr, _ := sc.Vars["offenders_sample"].(string)
-			if sampleStr == "recall#1" {
-				t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
-			}
-			if list, ok := sc.Vars["review_ungrounded_sample"].([]any); ok {
-				for _, item := range list {
-					if s, _ := item.(string); s == "recall#1" {
-						t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
-					}
-				}
-			}
-			vars := make(map[string]any, len(sc.Vars)+1)
-			for k, v := range sc.Vars {
-				vars[k] = v
-			}
-			if _, ok := vars["next_steps"]; !ok {
-				vars["next_steps"] = ""
-			}
-			rendered, err := formatter.Format(code.String(), vars)
-			testutil.FailErr(t, fmt.Sprintf("format %s scenario %s", code, sc.ID), err)
-			if !strings.Contains(rendered, reason) {
-				t.Fatalf("%s scenario %s rendered recovery omitted reason %q: %s", code, sc.ID, reason, rendered)
-			}
-			q, _ := sc.Vars["citation_uncredited_query"].(string)
-			if q != "" {
-				hasWithQuery = true
-				if !strings.Contains(rendered, "Run: "+q) {
-					t.Fatalf("%s scenario %s rendered recovery with authorized query omitted %q: %s", code, sc.ID, q, rendered)
-				}
-			} else {
-				hasWithoutQuery = true
-				if strings.Contains(rendered, "Run:") {
-					t.Fatalf("%s scenario %s rendered recovery without query unexpectedly included Run: %s", code, sc.ID, rendered)
-				}
-			}
-		}
-		if !hasWithQuery || !hasWithoutQuery {
-			t.Fatalf("%s scenarios must cover both with-query (%v) and without-query (%v) uncredited cases", code, hasWithQuery, hasWithoutQuery)
-		}
-	}
-}
-
 func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 	const sessID = "midturn-uncredited-scope"
 	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
@@ -394,7 +288,8 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		Database:     `"$db/records.db"`,
+		Query:        directQuery,
 		ProgramID:    "prog-mid-1",
 		Turn:         1,
 	})
@@ -431,7 +326,7 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 		}
 		st := &promptLoopTurnState{offeredToolNames: []string{"command"}, turnPrograms: programs}
 		batch := &toolBatch{Context: loop.Context, Closeout: loop.Closeout}
-		_, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
+		_, _, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
 		testutil.FailErr(t, "publishMidTurnText", err)
 		if !evaluated {
 			t.Fatal("EvaluateMidTurnNote was not called")

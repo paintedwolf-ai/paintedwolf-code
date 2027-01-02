@@ -784,7 +784,7 @@ func csharpRecoverExpressionNodeFromRangeWithWrapper(source []byte, start, end u
 	if node == nil {
 		return nil, false
 	}
-	if !shiftNodeBytes(node, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(node, len(prefix), start, end) {
 		return nil, false
 	}
 	recomputeNodePointsFromBytes(node, source)

@@ -47,6 +47,9 @@ func NewFetchBudget(limits FetchURLLimits) *FetchBudget {
 	if limits.HostMaxInFlight <= 0 {
 		limits.HostMaxInFlight = defaults.HostMaxInFlight
 	}
+	if limits.Read == (FetchReadLimits{}) {
+		limits.Read = defaults.Read
+	}
 	return &FetchBudget{
 		limits:   limits,
 		sessions: make(map[string]*sessionFetchWindow),

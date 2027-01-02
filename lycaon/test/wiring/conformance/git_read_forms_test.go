@@ -28,6 +28,22 @@ var gitReadFormContracts = []contractCase{
 	},
 	{
 		Case: commandconformance.Case{
+			ID: "git-file-question-forms", Commands: []string{"git ls-files", "git check-ignore"}, Git: true,
+			Forms:   slices.Concat(gitForms("git ls-files", "--error-unmatch", "-u", "-i", "--directory", "--full-name"), gitForms("git check-ignore", "-v", "-n", "-q", "--no-index")),
+			Program: gitFormPrelude + `g ls-files -u && g ls-files -o --directory >/dev/null && g ls-files -o -i --exclude-standard >/dev/null && g ls-files --error-unmatch --full-name sub/a.txt && for option in -v -q --no-index; do ! g check-ignore "$option" sub/a.txt || exit 1; done; ! g check-ignore -v -n sub/a.txt >/dev/null && printf 'answered\n'`,
+		},
+		Stdout: "sub/a.txt\nanswered\n",
+	},
+	{
+		Case: commandconformance.Case{
+			ID: "git-change-search-forms", Commands: []string{"git log", "git show"}, Git: true,
+			Forms:   slices.Concat(gitForms("git log", "--follow", "-S", "-G", "--numstat", "--shortstat", "--date", "--diff-filter", "-i"), gitForms("git show", "-p", "--numstat", "--shortstat", "--date")),
+			Program: gitFormPrelude + `g log --follow --oneline -- sub/a.txt >/dev/null && g log -S first >/dev/null && g log -G first --numstat --shortstat --date iso --diff-filter A -i >/dev/null && g show -p --numstat --shortstat --date iso >/dev/null && printf 'searched\n'`,
+		},
+		Stdout: "searched\n",
+	},
+	{
+		Case: commandconformance.Case{
 			ID: "git-description-history-forms", Commands: []string{"git describe", "git reflog", "git shortlog"}, Git: true,
 			Forms: slices.Concat(
 				gitForms("git describe", "--tags", "--all", "--always", "--abbrev", "--long", "--match", "--exclude", "--first-parent", "--dirty"),

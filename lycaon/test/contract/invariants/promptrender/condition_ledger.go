@@ -48,32 +48,37 @@ var conditionConstraints = []interactions.AtomConstraint{
 		Source: "test/contract/invariants/promptrender/condition_ledger.go:renderRecipient partitions renders by is_coordinator"},
 	{Atom: "is_coordinator", Recipient: interactions.RecipientWorker, Fixed: true, Value: independence.False,
 		Source: "test/contract/invariants/promptrender/condition_ledger.go:renderRecipient partitions renders by is_coordinator"},
-	{Atom: "profile_can_request.task", Implies: "profile_has_request_tools", Recipient: interactions.RecipientCoordinator,
-		Source: "prompts/requestable_tools.go:requestableToolSet admits deferred tools only when request_tools is offered"},
 	{Atom: "profile_command_external_exec", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
 	{Atom: "profile_command_external_exec", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "profile_command_mutation", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
 	{Atom: "profile_command_mutation", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
 	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "token_session_owned_process_control", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "token_session_owned_process_control", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "command_runs_programs", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "profile_command_external_exec", Implies: "command_runs_programs", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "profile_command_mutation", Implies: "command_runs_programs", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "profile_command_network_egress", Implies: "command_runs_programs", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "token_session_owned_process_control", Implies: "command_runs_programs", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "command_runs_programs", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "profile_command_external_exec", Implies: "command_runs_programs", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "profile_command_mutation", Implies: "command_runs_programs", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "profile_command_network_egress", Implies: "command_runs_programs", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "token_session_owned_process_control", Implies: "command_runs_programs", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientCoordinator, Source: srcGitFacts},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientWorker, Source: srcGitFacts},
 	{Atom: "paintedwolf.command_loadable_without_schema", Implies: admittedProcessFieldsEmpty, Recipient: interactions.RecipientCoordinator, Source: srcLoaderOnly},
 	{Atom: "paintedwolf.command_loadable_without_schema", Implies: admittedProcessFieldsEmpty, Recipient: interactions.RecipientWorker, Source: srcLoaderOnly},
-	{Atom: mcpServerCodeAtom, Implies: mcpToolAtom, Recipient: interactions.RecipientCoordinator, Source: srcMCPCode},
-	{Atom: mcpServerCodeAtom, Implies: mcpToolAtom, Recipient: interactions.RecipientWorker, Source: srcMCPCode},
-	{Atom: mcpServerCodeAtom, Implies: mcpToolAtom, Recipient: unscopedRecipient, Source: srcMCPCode},
 	// A coordinator's requestable tools are its surface's loadable tools.
 	{Atom: "profile_can_request.command", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "command")},
 	{Atom: "can_request_command_verify", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "command")},
 	{Atom: "can_request_git_read", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "command")},
 	{Atom: "can_request_git_commit", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "command")},
 	{Atom: "can_request_git_bisect", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "command")},
-	{Atom: "profile_can_request.source_history", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "source_history")},
 	{Atom: "profile_can_request.terminal_open", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "terminal_open")},
 	{Atom: "visual_show_terminal_needs_request", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "terminal_open")},
-	{Atom: "worker_check_ins", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False,
-		Source: "internal/prompts/reader_facts.go fills worker_check_ins only in fillWorkerReaderFacts; a coordinator reaches no coordinator"},
+	{Atom: "worker_leg", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: srcCoordinatorNoParent},
 	// Every runner tool's schema accepts capability_request.
 	{Atom: "profile_has_command", Implies: "runner_capability_request_tools", Recipient: interactions.RecipientCoordinator, Source: srcRunnerCapability},
 	{Atom: "profile_has_command", Implies: "runner_capability_request_tools", Recipient: interactions.RecipientWorker, Source: srcRunnerCapability},
@@ -86,12 +91,6 @@ var conditionConstraints = []interactions.AtomConstraint{
 const (
 	srcCoordinatorFloors = "config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml lists %s only on surface floors, and prompts.NewReader makes only a surface's loadable tools requestable"
 	srcRunnerCapability  = "native-tools.yaml: command and verify, the runner tools, each declare capability_request, so runner_capability_request_tools lists every offered runner"
-)
-
-const (
-	mcpServerCodeAtom = `starts_with(mcp_error_code, "MCP_SERVER_")`
-	mcpToolAtom       = `starts_with(tool, "mcp_")`
-	srcMCPCode        = "oar/mcp_catalog.go and toolfeedback/block_plane.go:ApplyToolRejectObservations publish an MCP machine code only for an mcp_ tool"
 )
 
 const (
@@ -403,7 +402,7 @@ func harnessWithoutUnits(ctx context.Context, s *Stock, units []string) (*oarpro
 func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient string) independence.Constraints {
 	var c independence.Constraints
 	if site.Family != "oar" {
-		return guidanceDerived(site, recipient)
+		return c
 	}
 	logic := g.producer.Logic(site.ID)
 	if logic == nil {

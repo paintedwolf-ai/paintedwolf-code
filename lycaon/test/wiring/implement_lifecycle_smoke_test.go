@@ -5,12 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -28,10 +28,7 @@ type implementLifecycleState struct {
 func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDrivenMock {
 	coordinator := func(_ context.Context, snap llmtest.Snapshot) modelcall.Completion {
 		if state.stage.CompareAndSwap(0, 1) {
-			return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-				ID: "t1", Name: "task",
-				Args: TaskToolArgs("implementer", "Build a stub main.go with a TODO marker."),
-			}}}
+			return modelcall.Completion{ToolCalls: []wire.ToolCall{WorkerStart("t1", TaskToolArgs("implementer", "Build a stub main.go with a TODO marker."))}}
 		}
 		// An explicit wait can resume with a tool result instead of a rendered
 		// kick. Consume the durable worker outcome once regardless of wake type.
@@ -40,20 +37,13 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 				state.workerTaskFinishedCount.Add(1)
 				if state.stage.CompareAndSwap(1, 2) {
 					return modelcall.Completion{ToolCalls: []wire.ToolCall{
-						{ID: "p1", Name: "update_progress", Args: map[string]any{
-							"replace": []any{
-								map[string]any{"label": "build stub", "state": "done"},
-								map[string]any{"label": "resolve TODO", "state": "pending"},
-							},
-						}},
-						{ID: "t2", Name: "task", Args: TaskToolArgs("implementer", "Resolve the TODO marker.")},
+						{ID: "p1", Name: "command", Args: RowsCommand("DELETE FROM plan; INSERT INTO plan(label, state) VALUES ('build stub', 'done'), ('resolve TODO', 'pending')")},
+						WorkerStart("t2", TaskToolArgs("implementer", "Resolve the TODO marker.")),
 					}}
 				}
 				if state.stage.CompareAndSwap(2, 3) {
 					return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-						ID: "p2", Name: "update_progress", Args: map[string]any{
-							"update": []any{map[string]any{"id": "p3", "state": "done"}},
-						},
+						ID: "p2", Name: "command", Args: RowsCommand("UPDATE plan SET state = 'done' WHERE label = 'resolve TODO'"),
 					}}}
 				}
 			}
@@ -62,17 +52,15 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 	}
 	return llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
 		Fallback: func(ctx context.Context, snap llmtest.Snapshot) modelcall.Completion {
-			if snap.KickID == "" && state.stage.Load() >= 1 {
-				switch {
-				case strings.Contains(snap.LastUserMessage, "Resolve the TODO marker."):
-					return modelcall.Completion{Content: MockWorkerCompletionJSON(
-						"complete", "Resolved TODO in main.go.", []string{"TODO marker removed"},
-					)}
-				case strings.Contains(snap.LastUserMessage, "Build a stub main.go with a TODO marker."):
+			if snap.Worker {
+				if state.stage.Load() < 2 {
 					return modelcall.Completion{Content: MockWorkerCompletionJSON(
 						"partial", "Built main.go with TODO marker.", []string{"stub main.go with TODO marker"},
 					)}
 				}
+				return modelcall.Completion{Content: MockWorkerCompletionJSON(
+					"complete", "Resolved TODO in main.go.", []string{"TODO marker removed"},
+				)}
 			}
 			return coordinator(ctx, snap)
 		},
@@ -88,8 +76,7 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 func (state *implementLifecycleState) awaitWorker() modelcall.Completion {
 	if state.stage.Load() < 3 {
 		return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "wait-worker", Name: "wait",
-			Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
+			ID: "wait-worker", Name: "command", Args: WaitForWorkers(),
 		}}}
 	}
 	return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Repair complete.", "main.go")}
@@ -176,11 +163,11 @@ func TestImplementLifecycleWaitsForWorkerNotifications(t *testing.T) {
 		testutil.FailErr(t, "user Prompt", err)
 	}
 	job := r.awaitPendingWorker(t)
-	// The coordinator parks on its worker by calling wait; the turn stays open.
+	// The coordinator parks on its worker by waiting for it; the turn stays open.
 	testutil.WaitFor(t, "the coordinator waits on its worker", func() bool {
 		for _, msg := range mustMessages(t, r.h, ctx, r.sess.ID) {
 			for _, call := range msg.ToolCalls {
-				if call.Name == "wait" {
+				if call.ID == "wait-worker" {
 					return true
 				}
 			}
@@ -274,10 +261,10 @@ func completeWorkerWrite(t *testing.T, h *Harness, sess *wire.Session, job wire.
 		},
 		completedWriteToolResult(callID, note),
 	))
-	_, _, err = h.Store.Evidence.CommitEvidenceToolResult(ctx, child.ID, dir, "write", map[string]any{"path": "main.go", "content": content}, note)
+	_, _, err = h.Store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, dir, "write", map[string]any{"path": "main.go", "content": content}, evidence.ToolOutput{Body: note}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult "+callID, err)
 	testutil.FailErr(t, "DrainPendingWorkerJobs "+callID, DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID))
-	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID))
+	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID))
 	h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.DrainPending(ctx, sess.ID)
 }
 
@@ -286,6 +273,7 @@ func completedWriteToolResult(toolCallID, content string) wire.Message {
 		Role: wire.MessageRoleTool,
 		ToolResult: &wire.ToolResult{
 			Tool: "write", ToolCallID: toolCallID, Content: content,
+			FilesChanged: new(true),
 		},
 		Content: content,
 	}

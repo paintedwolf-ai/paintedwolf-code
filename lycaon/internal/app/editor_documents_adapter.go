@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -26,19 +27,22 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	text, err := editorDocumentText(d)
-	if err != nil {
-		return tools.EditorDocumentText{}, false, err
+	if d.IsItsFile() {
+		text := editorDocumentText(d)
+		text.SHA256 = d.BaseSHA256
+		return text, true, nil
 	}
-	return text, true, nil
+	file, err := a.DraftFile(ctx, projectID, d.ID, 0)
+	return file.Document, err == nil, err
 }
 
-func (a editorDocumentsAdapter) ReadPinnedDocument(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDocumentText, error) {
-	document, err := a.service.Pin(ctx, projectID, documentID, revision)
-	if err != nil {
-		return tools.EditorDocumentText{}, documentEditError(err)
+func (a editorDocumentsAdapter) UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d, ok, err := a.service.UnsavedText(ctx, projectID, branch, rootID, path)
+	if err != nil || !ok {
+		return tools.EditorDocumentText{}, false, err
 	}
-	return editorDocumentText(document)
+	file, err := a.DraftFile(ctx, projectID, d.ID, 0)
+	return file.Document, err == nil, err
 }
 
 func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
@@ -55,6 +59,24 @@ func (a editorDocumentsAdapter) RetainRevision(ctx context.Context, projectID, d
 	return documentEditError(err)
 }
 
+func (a editorDocumentsAdapter) DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error) {
+	return a.service.DocumentRevisions(ctx, projectID)
+}
+
+func (a editorDocumentsAdapter) FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (int64, bool, error) {
+	return a.service.FirstTextSince(ctx, projectID, documentID, since, toolCallID)
+}
+
+func (a editorDocumentsAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	file, err := a.service.DraftFile(ctx, projectID, documentID, revision)
+	if err != nil {
+		return tools.EditorDraftFile{}, documentEditError(err)
+	}
+	text := editorDocumentText(file.Document)
+	text.SHA256 = textfile.SHA256(file.Bytes)
+	return tools.EditorDraftFile{Document: text, Content: file.Content, Bytes: file.Bytes}, nil
+}
+
 func agentCall(call tools.EditorAgentCall) editordoc.AgentCall {
 	return editordoc.AgentCall{SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName}
 }
@@ -66,13 +88,13 @@ func (a editorDocumentsAdapter) SaveForAgentOperation(ctx context.Context, proje
 func (a editorDocumentsAdapter) SaveForAgentLaunch(ctx context.Context, projectID string, branch sourcebranch.ID, call tools.EditorAgentCall, pinned func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	saved, err := a.service.SaveForAgentLaunch(ctx, projectID, branch, agentCall(call), pinned)
 	if err != nil {
-		return tools.EditorLaunchSave{Published: saved.Published}, documentEditError(err)
+		return tools.EditorLaunchSave{}, documentEditError(err)
 	}
 	unsaved := make([]tools.EditorUnsavedDocument, 0, len(saved.Unsaved))
 	for _, document := range saved.Unsaved {
 		unsaved = append(unsaved, tools.EditorUnsavedDocument{RootID: document.RootID, Path: document.Path, Cause: string(document.Cause)})
 	}
-	return tools.EditorLaunchSave{Unsaved: unsaved, Published: saved.Published}, nil
+	return tools.EditorLaunchSave{Unsaved: unsaved}, nil
 }
 
 func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID string, branch sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
@@ -90,7 +112,7 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
 	return editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, Encoding: edit.Encoding, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
 	}
 }
@@ -106,24 +128,41 @@ func executionPin(pin *tools.EditorDocumentPin) *editordoc.ExecutionPin {
 // the moved sentinel conversational edits retry on.
 func documentEditError(err error) error {
 	var changed *editordoc.ExecutionConflict
+	var moved *editordoc.RevisionConflict
 	switch {
 	case errors.As(err, &changed):
-		return &tools.EditorFileChanged{RootID: changed.RootID, Path: changed.Path,
-			BaseSHA256: changed.Pinned.DiskSHA256, BaseAbsent: changed.Pinned.Absent,
-			DiskSHA256: changed.Current.DiskSHA256, DiskAbsent: changed.Current.Absent}
+		return &tools.EditorFileChanged{
+			DocumentID:      changed.DocumentID,
+			RootID:          changed.RootID,
+			Path:            changed.Path,
+			BaseSHA256:      changed.Pinned.DiskSHA256,
+			BaseAbsent:      changed.Pinned.Absent,
+			CurrentRevision: changed.Current.Revision,
+			DiskSHA256:      changed.Current.DiskSHA256,
+			DiskAbsent:      changed.Current.Absent,
+		}
+	case errors.As(err, &moved):
+		return &tools.EditorDocumentMoved{
+			DocumentID: moved.DocumentID,
+			Expected:   moved.Expected,
+			Current:    moved.Current,
+		}
 	case errors.Is(err, editordoc.ErrRevisionConflict):
 		return tools.ErrEditorDocumentMoved
 	}
 	return err
 }
 
-func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied, error) {
-	text, err := editorDocumentText(result.Document)
-	if err != nil {
-		return tools.EditorDocumentApplied{}, err
+func appliedEdit(result *editordoc.AgentEditResult) tools.EditorDocumentApplied {
+	return tools.EditorDocumentApplied{
+		Document:          editorDocumentText(result.Document),
+		Saved:             result.Saved,
+		HeldVersionID:     result.HeldVersionID,
+		PublicationError:  result.PublicationError,
+		Replayed:          result.Replayed,
+		CommittedRevision: result.CommittedRevision,
+		CommittedSHA256:   result.CommittedSHA256,
 	}
-	return tools.EditorDocumentApplied{Document: text, Saved: result.Saved,
-		HeldVersionID: result.HeldVersionID, PublicationError: result.PublicationError}, nil
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
@@ -131,29 +170,24 @@ func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID st
 	if err != nil {
 		return tools.EditorDocumentApplied{}, documentEditError(err)
 	}
-	return appliedEdit(result)
+	return appliedEdit(result), nil
 }
 
-func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error) {
-	sha, err := d.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentText{}, err
-	}
+func editorDocumentText(d *editordoc.Document) tools.EditorDocumentText {
 	base := d.BaseSHA256
 	if d.Absent {
 		base = ""
 	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
-	}, nil
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(),
+	}
 }
 
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {
-		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
-			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
+		inputs[i] = agentEditInput(projectID, edit)
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)
 	if err != nil {
@@ -161,25 +195,15 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 	}
 	out := make([]tools.EditorDocumentPreview, len(previews))
 	for i, preview := range previews {
-		before, err := editorDocumentText(preview.Before)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes}
+		before := editorDocumentText(preview.Before)
+		before.SHA256 = preview.BeforeSHA256
+		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes, Accepted: preview.Accepted}
 	}
 	return out, nil
 }
 
 func (a editorDocumentsAdapter) RememberAgentRead(projectID, sessionID string, document tools.EditorDocumentText) {
 	a.service.RememberAgentRead(projectID, sessionID, document.ID, document.Revision)
-}
-
-func (a editorDocumentsAdapter) RememberAgentReadSpans(projectID, sessionID string, document tools.EditorDocumentText, spans []documentcore.LineSpan) {
-	converted := make([]documentcore.LineSpan, len(spans))
-	for i, s := range spans {
-		converted[i] = documentcore.LineSpan{StartLine: s.StartLine, EndLine: s.EndLine}
-	}
-	a.service.RememberAgentReadSpans(projectID, sessionID, document.ID, document.Revision, converted)
 }
 
 func (a editorDocumentsAdapter) RememberAgentReadBytes(projectID, sessionID string, document tools.EditorDocumentText, source documentcore.ReadSource, start, end int64) {
@@ -193,16 +217,12 @@ func (a editorDocumentsAdapter) VisitAgentPublications(ctx context.Context, proj
 			if err != nil {
 				return tools.EditorDocumentPublication{}, documentEditError(err)
 			}
-			text, err := editorDocumentText(doc)
-			if err != nil {
-				return tools.EditorDocumentPublication{}, err
-			}
-			return tools.EditorDocumentPublication{RootID: doc.RootID, Path: doc.Path, Document: text, BaseBytes: state.BaseBytes, Publish: func(ctx context.Context) (tools.EditorDocumentText, error) {
+			return tools.EditorDocumentPublication{RootID: doc.RootID, Path: doc.Path, Document: editorDocumentText(doc), BaseBytes: state.BaseBytes, Publish: func(ctx context.Context) (tools.EditorDocumentText, error) {
 				saved, err := publish(ctx)
 				if err != nil {
 					return tools.EditorDocumentText{}, documentEditError(err)
 				}
-				return editorDocumentText(saved)
+				return editorDocumentText(saved), nil
 			}}, nil
 		}})
 	})
@@ -220,29 +240,21 @@ func (a editorDocumentsAdapter) AgentReadBase(ctx context.Context, projectID, se
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	text, conversionErr := editorDocumentText(d.Document)
-	text.ReadWhole = d.ReadWhole
-	text.ReadSpans = append([]documentcore.LineSpan(nil), d.ReadSpans...)
-	return text, conversionErr
+	return editorDocumentText(d), nil
 }
 
 // AdvanceAgentRead moves the basis to text the agent authored in full and
 // withdraws it when the accepted result carries anyone else's text.
 func (a editorDocumentsAdapter) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, document tools.EditorDocumentText) {
 	if document.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
-		if !document.ReadWhole {
-			a.service.DropAgentRead(projectID, sessionID, document.ID)
-			a.RememberAgentReadSpans(projectID, sessionID, document, document.ReadSpans)
-		} else {
-			a.service.RememberAgentRead(projectID, sessionID, document.ID, document.Revision)
-		}
-		frozen.AdvanceBasis(document.ID, documentcore.ReadBasis{Revision: document.Revision, Whole: document.ReadWhole, Spans: document.ReadSpans})
+		a.service.RememberAgentRead(projectID, sessionID, document.ID, document.Revision)
+		frozen.AdvanceBasis(document.ID, document.Revision)
 		return
 	}
 	a.service.DropAgentRead(projectID, sessionID, document.ID)
 	frozen.Forget(document.ID)
 }
 
-func (a editorDocumentsAdapter) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
+func (a editorDocumentsAdapter) FreezeAgentReads(projectID, sessionID string) map[string]int64 {
 	return a.service.FreezeAgentReads(projectID, sessionID)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ func TestEncodedFormsSpellsEverySerializedForm(t *testing.T) {
 	for name, want := range map[string]string{
 		"query":        url.QueryEscape(value),
 		"path":         url.PathEscape(value),
+		"component":    strings.ReplaceAll(url.QueryEscape(value), "+", "%20"),
 		"json":         escaped,
 		"json in json": strings.Trim(string(requoted), `"`),
 		"base64":       base64.StdEncoding.EncodeToString([]byte(value)),
@@ -141,5 +143,55 @@ func TestBase64SpellingOfAHarvestedValueStaysWordBounded(t *testing.T) {
 	}
 	if hits := m.ScreenContext(context.Background(), "value "+encoded+" end"); len(hits) != 1 {
 		t.Fatalf("hits = %+v, want the standalone base64 spelling", hits)
+	}
+}
+
+// Whatever a value holds, what QuotedLine writes is one line, reads back as the
+// value and is one of the spellings a screen looks for.
+func TestQuotedLineIsAlwaysRecognized(t *testing.T) {
+	value := `quote " ' back \u2028 <&> `
+	for r := rune(0); r < 0x120; r++ {
+		value += string(r)
+	}
+	value += "\u2028\u2029\ufeff\ufffe\uffff🔐"
+	quoted, ok := QuotedLine(value)
+	if !ok || strings.ContainsAny(quoted, "\r\n\u0085\u2028\u2029") {
+		t.Fatalf("QuotedLine = %q, %v", quoted, ok)
+	}
+	var read string
+	testutil.FailErr(t, "read back", json.Unmarshal([]byte(quoted), &read))
+	if read != value || !slices.Contains(EncodedForms(value), quoted[1:len(quoted)-1]) {
+		t.Fatalf("QuotedLine wrote %q", quoted)
+	}
+	if _, ok := QuotedLine("not text \xff"); ok {
+		t.Fatal("bytes that are not text got a spelling")
+	}
+}
+
+// Base64 of a text around a managed value shows neither the value nor the part
+// that it decides, wherever the value starts.
+func TestBase64AroundAManagedValueIsHidden(t *testing.T) {
+	const reference = "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a150}}"
+	for _, secret := range []string{"pass-Kp9Tr2zz", "pass-Kp9Tr2zzQ", "pass-Kp9Tr2zz?>~", "-----BEGIN KEY-----\nline-one-abc\nline-two-xyz"} {
+		m := matcherWithHarvest(t, managedEvidence(secret, reference))
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawURLEncoding} {
+			for before := range 4 {
+				for after := range 4 {
+					text := strings.Repeat("u", before) + secret + strings.Repeat("v", after)
+					encoded := encoding.EncodeToString([]byte(text))
+					shown, _ := m.ProjectLabeledWhere(t.Context(), "", "auth: Basic "+encoded+" end", nil)
+					for from := 0; from+8 <= len(encoded); from += 4 {
+						raw, err := encoding.WithPadding(base64.NoPadding).DecodeString(strings.TrimRight(encoded[from:from+8], "="))
+						testutil.FailErr(t, "decode a part", err)
+						if strings.Contains(secret, string(raw)) && strings.Contains(shown, encoded[from:from+8]) {
+							t.Fatalf("%d bytes before and %d after: a part is still shown", before, after)
+						}
+					}
+					if before+after == 0 && !strings.Contains(shown, reference) {
+						t.Fatal("base64 of the whole value lost its reference")
+					}
+				}
+			}
+		}
 	}
 }

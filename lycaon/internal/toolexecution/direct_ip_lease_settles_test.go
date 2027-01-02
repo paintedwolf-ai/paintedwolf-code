@@ -2,8 +2,9 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/tools"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -22,12 +23,16 @@ func (g decisionGate) Evaluate(_ context.Context, _ hitl.ProposedAction) (*hitl.
 	return &hitl.ApprovalResult{Decision: g.decision}, nil
 }
 
-func (decisionGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (decisionGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return nil
 }
 
-func (decisionGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (decisionGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
+}
+
+func (decisionGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 // chatLeaseDirectIPRuntime holds a live chat lease for every direct-IP request.

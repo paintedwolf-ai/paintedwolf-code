@@ -15,9 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -151,7 +151,7 @@ func TestDatabaseRefusedAddressKeepsTheCommittedPrefix(t *testing.T) {
 		}
 		generation = reached
 		n.checkActivity(t, out, api.CommandActivityStateFailed, 1)
-		if feedback := out.Refusal.Feedback; !strings.Contains(feedback, fmt.Sprint(int64(reached))) || !strings.Contains(feedback, workspace.QuotedOperand("db", "django.db")) {
+		if feedback := out.Refusal.Feedback; !strings.Contains(feedback, fmt.Sprint(int64(reached))) || !strings.Contains(feedback, recordrelations.QuotedOperand("db", "django.db")) {
 			t.Errorf("%s: generation %v or listed names missing from %q", address, reached, feedback)
 		}
 		want := fmt.Sprintf("%d|%d", 41+i, 1+i)

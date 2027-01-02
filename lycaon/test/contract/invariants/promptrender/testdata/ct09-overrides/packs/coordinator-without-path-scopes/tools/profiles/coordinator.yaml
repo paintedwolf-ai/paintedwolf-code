@@ -1,0 +1,52 @@
+id: coordinator
+description: Coordinator tools with no limit on the paths they reach
+command_effects: [read_only, mutation, external_exec, network_egress]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
+record_write_operations:
+  - workers.insert
+  - workers.stop
+  - instructions.insert
+  - landings.insert
+  - rejections.insert
+  - shelvings.insert
+  - workers.results_ahead
+  - plan.insert
+  - plan.update
+  - plan.remove
+  - plan_checks.insert
+  - result_acknowledgements.insert
+  - fanout_legs.insert
+  - phase_exits.insert
+  - verdicts.insert
+  - verdicts.repair
+  - workflow_compositions.insert
+  - workflow_saves.insert
+  - workflow_proposals.insert
+  - blueprint_plans.insert
+merge_reconcile_writes: true
+tools:
+  restore_version: true
+  web_search: sticky
+  fetch_url: sticky
+  command: sticky
+  python: sticky
+  skills_read: sticky
+  secret_generate: sticky
+  secret_list: sticky
+  secret_revoke: sticky
+  mcp_*: true
+  render_view: sticky
+  view_image: sticky
+  view_video: sticky
+  capture_page: sticky
+  measure_page: sticky
+  page_open: sticky
+  page_act: sticky
+  page_snapshot: sticky
+  page_close: sticky
+  terminal_open: sticky
+  terminal_send: sticky
+  terminal_read: sticky
+  terminal_snapshot: sticky
+  terminal_close: sticky
+deny_tools:

@@ -34,3 +34,7 @@ func terminalHandle(handle string) string {
 	}
 	return handle
 }
+
+// DeliveryCheck validates the final handle and any stamped highlights before
+// publishing a row. It must not call back into the store.
+type DeliveryCheck func(handle, body string) error

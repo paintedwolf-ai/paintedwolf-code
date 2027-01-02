@@ -80,3 +80,7 @@ func kernelPathErrno(path string) (string, syscall.Errno, bool) {
 	}
 	return string(buf[start : start+length-1]), 0, true
 }
+
+// NamesIgnoreCase reports that two names which differ only in upper and lower
+// case can be one file.
+const NamesIgnoreCase = true

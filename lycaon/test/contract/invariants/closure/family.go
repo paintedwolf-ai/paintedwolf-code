@@ -9,12 +9,14 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
@@ -22,11 +24,12 @@ import (
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWalkRules, []invariants.Invariant{
+	{Name: "unsettled-worker-wakes-reach-waits", Claim: "Worker wakes identify unsettled jobs and reach subscribed waits.", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Nudges.Nudge")}, Check: unsettledWorkerWakesReachWaits},
+	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/session/workeroutcomes", "StateReader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version LoadCaps checks"},
-	}, Check: summarizeCapsAreRead},
+	{Name: "every-tool-says-what-its-result-proves", Claim: "Every tool a model can call declares the evidence kind of its results or why they prove nothing, so no result is left without a handle unnoticed.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + toolSchemas)}, Check: everyToolSaysWhatItsResultProves},
+	{Name: "briefing-settings-are-read", Claim: "Production code reads each file briefing setting so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/filebriefing", "Config")}, Check: briefingSettingsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "revisioned-event-topics-never-regress", Claim: "Each event with a revision publishes it under the key its subscribers use.", Anchors: []invariants.Anchor{
 		invariants.Decl("pkg/api", "EventTopic"),
@@ -112,16 +115,48 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	r.ExactCoverage("agree_1", snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
 }
 
-// Every summarize.yaml cap leaf is read by production code outside the
-// summarize package's cap loader.
-func summarizeCapsAreRead(r *invariants.Run) {
-	caps := r.TypedPackage("internal/summarize").Types.Scope().Lookup("Caps")
+const toolSchemas = "config/" + string(config.ToolSchemasDir)
+
+// The schema directory is the list of tools a model can call. The loader
+// refuses an entry with neither a kind nor a reason. Whether a reason is a good
+// one is not seen here.
+func everyToolSaysWhatItsResultProves(r *invariants.Run) {
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
+	declared, silent := map[string]bool{}, map[string]int{}
+	for i := 0; i < len(tools.Node.Content); i += 2 {
+		key := tools.Node.Content[i]
+		declared[key.Value] = true
+		var tool struct {
+			Without string `yaml:"without_evidence"`
+		}
+		r.Must(tools.Node.Content[i+1].Decode(&tool))
+		if tool.Without != "" {
+			silent[key.Value] = key.Line
+		}
+	}
+	schemas := r.Glob("lycaon/" + toolSchemas + "/*.yaml")
+	r.Expect(len(schemas), "tool schemas")
+	for _, schema := range schemas {
+		name := strings.TrimSuffix(path.Base(schema), ".yaml")
+		delete(silent, name)
+		if !declared[name] {
+			r.ReportInput(snib.InputSite{File: schema, Line: 1, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "evidence-kinds.yaml does not say what a result of %s proves", name)
+		}
+	}
+	for name, line := range silent {
+		r.ReportInput(snib.InputSite{File: tools.File, Line: line, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s is no tool a model can call", name)
+	}
+}
+
+// Every file-briefing.yaml leaf is read by production code outside its loader.
+func briefingSettingsAreRead(r *invariants.Run) {
+	settings := r.TypedPackage("internal/filebriefing").Types.Scope().Lookup("Config")
 	leaves := map[*types.Var]bool{}
-	collectCaps(caps.Type(), leaves)
-	r.Expect(len(leaves), "summarize cap fields")
+	collectSettings(settings.Type(), leaves)
+	r.Expect(len(leaves), "file briefing settings")
 	for _, pkg := range r.TypedPackages("internal") {
 		for _, file := range pkg.Files {
-			if file.Rel == "internal/summarize/caps.go" {
+			if file.Rel == "internal/filebriefing/config.go" {
 				continue
 			}
 			writes := map[ast.Expr]bool{}
@@ -153,12 +188,12 @@ func summarizeCapsAreRead(r *invariants.Run) {
 	}
 	slices.SortFunc(missing, func(a, b *types.Var) int { return int(a.Pos() - b.Pos()) })
 	for _, field := range missing {
-		r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: field.Name()}, "summarize cap field %s is defined but never read", field.Name())
+		r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: field.Name()}, "file briefing setting %s is defined but never read", field.Name())
 	}
 }
 
 // Track declarations, since different branches can have the same field name.
-func collectCaps(typ types.Type, leaves map[*types.Var]bool) {
+func collectSettings(typ types.Type, leaves map[*types.Var]bool) {
 	st, ok := typ.Underlying().(*types.Struct)
 	if !ok {
 		return
@@ -169,7 +204,7 @@ func collectCaps(typ types.Type, leaves map[*types.Var]bool) {
 			continue
 		}
 		if _, nested := field.Type().Underlying().(*types.Struct); nested {
-			collectCaps(field.Type(), leaves)
+			collectSettings(field.Type(), leaves)
 		} else {
 			leaves[field] = false
 		}
@@ -290,4 +325,75 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 			}
 		}
 	}
+}
+
+// Worker operations and coordinator waits must not reconstruct different facts.
+func workerFactsHaveOneReader(r *invariants.Run) {
+	facts := r.TypedPackage("internal/workerstate").Types.Scope().Lookup("Facts").Type()
+	owned := 0
+	for _, pkg := range r.TypedPackages("internal") {
+		for _, file := range pkg.Files {
+			ast.Inspect(file.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || !types.Identical(pkg.Info.TypeOf(lit), facts) {
+					return true
+				}
+				if fn := file.EnclosingFunc(lit.Pos()); file.Dir == "internal/session/workeroutcomes" && fn != nil && invariants.FuncName(fn) == "StateReader.Observe" {
+					owned++
+				} else {
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(lit.Pos())}, "derive worker facts through workeroutcomes.StateReader.Observe")
+				}
+				return true
+			})
+		}
+	}
+	r.Expect(owned, "worker facts built by StateReader.Observe")
+}
+
+// Worker anchors sent through Nudge carry an unsettled job. A
+// settled one wakes the session through its owed result.
+func unsettledWorkerWakesReachWaits(r *invariants.Run) {
+	catalog, err := anchorcatalog.Load(r.Path("lycaon/" + config.ConfigDirName + "/" + config.AnchorCatalog.String()))
+	r.Must(err)
+	nudges := r.TypedPackage("internal/coordinator/loopwake").Types.Scope().Lookup("Nudges")
+	nudge, _, _ := types.LookupFieldOrMethod(nudges.Type(), true, nil, "Nudge")
+	sent := 0
+	for _, pkg := range r.TypedPackages("internal") {
+		for _, file := range pkg.Files {
+			ast.Inspect(file.Syntax(), func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok || pkg.Info.Selections[sel] == nil || pkg.Info.Selections[sel].Obj() != nudge {
+					return true
+				}
+				at := 2
+				if pkg.Info.Selections[sel].Kind() == types.MethodExpr {
+					at++
+				}
+				if len(call.Args) <= at {
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(call.Pos())}, "cannot identify the wake in a tuple")
+					return true
+				}
+				wake := call.Args[at]
+				value := pkg.Info.Types[wake].Value
+				if value == nil || value.Kind() != constant.String {
+					r.ReportAt(wake.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(wake.Pos())}, "cannot check a dynamic wake against the anchor catalog")
+					return true
+				}
+				id := constant.StringVal(value)
+				if strings.HasPrefix(id, "worker.") {
+					sent++
+					effects := catalog.LoopWakes[id]
+					if !effects[anchorcatalog.LoopWakeRunningWorker] || !effects[anchorcatalog.LoopWakeBreaksSleep] {
+						r.ReportAt(wake.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(wake.Pos())}, "%s must identify the unsettled job and wake a subscribed wait", id)
+					}
+				}
+				return true
+			})
+		}
+	}
+	r.Expect(sent, "worker anchors sent before settlement")
 }

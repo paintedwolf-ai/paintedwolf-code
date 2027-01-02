@@ -120,18 +120,23 @@ func (d *roundEndDrains) busy() bool {
 // turn-end check left queued because the round was still open. The report comes
 // after their dispatch, so that a waiting save does not start before them.
 func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
-	if m == nil || (m.sessionStore == nil || m.submissionStore == nil) || m.Gate.InProgress(ctx, sessionID) {
+	if m == nil || (m.sessionStore == nil || m.submissionStore == nil) {
 		return
 	}
-	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	// The dispatch asks again under the gate, so an unread answer does not lose the queue.
+	if stopping, err := m.Gate.InProgress(ctx, sessionID); err == nil && stopping {
+		return
+	}
+	queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 	if err != nil {
 		slog.ErrorContext(ctx, "read queued prompts at round end", "session_id", sessionID, "error", err)
-		return
 	}
 	if !m.RoundComplete(ctx, sessionID) {
 		return
 	}
-	if len(queued) == 0 {
+	// A partial list cannot start a drain. The save checks for pending
+	// submissions independently before it can run.
+	if err != nil || len(queued) == 0 {
 		m.MaybePromote(ctx, sessionID)
 		return
 	}

@@ -2,6 +2,7 @@ package guidancedelivery
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -53,6 +54,19 @@ func (s stubFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api
 	return s.frame, s.err
 }
 
+type recordedSignals []string
+
+func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
+	for _, msg := range messages {
+		*r = append(*r, msg.HostSignalID)
+	}
+	return nil
+}
+
+func (r *recordedSignals) AppendWith(ctx context.Context, session string, _ func(*sql.Tx) error, messages ...api.Message) error {
+	return r.Append(ctx, session, messages...)
+}
+
 func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *recordedSignals) {
 	t.Helper()
 	kicks := &kick.KickEngine{}
@@ -66,7 +80,9 @@ func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts T
 		frame:           frame,
 		requestReader:   reader,
 	}
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 	svc.Emit(t.Context(), "sess-1", anchor.ProcessFinished, anchor.Envelope{
 		Subject: "job-1", CommandCompletionDigest: "handle=job-1",
@@ -151,7 +167,7 @@ func TestRenderContextErrorsPropagateAndSkipCleanly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, signals := newRenderContextErrorHarness(t, tc.sessions, tc.transcripts, tc.frame, tc.reader)
 
-			err := svc.DeliverPending(t.Context(), "sess-1")
+			err := svc.DeliverPending(t.Context(), "sess-1", nil)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("DeliverPending err = %v, want %v", err, tc.wantErr)

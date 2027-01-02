@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -32,6 +33,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		out.w = io.Discard
 	}
 	spec := p.command.spec
+	ctx = gitstate.OnUnrecorded(ctx, func(error) {
+		if out := tc.Effects.Out; out != nil {
+			out.Facts = out.Facts.WithFeedback(policycode.GitChangeNotInHistory, map[string]any{"detail": spec.Name}, nil)
+		}
+	})
 	if p.operationMode.ReadOnly {
 		status, err := p.run(ctx, tc, streams)
 		return settle(status, err, spec.Name)
@@ -58,7 +64,10 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 			return settleMutationError(&toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": repo.Root}}, toolcontract.EffectNone)
 		}
 	}
-	scopedTC := withRepoRoot(tc, repo.Root)
+	scopedTC, err := withRepoRoot(tc, repo.Root)
+	if err != nil {
+		return settleMutationError(err, toolcontract.EffectNone)
+	}
 	if spec.Name == "git worktree" {
 		return runWorktree(ctx, p, tc, dir, repo, stderr)
 	}
@@ -75,7 +84,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git checkout":
 		res, err = runCheckout(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git switch":
-		res, err = runSwitch(ctx, p, scopedTC, out, stderr)
+		res, err = runSwitch(ctx, p, scopedTC, repo, out, stderr)
 	case "git merge":
 		res, err = runMerge(ctx, p, scopedTC, out, stderr)
 	case "git cherry-pick":
@@ -123,6 +132,9 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	}
 	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
+	if result.Attempted {
+		reportStoredFiles(ctx, result.Paths)
+	}
 	if err == nil && result.Status.Succeeded() {
 		// Git may rewrite its index without staging anything, so the status
 		// does not say whether a named path holds a change.
@@ -229,18 +241,19 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	}
 	hash, staging, err := mut.Commit(ctx, tc, native.GitCommitRequest{Message: msg, Paths: paths, Staged: staged, Amend: has(p.Argv, "--amend"),
 		IdentityName: p.command.configValue("user.name"), IdentityEmail: p.command.configValue("user.email")})
+	reportStoredFiles(ctx, staging.Paths)
 	if err != nil {
 		var cf *git.CommitFailed
 		if errors.As(err, &cf) {
 			writeLine(stderr, cf.Output)
 			code := max(cf.ExitCode, 1)
-			certainty := toolcontract.EffectNone
-			if len(staging.Paths) > 0 {
-				certainty = toolcontract.EffectCompleted
-			}
-			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
+			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		certainty := toolcontract.EffectNone
+		if hash != "" {
+			certainty = toolcontract.EffectCompleted
+		}
+		return settleGitError(err, stderr, certainty)
 	}
 	unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, staging.Paths)
 	if !has(p.Argv, "-q") {
@@ -263,21 +276,19 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	worktree := has(p.Argv, "-W")
 	paths, err := restorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
 	if err != nil {
-		return settleRestoreError(err, stderr, "git_restore")
+		return settleRestoreError(err, stderr, "git_restore", toolcontract.EffectNone)
 	}
 	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
+	reportPlacedFiles(ctx, restored)
 	if err != nil {
-		return settleRestoreError(err, stderr, "git_restore")
-	}
-	if !staged || worktree {
-		reportObjectFlow(ctx, p, restored)
+		return settleRestoreError(err, stderr, "git_restore", attemptCertainty(restored))
 	}
 	if staged {
 		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 	}
 	certainty := toolcontract.EffectCompleted
-	if len(restored) == 0 {
+	if !restored.Attempted {
 		certainty = toolcontract.EffectNone
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: certainty}, nil
@@ -286,16 +297,16 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 func checkoutPaths(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, ref string, operands []string, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	paths, err := restorePaths(ctx, p, dir, repo.Root, operands)
 	if err != nil {
-		return settleRestoreError(err, stderr, "git_checkout")
+		return settleRestoreError(err, stderr, "git_checkout", toolcontract.EffectNone)
 	}
 	mut := p.mutations()
-	changed, written, err := mut.CheckoutPaths(ctx, tc, ref, paths)
+	restored, written, err := mut.CheckoutPaths(ctx, tc, ref, paths)
+	reportPlacedFiles(ctx, restored)
 	if err != nil {
-		return settleRestoreError(err, stderr, "git_checkout")
+		return settleRestoreError(err, stderr, "git_checkout", attemptCertainty(restored))
 	}
-	reportObjectFlow(ctx, p, changed)
 	certainty := toolcontract.EffectCompleted
-	if len(changed) == 0 {
+	if !restored.Attempted {
 		certainty = toolcontract.EffectNone
 	}
 	if !has(p.Argv, "-q") {
@@ -334,24 +345,27 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		return checkoutPaths(ctx, p, tc, dir, repo, firstOrEmpty(before), after, out, stderr)
 	case len(before) == 1 && before[0] == ".":
 		return checkoutPaths(ctx, p, tc, dir, repo, "", before, out, stderr)
-	case len(before) == 1:
-		target := before[0]
-		if entries, err := p.owners.Git.RevParse(ctx, repo.Root, []string{"refs/heads/" + target}); err == nil && len(entries) > 0 {
-			req = git.OperationRequest{Kind: "checkout", Branch: target}
-		} else if ok, _ := p.owners.Git.CommitExists(ctx, repo.Root, target); ok {
-			req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: target}
-		} else {
-			req = git.OperationRequest{Kind: "checkout", Branch: target}
+	case len(before) <= 1:
+		target := firstOrEmpty(before)
+		if target == "" {
+			target = "HEAD"
+		}
+		var err error
+		if req, err = git.NamedCheckout(ctx, repo.Root, target); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
 		}
 	default:
 		return settleMutationError(operandInvalid(p.command.spec, before[1], "-- before PATH operands"), toolcontract.EffectNone)
+	}
+	if has(p.Argv, "-f") {
+		req.Mode = git.ModeForce
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)
 }
 
-func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	ops := p.Argv.Operands().Values()
 	var req git.OperationRequest
 	switch {
@@ -365,7 +379,16 @@ func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meter
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: ref}
 	default:
-		req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
+		var err error
+		if req, err = git.NamedCheckout(ctx, repo.Root, ops[0]); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		if req.Branch == "" {
+			return settleGitError(&git.OperationError{Reason: git.RefusedBranchRequired, Ref: ops[0]}, stderr, toolcontract.EffectNone)
+		}
+	}
+	if has(p.Argv, "--discard-changes") {
+		req.Mode = git.ModeForce
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)

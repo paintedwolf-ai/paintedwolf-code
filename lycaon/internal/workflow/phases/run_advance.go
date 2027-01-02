@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"log/slog"
 	"strings"
 	"time"
+
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -17,15 +18,22 @@ import (
 
 // Advance moves to the next manifest phase or completes the run for a person.
 func (m *Service) Advance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	return m.advance(ctx, runID, workflowdef.TransitionActorHuman)
-}
-
-func (m *Service) advance(ctx context.Context, runID, actor string) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
 	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, runstate.AdvanceCommandKind, struct{}{}, unlockVars); err != nil || ok {
 		return replayed, err
 	}
+	exit, err := m.decideAdvance(ctx, runID, workflowdef.TransitionActorHuman)
+	if err != nil {
+		return nil, err
+	}
+	exit.release = unlockVars
+	return exit.take(ctx)
+}
+
+// decideAdvance decides the default way out of the run's phase for actor. The
+// caller has locked the run's variables.
+func (m *Service) decideAdvance(ctx context.Context, runID, actor string) (*Exit, error) {
 	ctx = runstate.WithCommand(ctx, runstate.AdvanceCommandKind, struct{}{})
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -37,12 +45,12 @@ func (m *Service) advance(ctx context.Context, runID, actor string) (*api.Workfl
 	if !evaluation.Met() {
 		return nil, m.refuseAdvance(ctx, run, evaluation)
 	}
-	advanced, _, err := m.takeAdvance(ctx, run, evaluation, false, unlockVars, AdvanceOptions{})
+	exit, err := m.settleAdvance(ctx, run, evaluation, false, AdvanceOptions{})
 	if err != nil {
 		return nil, err
 	}
-	converged, _, err := m.convergeEnteredPhases(runstate.FollowUpContext(ctx), advanced, evaluation.manifest, AdvanceOptions{})
-	return converged, err
+	exit.convergeAfter(m, evaluation.manifest)
+	return exit, nil
 }
 
 // refuseAdvance returns the error of the first check that stopped the advance.
@@ -78,12 +86,31 @@ func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[s
 	return vars
 }
 
-// takeAdvance commits a met default transition: it enters the target phase or
-// completes the run.
+// takeAdvance commits a met default transition and does what follows from it. It
+// returns the run and the entry that its phase has afterwards.
 func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func(), opts AdvanceOptions) (*api.WorkflowRun, int64, error) {
-	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	before := *run
 	priorEntryID := runstate.PhaseWakeFromVars(evaluation.vars, &before).EntryID
+	exit, err := m.settleAdvance(ctx, run, evaluation, auto, opts)
+	if err != nil {
+		return &before, priorEntryID, err
+	}
+	exit.release = releaseVars
+	if err := exit.Commit(ctx); err != nil {
+		return &before, priorEntryID, err
+	}
+	exit.Release()
+	after, err := exit.FollowUp(ctx)
+	if err != nil {
+		return &before, exit.entryID, err
+	}
+	return after, exit.entryID, nil
+}
+
+// settleAdvance decides what a met default transition leaves: the run in the
+// target phase, or completed.
+func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, opts AdvanceOptions) (*Exit, error) {
+	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	prevPhase := run.CurrentPhase
 	command := runstate.CommandFromContext(ctx, "auto_advance", struct {
 		Phase string `json:"phase"`
@@ -96,6 +123,8 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		// Persist gate satisfaction before leaving the phase.
 		vars = stampPhaseGatesOnLeave(vars, previousDef)
 	}
+	// The mark is about the last step alone.
+	vars = runstate.SeenHostAdvance(vars)
 	if evaluation.way.target == "" {
 		now := time.Now().UTC()
 		run.Status = api.WorkflowRunStatusComplete
@@ -115,12 +144,12 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			ReviewSpawnFilter: m.ReviewSpawnFilter,
 		})
 		if err != nil {
-			return &before, priorEntryID, err
+			return nil, err
 		}
 		if def, ok := manifest.PhaseByID(next); ok {
 			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
 			if err != nil {
-				return &before, priorEntryID, err
+				return nil, err
 			}
 		}
 		now := time.Now().UTC()
@@ -165,59 +194,45 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 				WakeOwed:      wakeOwed,
 			})
 		}
-		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
-			return &before, priorEntryID, err
-		}
-		if releaseVars != nil {
-			releaseVars()
-		}
+		return m.newExit(ctx, run, prevPhase, command, vars, messages, posture, workerMutation, committedEntryID, func(ctx context.Context) (*api.WorkflowRun, error) {
+			if opts.OnCommittedAdvance != nil {
+				opts.OnCommittedAdvance()
+			}
+			m.Feedback.NotifyPending(ctx, run.SessionID, vars)
+			if runstate.RunHasBlueprint(run) {
+				_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
+			}
+			return m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto, false, opts)
+		})
+	}
+	run.UpdatedAt = time.Now().UTC()
+	var messages []api.Message
+	if run.Status == api.WorkflowRunStatusComplete {
+		boundary := runstate.NewCommandBoundary(run, run.Revision, "completed", run.CurrentPhase, "")
+		messages = append(messages, boundary)
+		run.EndMessageID = boundary.ID
+	}
+	return m.newExit(ctx, run, prevPhase, command, vars, messages, "", runstate.WorkerMutation{}, 0, func(ctx context.Context) (*api.WorkflowRun, error) {
 		if opts.OnCommittedAdvance != nil {
 			opts.OnCommittedAdvance()
 		}
-		followUpCtx := runstate.FollowUpContext(ctx)
-		m.Feedback.NotifyPending(followUpCtx, run.SessionID, vars)
 		if runstate.RunHasBlueprint(run) {
-			_ = m.Plans.SyncTranscriptForRun(followUpCtx, run, false)
+			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
-		entered, err := m.finishPhaseEntry(followUpCtx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto, false, opts)
-		if err != nil {
-			return &before, committedEntryID, err
+		if run.Status == api.WorkflowRunStatusComplete && !opts.InReconcile && m.Settlement != nil {
+			if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
+				return nil, err
+			}
 		}
-		return entered, committedEntryID, nil
-	}
-	run.UpdatedAt = time.Now().UTC()
-	var endBoundary *api.Message
-	if run.Status == api.WorkflowRunStatusComplete {
-		msg := runstate.NewCommandBoundary(run, run.Revision, "completed", run.CurrentPhase, "")
-		endBoundary = &msg
-		run.EndMessageID = msg.ID
-	}
-	if err := m.Journal.Commit(ctx, run, command.Kind, command.Payload, vars, endBoundary, "", runstate.WorkerMutation{}, nil); err != nil {
-		return &before, priorEntryID, err
-	}
-	if releaseVars != nil {
-		releaseVars()
-	}
-	if opts.OnCommittedAdvance != nil {
-		opts.OnCommittedAdvance()
-	}
-	followUpCtx := runstate.FollowUpContext(ctx)
-	if runstate.RunHasBlueprint(run) {
-		_ = m.Plans.SyncTranscriptForRun(followUpCtx, run, false)
-	}
-	if run.Status == api.WorkflowRunStatusComplete && !opts.InReconcile && m.Settlement != nil {
-		if _, err := m.Settlement.ReconcileRun(followUpCtx, run.ID); err != nil {
-			return &before, 0, err
+		if auto {
+			if prevPhase != run.CurrentPhase && !opts.SuppressWake {
+				m.Publication.PublishPhaseAdvancedEvent(ctx, run, prevPhase)
+			} else {
+				m.Publication.PublishSession(ctx, run)
+			}
 		}
-	}
-	if auto {
-		if prevPhase != run.CurrentPhase && !opts.SuppressWake {
-			m.Publication.PublishPhaseAdvancedEvent(followUpCtx, run, prevPhase)
-		} else {
-			m.Publication.PublishSession(followUpCtx, run)
-		}
-	}
-	return run, 0, nil
+		return run, nil
+	})
 }
 
 // finishPhaseEntry runs post-commit phase entry hooks, phase-entry child
@@ -355,8 +370,11 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 	}
 	var lastEntryID int64
 	for range manifest.Phases {
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || !def.HasOnEnterObligations() {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, lastEntryID, err
+		}
+		if !def.HasOnEnterObligations() {
 			return run, lastEntryID, nil
 		}
 		previousPhase := run.CurrentPhase

@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -36,6 +37,9 @@ func DirectoryTargets(sourcePath string, s *semgroup.Group, followSymlinks bool,
 	s.Go(func() error {
 		ctx := context.Background()
 		err := files.scanTargets(ctx, func(scanTarget ScanTarget, err error) error {
+			if err != nil {
+				return nil
+			}
 			paths <- scanTarget
 			return nil
 		})
@@ -66,20 +70,20 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
 			if os.IsPermission(err) {
 				// This seems to only fail on directories at this stage.
 				logger.Warn().Err(errors.New("permission denied")).Msg("skipping directory")
-				return filepath.SkipDir
+				return cmp.Or(yield(scanTarget, err), filepath.SkipDir)
 			}
 			logger.Warn().Err(err).Msg("skipping")
-			return nil
+			return yield(scanTarget, err)
 		}
 
 		info, err := d.Info()
 		if err != nil {
 			if d.IsDir() {
 				logger.Error().Err(err).Msg("skipping directory: could not get info")
-				return filepath.SkipDir
+				return cmp.Or(yield(scanTarget, err), filepath.SkipDir)
 			}
 			logger.Error().Err(err).Msg("skipping file: could not get info")
-			return nil
+			return yield(scanTarget, err)
 		}
 
 		if !d.IsDir() {
@@ -138,17 +142,23 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
 	})
 }
 
-// Fragments yields fragments from files discovered under the path
+// Fragments yields fragments from files discovered under the path. A path that
+// cannot be read is yielded with its error. A scan its context ended returns the
+// context's error.
 func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
 	var wg sync.WaitGroup
 
 	err := s.scanTargets(ctx, func(scanTarget ScanTarget, err error) error {
+		if err != nil {
+			return yield(Fragment{FilePath: scanTarget.Path}, err)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 			wg.Add(1)
 			s.Sema.Go(func() error {
+				defer wg.Done()
 				logger := logging.With().Str("path", scanTarget.Path).Logger()
 				logger.Trace().Msg("scanning path")
 
@@ -157,8 +167,7 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
 					if os.IsPermission(err) {
 						logger.Warn().Msg("skipping file: permission denied")
 					}
-					wg.Done()
-					return nil
+					return yield(Fragment{FilePath: scanTarget.Path}, err)
 				}
 
 				// Convert this to a file source
@@ -173,7 +182,9 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
 				err = file.Fragments(ctx, yield)
 				// Avoiding a defer in a hot loop
 				_ = f.Close()
-				wg.Done()
+				if err != nil && ctx.Err() == nil {
+					return yield(Fragment{FilePath: scanTarget.Path}, err)
+				}
 				return err
 			})
 
@@ -186,6 +197,6 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
 		return ctx.Err()
 	default:
 		wg.Wait()
-		return err
+		return cmp.Or(err, ctx.Err())
 	}
 }

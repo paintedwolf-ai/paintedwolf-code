@@ -14,10 +14,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/linuxbus"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // PlanVersion is the plan shape this helper reads.
-const PlanVersion = 3
+const PlanVersion = 4
 
 // Plan is the typed boundary the helper applies. The host renders it from the
 // same policy inputs as the macOS profile; the helper never widens it.
@@ -73,14 +74,22 @@ type Filesystem struct {
 	ReadOnly []string `json:"read_only"`
 	// Hidden are paths replaced by an empty read-only placeholder.
 	Hidden []string `json:"hidden"`
+	// Closed are hidden folders that refuse to be listed. The others list as
+	// empty, because programs look into them on their way to something else.
+	Closed []string `json:"closed,omitempty"`
 	// Restored re-exposes real paths below a hidden or read-only ancestor. The
 	// Landlock rules decide what the process may do there.
 	Restored []string `json:"restored"`
 	// ReadOnlyNames are basenames protected at any depth below a directory,
 	// including entries created after launch.
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
+	// PathRules keep what they cover closed for reading and writing, including
+	// entries created after launch.
+	PathRules []pathrule.Rule `json:"path_rules,omitempty"`
 	// PinnedAncestors hold directory entries against unlink and rename.
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
+	// HeldEntries hold directory entries the same way, without a mount.
+	HeldEntries []string `json:"held_entries,omitempty"`
 	// HeldNames refuse any new entry at or below them, without a mount.
 	HeldNames []string `json:"held_names,omitempty"`
 	// HeldFolders may be made as new, empty folders and in no other way.
@@ -237,6 +246,11 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "protected name " + named.Name + " below " + named.Below}
 		}
 	}
+	for _, rule := range p.Filesystem.PathRules {
+		if _, err := rule.Compile(); err != nil || !filepath.IsAbs(rule.Below) || filepath.Clean(rule.Below) != rule.Below {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "path rule " + rule.Pattern + " below " + rule.Below}
+		}
+	}
 	for _, path := range p.Filesystem.ControlPlaneWriteFiles {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || !slices.Contains(p.Filesystem.WriteFiles, path) {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid exact control-plane write"}
@@ -247,7 +261,7 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid write-only control-plane entry"}
 		}
 	}
-	for _, pin := range p.Filesystem.PinnedAncestors {
+	for _, pin := range slices.Concat(p.Filesystem.PinnedAncestors, p.Filesystem.HeldEntries) {
 		if !filepath.IsAbs(pin) || pin != filepath.Clean(pin) || pin == "/" || strings.ContainsRune(pin, 0) {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid pinned ancestor"}
 		}
@@ -297,7 +311,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors, &f.HeldNames, &f.HeldFolders} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Closed, &f.Restored, &f.PinnedAncestors, &f.HeldEntries, &f.HeldNames, &f.HeldFolders} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

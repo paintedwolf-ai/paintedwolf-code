@@ -185,12 +185,12 @@ func TestCommandOutputReviewsActualBytesBeforeReplacingInstructions(t *testing.T
 				}
 				return refused
 			}
-			args := map[string]any{"command": "true", "stdout_to": rel, "append": true}
+			args := map[string]any{"command": `printf 'after\n' >> ` + rel}
 			plan, err := commandsurface.ParsePlan(args)
 			testutil.FailErr(t, "parse plan", err)
-			params, err := command.CommandIO(t.Context(), nativefixture.Boundary(t), tc, plan, args, "command")
+			params, err := command.CommandIO(t.Context(), nativefixture.Boundary(t), tc, plan, "command")
 			testutil.FailErr(t, "prepare command output", err)
-			_, err = exec.RunPipeline(t.Context(), []exec.Stage{{Name: "printf", Args: []string{"after\n"}}}, exec.ExecOpts{
+			_, err = exec.RunPipeline(t.Context(), plan.Stages, exec.ExecOpts{
 				Launch: exec.HostLaunch("redirect approval fixture"), Dir: root, Redirect: params.Redirect,
 			})
 			if !errors.Is(err, refused) || !reviewed {

@@ -2,8 +2,8 @@ package turnguards
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -61,7 +61,6 @@ func (m *Service) evaluateFinishEligibility(
 	implState := sr.State
 
 	snap := sr.Progress
-	progressReadFailed := sr.ProgressErr != nil
 
 	runID := strings.TrimSpace(snap.RunID)
 	if runID == "" && m.workflows != nil && m.workflows.Runs != nil {
@@ -71,10 +70,8 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	intentID := currentIntentID(history)
 
-	progressVersion, progressVersionOK := progressVersionInt64(snap.DocumentVersion())
-	if !progressVersionOK {
-		progressReadFailed = true
-	}
+	// The evaluation judges a version that cannot be read.
+	progressVersion, _ := snap.StoredVersion()
 
 	var inputs workeroutcomes.EligibilityInputs
 	if m.state == nil {
@@ -92,14 +89,14 @@ func (m *Service) evaluateFinishEligibility(
 				Detail:    "turnguards state reader is not configured",
 			},
 		}
-	} else if sr.ParentErr != nil {
-		unknownErr, ok := workeroutcomes.IsReadUnknown(sr.ParentErr)
+	} else if implState.WorkersUnread != nil {
+		unknownErr, ok := workeroutcomes.IsReadUnknown(implState.WorkersUnread)
 		if !ok {
 			unknownErr = &workeroutcomes.ReadUnknownError{
 				Kind:      workeroutcomes.ReadUnknownReadFailed,
 				ProjectID: sess.ProjectID,
 				SessionID: sess.ID,
-				Err:       sr.ParentErr,
+				Err:       implState.WorkersUnread,
 			}
 		}
 		inputs = workeroutcomes.EligibilityInputs{
@@ -122,9 +119,9 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	var blockedVerificationRowIDs map[string]struct{}
 	var sourceEval sessionverification.SourceGateEvaluation
-	var sourceEvalErr error
+	var sourceEvalErr, blockedErr error
 	if m.Verification != nil {
-		blockedVerificationRowIDs = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
+		blockedVerificationRowIDs, blockedErr = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
 		if !sess.IsWorkerChild() {
 			sourceEval, sourceEvalErr = m.Verification.EvaluateSourceGate(ctx, sess, history)
 		}
@@ -136,10 +133,11 @@ func (m *Service) evaluateFinishEligibility(
 		hasPriorUserIntent(history) &&
 		classifyTurnAdoption(history, turnTools) == turnAdoptionNone
 
+	verifyErr := errors.Join(sourceEvalErr, blockedErr)
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:                    inputs,
 		Progress:                  snap,
-		ProgressReadFailed:        progressReadFailed,
+		ProgressUnread:            sr.ProgressErr,
 		SurfaceMayFinish:          surfaceMayFinish,
 		HostCycleTurn:             hostCycleTurn,
 		DirectUserSideReply:       directSideReply,
@@ -147,29 +145,22 @@ func (m *Service) evaluateFinishEligibility(
 		AskMode:                   sess.Mode == api.SessionModeAsk,
 		PendingUserInput:          implState.PendingUserInput,
 		ReportPhaseActive:         reportPhase.Declared && !reportPhase.Ahead,
-		ReportPhaseReadFailed:     reportPhaseErr != nil,
+		ReportPhaseUnread:         reportPhaseErr,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 		SourceVerifyBlocked:       sourceEval.HasSourceBlocker(),
 		SourceVerifyBlockerKey:    sourceEval.BlockerKey,
-		SourceVerifyReadFailed:    sourceEvalErr != nil,
+		SourceVerifyReadFailed:    verifyErr != nil,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
-	if sourceEvalErr != nil && decision.Inputs.Unknown == nil {
+	if verifyErr != nil && decision.Inputs.Unknown == nil {
 		decision.Inputs.Unknown = &workeroutcomes.ReadUnknownError{
 			Kind:      workeroutcomes.ReadUnknownReadFailed,
 			ProjectID: sess.ProjectID,
 			SessionID: sess.ID,
-			Err:       sourceEvalErr,
+			Err:       verifyErr,
 		}
 	}
-	return decision, implState, sourceEval, sourceEvalErr
-}
-
-func progressVersionInt64(v uint64) (int64, bool) {
-	if v > math.MaxInt64 {
-		return 0, false
-	}
-	return int64(v), true
+	return decision, implState, sourceEval, verifyErr
 }
 
 func currentIntentID(history []api.Message) string {

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +24,9 @@ import (
 type WorkerSummaryFinalizeOpts struct {
 	hostTurns HostTurnRunner
 	// WorkerJobID scopes every transcript read.
-	WorkerJobID      string
+	WorkerJobID string
+	// Deliveries finds the report the job delivered.
+	Deliveries       workerdeliveries.Reader
 	MaxChars         int
 	WorkflowHints    *guidance.HintConfig
 	RenderWorkerKick WorkerKickRenderer
@@ -37,7 +40,7 @@ type WorkerSummaryFinalizeOpts struct {
 	Ledger            guidance.EvidenceLedgerReader
 	// Pipeline is required for blocking worker.report_check Decisions.
 	Pipeline        *oar.GuardPipeline
-	DecisionPending func(ctx context.Context, childSessionID string) bool
+	DecisionPending func(ctx context.Context, childSessionID string) (bool, error)
 	// Reach is what the worker's latest turn could call; none
 	// after a restart, when no live turn result exists.
 	Reach toolreach.Request
@@ -56,8 +59,11 @@ func (o WorkerSummaryFinalizeOpts) childRequestReader(ctx context.Context, resol
 	return o.NextRequestReader(ctx, childSessionID, messages)
 }
 
-func (o WorkerSummaryFinalizeOpts) decisionPending(ctx context.Context, childSessionID string) bool {
-	return o.DecisionPending != nil && o.DecisionPending(ctx, childSessionID)
+func (o WorkerSummaryFinalizeOpts) decisionPending(ctx context.Context, childSessionID string) (bool, error) {
+	if o.DecisionPending == nil {
+		return false, nil
+	}
+	return o.DecisionPending(ctx, childSessionID)
 }
 
 type WorkerSummaryFinalizeBounds interface {
@@ -74,7 +80,7 @@ type WorkerSummaryOutcome struct {
 	Grounding      *api.CitationGrounding
 	// ReportEvaluated is set when closeout evaluated the report.
 	ReportEvaluated bool
-	Provenance      string
+	Provenance      api.WorkerResultProvenance
 }
 
 // HostTurnRunner runs closeout and synthesis after the primary worker Prompt.
@@ -99,19 +105,34 @@ func FinalizeWorkerSummaryForChild(
 	opts = scopeWorkerFinalizeLedger(resolver, opts)
 	defer func() {
 		// A closeout prompt can itself request a decision.
-		if err == nil && opts.decisionPending(ctx, childSessionID) {
-			outcome = WorkerSummaryOutcome{Status: string(api.WorkerSummaryStatusNeedsDecision), Provenance: "decision_pending"}
+		if err != nil {
+			return
+		}
+		var pending bool
+		if pending, err = opts.decisionPending(ctx, childSessionID); err != nil {
+			outcome = WorkerSummaryOutcome{}
+		} else if pending {
+			outcome = WorkerSummaryOutcome{Status: string(api.WorkerSummaryStatusNeedsDecision), Provenance: api.WorkerResultProvenanceDecisionPending}
 		}
 	}()
 
 	// An open decision parks the worker run.
-	if opts.decisionPending(ctx, childSessionID) {
+	pending, err := opts.decisionPending(ctx, childSessionID)
+	if err != nil {
+		return WorkerSummaryOutcome{}, err
+	}
+	if pending {
 		return WorkerSummaryOutcome{
 			Status:     string(api.WorkerSummaryStatusNeedsDecision),
-			Provenance: "decision_pending",
+			Provenance: api.WorkerResultProvenanceDecisionPending,
 		}, nil
 	}
 
+	if delivery, ok, err := opts.Deliveries.Get(ctx, opts.WorkerJobID); err != nil {
+		return WorkerSummaryOutcome{}, err
+	} else if ok {
+		return acceptedWorkerOutcome(delivery.Report), nil
+	}
 	var msgs []api.Message
 	if resolver != nil {
 		loaded, err := loadChildMessages(ctx, resolver, childSessionID)
@@ -119,9 +140,6 @@ func FinalizeWorkerSummaryForChild(
 			return WorkerSummaryOutcome{}, fmt.Errorf("load worker finalization transcript: %w", err)
 		}
 		msgs = loaded
-	}
-	if accepted, _, ok := workercompletion.AcceptedWorkerReport(msgs, opts.WorkerJobID); ok {
-		return acceptedWorkerOutcome(accepted), nil
 	}
 	return missingReportOutcome(ctx, childSessionID, agentType, msgs, opts)
 }
@@ -139,14 +157,10 @@ func FinalizeWorkerSummaryForCanceled(
 	ctx = workercontext.WithJob(ctx, opts.WorkerJobID)
 	opts = scopeWorkerFinalizeLedger(resolver, opts)
 
-	if resolver != nil {
-		messages, err := loadChildMessages(ctx, resolver, childSessionID)
-		if err != nil {
-			return WorkerSummaryOutcome{}, fmt.Errorf("load canceled worker transcript: %w", err)
-		}
-		if accepted, _, ok := workercompletion.AcceptedWorkerReport(messages, opts.WorkerJobID); ok {
-			return canceledWorkerOutcome(acceptedWorkerOutcome(accepted), cancelReason), nil
-		}
+	if delivery, ok, err := opts.Deliveries.Get(ctx, opts.WorkerJobID); err != nil {
+		return WorkerSummaryOutcome{}, err
+	} else if ok {
+		return canceledWorkerOutcome(acceptedWorkerOutcome(delivery.Report), cancelReason), nil
 	}
 
 	if resolver != nil {
@@ -158,13 +172,13 @@ func FinalizeWorkerSummaryForCanceled(
 		closeout := RenderWorkerKick(ctx, opts.RenderWorkerKick, reader, anchor.InformRenderFor(ctx, anchor.WorkerCancelCloseout, anchor.MatchContext{Surface: "worker", SessionID: childSessionID}), kickData)
 		if closeout != "" {
 			if _, err := opts.hostTurns.PromptHostTurn(ctx, childSessionID, store.PromptSubmissionOriginWorkerCloseout, closeout); err == nil {
-				messages, err := loadChildMessages(ctx, resolver, childSessionID)
+				delivery, ok, err := opts.Deliveries.Get(ctx, opts.WorkerJobID)
 				if err != nil {
-					return WorkerSummaryOutcome{}, fmt.Errorf("load canceled worker transcript: %w", err)
+					return WorkerSummaryOutcome{}, err
 				}
-				if accepted, _, ok := workercompletion.AcceptedWorkerReport(messages, opts.WorkerJobID); ok {
-					outcome := acceptedWorkerOutcome(accepted)
-					outcome.Provenance = "cancel_complete_leg"
+				if ok {
+					outcome := acceptedWorkerOutcome(delivery.Report)
+					outcome.Provenance = api.WorkerResultProvenanceCancelCompleteLeg
 					return canceledWorkerOutcome(outcome, cancelReason), nil
 				}
 			}
@@ -172,8 +186,8 @@ func FinalizeWorkerSummaryForCanceled(
 	}
 	return WorkerSummaryOutcome{
 		Status:     string(api.WorkerSummaryStatusFailed),
-		Report:     workercompletion.WorkerCompletionReport{RemainingRisk: AppendRemainingRisk(nil, cancelReason)},
-		Provenance: "stopped",
+		Report:     workercompletion.WorkerCompletionReport{RemainingRisk: appendRemainingRisk(nil, cancelReason)},
+		Provenance: api.WorkerResultProvenanceStopped,
 	}, nil
 }
 
@@ -185,7 +199,7 @@ func canceledWorkerOutcome(outcome WorkerSummaryOutcome, reason string) WorkerSu
 	if outcome.Report.LegStatus == "" || outcome.Report.LegStatus == workercompletion.LegStatusComplete {
 		outcome.Report.LegStatus = workercompletion.LegStatusPartial
 	}
-	outcome.Report.RemainingRisk = AppendRemainingRisk(outcome.Report.RemainingRisk, reason)
+	outcome.Report.RemainingRisk = appendRemainingRisk(outcome.Report.RemainingRisk, reason)
 	return outcome
 }
 
@@ -197,7 +211,7 @@ func scopeWorkerFinalizeLedger(resolver WorkerSummaryResolver, opts WorkerSummar
 	return opts
 }
 
-func AppendRemainingRisk(list []string, value string) []string {
+func appendRemainingRisk(list []string, value string) []string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return list
@@ -213,7 +227,7 @@ func AppendRemainingRisk(list []string, value string) []string {
 func acceptedWorkerOutcome(accepted *api.WorkerReportAcceptance) WorkerSummaryOutcome {
 	report := workercompletion.ReportFromWire(accepted.Report)
 	report.DeclaredLegStatus = report.LegStatus
-	return WorkerSummaryOutcome{Status: StateFromLegStatus(report.LegStatus), Summary: report.Brief, Report: report, Grounding: accepted.Grounding, ReportEvaluated: true, Provenance: "complete_leg"}
+	return WorkerSummaryOutcome{Status: StateFromLegStatus(report.LegStatus), Summary: report.Brief, Report: report, Grounding: accepted.Grounding, ReportEvaluated: true, Provenance: api.WorkerResultProvenanceCompleteLeg}
 }
 
 func StateFromLegStatus(status string) string {
@@ -239,9 +253,9 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 	if err != nil {
 		return WorkerSummaryOutcome{}, err
 	}
-	provenance := "report_missing"
+	provenance := api.WorkerResultProvenanceReportMissing
 	if opts.SpendLimitReached {
-		provenance = "spend_limit"
+		provenance = api.WorkerResultProvenanceSpendLimit
 	}
 	return WorkerSummaryOutcome{
 		Status:          string(api.WorkerSummaryStatusFailed),

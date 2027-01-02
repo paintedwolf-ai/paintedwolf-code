@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -54,7 +55,9 @@ func (m ManagedFiles) paths(projectID, operationID string) (string, string, erro
 
 func proofPath(staged string) string { return staged + ".json" }
 
-// Prepare records which folders the operation may remove, before the project goes.
+// Prepare creates and marks the project's folder early and records which folders
+// the operation may remove, before the project goes. Work that ends during the
+// removal then writes into the folder the removal cleans.
 func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operationID string) error {
 	original, staged, err := m.paths(row.ID, operationID)
 	if err != nil {
@@ -133,14 +136,14 @@ func markManagedData(base, original, operationID string) error {
 		return err
 	}
 	info, err := root.Lstat(original)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if err == nil && !info.IsDir() {
+		return fmt.Errorf("managed project storage is not a directory")
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("managed project storage is not a directory")
+	if err := root.MkdirAll(original, 0700); err != nil {
+		return err
 	}
 	dir, err := root.OpenRoot(original)
 	if err != nil {

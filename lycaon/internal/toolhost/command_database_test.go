@@ -63,7 +63,7 @@ type databaseCohortView struct {
 }
 
 func (v databaseCohortView) Identity() graph.Identity { return v.id }
-func (v databaseCohortView) Files(context.Context) ([]graph.File, error) {
+func (v databaseCohortView) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	return []graph.File{{Path: "sample.go", Lang: "go", Size: int64(len(v.src)), Digest: fmt.Sprintf("%x", sha256.Sum256(v.src))}}, nil
 }
 func (v databaseCohortView) Read(context.Context, graph.File) ([]byte, error) { return v.src, nil }
@@ -128,7 +128,7 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				var structure repomap.FileTagOutcome
 				borrowTags := func(ctx context.Context, out *repomap.FileTagOutcome) error {
 					return repomap.BorrowFacts(ctx, *goEntry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
-						*out = facts.FileTags("sample.go", goEntry.Name, src)
+						*out = facts.FileTags("sample.go", goEntry.Name)
 						return nil
 					})
 				}

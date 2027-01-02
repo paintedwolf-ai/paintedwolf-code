@@ -36,8 +36,8 @@ func TestConfinedLaunchReportsSettledProcessesEqually(t *testing.T) {
 		plan := AgentLaunch(LaunchAgentCommand, "ordinary command", c).WithPathAuthority(confine.NativeLaunchPaths(dir))
 		res, err := RunPipeline(ctx, []Stage{{Name: python, Args: []string{"-c", "pass"}}}, ExecOpts{Launch: plan, Dir: dir})
 		testutil.FailErr(t, "run ordinary command", err)
-		if res.ExitCode != 0 || res.SettledProcesses != 0 || len(res.Stages) != 1 || res.Stages[0].SettledProcesses != 0 {
-			t.Fatalf("ordinary outcome = (exit=%d settled=%d stages=%+v), want (0, 0)", res.ExitCode, res.SettledProcesses, res.Stages)
+		if res.ExitCode != 0 || res.SettledProcesses.Count != 0 || len(res.Stages) != 1 || res.Stages[0].SettledProcesses.Count != 0 {
+			t.Fatalf("ordinary outcome = (exit=%d settled=%+v stages=%+v), want (0, 0)", res.ExitCode, res.SettledProcesses, res.Stages)
 		}
 	})
 
@@ -69,8 +69,8 @@ time.sleep(60)
 		plan := AgentLaunch(LaunchAgentCommand, "double-fork daemon", c).WithPathAuthority(confine.NativeLaunchPaths(dir))
 		res, err := RunPipeline(ctx, []Stage{{Name: python, Args: []string{"-c", script}}}, ExecOpts{Launch: plan, Dir: dir})
 		testutil.FailErr(t, "run double-fork daemon", err)
-		if res.ExitCode != 0 || res.SettledProcesses != 1 || len(res.Stages) != 1 || res.Stages[0].SettledProcesses != 1 {
-			t.Fatalf("daemon outcome = (exit=%d settled=%d stages=%+v), want (0, 1)", res.ExitCode, res.SettledProcesses, res.Stages)
+		if res.ExitCode != 0 || res.SettledProcesses.Count != 1 || len(res.Stages) != 1 || res.Stages[0].SettledProcesses.Count != 1 {
+			t.Fatalf("daemon outcome = (exit=%d settled=%+v stages=%+v), want (0, 1)", res.ExitCode, res.SettledProcesses, res.Stages)
 		}
 		// The grandchild held an exclusive flock; once the host ends it, the kernel releases the lock.
 		testutil.WaitFor(t, "detached child lock is released after settlement", func() bool {
@@ -156,13 +156,13 @@ sys.exit(0 if data == b"ok" else 1)
 		clientPlan := AgentLaunch(LaunchAgentCommand, "connect to background server", clientConfine).WithPathAuthority(confine.NativeLaunchPaths(dir))
 		clientRes, err := RunPipeline(ctx, []Stage{{Name: python, Args: []string{"-c", clientScript}}}, ExecOpts{Launch: clientPlan, Dir: dir})
 		testutil.FailErr(t, "connect from later command", err)
-		if clientRes.ExitCode != 0 || clientRes.SettledProcesses != 0 {
-			t.Fatalf("client outcome = (exit=%d settled=%d), want (0, 0)", clientRes.ExitCode, clientRes.SettledProcesses)
+		if clientRes.ExitCode != 0 || clientRes.SettledProcesses.Count != 0 {
+			t.Fatalf("client outcome = (exit=%d settled=%+v), want (0, 0)", clientRes.ExitCode, clientRes.SettledProcesses)
 		}
 
 		async.Kill()
 		serverRes, _ := async.Wait()
-		if serverRes == nil || serverRes.SettledProcesses != 0 {
+		if serverRes == nil || serverRes.SettledProcesses.Count != 0 {
 			t.Fatalf("stopped foreground server settled = %+v, want 0", serverRes)
 		}
 	})

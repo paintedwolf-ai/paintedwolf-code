@@ -16,6 +16,8 @@ var (
 	// ErrUnauthorizedGitTarget is returned when a gitlink, commondir, or alternate
 	// points outside the authorized workspace/repository roots.
 	ErrUnauthorizedGitTarget = fmt.Errorf("%w: unauthorized git metadata target", layeredfs.ErrPathEscape)
+	// errNotFollowed is Git metadata behind a link.
+	errNotFollowed = fmt.Errorf("%w: links are not followed", ErrUnauthorizedGitTarget)
 
 	// ErrNativeToolGitMutationForbidden is returned when a native file-editing tool
 	// attempts to directly mutate .git metadata paths.
@@ -172,7 +174,7 @@ type SeededRepo struct {
 type MaterializedRepoAt struct {
 	RepoRel     string            `json:"repo_rel"`
 	InitialHead string            `json:"initial_head,omitempty"`
-	InitialRefs map[string]string `json:"initial_refs,omitempty"`
+	InitialRefs map[string]string `json:"initial_refs,omitzero"`
 	Metrics     InitMetrics       `json:"metrics"`
 }
 
@@ -200,9 +202,10 @@ type StashEntry struct {
 	Message string `json:"message"`
 }
 
-// CheckpointGitState holds the immutable checkpointed Git state for a worker view.
+// CheckpointGitState holds the immutable checkpointed Git state of one of a worker view's repositories.
 type CheckpointGitState struct {
 	ViewID       string                 `json:"view_id"`
+	RepoRel      string                 `json:"repo_rel"`
 	WorkerID     string                 `json:"worker_id"`
 	CheckpointID string                 `json:"checkpoint_id"`
 	HeadSymbolic string                 `json:"head_symbolic"`
@@ -213,6 +216,7 @@ type CheckpointGitState struct {
 	DeletedRefs  []string               `json:"deleted_refs"`
 	Tags         map[string]string      `json:"tags"`
 	Stashes      []StashEntry           `json:"stashes"`
+	IndexDigest  string                 `json:"index_digest"`
 	Artifact     CheckpointGitArtifacts `json:"artifact"`
 }
 

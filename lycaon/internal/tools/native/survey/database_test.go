@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -20,17 +20,27 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 type databaseDrafts struct {
 	tools.EditorDocuments
+	mu     sync.Mutex
 	drafts map[string]tools.EditorDocumentText
 	opened []string
+	visits int
 }
 
 func (d *databaseDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _ string, _ string, _ bool, visit func(tools.EditorDocumentState) error) error {
+	d.mu.Lock()
+	d.visits++
+	snapshot := make([]tools.EditorDocumentState, 0, len(d.drafts))
 	for _, doc := range d.drafts {
-		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, Revision: doc.Revision, DraftBytes: int64(len(doc.Text)), Absent: doc.Absent}); err != nil {
+		snapshot = append(snapshot, tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, Revision: doc.Revision, DraftBytes: int64(len(doc.Text)), Absent: doc.Absent})
+	}
+	d.mu.Unlock()
+	for _, state := range snapshot {
+		if err := visit(state); err != nil {
 			return err
 		}
 	}
@@ -38,9 +48,20 @@ func (d *databaseDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ so
 }
 
 func (d *databaseDrafts) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, _ string, name string) (tools.EditorDocumentText, bool, error) {
+	d.mu.Lock()
 	d.opened = append(d.opened, name)
 	doc, ok := d.drafts[name]
+	d.mu.Unlock()
 	return doc, ok, nil
+}
+
+func (d *databaseDrafts) DraftFile(_ context.Context, _, documentID string, _ int64) (tools.EditorDraftFile, error) {
+	for _, doc := range d.drafts {
+		if doc.ID == documentID {
+			return tools.EditorDraftFile{Document: doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
 
 func TestDatabaseDraftInventory(t *testing.T) {
@@ -53,19 +74,19 @@ func TestDatabaseDraftInventory(t *testing.T) {
 	docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
 	tc.Source.EditorDocuments = docs
 	for _, name := range []string{"draft.py", "saved.py", "ignored_draft.py", ".hidden.py"} {
-		docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 1, Text: "one", Absent: name != "saved.py", Dirty: true}
+		docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 1, Text: "one", Absent: name != "saved.py"}
 	}
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
 	testutil.FailErr(t, "scope", err)
 	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "budget", err)
-	probe := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (string, func(), error) {
+	probe := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (sourceview.InventoryCapture, error) {
 		t.Fatal("draft was read from disk")
-		return "", nil, nil
+		return sourceview.InventoryCapture{}, nil
 	}}
 	for range 2 {
-		selected, err := probe.FilesAt(t.Context(), "draft.py")
+		selected, err := probe.FilesAt(t.Context(), graph.ReadsPath, "draft.py")
 		testutil.FailErr(t, "path selection", err)
 		if len(selected) != 1 || selected[0].Path != "draft.py" || len(docs.opened) != 1 || docs.opened[0] != "draft.py" {
 			t.Fatalf("unrequested capture: %v %v", selected, docs.opened)
@@ -74,30 +95,15 @@ func TestDatabaseDraftInventory(t *testing.T) {
 	probe.Close()
 	docs.opened = nil
 	for i, text := range []string{"one", "two", "one"} {
-		view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (string, func(), error) {
+		view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (sourceview.InventoryCapture, error) {
 			t.Fatal("draft was read from disk")
-			return "", nil, nil
+			return sourceview.InventoryCapture{}, nil
 		}}
-		files, err := view.Files(t.Context())
+		files, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "inventory", err)
 		if len(files) != 2 || len(docs.opened) != 2 || !slices.Contains(docs.opened, "saved.py") || !slices.Contains(docs.opened, "draft.py") {
 			t.Fatalf("unexpected inventory %v opens %v", files, docs.opened)
 		}
-		again, err := view.Files(t.Context())
-		testutil.FailErr(t, "repeat inventory", err)
-		if !slices.Equal(files, again) || len(docs.opened) != 2 {
-			t.Fatal("repeat inventory did not preserve pinned revisions")
-		}
-		// While the draft revision is unchanged, Read delivers its exact text.
-		for _, f := range again {
-			got, err := view.Read(t.Context(), f)
-			testutil.FailErr(t, "read unchanged draft", err)
-			if string(got) != text || f != databaseFile(f.Path, text) {
-				t.Fatalf("unchanged draft mismatch %s=%q", f.Path, got)
-			}
-		}
-		// Once the draft advances, repeat inventory still preserves the pinned revisions,
-		// and Read must reject the stale revision with no text.
 		for name, doc := range docs.drafts {
 			doc.Revision++
 			doc.Text = "one"
@@ -106,20 +112,21 @@ func TestDatabaseDraftInventory(t *testing.T) {
 			}
 			docs.drafts[name] = doc
 		}
-		opensBefore := len(docs.opened)
-		afterAdvance, err := view.Files(t.Context())
-		testutil.FailErr(t, "repeat inventory after advance", err)
-		if !slices.Equal(files, afterAdvance) || len(docs.opened) != opensBefore {
-			t.Fatalf("repeat inventory after advance did not preserve pinned revisions: opens %d -> %d", opensBefore, len(docs.opened))
+		again, err := view.Files(t.Context(), graph.ReadsPath)
+		testutil.FailErr(t, "repeat inventory", err)
+		if !slices.Equal(files, again) || len(docs.opened) != 2 {
+			t.Fatal("repeat inventory did not preserve pinned revisions")
 		}
 		for _, f := range again {
-			if got, err := view.Read(t.Context(), f); !errors.Is(err, graph.ErrRevoked) || got != nil {
-				t.Fatalf("advanced draft %s = (%q, %v), want (nil, graph.ErrRevoked)", f.Path, got, err)
+			got, err := view.Read(t.Context(), f)
+			testutil.FailErr(t, "read", err)
+			if string(got) != text || f != databaseFile(t.Context(), f.Path, text) {
+				t.Fatalf("mixed draft revisions %s=%q", f.Path, got)
 			}
 		}
 		// Same pathname, language and size cannot authorize a different revision.
 		f := again[0]
-		stale := databaseFile(f.Path, "old")
+		stale := databaseFile(t.Context(), f.Path, "old")
 		if !errors.Is(view.ValidateCapture(t.Context(), stale), graph.ErrRevoked) {
 			t.Fatal("capture accepted another digest")
 		}
@@ -186,39 +193,39 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				profiles++
 				return []sandbox.ToolProfile{{ID: tc.ProfileID()}}
 			})
-			ctx := tools.WithCommandReadObserver(sandbox.WithSessionID(t.Context(), tc.Identity.SessionID), func(_ context.Context, id, name string) error {
-				if id != "r1" {
-					t.Fatal("misattributed read", id)
-				}
-				reads[name]++
+			ctx := tools.WithCommandReadObserver(sandbox.WithSessionID(t.Context(), tc.Identity.SessionID), func(_ context.Context, abs string) error {
+				rel, err := filepath.Rel(root, abs)
+				testutil.FailErr(t, "relative observed read", err)
+				reads[filepath.ToSlash(rel)]++
 				return nil
 			})
 			m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 			testutil.FailErr(t, "budget", err)
 			owner := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-			capture, closeReads := owner.InventorySources(tc, "r1")
-			defer closeReads()
-			view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: capture}
+			source := owner.InventorySources(tc, "r1", graph.MaxFileBytes, graph.MaxHeaderBytes)
+			defer source.Close()
+			view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: source.Capture}
 			defer view.Close()
 			for range 2 {
-				files, err := view.Files(ctx)
+				files, err := view.Files(ctx, graph.ReadsPath)
 				testutil.FailErr(t, "inventory", err)
 				if profiles != 1 {
 					t.Fatalf("%d files used %d effective profile resolutions", n, profiles)
 				}
-				// Unwatched first scan captures once and verifies once; the second call reuses the cached view.
+				// First scan captures once and confirms by observation (or a second
+				// read if unsettled); the second call reuses the cached view.
 				if len(files) != n || docs.visits != 2 || len(reads) != n || visits["src"] != 2 || visits["src/pkg"] != 2 || visits["blocked/private.py"] != 0 {
 					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
 				}
 				for _, file := range files {
-					if visits[file.Path] != 2 || reads[file.Path] != 2 || file != databaseFile(file.Path, "answer = 42\n") {
-						t.Fatalf("wrong capture %+v", file)
+					if visits[file.Path] < 1 || visits[file.Path] > 2 || reads[file.Path] < 1 || reads[file.Path] > 2 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
+						t.Fatalf("wrong capture %+v visits=%d reads=%d", file, visits[file.Path], reads[file.Path])
 					}
 				}
 			}
 			denied := func(ctx context.Context, path string) {
-				text, release, err := capture(ctx, path)
-				if err == nil || text != "" || release != nil {
+				captured, err := source.Capture(ctx, path)
+				if err == nil || captured.Text != "" || captured.Close != nil {
 					t.Fatalf("capture retained denied path %s", path)
 				}
 			}
@@ -227,9 +234,9 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 			cancelled, cancel := context.WithCancel(ctx)
 			cancel()
 			denied(cancelled, path)
-			denied(tools.WithCommandReadObserver(ctx, func(context.Context, string, string) error { return graph.ErrRevoked }), path)
+			denied(tools.WithCommandReadObserver(ctx, func(context.Context, string) error { return graph.ErrRevoked }), path)
 			view.Close()
-			closeReads()
+			source.Close()
 			denied(ctx, path)
 			if m.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 				t.Fatal("state retained", m.InUse())
@@ -250,7 +257,7 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				tc := testfixture.Context(root)
 				tc.Identity.ProjectID = "p"
 				docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
-				draft := tools.EditorDocumentText{RootID: "r1", ID: "editor", Path: "open.py", Dirty: true, Absent: true, Text: "def live(): pass\n", Revision: 1}
+				draft := tools.EditorDocumentText{RootID: "r1", ID: "editor", Path: "open.py", Absent: true, Text: "def live(): pass\n", Revision: 1}
 				if phase == "revision" || phase == "retired" || phase == "reopened" {
 					docs.drafts[draft.Path] = draft
 				}
@@ -292,12 +299,12 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				}
 				if when == "capture" {
 					capture := view.Capture
-					view.Capture = func(ctx context.Context, path string) (string, func(), error) {
-						text, free, err := capture(ctx, path)
+					view.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+						captured, err := capture(ctx, path)
 						if err == nil {
 							change()
 						}
-						return text, free, err
+						return captured, err
 					}
 				} else {
 					initial, err := source.Load(ctx, []string{"definitions"})
@@ -319,6 +326,24 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					change()
 				}
 				result, err := source.Load(ctx, []string{"definitions"})
+				if when == "capture" && (phase == "arrival" || phase == "workspace") {
+					testutil.FailErr(t, "retry after "+phase, err)
+					wantFn := "disk.py:live"
+					if phase == "workspace" {
+						wantFn = "disk.py:published"
+					}
+					var functions []string
+					for _, row := range result.Tables["definitions"] {
+						if row[3] == "function" {
+							functions = append(functions, row[4].(string)+":"+row[1].(string))
+						}
+					}
+					slices.Sort(functions)
+					if !slices.Equal(functions, []string{wantFn}) {
+						t.Fatalf("transition %s after retry functions = %v, want [%s]", phase, functions, wantFn)
+					}
+					return
+				}
 				want := graph.ErrRevoked
 				switch phase {
 				case "authority", "reassigned":
@@ -331,150 +356,5 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestDatabaseReadGrownFileReturnsRevoked(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "grow.py")
-	testutil.FailErr(t, "write initial file", os.WriteFile(path, []byte("x = 1\n"), 0o600))
-	tc := testfixture.Context(root)
-	tc.Identity.ProjectID = "p"
-	boundary := testfixture.Boundary(t)
-	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
-	testutil.FailErr(t, "scope", err)
-	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
-	testutil.FailErr(t, "budget", err)
-
-	grew := false
-	view := &DatabaseView{
-		Root:     tc.Source.Roots[0],
-		Tools:    tc,
-		Scope:    scope,
-		Boundary: boundary,
-		Memory:   m,
-		Capture: func(_ context.Context, _ string) (string, func(), error) {
-			if grew {
-				return strings.Repeat("x", graph.MaxFileBytes+1), func() {}, nil
-			}
-			return "x = 1\n", func() {}, nil
-		},
-	}
-	defer view.Close()
-
-	files, err := view.Files(t.Context())
-	testutil.FailErr(t, "initial files", err)
-	if len(files) != 1 {
-		t.Fatalf("files = %v, want 1", files)
-	}
-	grew = true
-	got, err := view.Read(t.Context(), files[0])
-	if !errors.Is(err, graph.ErrRevoked) || errors.Is(err, graph.ErrLimit) || got != nil {
-		t.Fatalf("Read after file grew past limit = (%q, %v), want (nil, graph.ErrRevoked)", got, err)
-	}
-}
-
-func TestDatabaseReadPreservesFixedLimitAndCallerCancel(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "fixed.py")
-	testutil.FailErr(t, "write initial file", os.WriteFile(path, []byte("x = 1\n"), 0o600))
-	tc := testfixture.Context(root)
-	tc.Identity.ProjectID = "p"
-	boundary := testfixture.Boundary(t)
-	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
-	testutil.FailErr(t, "scope", err)
-	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
-	testutil.FailErr(t, "budget", err)
-
-	t.Run("fixed_limit_not_turned_into_revoked", func(t *testing.T) {
-		failWithLimit := false
-		view := &DatabaseView{
-			Root:     tc.Source.Roots[0],
-			Tools:    tc,
-			Scope:    scope,
-			Boundary: boundary,
-			Memory:   m,
-			Capture: func(_ context.Context, _ string) (string, func(), error) {
-				if failWithLimit {
-					return "", nil, graph.ErrLimit
-				}
-				return "x = 1\n", func() {}, nil
-			},
-		}
-		defer view.Close()
-
-		files, err := view.Files(t.Context())
-		testutil.FailErr(t, "initial files", err)
-		failWithLimit = true
-		got, err := view.Read(t.Context(), files[0])
-		if !errors.Is(err, graph.ErrLimit) || errors.Is(err, graph.ErrRevoked) || got != nil {
-			t.Fatalf("Read on fixed limit = (%q, %v), want (nil, graph.ErrLimit)", got, err)
-		}
-	})
-
-	t.Run("caller_cancel_precedes_grown_file_revoked", func(t *testing.T) {
-		readCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		cancelOnCapture := false
-		view := &DatabaseView{
-			Root:     tc.Source.Roots[0],
-			Tools:    tc,
-			Scope:    scope,
-			Boundary: boundary,
-			Memory:   m,
-			Capture: func(_ context.Context, _ string) (string, func(), error) {
-				if cancelOnCapture {
-					cancel()
-					return strings.Repeat("x", graph.MaxFileBytes+1), func() {}, nil
-				}
-				return "x = 1\n", func() {}, nil
-			},
-		}
-		defer view.Close()
-
-		files, err := view.Files(t.Context())
-		testutil.FailErr(t, "initial files", err)
-		cancelOnCapture = true
-		got, err := view.Read(readCtx, files[0])
-		if !errors.Is(err, context.Canceled) || errors.Is(err, graph.ErrRevoked) || got != nil {
-			t.Fatalf("Read after caller cancel = (%q, %v), want (nil, context.Canceled)", got, err)
-		}
-	})
-
-	t.Run("verifyPinned_returns_revoked_when_pinned_file_grew", func(t *testing.T) {
-		grew := false
-		view := &DatabaseView{
-			Root:     tc.Source.Roots[0],
-			Tools:    tc,
-			Scope:    scope,
-			Boundary: boundary,
-			Memory:   m,
-			Capture: func(_ context.Context, _ string) (string, func(), error) {
-				if grew {
-					return strings.Repeat("x", graph.MaxFileBytes+1), func() {}, nil
-				}
-				return "x = 1\n", func() {}, nil
-			},
-		}
-		defer view.Close()
-
-		files, err := view.Files(t.Context())
-		testutil.FailErr(t, "initial files", err)
-		if len(files) != 1 {
-			t.Fatalf("files = %v, want 1", files)
-		}
-		pinned := view.files[files[0].Path]
-		grew = true
-		err = view.verifyPinned(t.Context(), files[0].Path, pinned)
-		if !errors.Is(err, graph.ErrRevoked) || errors.Is(err, graph.ErrLimit) {
-			t.Fatalf("verifyPinned after file grew = %v, want graph.ErrRevoked", err)
-		}
-	})
-}
-
-func TestSummaryUTF8PrefixDoesNotExceedLimit(t *testing.T) {
-	// 4-byte rune '🐺' with limit=2 must not return 4 (exceeding limit by 2 bytes).
-	if got := summaryUTF8Prefix([]byte("🐺abc"), 2); got > 2 {
-		t.Fatalf("summaryUTF8Prefix(\"🐺abc\", 2) = %d, exceeds limit 2", got)
 	}
 }

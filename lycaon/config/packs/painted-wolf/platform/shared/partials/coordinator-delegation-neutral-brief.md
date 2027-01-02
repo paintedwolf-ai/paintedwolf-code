@@ -1,1 +1,1 @@
-Strip editorial framing from plans, worker briefs, and synthesis — name neutral deliverables and observable scope, not loaded adjectives from the user's message. Brief scouts with paths/symbols to survey — not duplication hunts or refactor verdicts to confirm.
+Strip editorial framing from plans, worker briefs, and synthesis — name neutral deliverables and observable scope, not loaded adjectives from the user's message. Ask a read worker what is there, not to confirm a conclusion you already hold.

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"reflect"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -15,14 +17,16 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
-	"reflect"
 )
 
 const testAdvisoryText = "Code: DELIVERY_PROBE\nCarry this boundary observation forward"
@@ -83,7 +87,7 @@ func newBudgetTestFixture(tc budgetTestCase) *budgetTestFixture {
 				{Name: "request_tools"},
 				{Name: "web_search", Deferred: true},
 				{Name: "fetch_url", Deferred: true},
-				{Name: "verify", Deferred: true},
+				{Name: "scan_compare", Deferred: true},
 			}},
 			LoadedTools:         func(string) map[string]bool { return tc.durable },
 			RequiredLoadedTools: func(string) map[string]bool { return tc.required },
@@ -100,8 +104,8 @@ func newBudgetTestFixture(tc budgetTestCase) *budgetTestFixture {
 				},
 				ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 					f.procedureOffers = append(f.procedureOffers, slices.Clone(reader.Offered()))
-					if slices.Contains(reader.Offered(), "verify") {
-						return "verify procedure", nil
+					if slices.Contains(reader.Offered(), "scan_compare") {
+						return "comparison procedure", nil
 					}
 					return "bounded procedure", nil
 				},
@@ -151,28 +155,28 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 	cases := []budgetTestCase{
 		{
 			name:         "ordinary projection delivers same-request advisory",
-			durable:      map[string]bool{"verify": true},
+			durable:      map[string]bool{"scan_compare": true},
 			required:     nil,
 			constrain:    false,
-			wantRetained: []string{"verify"},
-			wantProcText: "verify procedure",
+			wantRetained: []string{"scan_compare"},
+			wantProcText: "comparison procedure",
 		},
 		{
 			name:         "constrained empty required set",
-			durable:      map[string]bool{"verify": true},
+			durable:      map[string]bool{"scan_compare": true},
 			required:     nil,
 			constrain:    true,
 			wantRetained: nil,
-			wantOmitted:  "verify",
+			wantOmitted:  "scan_compare",
 			wantProcText: "bounded procedure",
 		},
 		{
 			name:         "constrained nonempty required set",
-			durable:      map[string]bool{"web_search": true, "fetch_url": true, "verify": true},
+			durable:      map[string]bool{"web_search": true, "fetch_url": true, "scan_compare": true},
 			required:     map[string]bool{"web_search": true, "fetch_url": true},
 			constrain:    true,
 			wantRetained: []string{"fetch_url", "web_search"},
-			wantOmitted:  "verify",
+			wantOmitted:  "scan_compare",
 			wantProcText: "bounded procedure",
 		},
 	}
@@ -207,13 +211,36 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 	}
 }
 
+// The history of a request is fitted for the programs its turn admits, under
+// the session they were resolved for.
+func TestRequestHistoryIsFittedWithTheTurnsPrograms(t *testing.T) {
+	f := newBudgetTestFixture(budgetTestCase{durable: map[string]bool{"scan_compare": true}, wantProcText: "comparison procedure"})
+	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	var resolvedFor string
+	f.loop.Tools.Deps.ProgramReach = func(ctx context.Context, _, _ string) *toolreach.ProgramTable {
+		resolvedFor = sandbox.SessionIDFromContext(ctx)
+		return programs
+	}
+	var fitted toolreach.Request
+	f.loop.Model.Deps.FitRequest = func(ctx context.Context, _ *api.Session, _ []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+		fitted = toolreach.FromContext(ctx)
+		return req, nil
+	}
+	st := &promptLoopTurnState{}
+	_, err := f.loop.Model.buildTurnRequest(t.Context(), f.sess, f.sess.ID, f.history, prompts.CoordinatorProfileID, 0, 20, false, st)
+	testutil.FailErr(t, "buildTurnRequest", err)
+	if got := fitted.RecordsDatabase(recordrelations.Messages); got == "" || resolvedFor != f.sess.ID {
+		t.Fatalf("history fitted with records at %q, programs resolved for %q", got, resolvedFor)
+	}
+}
+
 func TestBuildTurnRequestBoundedRefusalsLeaveNoSideEffects(t *testing.T) {
 	tc := budgetTestCase{
 		name:         "constrained empty required set",
-		durable:      map[string]bool{"verify": true},
+		durable:      map[string]bool{"scan_compare": true},
 		required:     nil,
 		constrain:    true,
-		wantOmitted:  "verify",
+		wantOmitted:  "scan_compare",
 		wantProcText: "bounded procedure",
 	}
 
@@ -324,8 +351,8 @@ func TestBuildTurnRequestRealHistoryChangedReserve(t *testing.T) {
 	var inbox []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
-			LoadedTools:         func(string) map[string]bool { return map[string]bool{"verify": true} },
+			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "scan_compare", Deferred: true}}},
+			LoadedTools:         func(string) map[string]bool { return map[string]bool{"scan_compare": true} },
 			RequiredLoadedTools: func(string) map[string]bool { return nil },
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message{standing}, h...), nil
@@ -397,8 +424,8 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 	rejectContent := true
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
-			LoadedTools:         func(string) map[string]bool { return map[string]bool{"verify": true} },
+			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "scan_compare", Deferred: true}}},
+			LoadedTools:         func(string) map[string]bool { return map[string]bool{"scan_compare": true} },
 			RequiredLoadedTools: func(string) map[string]bool { return nil },
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message{standing}, h...), nil

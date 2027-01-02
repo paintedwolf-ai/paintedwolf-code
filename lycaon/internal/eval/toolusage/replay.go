@@ -1,6 +1,7 @@
 package toolusage
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -8,21 +9,21 @@ import (
 )
 
 // ProfileFromCaptureDir replays a debug capture with zero model calls.
-func ProfileFromCaptureDir(captureDir string) (Profile, error) {
-	return profileFromCapture(captureDir, nil, "replay")
+func ProfileFromCaptureDir(ctx context.Context, captureDir string) (Profile, error) {
+	return profileFromCapture(ctx, captureDir, nil, "replay")
 }
 
 // ProfileFromCaptureSession includes one root and its workers.
-func ProfileFromCaptureSession(captureDir, rootSessionID string) (Profile, error) {
+func ProfileFromCaptureSession(ctx context.Context, captureDir, rootSessionID string) (Profile, error) {
 	rootSessionID = strings.TrimSpace(rootSessionID)
 	if rootSessionID == "" {
 		return Profile{}, fmt.Errorf("root session id is required")
 	}
-	return profileFromCapture(captureDir, []string{rootSessionID}, "live")
+	return profileFromCapture(ctx, captureDir, []string{rootSessionID}, "live")
 }
 
 // ProfileFromCaptureSessions combines roots and their workers.
-func ProfileFromCaptureSessions(captureDir string, rootSessionIDs []string) (Profile, error) {
+func ProfileFromCaptureSessions(ctx context.Context, captureDir string, rootSessionIDs []string) (Profile, error) {
 	roots := make([]string, 0, len(rootSessionIDs))
 	for _, root := range rootSessionIDs {
 		if root = strings.TrimSpace(root); root != "" {
@@ -32,10 +33,10 @@ func ProfileFromCaptureSessions(captureDir string, rootSessionIDs []string) (Pro
 	if len(roots) == 0 {
 		return Profile{}, fmt.Errorf("at least one root session id is required")
 	}
-	return profileFromCapture(captureDir, roots, "live")
+	return profileFromCapture(ctx, captureDir, roots, "live")
 }
 
-func profileFromCapture(captureDir string, rootSessionIDs []string, mode string) (Profile, error) {
+func profileFromCapture(ctx context.Context, captureDir string, rootSessionIDs []string, mode string) (Profile, error) {
 	cap, err := logview.Resolve(captureDir)
 	if err != nil {
 		return Profile{}, err
@@ -56,7 +57,7 @@ func profileFromCapture(captureDir string, rootSessionIDs []string, mode string)
 			return Profile{}, fmt.Errorf("sessions %q not found in capture %s", rootSessionIDs, cap.Dir)
 		}
 	}
-	return AnalyzeCapture(mode, cap.Dir, sessions, llm), nil
+	return AnalyzeCapture(ctx, mode, cap.Dir, sessions, llm), nil
 }
 
 func sessionSubtreeIDs(roots []string, sessions []logview.SessionRecord) map[string]struct{} {

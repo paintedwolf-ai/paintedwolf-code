@@ -35,7 +35,6 @@ func (m *Cards) Hold(ctx context.Context, parentID string, in HoldInput) error {
 		ChangedPaths:   append([]string(nil), in.Report.ChangedPaths...),
 		Changed:        changed,
 		WorkspaceDirty: in.Report.WorkspaceDirty,
-		MutationTools:  append([]string(nil), in.Report.MutationTools...),
 		SurveyTools:    append([]string(nil), in.Report.SurveyTools...),
 		ReceiptCount:   in.Report.ReceiptCount,
 	}

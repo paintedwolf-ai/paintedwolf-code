@@ -3,6 +3,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +12,16 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
@@ -24,6 +31,8 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 	checkpoints := &cannedWriteRootCheckpoints{}
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints, Runtime: runtime,
 		ApprovalsDisabled: func(string) bool { return true },
 		Posture:           func(string) gate.Posture { return gate.PostureLight },
@@ -95,6 +104,8 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 
 			checkpoints := &cannedWriteRootCheckpoints{}
 			broker := &WriteRootCheckpointBroker{
+				Authority:   settings.BypassApprovalGate{},
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: checkpoints,
 				Runtime:     runtime,
 				Posture:     func(string) gate.Posture { return gate.PostureStrict },
@@ -127,6 +138,8 @@ func TestBroadFolderContainingControlPlaneNoLongerMarkedSensitive(t *testing.T) 
 	checkpoints := &cannedWriteRootCheckpoints{}
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints,
 		Runtime:     runtime,
 		Posture:     func(string) gate.Posture { return gate.PostureStrict },
@@ -159,6 +172,8 @@ func TestWriteRootAndReadPathBrokerRefusePathTooLongBeforeCard(t *testing.T) {
 
 	checkpoints := &cannedWriteRootCheckpoints{}
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints,
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
@@ -202,6 +217,8 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 
 	checkpoints := &cannedWriteRootCheckpoints{approve: false}
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints,
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		Posture:     func(string) gate.Posture { return gate.PostureStrict },
@@ -227,5 +244,83 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 	}
 	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
 		t.Fatalf("declined redirect created %s: %v", dirA, err)
+	}
+}
+
+func TestCreationRequiresAUsableParentBeforeAsking(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "make approval store", err)
+	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	root := t.TempDir()
+	for _, tool := range []string{"write", "mkdir"} {
+		t.Run(tool, func(t *testing.T) {
+			parent := brokerOutsideDirectory(t)
+			t.Cleanup(func() { testutil.FailErr(t, "restore parent access", os.Chmod(parent, 0o755)) })
+			child := filepath.Join(parent, "sub", "entry")
+			action := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: tool, Files: []string{child}},
+				Scope:      hitl.ActionScope{SessionID: "sess", ProjectID: "project", ProjectDir: root},
+			}
+			target := &gate.FileTarget{Path: child, Mode: gate.ModeWrite, OutsideRoots: true}
+			decision := &gate.Decision{Primary: api.GateOutsideRootsWrite, File: target, Posture: gate.PostureBalanced}
+			req := hitl.CheckpointRequest{ProposedAction: &action, Decision: decision}
+			result := &hitl.ApprovalResult{Decision: decision}
+			ask := command.SandboxWriteRootAsk{
+				SessionID: "sess", ProposedWriteRoot: child, ToolName: "command", CreateDirectory: tool == "mkdir",
+			}
+			checkpoints := &cannedWriteRootCheckpoints{}
+			broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: checkpoints, Runtime: approvalstate.NewSandboxPathGrantRuntime()}
+			testutil.FailErr(t, "make parent write-only and traversable", os.Chmod(parent, 0o311))
+			req.GrantOffers, err = authority.GrantOffers(action, result)
+			testutil.FailErr(t, "build write offers", err)
+			plan, err := hitl.CompileCheckpointApprovalPlan(req)
+			testutil.FailErr(t, "compile write offers", err)
+			if len(req.GrantOffers) == 0 || len(plan.Options) == 0 {
+				t.Fatalf("usable parent lost its offers: %+v", plan)
+			}
+			for _, offer := range req.GrantOffers {
+				entries := offer.Authority[0].CreateDirectories
+				if len(entries) != 2 || entries[0].ParentIdentity == "" || entries[0].File || entries[1].Path != child || entries[1].File != (tool == "write") {
+					t.Fatalf("incomplete creation authority for %s: %+v", offer.ID, entries)
+				}
+			}
+			for _, option := range plan.Options {
+				if option.Kind != hitl.ApprovalOptionLease {
+					continue
+				}
+				if len(option.Authority[0].CreateDirectories) != 0 {
+					t.Fatalf("host write plan %s unexpectedly recorded creations: %+v", option.ID, option.Authority[0].CreateDirectories)
+				}
+			}
+			if os.Geteuid() == 0 {
+				return
+			}
+			testutil.FailErr(t, "remove write permission", os.Chmod(parent, 0o555))
+			offers, offerErr := authority.GrantOffers(action, result)
+			recompiled, compileErr := hitl.CompileCheckpointApprovalPlan(req)
+			answer, brokerErr := broker.Authorize(t.Context(), ask)
+			if offers != nil || recompiled != nil {
+				t.Fatalf("unusable approval: offers=%v plan=%v", offers, recompiled)
+			}
+			causes := map[string]error{"offers": offerErr, "compiler": compileErr}
+			if ask.CreateDirectory {
+				if answer.Authorized || answer.Raised || checkpoints.requested != nil {
+					t.Fatalf("unusable mkdir approval: answer=%+v checkpoint=%+v", answer, checkpoints.requested)
+				}
+				causes["broker"] = brokerErr
+			} else {
+				testutil.FailErr(t, "non-creating broker ask under unwritable parent", brokerErr)
+				if !answer.Raised || answer.Authorized || checkpoints.requested == nil {
+					t.Fatalf("non-creating broker ask did not raise a card: answer=%+v checkpoint=%+v", answer, checkpoints.requested)
+				}
+			}
+			for where, cause := range causes {
+				reject := toolrejection.AsToolReject(cause)
+				if !errors.Is(cause, osrefusal.ErrRefused) || reject == nil || reject.Code != policycode.SystemPathUnavailable ||
+					reject.Data["creation_required"] != true || reject.Data["path"] != parent || reject.Data["system_refusal_kind"] != string(osrefusal.KindFilePermissions) {
+					t.Fatalf("%s lost the reason for withholding approval: %v, %+v", where, cause, reject)
+				}
+			}
+		})
 	}
 }

@@ -1,1 +1,12 @@
 mentions: ["command", "request_tools"]
+steps:
+  - when: "size(paintedwolf.open_handles) > 0"
+    tool: "terminal_read"
+    pick:
+      id: "paintedwolf.open_handles"
+    say: "See what an open terminal prints with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - when: "size(paintedwolf.open_handles) > 0"
+    tool: "terminal_close"
+    pick:
+      id: "paintedwolf.open_handles"
+    say: "End one that is no longer needed with {% if load %}{{ load }}, then {% endif %}{{ call }}."

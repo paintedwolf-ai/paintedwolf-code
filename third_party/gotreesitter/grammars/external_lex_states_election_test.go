@@ -22,7 +22,6 @@ func TestExternalLexStatesDefaultElectionInventory(t *testing.T) {
 		{name: "blade", load: BladeLanguage},
 		{name: "c_sharp", load: CSharpLanguage},
 		{name: "caddy", load: CaddyLanguage},
-		{name: "cairo", load: CairoLanguage},
 		{name: "cmake", load: CmakeLanguage},
 		{name: "cobol", load: CobolLanguage},
 		{name: "cooklang", load: CooklangLanguage},
@@ -58,6 +57,10 @@ func TestExternalLexStatesDefaultElectionInventory(t *testing.T) {
 		{name: "kconfig", load: KconfigLanguage},
 		{name: "kdl", load: KdlLanguage},
 		{name: "kotlin", load: KotlinLanguage},
+		{name: "hcl", load: HclLanguage},
+		{name: "html", load: HtmlLanguage},
+		{name: "javascript", load: JavascriptLanguage},
+		{name: "julia", load: JuliaLanguage},
 		{name: "less", load: LessLanguage},
 		{name: "liquid", load: LiquidLanguage},
 		{name: "lua", load: LuaLanguage},
@@ -97,6 +100,7 @@ func TestExternalLexStatesDefaultElectionInventory(t *testing.T) {
 		{name: "vhdl", load: VhdlLanguage},
 		{name: "vue", load: VueLanguage},
 		{name: "wgsl", load: WgslLanguage},
+		{name: "xml", load: XmlLanguage},
 		{name: "yaml", load: YamlLanguage},
 	}
 
@@ -136,9 +140,6 @@ func TestExternalLexStatesRecoveryElectionOptOutInventory(t *testing.T) {
 		load func() *gotreesitter.Language
 	}{
 		{name: "cpp", load: CppLanguage},
-		{name: "html", load: HtmlLanguage},
-		{name: "javascript", load: JavascriptLanguage},
-		{name: "julia", load: JuliaLanguage},
 	}
 
 	for _, tt := range tests {

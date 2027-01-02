@@ -37,6 +37,8 @@ type backingWorkspace struct {
 	// can be ejected. parkedAs is what reopening them must find again.
 	parked   bool
 	parkedAs [3]os.FileInfo
+	// place is the folder that holds the backing.
+	place os.FileInfo
 }
 
 // park syncs and closes the backing directories.
@@ -79,7 +81,10 @@ func (b *backingWorkspace) unpark() error {
 		f, err := openDirNoFollow(dir)
 		if err != nil {
 			closeAll()
-			return fmt.Errorf("%w: %w", ErrBackingUnavailable, err)
+			if state := b.check(); state != nil {
+				return state
+			}
+			return backingUnavailable(err)
 		}
 		files[i] = f
 		info, err := f.Stat()
@@ -103,6 +108,7 @@ type rootTable struct {
 
 type statsCounters struct {
 	lowerDirReads atomic.Int64
+	gitWaiters    atomic.Int64
 	lowerLookups  atomic.Int64
 	// lowerContentReads counts lower files opened for their content, outside Git metadata.
 	lowerContentReads atomic.Int64
@@ -200,19 +206,22 @@ type nodeInitialState struct {
 }
 
 type privateNode struct {
-	id      NodeID
-	origin  NodeID
-	gen     Generation
-	kind    EntryKind
-	mode    fs.FileMode
-	size    int64
-	atime   time.Time
-	mtime   time.Time
-	ctime   time.Time
-	xattrs  map[string][]byte
-	paths   map[QualifiedPath]struct{}
-	flags   nodeFlags
-	initial nodeInitialState
+	id     NodeID
+	origin NodeID
+	gen    Generation
+	writes uint64
+	// knownSHA is the digest of the content since the last write, when a reader gave it.
+	knownSHA string
+	kind     EntryKind
+	mode     fs.FileMode
+	size     int64
+	atime    time.Time
+	mtime    time.Time
+	ctime    time.Time
+	xattrs   map[string][]byte
+	paths    map[QualifiedPath]struct{}
+	flags    nodeFlags
+	initial  nodeInitialState
 }
 
 type deletedState struct {
@@ -351,7 +360,10 @@ func openBackingDirectories(workDir, baseDir, journalDir string) (*backingWorksp
 		_ = baseFile.Close()
 		return nil, err
 	}
+	// nil leaves the place unchecked.
+	place, _ := os.Stat(filepath.Dir(filepath.Dir(workDir)))
 	return &backingWorkspace{
+		place:          place,
 		workDir:        workFile.Name(),
 		baseDir:        baseFile.Name(),
 		journalDir:     journalFile.Name(),

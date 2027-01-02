@@ -106,20 +106,19 @@ func TestBindObservedSampleRespectsCap(t *testing.T) {
 
 // Observed paths mentioned in prose take priority within the sample cap.
 func TestBindObservedSamplePrefersPathsMentionedInSynthesis(t *testing.T) {
-	var msgs []api.Message
+	target := "lycaon/internal/db/schema.sql"
+	msgs := []api.Message{
+		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "read", Args: map[string]any{"path": target}}}},
+		{Role: api.MessageRoleTool, Content: fmt.Sprintf(
+			`{"path":%q,"content":"440|-- comment","offset":440,"end_line":440,"limit":1}`, target)},
+	}
 	for i := 0; i < guidance.ObservedSampleCap+8; i++ {
-		path := fmt.Sprintf("aaa/early%02d.md", i) // sorts before lycaon/…
+		path := fmt.Sprintf("aaa/later%02d.md", i) // newer than the target
 		msgs = append(msgs,
 			api.Message{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "read", Args: map[string]any{"path": path}}}},
 			api.Message{Role: api.MessageRoleTool, Content: fmt.Sprintf(`{"path":%q,"content":"1|early","offset":1,"end_line":1,"limit":1}`, path)},
 		)
 	}
-	target := "lycaon/internal/db/schema.sql"
-	msgs = append(msgs,
-		api.Message{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "read", Args: map[string]any{"path": target}}}},
-		api.Message{Role: api.MessageRoleTool, Content: fmt.Sprintf(
-			`{"path":%q,"content":"440|-- comment","offset":440,"end_line":440,"limit":1}`, target)},
-	)
 	ev := ledgertest.BuildFromMessages("", msgs)
 	prose := "See `" + target + ":440` for the schema comment."
 

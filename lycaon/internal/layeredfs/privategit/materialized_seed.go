@@ -32,7 +32,7 @@ func (m *Manager) InitRepo(ctx context.Context, viewID, repoRel string) (InitMet
 }
 
 func syncViewGitOverlay(view *managedView) error {
-	if view == nil || view.syncer == nil {
+	if view == nil || view.materialized || view.syncer == nil {
 		return nil
 	}
 	type repoDir struct {
@@ -52,167 +52,6 @@ func syncViewGitOverlay(view *managedView) error {
 	for _, d := range dirs {
 		if err := view.syncer.SyncGitOverlayTo(rootID, d.repoRel, d.gitDir); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// repoLookup is what a view holds for one repository before initialization decides anything.
-type repoLookup struct {
-	gitDir           string
-	established      bool
-	durable          durableRepoRecord
-	hasDurable       bool
-	hasPriorEvidence bool
-}
-
-// establishedRepoLocked finds an established private repository and checks it once per process:
-// every lookup inside .git reaches here, so after the first check only the store it borrows from must
-// still be there. view.mu is held.
-func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (repoLookup, error) {
-	existing := view.repos[repoRel]
-	if existing != nil && existing.verified && existing.privateGitDir != "" {
-		if _, err := os.Stat(mgr.store.ObjectsDir()); err != nil {
-			existing.verified = false
-			return repoLookup{}, fmt.Errorf("%w: %w: retained object store unavailable: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
-		}
-		return repoLookup{gitDir: existing.privateGitDir, established: true}, nil
-	}
-	durable, hasDurable, err := readDurableRepoRecord(mgr, view, view.viewID, repoRel)
-	if err != nil {
-		return repoLookup{}, err
-	}
-	lookup := repoLookup{durable: durable, hasDurable: hasDurable}
-	var priorGitDir string
-	if !hasDurable {
-		priorGitDir, lookup.hasPriorEvidence = discoverPriorPrivateStateEvidence(mgr, view, view.viewID, repoRel)
-	}
-	if (existing == nil || existing.privateGitDir == "") && (!hasDurable || durable.Status != repoStatusEstablished) && priorGitDir == "" {
-		return lookup, nil
-	}
-	gitDir, leaseID, headOID, err := verifyEstablishedPrivateRepo(mgr, view, view.viewID, repoRel, existing, durable, hasDurable, priorGitDir)
-	if err != nil {
-		return repoLookup{}, err
-	}
-	if !hasDurable {
-		if err := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-			RepoRel: repoRel, Status: repoStatusEstablished, PrivateGitDir: gitDir, LeaseID: leaseID, InitialHeadOID: headOID,
-		}); err != nil {
-			return repoLookup{}, err
-		}
-		removeRepoInitIntent(mgr, view.viewID, repoRel)
-	}
-	if existing == nil || existing.privateGitDir == "" {
-		view.repos[repoRel] = &initializedRepo{
-			repoRel: repoRel, worktreeDir: view.worktreeDir, privateGitDir: gitDir, leaseID: leaseID,
-			initialHeadOID: headOID, metrics: InitMetrics{State: StateReady}, verified: true,
-		}
-	} else {
-		existing.verified = true
-	}
-	lookup.gitDir, lookup.established = gitDir, true
-	return lookup, nil
-}
-
-func ensureViewRepoInitialized(
-	ctx context.Context,
-	mgr *Manager,
-	view *managedView,
-	repoRel string,
-) error {
-	repoRel = cleanSlashRel(repoRel)
-	view.mu.Lock()
-	defer view.mu.Unlock()
-
-	existing := view.repos[repoRel]
-	lookup, err := establishedRepoLocked(mgr, view, repoRel) //nolint:contextcheck // The repository check runs once per process and is not this call's work.
-	if err != nil {
-		view.repos[repoRel] = &initializedRepo{repoRel: repoRel, metrics: InitMetrics{State: StateFailed}}
-		return err
-	}
-	if lookup.established {
-		return nil
-	}
-	durable, hasDurable, hasPriorEvidence := lookup.durable, lookup.hasDurable, lookup.hasPriorEvidence
-
-	if (existing != nil && existing.noSourceRepo) || (hasDurable && durable.Status == repoStatusNoSourceRepo) {
-		view.repos[repoRel] = &initializedRepo{repoRel: repoRel, noSourceRepo: true}
-		return ErrNoSourceRepository
-	}
-
-	hadPriorFailure := (existing != nil && existing.metrics.State == StateFailed) || (hasDurable && durable.Status == repoStatusFailed) || hasPriorEvidence
-	view.repos[repoRel] = &initializedRepo{repoRel: repoRel, metrics: InitMetrics{State: StatePending}}
-
-	targetWT := view.worktreeDir
-	if repoRel != "." {
-		targetWT = filepath.Join(view.worktreeDir, filepath.FromSlash(repoRel))
-	}
-
-	repo, err := initializePrivateRepo(ctx, mgr, view, repoRel, targetWT)
-	if err != nil {
-		if errors.Is(err, ErrNoSourceRepository) && !hadPriorFailure {
-			if wErr := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-				RepoRel: repoRel,
-				Status:  repoStatusNoSourceRepo,
-			}); wErr != nil {
-				view.repos[repoRel] = &initializedRepo{repoRel: repoRel, metrics: InitMetrics{State: StateFailed}}
-				return wErr
-			}
-			view.repos[repoRel] = &initializedRepo{repoRel: repoRel, noSourceRepo: true}
-			return ErrNoSourceRepository
-		}
-		view.repos[repoRel] = &initializedRepo{repoRel: repoRel, metrics: InitMetrics{State: StateFailed}}
-		if errors.Is(err, ErrNoSourceRepository) {
-			err = fmt.Errorf("%w: source repository missing after failed private git initialization for %q", layeredfs.ErrGitPending, repoRel)
-		}
-		if wErr := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-			RepoRel: repoRel,
-			Status:  repoStatusFailed,
-		}); wErr != nil {
-			return errors.Join(err, wErr)
-		}
-		return err
-	}
-	if wErr := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-		RepoRel:        repoRel,
-		Status:         repoStatusEstablished,
-		PrivateGitDir:  repo.privateGitDir,
-		LeaseID:        repo.leaseID,
-		InitialHeadOID: repo.initialHeadOID,
-	}); wErr != nil {
-		_ = mgr.store.ReleaseLease(repo.leaseID)
-		_ = os.RemoveAll(repo.privateGitDir)
-		view.repos[repoRel] = &initializedRepo{repoRel: repoRel, metrics: InitMetrics{State: StateFailed}}
-		return wErr
-	}
-	removeRepoInitIntent(mgr, view.viewID, repoRel)
-	view.repos[repoRel] = repo
-
-	if repoRel == "." {
-		subRels := repo.submoduleRels
-		if view.materialized && len(subRels) == 0 {
-			subRels = parseSubmodulePaths(filepath.Join(targetWT, ".gitmodules"))
-		}
-		for _, subRel := range subRels {
-			subWT := filepath.Join(view.worktreeDir, filepath.FromSlash(subRel))
-			subRepo, sErr := initializePrivateRepo(ctx, mgr, view, subRel, subWT)
-			if sErr == nil {
-				if wErr := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-					RepoRel:        subRel,
-					Status:         repoStatusEstablished,
-					PrivateGitDir:  subRepo.privateGitDir,
-					LeaseID:        subRepo.leaseID,
-					InitialHeadOID: subRepo.initialHeadOID,
-				}); wErr != nil {
-					_ = mgr.store.ReleaseLease(subRepo.leaseID)
-					_ = os.RemoveAll(subRepo.privateGitDir)
-					return wErr
-				}
-				removeRepoInitIntent(mgr, view.viewID, subRel)
-				view.repos[subRel] = subRepo
-				modDst := filepath.Join(repo.privateGitDir, "modules", filepath.FromSlash(subRel))
-				_ = copyMetadataTree(subRepo.privateGitDir, modDst)
-			}
 		}
 	}
 	return nil
@@ -308,6 +147,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			PrivateGitDir:  finalGitDir,
 			LeaseID:        leaseID,
 			InitialHeadOID: initialHead,
+			InitialRefs:    initialRefs,
 		}); err != nil {
 			return errors.Join(err, m.store.ReleaseLease(leaseID))
 		}
@@ -333,6 +173,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			PrivateGitDir:  finalGitDir,
 			LeaseID:        leaseID,
 			InitialHeadOID: at.InitialHead,
+			InitialRefs:    at.InitialRefs,
 		}); err != nil {
 			return errors.Join(err, m.store.ReleaseLease(leaseID))
 		}

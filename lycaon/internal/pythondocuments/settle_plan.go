@@ -7,6 +7,7 @@ import (
 	"path"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
@@ -15,7 +16,6 @@ import (
 // on the host when the program began keeps that identity through every rename,
 // so its base revision never depends on what stands at a path later.
 type planEntry struct {
-	node *overlayNode
 	kind nodeKind
 	host *pythonruntime.CanonicalTarget // where it stood before the program; nil when created
 	seq  uint64
@@ -43,11 +43,6 @@ type place struct {
 	in   *planEntry
 	dir  CanonicalKey
 	name string
-}
-
-type parentFolder struct {
-	entry  *planEntry
-	target pythonruntime.CanonicalTarget
 }
 
 type settlePlan struct {
@@ -93,16 +88,20 @@ func (e *planEntry) unsettled() *planEntry {
 	return open
 }
 
-// planSettlementLocked compares the files and folders that the program found
-// with those it leaves, and lists the publications that lead from one to the
-// other. Each one names paths as they are when its turn comes.
-func (a *OverlayAdapter) planSettlementLocked(ctx context.Context) ([]survivingMutation, error) {
-	p := &settlePlan{
+func newSettlePlan(a *OverlayAdapter) *settlePlan {
+	return &settlePlan{
 		a:        a,
 		occupied: make(map[place]*planEntry),
 		contents: make(map[*planEntry]map[*planEntry]bool),
 		used:     make(map[CanonicalKey]bool),
 	}
+}
+
+// planSettlementLocked compares the files and folders that the program found
+// with those it leaves, and lists the publications that lead from one to the
+// other. Each one names paths as they are when its turn comes.
+func (a *OverlayAdapter) planSettlementLocked(ctx context.Context) ([]survivingMutation, error) {
+	p := newSettlePlan(a)
 	p.collectLocked()
 	if err := p.order(ctx); err != nil {
 		return nil, err
@@ -120,10 +119,15 @@ func (p *settlePlan) collectLocked() {
 			continue
 		}
 		n.mu.Lock()
-		e := &planEntry{node: n, kind: n.kind, host: n.host, seq: n.mutationSeq, final: n.target}
+		e := &planEntry{kind: n.kind, host: n.host, seq: n.mutationSeq, final: n.target}
+		var preservedOriginPath string
+		if n.keptHostContent && n.hostPath != "" {
+			preservedOriginPath = n.hostPath
+		}
 		e.template = survivingMutation{
-			node: n, seq: n.mutationSeq, isDir: n.kind == nodeDir, mode: n.mode,
+			isDir: n.kind == nodeDir, mode: n.mode,
 			parentOpID: n.parentOpID, writeOriginFrame: n.writeOriginFrame, flushCloseFrame: n.flushCloseFrame,
+			origin: n.origin.Clone(), originTracked: n.originTracked, preservedOriginPath: preservedOriginPath,
 		}
 		if n.kind != nodeDir {
 			e.template.data = append([]byte(nil), n.data...)
@@ -143,8 +147,8 @@ func (p *settlePlan) collectLocked() {
 		all = append(all, e)
 	}
 	for _, r := range a.removed {
-		e := &planEntry{node: r, kind: r.kind, host: r.host, seq: r.mutationSeq, removed: true}
-		e.template = survivingMutation{node: r, seq: r.mutationSeq, isDir: r.kind == nodeDir, parentOpID: r.parentOpID}
+		e := &planEntry{kind: r.kind, host: r.host, seq: r.mutationSeq, removed: true}
+		e.template = survivingMutation{isDir: r.kind == nodeDir, parentOpID: r.parentOpID}
 		all = append(all, e)
 	}
 	for _, e := range all {
@@ -300,10 +304,10 @@ func (p *settlePlan) publish(e *planEntry) {
 		m.op, m.target = pythonruntime.WorkspaceDelete, e.current()
 	case e.move:
 		source := e.current()
-		m.op, m.source, m.target, m.stagedSource = pythonruntime.WorkspaceMove, &source, e.final, e.staged
+		m.op, m.source, m.target = pythonruntime.WorkspaceMove, &source, e.final
 	case e.host != nil:
 		m.op, m.target = pythonruntime.WorkspaceWrite, e.final
-		if p.a.pins.pinnedBase(*e.host).Absent { // so far only in the editor
+		if base, _ := p.a.pins.pinnedBase(*e.host); base.Absent { // so far only in the editor
 			m.op = pythonruntime.WorkspaceCreate
 		}
 	case e.kind == nodeDir:
@@ -311,16 +315,13 @@ func (p *settlePlan) publish(e *planEntry) {
 	default:
 		m.op, m.target = pythonruntime.WorkspaceCreate, e.final
 	}
-	m.key = p.a.mounts.canonicalKey(m.target)
 	if e.host != nil {
-		m.addParent(e.in)
 		if !e.removed && p.occupied[p.finalPlace(e)] == e {
 			m.replaces = e // only the spelling of its name changes
 		}
 		p.leave(e)
 	}
 	if !e.removed {
-		m.addParent(e.parent)
 		if old := p.occupied[p.finalPlace(e)]; old != nil && old != e {
 			m.replaces = old
 			p.leave(old)
@@ -333,12 +334,6 @@ func (p *settlePlan) publish(e *planEntry) {
 	}
 	e.done = true
 	p.out = append(p.out, m)
-}
-
-func (m *survivingMutation) addParent(e *planEntry) {
-	if e != nil && (len(m.parents) == 0 || m.parents[0].entry != e) {
-		m.parents = append(m.parents, parentFolder{e, e.current()})
-	}
 }
 
 // stageOne moves one entry of a circular wait to a free name outside every
@@ -387,11 +382,10 @@ func (p *settlePlan) stageOne(ctx context.Context) error {
 	}
 	p.used[key] = true
 	m := survivingMutation{
-		key: key, seq: pick.seq, entry: pick, op: pythonruntime.WorkspaceMove, target: target, source: &source,
+		entry: pick, op: pythonruntime.WorkspaceMove, target: target, source: &source,
 		mode: pick.template.mode, isDir: pick.template.isDir, stagingMove: true, parentOpID: pick.template.parentOpID,
 		writeOriginFrame: pick.template.writeOriginFrame, flushCloseFrame: pick.template.flushCloseFrame,
 	}
-	m.addParent(pick.in)
 	p.leave(pick)
 	pick.in, pick.at, pick.staged = nil, target, true
 	p.enter(pick)
@@ -399,7 +393,13 @@ func (p *settlePlan) stageOne(ctx context.Context) error {
 	return nil
 }
 
+// maxAsideBase keeps a temporary name within the 255 bytes that file systems allow.
+const maxAsideBase = 200
+
 func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonruntime.CanonicalTarget, base string, used map[CanonicalKey]bool) (pythonruntime.CanonicalTarget, CanonicalKey, error) {
+	if len(base) > maxAsideBase {
+		base = strings.ToValidUTF8(base[:maxAsideBase], "")
+	}
 	for attempt := 1; attempt <= 1000; attempt++ {
 		cand := dir
 		cand.RelPath = path.Join(dir.RelPath, ".pw-swap-"+base+"-"+strconv.Itoa(attempt))
@@ -413,18 +413,21 @@ func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonru
 				continue
 			}
 			if errno != pythonruntime.ErrnoENOENT {
-				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("probe staging path %s: %w", cand.RelPath, errno)
+				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("files trade places, and %s cannot be moved aside: %w", base, errno)
 			}
 		}
 		return cand, key, nil
 	}
-	return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("no free hidden staging name in %s for %s", dir.RelPath, base)
+	return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("files trade places, and no name is free to move %s aside", base)
 }
 
 // recordRemovalLocked notes that a file or folder the program found is gone
 // from its final result.
 func (a *OverlayAdapter) recordRemovalLocked(node *overlayNode, parentOpID string) {
-	if node.host == nil || a.pins.pinnedBase(*node.host).Absent {
+	if node.host == nil {
+		return
+	}
+	if base, _ := a.pins.pinnedBase(*node.host); base.Absent {
 		return
 	}
 	host := *node.host

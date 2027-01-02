@@ -3,42 +3,58 @@ package worker
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// UnsavedChangesError identifies the recovery folder and the step that failed.
+// UnsavedChangesError is a round whose changes are in no checkpoint. Files is where they are instead, and
+// Continues says that the worker's next round has them. Inspection says that they could not be listed.
 // The underlying storage diagnostics stay in the worker log.
 type UnsavedChangesError struct {
-	Folder      string
-	Inspection  bool
-	FolderFound bool
+	Files      workspace.WorkerFiles
+	Continues  bool
+	Inspection bool
 }
 
 func (e *UnsavedChangesError) Error() string { return "worker changes not saved" }
 
-func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
+func (k *keptChanges) describe(renderer ExecuteFailureRenderer, files workspace.WorkerFiles) {
 	if k.unsaved == nil || renderer == nil {
 		return
 	}
 	cause := k.unsaved
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](cause); !missing {
-		inspection := k.changes.Err != nil
-		folderFound := !inspection
-		if inspection && strings.TrimSpace(folder) != "" {
-			if info, err := os.Stat(folder); err == nil && info.IsDir() {
-				folderFound = true
-			}
+		if k.recoveryFolder != "" {
+			files = workspace.WorkerFiles{Place: workspace.FilesRecovered, Folder: k.recoveryFolder}
 		}
-		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound}
+		cause = &UnsavedChangesError{Files: files, Continues: k.held, Inspection: k.changes.Err != nil}
 	}
 	notice := renderer.RenderExecuteFailure(cause)
 	k.notice = &notice
+}
+
+// dropUnsaved takes back what a stored result says of its unsaved changes once a later result has them.
+func dropUnsaved(result *api.WorkerResult) {
+	if result.UnsavedChanges != "" {
+		result.Summary = strings.TrimSpace(strings.Replace(result.Summary, result.UnsavedChanges, "", 1))
+		result.UnsavedChanges = ""
+	}
+}
+
+// renameUnsaved replaces what a stored result says of its unsaved changes once they are somewhere else.
+func renameUnsaved(renderer ExecuteFailureRenderer, result *api.WorkerResult, files workspace.WorkerFiles) {
+	if result.UnsavedChanges == "" || renderer == nil {
+		return
+	}
+	notice := renderer.RenderExecuteFailure(&UnsavedChangesError{Files: files})
+	before, after := result.UnsavedChanges, noticeText(&notice)
+	result.UnsavedChanges = after
+	result.Summary = strings.Replace(result.Summary, before, after, 1)
 }
 
 // A caller may have surveyed the folder before the worker stopped. Replace
@@ -51,26 +67,72 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	if previous != nil {
 		report = *previous
 	}
-	report.WorkspaceDirty = c.Err != nil || (!saved && len(c.Paths) != 0)
+	report.WorkspaceDirty = !saved && (len(c.Paths) != 0 || c.gitOnly)
 	report.ChangedPaths = slices.Clone(c.Paths)
 	report.Changed = c.changed
+	switch {
+	case c.Err != nil || c.partial:
+		markUnread(&report)
+	case c.changed == nil && (c.gitOnly || report.WorkspaceDirty):
+		// All that changed is known. Without files, only Git refs did.
+		report.Changed = summarizePaths(c.Paths)
+	}
 	report.DiffStat = nil
 	report.SettledCheckIds = c.checkIDs
 	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest
 	return &report
 }
 
+// markUnread makes report one that workercompletion.ChangesUnread recognizes, whatever paths it names.
+func markUnread(report *api.WorkerChangeReport) {
+	report.WorkspaceDirty, report.Changed = true, nil
+}
+
+// summarizePaths summarizes changes of which only the paths were recorded.
+func summarizePaths(paths []string) *api.ChangedPathSummary {
+	entries := make([]workercompletion.ChangedEntry, len(paths))
+	for i, path := range paths {
+		entries[i] = workercompletion.ChangedEntry{Path: path, Kind: workercompletion.ChangedEntryKindFile}
+	}
+	summary, err := workercompletion.SummarizeChangedEntries(entries, nil)
+	if err != nil {
+		return nil
+	}
+	return &summary
+}
+
+func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {
+	if k.recoveryFolder == "" && k.inWorkspace == "" {
+		return report
+	}
+	if report == nil {
+		report = &api.WorkerChangeReport{}
+	}
+	if k.recoveryFolder != "" {
+		report.ChangesInRecoveryFolder = true
+	}
+	if k.inWorkspace != "" {
+		report.ChangesInWorkspace = k.inWorkspace
+	}
+	return report
+}
+
 func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
 	if notice := k.recoveryNotice(); notice != "" {
+		result.UnsavedChanges = notice
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 	}
 }
 
 func (k keptChanges) recoveryNotice() string {
-	if k.notice == nil {
+	return noticeText(k.notice)
+}
+
+func noticeText(notice *api.WorkerFailure) string {
+	if notice == nil {
 		return ""
 	}
-	return strings.TrimSpace(k.notice.Message + " " + k.notice.SuggestedAction)
+	return strings.TrimSpace(notice.Message + " " + notice.SuggestedAction)
 }
 
 func extractWriteLossDetails(err error) []string {
@@ -161,11 +223,11 @@ func writeLossWorkerLabel(task *api.WorkerTask) string {
 	}
 }
 
-func addWriteLossNotice(result *api.WorkerResult, task *api.WorkerTask, details []string) {
+func addWriteLossNotice(result *api.WorkerResult, task *api.WorkerTask, ending string, details []string) {
 	if result == nil || len(details) == 0 {
 		return
 	}
-	notice := fmt.Sprintf("%s was canceled, but some of its last changes could not be written to disk (%s).",
-		writeLossWorkerLabel(task), strings.Join(details, "; "))
+	notice := fmt.Sprintf("%s %s, but some of its last changes could not be written to disk (%s).",
+		writeLossWorkerLabel(task), ending, strings.Join(details, "; "))
 	result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 }

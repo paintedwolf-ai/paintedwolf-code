@@ -26,12 +26,14 @@ func withToolProfileSnapshot(ctx context.Context, snapshot toolProfileSnapshot) 
 	return context.WithValue(ctx, toolProfileSnapshotKey{}, snapshot)
 }
 
+// toolProfileSnapshotFromContext reports no snapshot once an empty one has
+// taken its place.
 func toolProfileSnapshotFromContext(ctx context.Context) (toolProfileSnapshot, bool) {
 	if ctx == nil {
 		return toolProfileSnapshot{}, false
 	}
 	snapshot, ok := ctx.Value(toolProfileSnapshotKey{}).(toolProfileSnapshot)
-	return snapshot, ok
+	return snapshot, ok && snapshot.boundary != nil
 }
 
 // WithActorScope binds the actor and both template inputs together. Database
@@ -59,6 +61,41 @@ func ScopeTokensFromContext(ctx context.Context) ScopeTokens {
 	return ScopeTokens{}
 }
 
+type branchFoldersKey struct{}
+
+// BranchFolders are the directories of a worker's branch that each hold one
+// attached folder. Scope patterns are relative to a folder, so a path of the
+// branch is judged without its directory. A branch of one folder has none.
+type BranchFolders map[string]struct{}
+
+// within returns the path inside its folder; other paths stay as they are.
+func (f BranchFolders) within(rel string) string {
+	if len(f) == 0 {
+		return rel
+	}
+	dir, rest, nested := strings.Cut(filepath.ToSlash(filepath.Clean(rel)), "/")
+	if _, ok := f[dir]; !ok {
+		return rel
+	}
+	if !nested {
+		return "."
+	}
+	return rest
+}
+
+// WithBranchFolders attaches the layout of a worker's branch to scope checks.
+func WithBranchFolders(ctx context.Context, folders BranchFolders) context.Context {
+	return context.WithValue(ctx, branchFoldersKey{}, folders)
+}
+
+func branchFoldersFromContext(ctx context.Context) BranchFolders {
+	if ctx == nil {
+		return nil
+	}
+	folders, _ := ctx.Value(branchFoldersKey{}).(BranchFolders)
+	return folders
+}
+
 type turnWritePinKey struct{}
 
 // TurnWritePin restricts every write of one coordinator turn to a single root.
@@ -71,7 +108,7 @@ type TurnWritePin struct {
 
 // Allows reports whether a write to relPath under projectDir is inside the pin.
 func (p TurnWritePin) Allows(projectDir, relPath string) bool {
-	if p.RootPath == "" || len(p.Globs) == 0 || relPath == "" || strings.TrimSpace(relPath) != relPath {
+	if p.RootPath == "" || len(p.Globs) == 0 || relPath == "" {
 		return false
 	}
 	if filepath.Clean(projectDir) != filepath.Clean(p.RootPath) {

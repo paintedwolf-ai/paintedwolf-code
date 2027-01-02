@@ -19,8 +19,10 @@ type ModeCondition struct {
 	MaxOperands          *int     `json:"max_operands,omitempty"`
 	FirstOperand         []string `json:"first_operand,omitempty"`
 	NonAssignmentOperand bool     `json:"non_assignment_operand,omitempty"`
-	Pathspec             bool     `json:"pathspec,omitempty"`
-	ReadOnlyAuthority    bool     `json:"read_only_authority,omitempty"`
+	// NoOperandWith holds when no operand contains the text.
+	NoOperandWith     string `json:"no_operand_with,omitempty"`
+	Pathspec          bool   `json:"pathspec,omitempty"`
+	ReadOnlyAuthority bool   `json:"read_only_authority,omitempty"`
 }
 
 // ModeFacts are the facts a bound invocation offers mode conditions.
@@ -50,6 +52,9 @@ func (c ModeCondition) Holds(f ModeFacts) bool {
 	if c.NonAssignmentOperand && !slices.ContainsFunc(f.Operands, func(op string) bool { return strings.IndexByte(op, '=') <= 0 }) {
 		return false
 	}
+	if c.NoOperandWith != "" && slices.ContainsFunc(f.Operands, func(op string) bool { return strings.Contains(op, c.NoOperandWith) }) {
+		return false
+	}
 	if c.Pathspec && !f.Pathspec {
 		return false
 	}
@@ -63,8 +68,10 @@ func conditionsHold(when []ModeCondition, f ModeFacts) bool {
 // Host mode selectors are grammars the host parses itself; the catalog
 // names which one a command uses.
 const (
-	ModeSelectorSedScript    = "sed-script"
-	ModeSelectorCurlTransfer = "curl-transfer"
+	ModeSelectorSedScript     = "sed-script"
+	ModeSelectorCurlTransfer  = "curl-transfer"
+	ModeSelectorFzfInvocation = "fzf-invocation"
+	ModeSelectorWait          = "wait-condition"
 )
 
 // EffectAlternative declares the read-only form offered when a mutating mode
@@ -104,19 +111,18 @@ type ChildCommand struct {
 
 // Child command sources.
 const (
-	ChildFromOperands         = "operands"
-	ChildAfterAssignments     = "after_assignments"
-	ChildFromSubcommand       = "subcommand"
-	ChildFromOptionValues     = "option_values"
-	FileCustodyRemove         = "remove"
-	FileCustodyCopy           = "copy"
-	FileCustodyMove           = "move"
-	PathFrameReviewed         = "reviewed"
-	PathFrameDirect           = "direct"
-	OptionGrammarLeadingFlags = "leading-flags"
-	OptionGrammarOperandsOnly = "operands-only"
-	OptionGrammarFlagClusters = "flag-clusters"
-	OptionGrammarInterpreter  = "interpreter"
+	ChildFromOperands           = "operands"
+	ChildAfterAssignments       = "after_assignments"
+	ChildFromSubcommand         = "subcommand"
+	ChildFromOptionValues       = "option_values"
+	PathFrameReviewed           = "reviewed"
+	PathFrameDirect             = "direct"
+	OptionGrammarLeadingFlags   = "leading-flags"
+	OptionGrammarOperandsOnly   = "operands-only"
+	OptionGrammarFlagClusters   = "flag-clusters"
+	OptionGrammarInterpreter    = "interpreter"
+	OptionGrammarDashTerminated = "dash-terminated"
+	OptionGrammarFzf            = "fzf"
 )
 
 // ValueRole declares how the host treats an option value of a role.
@@ -315,12 +321,17 @@ func (c CommandSpecification) validateDeclarations() error {
 			if defaults != 1 {
 				return fmt.Errorf("command %q declares %d unconditional modes among %d; want exactly one", c.Name, defaults, len(c.Effects))
 			}
-		case ModeSelectorSedScript, ModeSelectorCurlTransfer:
+		case ModeSelectorSedScript, ModeSelectorCurlTransfer, ModeSelectorFzfInvocation, ModeSelectorWait:
 		default:
 			return fmt.Errorf("command %q declares unknown mode selector %q", c.Name, c.ModeSelector)
 		}
 	} else if c.ModeSelector != "" || (len(c.Effects) == 1 && len(c.Effects[0].When) > 0) {
 		return fmt.Errorf("command %q declares mode selection with a single mode", c.Name)
+	}
+	if c.UnresolvedMode != "" {
+		if _, ok := c.Effect(c.UnresolvedMode); !ok || c.ModeSelector == "" {
+			return fmt.Errorf("command %q unresolved mode %q is not an effect mode its host selector may leave open", c.Name, c.UnresolvedMode)
+		}
 	}
 	var whens [][]ModeCondition
 	for _, effect := range c.Effects {
@@ -389,13 +400,15 @@ func (c CommandSpecification) validateDeclarations() error {
 			}
 		}
 	}
-	if !slices.Contains([]string{"", FileCustodyRemove, FileCustodyCopy, FileCustodyMove}, c.Custody) ||
-		!slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
-		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter}, c.OptionGrammar) {
-		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
+	if !slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
+		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter, OptionGrammarDashTerminated, OptionGrammarFzf}, c.OptionGrammar) {
+		return fmt.Errorf("command %q declares an unknown path frame or option grammar", c.Name)
+	}
+	if err := c.Expressions.validate(keys); err != nil {
+		return fmt.Errorf("command %q: %w", c.Name, err)
 	}
 	for _, group := range c.CapabilityGroups {
-		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect}, group) {
+		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect, CapabilityFileSearch, CapabilityProjectTags}, group) {
 			return fmt.Errorf("command %q declares unknown capability group %q", c.Name, group)
 		}
 	}
@@ -405,9 +418,11 @@ func (c CommandSpecification) validateDeclarations() error {
 // Capability groups whose every command form must be reachable for the
 // capability to be offered.
 const (
-	CapabilityGitRead   = "git-read"
-	CapabilityGitCommit = "git-commit"
-	CapabilityGitBisect = "git-bisect"
+	CapabilityGitRead     = "git-read"
+	CapabilityGitCommit   = "git-commit"
+	CapabilityGitBisect   = "git-bisect"
+	CapabilityFileSearch  = "file-search"
+	CapabilityProjectTags = "project-tags"
 )
 
 // CapabilityGroupCommands returns the commands the catalog declares in group,
@@ -428,13 +443,25 @@ func CapabilityGroupCommands(group string) []string {
 
 // ValidateDeclarations checks every command's declared properties, that at
 // most one command is the program selector and at most one operates on session
-// databases, and that each declared value role
+// databases, that every
+// subcommand is one of its installed program, and that each declared value role
 // is one some option form takes.
 func (c LanguageCatalog) ValidateDeclarations() error {
 	used := map[string]bool{}
 	names := map[string]bool{}
+	programs := map[string]*InstalledProgram{}
 	for _, spec := range c.Commands {
 		names[spec.Name] = true
+		programs[spec.Name] = spec.InstalledProgram
+	}
+	for name := range names {
+		words := strings.Fields(name)
+		if len(words) < 2 {
+			continue
+		}
+		if program := programs[words[0]]; program == nil || !slices.Contains(program.Subcommands, words[1]) {
+			return fmt.Errorf("command %q is no declared subcommand of the installed %s", name, words[0])
+		}
 	}
 	if _, _, err := c.ProgramSelector(); err != nil {
 		return err
@@ -490,6 +517,23 @@ func ExternalLaunchForm() string {
 		return ""
 	}
 	return lang.ProgramSelector()
+}
+
+// ExternalLaunchEffects are the effects of starting an installed program, as
+// the catalog declares them for the external launch form.
+func ExternalLaunchEffects() (CommandEffects, error) {
+	catalog, err := ReadOnlyLanguageV1()
+	if err != nil {
+		return 0, err
+	}
+	spec, found, err := catalog.ProgramSelector()
+	if err != nil {
+		return 0, err
+	}
+	if !found || len(spec.Effects) == 0 {
+		return 0, fmt.Errorf("the command catalog declares no form that starts installed programs")
+	}
+	return spec.Effects[0].CommandEffects(nil)
 }
 
 // IsExternalLaunchForm reports whether name is the external launch form.

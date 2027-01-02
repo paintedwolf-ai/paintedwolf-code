@@ -352,7 +352,8 @@ func TestRuleApprovalGateExplicitLeaseShortCircuitsTier(t *testing.T) {
 	}
 	first, err := approvalGate.Evaluate(context.Background(), action)
 	testutil.FailErr(t, "gate.Evaluate first", err)
-	offers := approvalGate.GrantOffers(action, first)
+	offers, offerErr := approvalGate.GrantOffers(action, first)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("host did not offer a bounded task lease")
 	}

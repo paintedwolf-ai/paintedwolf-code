@@ -22,10 +22,3 @@ tasks:
       In prompts/tool_profile_prompt_vars.go, show me the exact declaration of
       ProfileMutationCapable and its return expression. No broader explanation
       is needed. Do not modify files, run tests, or delegate.
-  - id: explicit-briefing-smoke
-    prompt: >-
-      Use summarize to explain the architecture of the prompts package: how
-      tool availability and agent skills become the final coordinator instructions,
-      and where worker instructions differ. Inspect a few relevant source anchors
-      to check the briefing, then answer with file and line citations in under
-      300 words. Do not modify files, run tests, or delegate.

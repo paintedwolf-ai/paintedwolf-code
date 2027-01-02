@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"encoding/base64"
 	"io"
 	"io/fs"
@@ -23,12 +24,15 @@ import (
 )
 
 type secretUseTestResult struct {
-	outcomes      []programOutcome
-	childCount    int
-	useCount      int
-	seen          []string
-	toolText      []string
-	cards         []string
+	outcomes   []programOutcome
+	childCount int
+	useCount   int
+	seen       []string
+	toolText   []string
+	cards      []string
+	// secretCards counts the cards that ask about a secret; starting a program
+	// can show a card of its own.
+	secretCards   int
 	sentinelLeaks bool
 	reference     string
 	url           string
@@ -80,7 +84,7 @@ func startSecretUseRecorder(t *testing.T, run *secretSinkRun) (string, func() []
 		mu.Lock()
 		seen = append(seen, auth)
 		mu.Unlock()
-		_, _ = io.WriteString(w, "ok\n")
+		_, _ = io.WriteString(w, cmp.Or(run.page, "ok\n"))
 	}))
 	t.Cleanup(server.Close)
 	parsed, err := url.Parse(server.URL)
@@ -310,25 +314,6 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 		}
 		if res.sentinelLeaks {
 			t.Fatal("secret value leaked into transcript")
-		}
-	})
-
-	t.Run("verify_entry_refuses_invalid_service_by_field", func(t *testing.T) {
-		res := runSecretUseSteps(t, func(ref, target string) []wiring.CitableStep {
-			return []wiring.CitableStep{{
-				Tool: "verify",
-				Args: map[string]any{
-					"command":    "curl -s -u admin:" + ref + " " + target + "/",
-					"secret_use": map[string]any{"services": []any{ref}},
-				},
-			}}
-		})
-		if len(res.outcomes) != 0 || res.childCount != 0 || len(res.seen) != 0 || res.useCount != 0 || len(res.cards) != 0 {
-			t.Fatalf("expected pure verify refusal: outcomes=%+v children=%d seen=%d uses=%d cards=%d",
-				res.outcomes, res.childCount, len(res.seen), res.useCount, len(res.cards))
-		}
-		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_USE_SERVICE_INVALID") || !strings.Contains(res.toolText[0], "secret_use.services[0]") {
-			t.Fatalf("expected SECRET_USE_SERVICE_INVALID naming secret_use.services[0], got %q", res.toolText)
 		}
 	})
 

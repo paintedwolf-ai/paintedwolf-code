@@ -1,18 +1,6 @@
 package prompts
 
-import (
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/toolcontract"
-)
-
-// Sticky members enable inline capabilities; deferred members require activation.
-var (
-	surfaceCardEditTools     = []string{toolcontract.ToolRestoreVersion}
-	surfaceCardDispatchTools = toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
-)
-
-const surfaceCardMaxEnumerated = 8
+import "strings"
 
 // SurfaceCard is one surface's catalog row as the turn prompt reads it.
 type SurfaceCard struct {
@@ -28,56 +16,44 @@ type SurfaceCardVars struct {
 	Label         string
 	Rule          string
 	PublishesText bool
-	MayEdit       bool
-	MayRun        bool
-	MayDispatch   bool
-	// EditDeferred distinguishes unloaded editing tools from unavailable ones.
-	EditDeferred bool
-	// OnlyTools enumerates sticky tools when no rule or capability summarizes them.
-	OnlyTools []string
+	// Writes is where the turn's tools may change files.
+	Writes      StepWrites
+	MayDispatch bool
 }
 
-// An empty catalog label selects the execution-mode family during rendering.
-func CoordinatorSurfaceCardVars(card SurfaceCard, sticky, deferred []string, commandMutates bool) SurfaceCardVars {
+// StepWrites is where a turn's tools may change files, as step_writes states it.
+type StepWrites string
+
+const (
+	StepWritesNone    StepWrites = ""
+	StepWritesNamed   StepWrites = "named"
+	StepWritesProject StepWrites = "project"
+)
+
+// SurfaceReach is what the host admits on a turn with its offered tools.
+type SurfaceReach struct {
+	// ChangesFiles says that an offered tool may change files.
+	ChangesFiles bool
+	// EveryPath says that the enforced write scope covers every project path.
+	EveryPath bool
+	// Dispatches says that the turn may start or instruct a worker.
+	Dispatches bool
+}
+
+// CoordinatorSurfaceCardVars derives what a turn may do. A missing label
+// suppresses the card even when tools are available.
+func CoordinatorSurfaceCardVars(card SurfaceCard, reach SurfaceReach) SurfaceCardVars {
 	out := SurfaceCardVars{
+		MayDispatch:   reach.Dispatches,
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
 	}
-	stickySet := toolNameSet(sticky)
-	out.MayEdit = anyPresent(surfaceCardEditTools, stickySet) || (stickySet[toolcontract.ToolCommand] && commandMutates)
-	out.MayRun = stickySet["verify"] || (stickySet[toolcontract.ToolCommand] && commandMutates)
-	out.MayDispatch = anyPresent(surfaceCardDispatchTools, stickySet)
-	deferredSet := toolNameSet(deferred)
-	out.EditDeferred = anyPresent(surfaceCardEditTools, deferredSet) || (deferredSet[toolcontract.ToolCommand] && commandMutates)
-
-	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
-		if names := presentNames(sticky, stickySet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
-			out.OnlyTools = names
-		}
-	}
-	return out
-}
-
-func anyPresent(names []string, set map[string]bool) bool {
-	for _, name := range names {
-		if set[name] {
-			return true
-		}
-	}
-	return false
-}
-
-// presentNames returns sticky names in roster order, minus the ambient tools
-// every surface carries.
-func presentNames(sticky []string, set map[string]bool) []string {
-	out := make([]string, 0, len(sticky))
-	for _, name := range sticky {
-		name = strings.TrimSpace(name)
-		if name == "" || name == toolcontract.ToolRecall || !set[name] {
-			continue
-		}
-		out = append(out, name)
+	switch {
+	case reach.ChangesFiles && reach.EveryPath:
+		out.Writes = StepWritesProject
+	case reach.ChangesFiles:
+		out.Writes = StepWritesNamed
 	}
 	return out
 }

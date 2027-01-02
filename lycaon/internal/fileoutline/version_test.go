@@ -55,15 +55,9 @@ func TestParserSourceChangeInvalidatesAnalysisVersionAndCache(t *testing.T) {
 		t.Fatalf("parser digest did not change after source edit: %s", v1)
 	}
 
-	av1 := analysisVersionForParser(v1)
-	av2 := analysisVersionForParser(v2)
-	if av1 == av2 {
-		t.Fatalf("AnalysisVersion did not change when parser digest changed: %s", av1)
-	}
-
 	// Verify the analysis cache re-reads and re-analyzes the same file under the new version.
-	origVersion := processAnalysisVersion
-	t.Cleanup(func() { processAnalysisVersion = origVersion })
+	origVersion := processParserVersion
+	t.Cleanup(func() { processParserVersion = origVersion })
 
 	cache := newAnalysisCache(8, 1<<20)
 	var builds int
@@ -73,14 +67,14 @@ func TestParserSourceChangeInvalidatesAnalysisVersionAndCache(t *testing.T) {
 	}
 	src := []byte("package p\nfunc Run() {}\n")
 
-	processAnalysisVersion = func() string { return av1 }
+	processParserVersion = func() string { return v1 }
 	cache.analyze(t.Context(), "main.go", src, build)
 	cache.analyze(t.Context(), "main.go", src, build)
 	if builds != 1 {
 		t.Fatalf("builds under v1 = %d, want 1", builds)
 	}
 
-	processAnalysisVersion = func() string { return av2 }
+	processParserVersion = func() string { return v2 }
 	cache.analyze(t.Context(), "main.go", src, build)
 	if builds != 2 {
 		t.Fatalf("builds after parser version change = %d, want 2 (cache must re-analyze)", builds)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -825,7 +826,7 @@ func shiftLHSMatchesEntry(lhs, sym int, leading map[int]bool) bool {
 // leadingNonterminalsFrom returns nonterminals whose leading terminal shifts can
 // stand in for sym during entry-shift metadata propagation. Metadata can cross
 // generated repeat helpers and pure unary transparent wrappers. After a prefix,
-// it can also cross a pure one-symbol choice wrapper or a visible suffix wrapper
+// it can also cross a one-symbol choice wrapper or a visible suffix wrapper
 // whose first symbol is the shifted nonterminal, so suffix alternatives keep the
 // enclosing production's precedence without opening arbitrary continuations.
 // Multi-symbol leading-edge propagation remains limited to generated repeat
@@ -900,7 +901,7 @@ func entryShiftMetadataPostPrefixChoiceWrapper(sym, tokenCount int, ng *Normaliz
 			return false
 		}
 		prod := &ng.Productions[prodIdx]
-		if len(prod.RHS) != 1 || prod.RHS[0] < tokenCount {
+		if len(prod.RHS) != 1 {
 			return false
 		}
 	}
@@ -3648,6 +3649,10 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			}
 			actions = filteredActions
 		}
+		if closureOrBodyShift(lookaheadSym, shifts, ng) {
+			kept, err := resolveReduceReduceLegacy(lookaheadSym, reduces, ng, cache)
+			return append(slices.Clone(kept), shifts[0]), err
+		}
 		if repeated, ok := repetitionShiftActions(lookaheadSym, shifts, reduces, ng, cache); ok {
 			return repeated, nil
 		}
@@ -5518,6 +5523,19 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 		return []lrAction{shifts[0]}, true
 	}
 	return nil, false
+}
+
+// closureOrBodyShift reports the opening brace after a complete Swift
+// expression. In a statement header it opens the body, elsewhere a trailing
+// closure of the last operand. Precedence cannot express that, so the table
+// keeps both actions and the parser decides by the enclosing statement.
+func closureOrBodyShift(lookaheadSym int, shifts []lrAction, ng *NormalizedGrammar) bool {
+	if ng.GrammarName != "swift" || len(shifts) != 1 || lookaheadSym < 0 || lookaheadSym >= len(ng.Symbols) || ng.Symbols[lookaheadSym].Name != "{" {
+		return false
+	}
+	return slices.ContainsFunc(shifts[0].conflictContributors, func(contributor lrShiftContributor) bool {
+		return contributor.lhsSym >= 0 && contributor.lhsSym < len(ng.Symbols) && ng.Symbols[contributor.lhsSym].Name == "call_expression"
+	})
 }
 
 func reduceMetadataForShiftConflict(reduce lrAction, shift lrAction, ng *NormalizedGrammar, cache *conflictResolutionCache) lrConflictMetadata {

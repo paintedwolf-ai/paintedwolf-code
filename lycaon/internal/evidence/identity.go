@@ -18,12 +18,19 @@ type PathIdentity struct {
 // ResolvePathIdentity maps a model-visible token to its durable identity
 // using the session-folder rule: @label/ tokens resolve to the named root,
 // absolute paths to the most specific containing root, and bare tokens to
-// the session's active root. Tokens that resolve under no attached root —
+// the session's active root. Every spelling of a file in the session's own folders
+// has its @scratch or @output address. Tokens that resolve under no attached root —
 // including approved external roots — retain a normalized token and empty RootID.
 func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 	token = NormalizeLedgerPath(token)
 	if token == "" || sandbox.HasParentTraversal(token) {
 		return PathIdentity{}
+	}
+	if address, ok := roots.Areas.DisplayAbs(token, "@"); ok {
+		return PathIdentity{ScopeRel: address}
+	}
+	if area, rel, ok := projectroot.SessionAddress(token); ok {
+		return PathIdentity{ScopeRel: sessionFileAddress(area, rel)}
 	}
 	if len(roots.Roots) > 0 {
 		if abs, root, err := projectroot.ResolveAbs(roots.Roots, roots.ActiveRootID, token); err == nil && !root.External {
@@ -46,14 +53,20 @@ func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 // the session-folder display key for a path in an attached root, else the
 // normalized unrooted token.
 func CustodyKey(roots CitationRoots, token string) string {
-	id := ResolvePathIdentity(roots, token)
+	id := custodyIdentity(roots, token)
 	if id.RootID != "" {
 		return NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, id.RootID, id.ScopeRel))
 	}
-	if id.ScopeRel != "" {
-		return id.ScopeRel
+	return id.ScopeRel
+}
+
+// custodyIdentity is where the origin of a file is recorded. A path that is in
+// no attached root, or that cannot be read now, is recorded as it is spelled.
+func custodyIdentity(roots CitationRoots, token string) PathIdentity {
+	if id := ResolvePathIdentity(roots, token); id.ScopeRel != "" {
+		return id
 	}
-	return NormalizeLedgerPath(token)
+	return PathIdentity{ScopeRel: NormalizeLedgerPath(token)}
 }
 
 // resolveScopeRel maps a token to its durable ledger key: the root-relative
@@ -70,7 +83,7 @@ func resolveScopeRel(roots CitationRoots, token string) (string, bool) {
 // pathRootIDs returns every root a stored path key on rec was observed under:
 // its own list when present, else the record's primary root.
 func (rec Record) pathRootIDs(key string) []string {
-	if ids, ok := rec.rooted.owners[key]; ok {
+	if ids, ok := rec.paths.owners[key]; ok {
 		return ids
 	}
 	return []string{rec.RootID}
@@ -94,10 +107,10 @@ func StampDisplayKeys(roots CitationRoots, rec *Record) {
 			if display == "" || display == key {
 				continue
 			}
-			if rec.rooted.display == nil {
-				rec.rooted.display = make(map[PathIdentity]string)
+			if rec.paths.display == nil {
+				rec.paths.display = make(map[PathIdentity]string)
 			}
-			rec.rooted.display[PathIdentity{RootID: rootID, ScopeRel: key}] = display
+			rec.paths.display[PathIdentity{RootID: rootID, ScopeRel: key}] = display
 		}
 	}
 }
@@ -107,7 +120,7 @@ func StampDisplayKeys(roots CitationRoots, rec *Record) {
 // carries no display stamp.
 func DisplayPathsForRecord(rec Record) []string {
 	seen := map[string]struct{}{}
-	out := make([]string, 0, len(rec.pathsTouched)+1)
+	out := make([]string, 0, len(rec.paths.touched)+1)
 	add := func(stored string) {
 		stored = NormalizeLedgerPath(stored)
 		if stored == "" {
@@ -122,7 +135,7 @@ func DisplayPathsForRecord(rec Record) []string {
 		}
 	}
 	add(rec.Path)
-	for _, p := range rec.pathsTouched {
+	for _, p := range rec.paths.touched {
 		add(p)
 	}
 	for p := range rec.grepLines {
@@ -135,7 +148,7 @@ func DisplayPathsForRecord(rec Record) []string {
 // the session folder spells it, so it names the right file in another folder.
 func (rec Record) PrimaryLedgerPath() string {
 	stored := NormalizeLedgerPath(rec.Path)
-	if display := rec.rooted.display[PathIdentity{RootID: rec.RootID, ScopeRel: stored}]; display != "" {
+	if display := rec.paths.display[PathIdentity{RootID: rec.RootID, ScopeRel: stored}]; display != "" {
 		return NormalizeLedgerPath(display)
 	}
 	return stored
@@ -152,7 +165,7 @@ func (rec Record) storedPath(ledgerKey string) (string, bool) {
 	if rec.storesPath(key) && slices.Contains(recordDisplayKeys(rec, key), key) {
 		return key, true
 	}
-	for id := range rec.rooted.display {
+	for id := range rec.paths.display {
 		if rec.storesPath(id.ScopeRel) && slices.Contains(recordDisplayKeys(rec, id.ScopeRel), key) {
 			return id.ScopeRel, true
 		}
@@ -161,7 +174,7 @@ func (rec Record) storedPath(ledgerKey string) (string, bool) {
 }
 
 func (rec Record) storesPath(stored string) bool {
-	if NormalizeLedgerPath(rec.Path) == stored || slices.Contains(rec.pathsTouched, stored) {
+	if NormalizeLedgerPath(rec.Path) == stored || slices.Contains(rec.paths.touched, stored) {
 		return true
 	}
 	_, ok := rec.grepLines[stored]
@@ -195,7 +208,7 @@ func PathIdentitiesForRecord(rec Record) []PathIdentity {
 		return nil
 	}
 	seen := map[PathIdentity]struct{}{}
-	out := make([]PathIdentity, 0, len(rec.pathsTouched)+1)
+	out := make([]PathIdentity, 0, len(rec.paths.touched)+1)
 	add := func(stored string) {
 		stored = NormalizeLedgerPath(stored)
 		if stored == "" {
@@ -211,7 +224,7 @@ func PathIdentitiesForRecord(rec Record) []PathIdentity {
 		}
 	}
 	add(rec.Path)
-	for _, p := range rec.pathsTouched {
+	for _, p := range rec.paths.touched {
 		add(p)
 	}
 	return out

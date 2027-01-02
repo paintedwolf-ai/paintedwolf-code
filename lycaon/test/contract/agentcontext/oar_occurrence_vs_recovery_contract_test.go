@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -43,7 +44,7 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureSpec && cells[i].mode == api.SessionModeAgent {
 			specCell = &cells[i]
 		}
-		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureBuild && cells[i].mode == api.SessionModeAgent && cells[i].auth.Reach.Program("edit") {
+		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureBuild && cells[i].mode == api.SessionModeAgent && cells[i].auth.Reach.Program("rm") {
 			agentCell = &cells[i]
 		}
 	}
@@ -60,22 +61,22 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 	if !blocked || askRefusal == nil || askRefusal.Code() != policycode.SessionAskModeActive {
 		t.Fatalf("expected SESSION_ASK_MODE_ACTIVE in Ask mode, got %v", askRefusal)
 	}
-	cmdOpAskErr := h.blockPlane.RejectObservation(askCtx, "edit", "coordinator", nil, &toolrejection.ToolReject{
-		Code: policycode.ToolCommandOperation, Data: map[string]any{"need": "edit"},
+	cmdOpAskErr := h.blockPlane.RejectObservation(askCtx, "delete", "coordinator", nil, &toolrejection.ToolReject{
+		Code: policycode.ToolCommandOperation, Data: map[string]any{"need": "delete"},
 	})
 	cmdOpAskRef, ok := guidance.RefusalFromError(cmdOpAskErr)
 	if !ok || cmdOpAskRef.Code() != policycode.ToolCommandOperation {
-		t.Fatalf("Ask-turn edit refusal = %v, want TOOL_COMMAND_OPERATION", cmdOpAskErr)
+		t.Fatalf("Ask-turn delete refusal = %v, want TOOL_COMMAND_OPERATION", cmdOpAskErr)
 	}
 	if got := nextCallTools(cmdOpAskRef); slices.Contains(got, "command") {
-		t.Fatalf("Ask-turn edit refusal next calls = %v, want no command", got)
+		t.Fatalf("Ask-turn delete refusal next calls = %v, want no command", got)
 	}
 	pastCause := cmdOpAskRef.Copy["cause"]
 
 	rule, _ := h.rules.Get("TOOL_COMMAND_OPERATION")
 	recoveryGC := oar.NewGuardContext()
 	recoveryGC.Reach = agentCell.auth.Reach
-	recoveryGC.ObservationData = map[string]any{"need": "edit"}
+	recoveryGC.ObservationData = map[string]any{"need": "delete"}
 	recoveryGC.ObserveCommandOperationReach()
 	steps := oar.ResolveNextSteps(t.Context(), rule, recoveryGC)
 	if !slices.ContainsFunc(steps.Calls, func(c toolreach.Call) bool { return c.Tool == "command" }) {
@@ -96,11 +97,11 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		if !ws.Excluded && !checkedRealizableAskChild {
 			childAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
 			contractcheck.FailErr(t, "FreezeWorkerAuthority Ask child", fErr)
-			if childAuth.Reach.Program("edit") || childAuth.ProgramReach("edit") || !childAuth.ProgramReach("cat") {
-				t.Fatalf("Ask-spawned child worker lost read-only program clamp: reachEdit=%v progEdit=%v progCat=%v",
-					childAuth.Reach.Program("edit"), childAuth.ProgramReach("edit"), childAuth.ProgramReach("cat"))
+			if childAuth.Reach.Program("rm") || childAuth.ProgramReach("rm") || !childAuth.ProgramReach("cat") {
+				t.Fatalf("Ask-spawned child worker lost read-only program clamp: reachRm=%v progRm=%v progCat=%v",
+					childAuth.Reach.Program("rm"), childAuth.ProgramReach("rm"), childAuth.ProgramReach("cat"))
 			}
-			if slices.Contains(childAuth.Offered, "code_rewrite") || childAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
+			if slices.Contains(childAuth.Offered, "restore_version") || childAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
 				t.Fatalf("Ask-spawned child worker offered mutating tools after parent upgrade: %v", childAuth.Offered)
 			}
 			checkedRealizableAskChild = true
@@ -112,11 +113,11 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 			}
 			clampAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
 			contractcheck.FailErr(t, "FreezeWorkerAuthority Ask mutating clamp", fErr)
-			if clampAuth.Reach.Program("edit") || clampAuth.ProgramReach("edit") || !clampAuth.ProgramReach("cat") {
-				t.Fatalf("FreezeWorkerAuthority Ask clamp lost read-only program restriction: reachEdit=%v progEdit=%v progCat=%v",
-					clampAuth.Reach.Program("edit"), clampAuth.ProgramReach("edit"), clampAuth.ProgramReach("cat"))
+			if clampAuth.Reach.Program("rm") || clampAuth.ProgramReach("rm") || !clampAuth.ProgramReach("cat") {
+				t.Fatalf("FreezeWorkerAuthority Ask clamp lost read-only program restriction: reachRm=%v progRm=%v progCat=%v",
+					clampAuth.Reach.Program("rm"), clampAuth.ProgramReach("rm"), clampAuth.ProgramReach("cat"))
 			}
-			if slices.Contains(clampAuth.Offered, "code_rewrite") || clampAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
+			if slices.Contains(clampAuth.Offered, "restore_version") || clampAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
 				t.Fatalf("FreezeWorkerAuthority Ask clamp offered mutating tools after parent upgrade: %v", clampAuth.Offered)
 			}
 			checkedMutatingChildClamp = true
@@ -138,8 +139,8 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		},
 	}
 	frozenBgReach := tools.TurnReach(bgJobToolCtx)
-	if frozenBgReach.Program("edit") || !frozenBgReach.Program("cat") {
-		t.Fatalf("read-only background job reach = edit:%v cat:%v", frozenBgReach.Program("edit"), frozenBgReach.Program("cat"))
+	if frozenBgReach.Program("rm") || !frozenBgReach.Program("cat") {
+		t.Fatalf("read-only background job reach = rm:%v cat:%v", frozenBgReach.Program("rm"), frozenBgReach.Program("cat"))
 	}
 }
 
@@ -167,6 +168,10 @@ func (*actorCheckpointStub) ResolveCheckpoint(context.Context, string, string, a
 func (*actorCheckpointStub) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
+func (*actorCheckpointStub) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (*actorCheckpointStub) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -231,6 +236,7 @@ func TestSandboxPathRejectionRequiresConfirmedHumanActorForUserDeclinedCopy(t *t
 			host.Executor.Rejections.SetBlockPlane(bp)
 			host.Executor.Approvals.SetCheckpointManager(t.Context(), cp, authority)
 			broker := &session.WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: cp,
 				Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 				ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),

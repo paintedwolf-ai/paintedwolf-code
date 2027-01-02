@@ -6,12 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,25 +88,25 @@ func (m *Cards) Ensure(ctx context.Context, parentID string, in WorkerDispatchRo
 	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); ok {
 		return nil
 	}
+	assistantID, call, ok := owningAssistantToolCall(msgs, in.ToolCallID)
+	if !ok || !guidance.StartsWorkerRound(call.Name) {
+		// The start has no card, or stands among what a command did. The command
+		// keeps the one result it returned, so the worker gets a card of its own.
+		in.ToolCallID = ""
+	}
 	pair, err := workerDispatchPairFrom(in)
 	if err != nil {
 		return err
 	}
-	if assistantID, call, ok := owningAssistantToolCall(msgs, in.ToolCallID); ok {
-		toolMsg := pair.Tool
-		if toolMsg.ToolResult != nil {
-			tr := *toolMsg.ToolResult
-			tr.AssistantMessageID = assistantID
-			if name := strings.TrimSpace(call.Name); name != "" && guidance.StartsWorkerRound(name) {
-				tr.Tool = name
-			}
-			if len(call.Args) > 0 {
-				tr.ToolArgs = call.Args
-			}
-			toolMsg.ToolResult = &tr
+	if in.ToolCallID != "" {
+		// A released tool's call that never got its result.
+		pair.Tool.ToolResult.AssistantMessageID, pair.Tool.ToolResult.Tool = assistantID, call.Name
+		if len(call.Args) > 0 {
+			pair.Tool.ToolResult.ToolArgs = call.Args
 		}
-		return m.transcript.Append(ctx, parentID, toolMsg)
+		return m.transcript.Append(ctx, parentID, pair.Tool)
 	}
+	pair.Assistant.Kind, pair.Tool.Kind = api.MessageKindWorkerCard, api.MessageKindWorkerCard
 	return m.transcript.Append(ctx, parentID, pair.Assistant, pair.Tool)
 }
 
@@ -116,10 +124,7 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 		toolArgs["agent_type"] = agentType
 	}
 	if brief != "" {
-		toolArgs["brief"] = map[string]any{
-			"goal":      brief,
-			"done_when": []string{"Return the completed assignment."},
-		}
+		toolArgs["brief"] = map[string]any{"goal": brief}
 	}
 	payload := map[string]any{
 		"job_id": jobID,
@@ -181,10 +186,27 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 	return m.ProjectOccurrence(ctx, parentID, jobID, "", ws)
 }
 
+type projectOptions struct {
+	maxChars    int
+	hostDataDir string
+}
+
+// ProjectOption configures how a worker outcome is projected to the parent chat.
+type ProjectOption func(*projectOptions)
+
+// WithReportBudget bounds oversized worker reports to maxChars runes, spilling
+// the full report into hostDataDir so the coordinator can read the rest.
+func WithReportBudget(maxChars int, hostDataDir string) ProjectOption {
+	return func(o *projectOptions) {
+		o.maxChars = maxChars
+		o.hostDataDir = strings.TrimSpace(hostDataDir)
+	}
+}
+
 // ProjectOccurrence appends a worker outcome keyed by a producer-supplied
 // durable occurrenceID (or "terminal" when empty) without mutating the
 // persisted dispatch row.
-func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) error {
+func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta, opts ...ProjectOption) error {
 	if m == nil || m.messages == nil {
 		return fmt.Errorf("worker card service unavailable")
 	}
@@ -205,7 +227,11 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 	if m.tasks != nil {
 		found, ok, err := m.tasks.ReadTask(ctx, jobID)
 		if err != nil {
-			return fmt.Errorf("read worker job %s for its card: %w", jobID, err)
+			if ws.Status == api.WorkerSummaryStatusCanceled && db.IsDamaged(err) {
+				ok = found != nil
+			} else {
+				return fmt.Errorf("read worker job %s for its card: %w", jobID, err)
+			}
 		}
 		if ok {
 			task = found
@@ -241,7 +267,17 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 	if m.closeouts != nil {
 		m.closeouts.ResumeWork(ctx, parentID)
 	}
-	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(parentID, jobID, occurrenceID, ws)); err != nil {
+	var cfg projectOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	message, err := workerCompletionMessage(ctx, parentID, jobID, occurrenceID, ws, cfg)
+	if err != nil {
+		return err
+	}
+	if err := m.transcript.Append(ctx, parentID, message); err != nil {
 		if errors.Is(err, store.ErrDuplicateMessageID) {
 			return nil
 		}
@@ -267,22 +303,71 @@ func WorkerCompletionMessageID(parentID, jobID, occurrenceID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
-func workerCompletionMessage(parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) api.Message {
+func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta, cfg projectOptions) (api.Message, error) {
 	envelope := strings.TrimSpace(ws.Envelope)
+	var parts []api.MessageContentPart
+	if env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope); ok {
+		var spill workercompletion.ReportSpill
+		if cfg.maxChars > 0 {
+			body := workercompletion.FormatWorkerReportBody(env)
+			totalRunes := utf8.RuneCountInString(body)
+			if totalRunes > cfg.maxChars {
+				if out := tooloutput.SpillWholeRaw(ctx, cfg.hostDataDir, tooloutput.Screened(body), 0); out.SpillPath != "" && !out.SpillCapped && out.RejectCode.IsZero() {
+					spill = workercompletion.ReportSpill{
+						Path:       out.SpillPath,
+						TotalRunes: totalRunes,
+						TotalLines: textfile.CountLines(body),
+						MaxChars:   cfg.maxChars,
+					}
+				} else {
+					notice, err := reportNotKept(ctx, out, totalRunes, cfg.maxChars)
+					if err != nil {
+						return api.Message{}, err
+					}
+					spill.NotKept = notice
+				}
+			}
+		}
+		parts = workercompletion.FormatWorkerModelParts(env, spill, time.Now().UTC())
+	}
 	return api.Message{
 		ID:            WorkerCompletionMessageID(parentID, jobID, occurrenceID),
 		Role:          api.MessageRoleUser,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthorityNone,
-		TrustTier:     api.ContentTrustTierTrusted,
+		TrustTier:     api.ContentTrustTierUntrusted,
 		Visibility:    api.MessageVisibilityInternal,
 		WorkerID:      strings.TrimSpace(jobID),
 		Content:       envelope,
+		ContentParts:  parts,
 		WorkerSummary: ws,
 		SourceContext: ws.SourceContext,
 		// Preserve completion structure during context compaction.
 		Diet: &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope},
+	}, nil
+}
+
+// reportNotKept says why no file holds a report that is over the budget.
+func reportNotKept(ctx context.Context, out tooloutput.WireSpillOutcome, chars, maxChars int) (string, error) {
+	reason := "write_failed"
+	switch {
+	case !out.RejectCode.IsZero():
+		reason = "too_large"
+	case pagedview.StorageFull(out.WriteErr):
+		reason = "storage_full"
 	}
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = toolreach.Offered(nil)
+	}
+	notice, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.UtilityWorkerReportNotKeptRef, map[string]any{
+		"reason": reason, "chars": chars, "max_chars": maxChars,
+		"bytes": out.OriginalBytes, "max_bytes": tooloutput.EffectiveMaxSpillFileBytes(0),
+	})
+	if err != nil {
+		return "", fmt.Errorf("say that a worker report was not kept: %w", err)
+	}
+	return notice, nil
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {
@@ -324,6 +409,14 @@ func populateSummaryRoundWire(ws *api.WorkerSummaryMeta, task *api.WorkerTask) {
 	}
 	if ws.Round == 0 && task.Round > 0 {
 		ws.Round = task.Round
+	}
+	if task.Result != nil {
+		if ws.NextRound == 0 && task.Result.NextRound > 0 {
+			ws.NextRound = task.Result.NextRound
+		}
+		if ws.NextRefused == "" && task.Result.NextRefused != "" {
+			ws.NextRefused = task.Result.NextRefused
+		}
 	}
 	if ws.ResultHandle == "" {
 		ws.ResultHandle = task.ResultHandle

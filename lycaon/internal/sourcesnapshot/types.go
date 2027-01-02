@@ -148,7 +148,8 @@ const (
 	AdmissionScopeBounded AdmissionMode = "scope_bounded"
 )
 
-// Boundary is one directory a publication did not enter.
+// Boundary is one directory a publication did not enter, or one file it could
+// not read.
 type Boundary struct {
 	RootPath string
 	// Path is slash-relative to the root; "." is the root itself.
@@ -171,8 +172,10 @@ func (b Boundary) Budgeted() bool {
 // Snapshot is an atomically published source generation whose entries stream
 // from the store.
 type Snapshot struct {
-	ID           string
-	RootsKey     string
+	// ID names this observation: the content found and what was left out.
+	ID       string
+	RootsKey string
+	// MerkleSHA256 names the content alone.
 	MerkleSHA256 string
 	FileCount    int
 	TotalBytes   int64
@@ -182,23 +185,26 @@ type Snapshot struct {
 	AdmissionMode AdmissionMode
 	CreatedAt     time.Time
 	Roots         []Root
-	// Boundaries are the directories this generation did not observe.
+	// Boundaries are the directories and files this generation did not observe.
 	Boundaries []Boundary
 	// ComparisonOnly marks a direct comparison made while delivery lagged.
 	// It cannot be reused for a verification receipt.
 	ComparisonOnly bool `json:"-"`
 }
 
-// Unobserved returns coverage gaps from observation caps or unreadable directories.
+// Unobserved returns coverage gaps from observation caps or from files and directories that could not be read.
 func (s Snapshot) Unobserved() []Boundary {
 	var out []Boundary
 	for _, b := range s.Boundaries {
-		if b.Reason != sandbox.BoundaryScope {
+		if unobserved(b.Reason) {
 			out = append(out, b)
 		}
 	}
 	return out
 }
+
+// unobserved excludes what the project's scope leaves out on purpose.
+func unobserved(reason sandbox.BoundaryReason) bool { return reason != sandbox.BoundaryScope }
 
 // Verify selects how much of the tree one publish re-reads.
 type Verify string
@@ -206,19 +212,26 @@ type Verify string
 const (
 	// VerifyStat reuses digests when file metadata is unchanged.
 	VerifyStat Verify = "stat"
-	// VerifyContent re-hashes every admitted file.
+	// VerifyContent hashes every admitted file unless the file system proves it
+	// unchanged since its digests were read.
 	VerifyContent Verify = "content"
+	// VerifyReread hashes every admitted file, whatever the file system proves.
+	VerifyReread Verify = "reread"
 	// VerifyContentOnLag allows direct comparison when watcher delivery is uncertain.
 	VerifyContentOnLag Verify = "content_on_lag"
 )
 
 // Normalized returns a recognized mode, defaulting to VerifyStat.
 func (v Verify) Normalized() Verify {
-	if v == VerifyContent || v == VerifyContentOnLag {
+	if v.checksContent() || v == VerifyContentOnLag {
 		return v
 	}
 	return VerifyStat
 }
+
+// checksContent reports whether matching size and modification time alone
+// never vouch for a file.
+func (v Verify) checksContent() bool { return v == VerifyContent || v == VerifyReread }
 
 // Request identifies one source generation to publish.
 type Request struct {
@@ -232,9 +245,8 @@ type Request struct {
 	// Unwatched surveys every root in full and binds no watcher, for a folder
 	// observed only around one command.
 	Unwatched bool
-	// Settle flushes each watched root's platform watcher barrier before
-	// reading pending deltas, for authoritative gate decisions.
-	Settle bool
 	// unproven records that a comparison's settled watchers cannot prove order.
 	unproven bool
+	// proofs holds one proof per root, taken before any root is read.
+	proofs map[string]*treeProof
 }

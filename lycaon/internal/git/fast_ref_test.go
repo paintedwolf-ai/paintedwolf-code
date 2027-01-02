@@ -73,33 +73,6 @@ func TestFastRead_HeadSHAAndBranchParity(t *testing.T) {
 	}
 }
 
-func TestFastRead_AheadBehindEqualTips(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	initGitRepo(t, dir)
-	// Simulate upstream pointing at same tip via a fake remote-tracking ref.
-	gitDir := filepath.Join(dir, ".git")
-	testutil.FailErr(t, "mkdir remotes", os.MkdirAll(filepath.Join(gitDir, "refs", "remotes", "origin"), 0o755))
-	sha, err := git.ReadHeadSHA(dir)
-	testutil.FailErr(t, "sha", err)
-	testutil.FailErr(t, "write upstream", os.WriteFile(filepath.Join(gitDir, "refs", "remotes", "origin", "main"), []byte(sha+"\n"), 0o644))
-	cfg := "[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
-	testutil.FailErr(t, "append config", os.WriteFile(filepath.Join(gitDir, "config"),
-		append(mustRead(t, filepath.Join(gitDir, "config")), []byte(cfg)...), 0o644))
-
-	ab, err := git.ReadAheadBehind(dir)
-	testutil.FailErr(t, "ReadAheadBehind", err)
-	if !ab.Exact || ab.Ahead != 0 || ab.Behind != 0 {
-		t.Fatalf("expected Exact 0/0, got %#v", ab)
-	}
-	m := git.NewManager()
-	ahead, behind, _, err := m.AheadBehindCounts(context.Background(), dir)
-	testutil.FailErr(t, "AheadBehindCounts", err)
-	if ahead != 0 || behind != 0 {
-		t.Fatalf("counts %d/%d", ahead, behind)
-	}
-}
-
 // linkedWorktree creates separate HEAD storage with shared refs and config.
 func linkedWorktree(t *testing.T, branch string) (main, worktree string) {
 	t.Helper()
@@ -139,7 +112,7 @@ func TestFastRead_HeadSHAInLinkedWorktree(t *testing.T) {
 	}
 
 	// A commit in the linked worktree moves only its HEAD.
-	m := git.NewManager()
+	m := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(worktree, "b.txt"), []byte("b"), 0o644))
 	_, commitErr1 := m.Commit(ctx, worktree, git.GitCommitOpts{Message: "worktree commit", Paths: []string{"b.txt"}})
@@ -176,74 +149,24 @@ func TestFastRead_AheadBehindInLinkedWorktree(t *testing.T) {
 	cfgPath := filepath.Join(commonDir, "config")
 	testutil.FailErr(t, "append config", os.WriteFile(cfgPath, append(mustRead(t, cfgPath), []byte(cfg)...), 0o644))
 
-	// Equal tips: the fast path answers zero.
-	ab, err := git.ReadAheadBehind(worktree)
-	testutil.FailErr(t, "ReadAheadBehind at equal tips", err)
-	if !ab.Exact || ab.Ahead != 0 || ab.Behind != 0 {
-		t.Fatalf("equal tips = %#v, want Exact 0/0", ab)
-	}
-	if ab.Upstream != "refs/remotes/origin/main" {
-		t.Fatalf("upstream = %q, want refs/remotes/origin/main (read from the shared config)", ab.Upstream)
+	m := git.NewManagerAt(t.TempDir())
+	ctx := context.Background()
+	ahead, behind, err := m.AheadBehindRefs(ctx, worktree, "refs/remotes/origin/main", "HEAD")
+	testutil.FailErr(t, "AheadBehindRefs at equal tips", err)
+	if ahead != 0 || behind != 0 {
+		t.Fatalf("equal tips = %d/%d, want 0/0", ahead, behind)
 	}
 
-	// Diverged tips require an engine count.
-	m := git.NewManager()
-	ctx := context.Background()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(worktree, "c.txt"), []byte("c"), 0o644))
 	_, commitErr2 := m.Commit(ctx, worktree, git.GitCommitOpts{Message: "ahead by one", Paths: []string{"c.txt"}})
 	testutil.FailErr(t, "commit", commitErr2)
 
-	ab, err = git.ReadAheadBehind(worktree)
-	testutil.FailErr(t, "ReadAheadBehind after diverging", err)
-	if ab.Exact {
-		t.Fatalf("diverged worktree reported in-sync: %#v", ab)
-	}
-	if ab.Upstream != "refs/remotes/origin/main" {
-		t.Fatalf("upstream = %q, want refs/remotes/origin/main", ab.Upstream)
-	}
-
-	ahead, behind, upstream, err := m.AheadBehindCounts(ctx, worktree)
-	testutil.FailErr(t, "AheadBehindCounts", err)
+	ahead, behind, err = m.AheadBehindRefs(ctx, worktree, "refs/remotes/origin/main", "HEAD")
+	testutil.FailErr(t, "AheadBehindRefs", err)
 	if ahead != 1 || behind != 0 {
 		t.Fatalf("counts = %d/%d, want 1/0", ahead, behind)
 	}
-	if upstream != "refs/remotes/origin/main" {
-		t.Fatalf("counts upstream = %q", upstream)
-	}
-
-	t.Run("local branch upstream uses merge ref", func(t *testing.T) {
-		t.Parallel()
-		localMain, localWT := linkedWorktree(t, "local-feature")
-		localCommon := filepath.Join(localMain, ".git")
-		localCfgPath := filepath.Join(localCommon, "config")
-		localCfg := "[branch \"local-feature\"]\n\tremote = .\n\tmerge = refs/heads/main\n"
-		testutil.FailErr(t, "append local upstream config", os.WriteFile(localCfgPath, append(mustRead(t, localCfgPath), []byte(localCfg)...), 0o644))
-
-		ab, err := git.ReadAheadBehind(localWT)
-		testutil.FailErr(t, "ReadAheadBehind local equal tips", err)
-		if !ab.Exact || ab.Ahead != 0 || ab.Behind != 0 || ab.Upstream != "refs/heads/main" {
-			t.Fatalf("local equal tips = %#v, want Exact 0/0 upstream refs/heads/main", ab)
-		}
-
-		lm := git.NewManager()
-		lctx := context.Background()
-		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(localWT, "d.txt"), []byte("d"), 0o644))
-		_, commitErr := lm.Commit(lctx, localWT, git.GitCommitOpts{Message: "local ahead by one", Paths: []string{"d.txt"}})
-		testutil.FailErr(t, "commit", commitErr)
-
-		ab, err = git.ReadAheadBehind(localWT)
-		testutil.FailErr(t, "ReadAheadBehind local diverged", err)
-		if ab.Exact || ab.Upstream != "refs/heads/main" {
-			t.Fatalf("local diverged = %#v, want inexact upstream refs/heads/main", ab)
-		}
-		ahead, behind, up, err := lm.AheadBehindCounts(lctx, localWT)
-		testutil.FailErr(t, "AheadBehindCounts local", err)
-		if ahead != 1 || behind != 0 || up != "refs/heads/main" {
-			t.Fatalf("local counts = %d/%d upstream %q, want 1/0 refs/heads/main", ahead, behind, up)
-		}
-	})
 }
-
 func TestFastRead_LinkedWorktreeResolvesPackedRefs(t *testing.T) {
 	t.Parallel()
 	main, worktree := linkedWorktree(t, "feature")
@@ -280,7 +203,7 @@ func TestFastRead_MissingRefIsTyped(t *testing.T) {
 			testutil.FailErr(t, "write packed-refs", os.WriteFile(
 				filepath.Join(dir, ".git", "packed-refs"), []byte("# pack-refs with: peeled\n"), 0o644))
 
-			oid, ok, err := git.ResolveFullRef(dir, ref)
+			oid, ok, err := git.ResolveFullRef(t.Context(), dir, ref)
 			if err != nil || ok || oid != "" {
 				t.Fatalf("ResolveFullRef(%s) = %q, %v, %v; want missing", ref, oid, ok, err)
 			}
@@ -329,7 +252,7 @@ func TestFastRead_ResolveFullRefSurvivesConcurrentRenames(t *testing.T) {
 		}()
 
 		for i := range 400 {
-			oid, ok, err := git.ResolveFullRef(dir, "refs/heads/main")
+			oid, ok, err := git.ResolveFullRef(t.Context(), dir, "refs/heads/main")
 			if err != nil {
 				close(stop)
 				<-done
@@ -380,7 +303,7 @@ func TestFastRead_ResolveFullRefSurvivesConcurrentRenames(t *testing.T) {
 		}()
 
 		for i := range 400 {
-			oid, ok, err := git.ResolveFullRef(dir, "refs/heads/main")
+			oid, ok, err := git.ResolveFullRef(t.Context(), dir, "refs/heads/main")
 			if err != nil {
 				close(stop)
 				<-done

@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -30,10 +32,15 @@ const (
 	CauseCommitRestore      = "git_commit_restore"
 	// CauseFilesystemReconcile marks drift observed outside a command window.
 	CauseFilesystemReconcile = "filesystem_reconcile"
+	// CauseUnclaimedCommand marks drift observed while commands ran and nothing
+	// said whether one of them made it.
+	CauseUnclaimedCommand = "unclaimed_command"
 	// CauseCommandWindow attributes observed drift to a command window.
 	CauseCommandWindow = "command_window"
 	// CauseGitOperation records paths changed by a managed Git invocation.
 	CauseGitOperation = "git_operation"
+	// CauseAgentReplacement marks a file that an agent's command wrote whole.
+	CauseAgentReplacement = "agent_replacement"
 	// CauseAgentEditHeld marks accepted agent text that has not reached disk.
 	CauseAgentEditHeld = "agent_edit_held"
 )
@@ -47,6 +54,7 @@ type Store struct {
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
+	documentsMoved atomic.Pointer[func(context.Context, []db.MovedEditorDocument)]
 	Content        *sourceblob.Store
 	Baselines      *workspacebaseline.Store
 	Snapshots      *sourcesnapshot.Store
@@ -81,9 +89,9 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	baselines := workspacebaseline.New(sqlDB, blobs, filepath.Join(filepath.Dir(contentDir), enginepaths.WorkerBaselinesDirName))
 	snapshots := sourcesnapshot.New(sqlDB, blobs, filepath.Join(filepath.Dir(contentDir), enginepaths.SourceObservationsDBName), backgroundwork.Process())
 	s := &Store{sqlDB: sqlDB, queries: queries, people: peoplestore.New(sqlDB), Content: blobs, Baselines: baselines, Snapshots: snapshots}
-	s.Inventory = &Inventory{inventoryJobs: make(map[string]*inventoryJob), inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
-	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
-	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
+	s.Inventory = &Inventory{inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
+	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, snapshots: snapshots, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
+	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, withheld: s.contentWithheld}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
 	s.Walk = &Walk{queries: queries, reads: sqlDB}
 	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, rowReader: sqlDB}

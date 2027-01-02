@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -35,6 +37,11 @@ type Manager struct {
 type gitBranchManager struct{ CommandReader }
 
 type gitCommitManager struct {
+	// lockRecords is the folder that names the index locks this program holds.
+	lockRecords string
+	// did, in tests, hears of every step of a commit that reached the disk.
+	did func()
+
 	histories immutableCache[[]GitFileCommit]
 	commits   immutableCache[CommitDetails]
 	reviews   immutableCache[commitReviewSnapshot]
@@ -45,6 +52,12 @@ type gitDiffStatusManager struct{}
 
 func NewManager() *Manager {
 	return &Manager{}
+}
+
+// NewManagerAt returns a manager that can also commit files. It keeps the
+// records of the commits it is making in lockRecords.
+func NewManagerAt(lockRecords string) *Manager {
+	return &Manager{gitCommitManager: gitCommitManager{lockRecords: lockRecords}}
 }
 
 // Status returns a porcelain git status summary.
@@ -111,21 +124,21 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 }
 
 func parseStatusBranchLine(rest string, status *GitStatus) {
-	rest = strings.TrimSpace(rest)
+	rest = strings.Trim(rest, gitSpace)
 	if r, ok := strings.CutPrefix(rest, "No commits yet on "); ok {
-		status.Branch = strings.TrimSpace(r)
+		status.Branch = r
 		return
 	}
 	tracking := ""
 	if idx := strings.Index(rest, "["); idx >= 0 {
 		tracking = strings.TrimSuffix(strings.TrimSpace(rest[idx+1:]), "]")
-		rest = strings.TrimSpace(rest[:idx])
+		rest = strings.Trim(rest[:idx], gitSpace)
 	}
 	if idx := strings.Index(rest, "..."); idx >= 0 {
-		status.Branch = strings.TrimSpace(rest[:idx])
-		status.Upstream = strings.TrimSpace(rest[idx+3:])
+		status.Branch = rest[:idx]
+		status.Upstream = rest[idx+3:]
 	} else {
-		status.Branch = strings.TrimSpace(rest)
+		status.Branch = rest
 	}
 	for _, part := range strings.Split(tracking, ",") {
 		part = strings.TrimSpace(part)
@@ -370,6 +383,11 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 		return nil, -1, err
 	}
 	defer release()
+	effect, finish, err := gitstate.BeginMutation(ctx, leaseDir, gitstate.MutationPaths{})
+	if err != nil {
+		return nil, -1, err
+	}
+	defer finish()
 	args := make([]string, 0, len(config)*2+len(options)+2)
 	for _, override := range config {
 		args = append(args, "-c", override)
@@ -379,45 +397,15 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 	if target != "" {
 		args = append(args, target)
 	}
-	return gitexec.RunTo(ctx, dir, args, hermeticOpts(0), stdout)
+	return gitexec.ChangeTo(effect, dir, args, hermeticOpts(0), stdout)
 }
 
 func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error {
-	if err := gitargv.ValidateCloneURL(url); err != nil {
-		return err
+	result, err := CloneCommand(ctx, url, destDir, nil, io.Discard)
+	if err == nil && result.ExitCode != 0 {
+		err = fmt.Errorf("git clone failed: %s", strings.TrimSpace(string(result.Diagnostics)))
 	}
-	parent, err := absProjectDir(filepath.Dir(destDir))
-	if err != nil {
-		return err
-	}
-	parent, err = filepath.EvalSymlinks(parent)
-	if err != nil {
-		return fmt.Errorf("resolve clone parent: %w", err)
-	}
-	destDir = filepath.Join(parent, filepath.Base(destDir))
-	// Source-first locking serializes local source writes.
-	resolvedURL, releaseSource, err := gitlease.CloneSource(ctx, parent, url)
-	if err != nil {
-		return err
-	}
-	defer releaseSource()
-	release, err := gitlease.Path(ctx, destDir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	owned, err := claimCloneDestination(destDir)
-	if err != nil {
-		return err
-	}
-	out, code, err := gitexec.Run(ctx, parent, []string{"clone", "--", resolvedURL, destDir}, networkOpts(resolvedURL, 10*time.Minute))
-	if err != nil {
-		return owned.failed(err)
-	}
-	if code != 0 {
-		return owned.failed(fmt.Errorf("git clone failed: %s", strings.TrimSpace(string(out))))
-	}
-	return nil
+	return errors.Join(err, result.RollbackErr)
 }
 
 // Stash saves the working tree (including untracked files) to a new stash entry.
@@ -434,18 +422,30 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
+	writes, err := stashWrites(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
+	if err != nil {
+		return err
+	}
+	defer finish()
 	args := []string{"stash", "push", "-u"}
 	if msg := strings.TrimSpace(message); msg != "" {
 		args = append(args, "-m", msg)
 	}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, args, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git stash failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
 	return nil
 }
 
@@ -463,8 +463,27 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	if head, _ := m.HeadSHA(ctx, dir); head != "" {
-		out, code, err := gitexec.Run(ctx, dir, []string{"reset", "--hard", "HEAD"}, hermeticOpts(0))
+	// A HEAD that cannot be read is not an empty repository.
+	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	if head != "" {
+		writes, err := overwrites(ctx, dir, head)
+		if err != nil {
+			return err
+		}
+		if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+			return err
+		}
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if head != "" {
+		out, code, err := gitexec.Change(effect, dir, []string{"reset", "--hard", "HEAD"}, hermeticOpts(0))
 		if err != nil {
 			return err
 		}
@@ -472,14 +491,14 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 			return fmt.Errorf("git reset failed: %s", strings.TrimSpace(string(out)))
 		}
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"clean", "-fd"}, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, []string{"clean", "-fd"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git clean failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
 	return nil
 }
 
@@ -490,53 +509,10 @@ func (m *gitBranchManager) Push(ctx context.Context, projectDir string) error {
 
 // PushRef publishes the checkout branch to its upstream or an explicit remote/ref.
 func (m *gitBranchManager) PushRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("push", nil, remote, ref)
+	operands, err := remoteOperands(remote, ref)
 	if err != nil {
 		return err
 	}
-	return m.runRemote(ctx, projectDir, "push", args)
-}
-
-// Pull fast-forwards the current branch from its upstream.
-func (m *gitBranchManager) Pull(ctx context.Context, projectDir string) error {
-	return m.PullRef(ctx, projectDir, "", "")
-}
-
-// PullRef fast-forwards the checkout branch from its upstream or an explicit remote/ref.
-func (m *gitBranchManager) PullRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("pull", []string{"--ff-only"}, remote, ref)
-	if err != nil {
-		return err
-	}
-	return m.runRemote(ctx, projectDir, "pull", args)
-}
-
-func remoteSyncArgs(verb string, flags []string, remote, ref string) ([]string, error) {
-	remote = strings.TrimSpace(remote)
-	ref = strings.TrimSpace(ref)
-	args := make([]string, 0, 2+len(flags)+3)
-	args = append(args, verb)
-	args = append(args, flags...)
-	if remote == "" && ref == "" {
-		return args, nil
-	}
-	if remote == "" {
-		return nil, fmt.Errorf("remote is required when ref is set")
-	}
-	if err := validateGitRef(remote, "remote"); err != nil {
-		return nil, err
-	}
-	args = append(args, gitargv.EndOfOptions, remote)
-	if ref != "" {
-		if err := validateGitRef(ref, "ref"); err != nil {
-			return nil, err
-		}
-		args = append(args, ref)
-	}
-	return args, nil
-}
-
-func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label string, args []string) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -549,15 +525,38 @@ func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label stri
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	out, code, err := gitexec.Run(ctx, dir, args, networkOpts("", 0))
+	out, code, err := gitexec.Run(ctx, dir, append([]string{"push", gitargv.EndOfOptions}, operands...), networkOpts("", 0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("git %s failed: %s", label, strings.TrimSpace(string(out)))
+		return fmt.Errorf("git push failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(ctx, dir, repochange.RefsChanged)
 	return nil
+}
+
+// remoteOperands are the validated operands of a push or pull; none means the
+// branch's own upstream.
+func remoteOperands(remote, ref string) ([]string, error) {
+	remote = strings.TrimSpace(remote)
+	ref = strings.TrimSpace(ref)
+	if remote == "" && ref == "" {
+		return nil, nil
+	}
+	if remote == "" {
+		return nil, fmt.Errorf("remote is required when ref is set")
+	}
+	if err := validateGitRef(remote, "remote"); err != nil {
+		return nil, err
+	}
+	if ref == "" {
+		return []string{remote}, nil
+	}
+	if err := validateGitRef(ref, "ref"); err != nil {
+		return nil, err
+	}
+	return []string{remote, ref}, nil
 }
 
 // Checkout switches the working tree to an existing branch.
@@ -577,15 +576,27 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
+	writes, err := branchWrites(ctx, dir, branch)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
+	if err != nil {
+		return err
+	}
+	defer finish()
 	// The trailing separator forces a branch checkout rather than a path checkout.
-	out, code, err := gitexec.Run(ctx, dir, []string{"checkout", gitargv.EndOfOptions, branch, "--"}, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, []string{"checkout", gitargv.EndOfOptions, branch, "--"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git checkout failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -611,41 +622,7 @@ func (m *gitBranchManager) Branch(ctx context.Context, projectDir string) (strin
 	if code != 0 {
 		return "", fmt.Errorf("git branch failed: %s", strings.TrimSpace(string(out)))
 	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// AheadBehindCounts returns divergence from upstream.
-func (m *gitBranchManager) AheadBehindCounts(ctx context.Context, projectDir string) (ahead, behind int, upstream string, err error) {
-	ab, ferr := ReadAheadBehind(projectDir)
-	if ferr == nil && ab.Exact {
-		return ab.Ahead, ab.Behind, ab.Upstream, nil
-	}
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return 0, 0, "", err
-	}
-	branch, err := m.Branch(ctx, dir)
-	if err != nil || branch == "" {
-		return 0, 0, ab.Upstream, err
-	}
-	up := "@{upstream}"
-	if ab.Upstream != "" {
-		up = strings.TrimPrefix(ab.Upstream, "refs/")
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"rev-list", "--left-right", "--count", gitargv.EndOfOptions, branch + "..." + up}, hermeticOpts(0))
-	if err != nil {
-		return 0, 0, ab.Upstream, err
-	}
-	if code != 0 {
-		return 0, 0, ab.Upstream, fmt.Errorf("git rev-list failed: %s", strings.TrimSpace(string(out)))
-	}
-	fields := strings.Fields(strings.TrimSpace(string(out)))
-	if len(fields) != 2 {
-		return 0, 0, ab.Upstream, fmt.Errorf("unexpected rev-list output: %q", string(out))
-	}
-	ahead, _ = strconv.Atoi(fields[0])
-	behind, _ = strconv.Atoi(fields[1])
-	return ahead, behind, ab.Upstream, nil
+	return gitLine(out), nil
 }
 
 // CreateBranch creates and checks out a branch.
@@ -665,39 +642,20 @@ func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, 
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"checkout", "-b", branch, "--"}, hermeticOpts(0))
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
+	if err != nil {
+		return err
+	}
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, []string{"checkout", "-b", branch, "--"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git checkout failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
-}
-
-// DiffFromRef reports whether path changed since baseRef.
-func (m *gitDiffStatusManager) DiffFromRef(ctx context.Context, projectDir, baseRef, path string) (bool, error) {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return false, err
-	}
-	if err := validateGitRef(baseRef, "base ref"); err != nil {
-		return false, err
-	}
-	args := []string{"diff", "--quiet", gitargv.EndOfOptions, baseRef, "--", path}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
-	if err != nil {
-		return false, err
-	}
-	switch code {
-	case 0:
-		return false, nil
-	case 1:
-		return true, nil
-	default:
-		return false, fmt.Errorf("git diff failed: %s", strings.TrimSpace(string(out)))
-	}
 }
 
 // HeadSHA returns the current commit hash (in-process .git read; falls back to git).

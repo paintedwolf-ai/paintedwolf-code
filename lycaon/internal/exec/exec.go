@@ -55,9 +55,8 @@ type ExecOpts struct {
 	// Stdout streams complete output to a host-owned consumer instead of capture.
 	// Stderr remains bounded diagnostics. The consumer must not block indefinitely.
 	Stdout io.Writer
-	// HostConsumer marks the final stage's stdout as read by a host consumer
-	// that may stop early, so its SIGPIPE death is an expected closure too.
-	HostConsumer bool
+	// HostConsumer recognizes a write rejected by this producer's downstream pipe.
+	HostConsumer func(error) bool
 	// ProcessPriority applies ScanProcessPolicy / engine below-normal posture when set.
 	ProcessPriority ProcessPriority
 	// Started observes the launched process before any waiter can reap it.
@@ -112,7 +111,7 @@ func Run(ctx context.Context, name string, args []string, opts ExecOpts) ([]byte
 			return res.Output, 0, err
 		}
 	}
-	if errors.Is(err, ErrOutputTruncated) {
+	if errors.Is(err, ErrOutputTruncated) || errors.Is(err, ErrStopIncomplete) {
 		return res.Output, exitCode, err
 	}
 	return res.Output, exitCode, nil
@@ -138,7 +137,7 @@ func RunSeparate(ctx context.Context, name string, args []string, opts ExecOpts)
 			return res.Output, res.Stderr, 0, runErr
 		}
 	}
-	if errors.Is(runErr, ErrOutputTruncated) {
+	if errors.Is(runErr, ErrOutputTruncated) || errors.Is(runErr, ErrStopIncomplete) {
 		return res.Output, res.Stderr, exitCode, runErr
 	}
 	return res.Output, res.Stderr, exitCode, nil

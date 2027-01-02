@@ -24,9 +24,9 @@ func TestBuildScreensWorkflowRequestAndTurnReceiptBeforeStorage(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-private-turn")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build private turn sources", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create private turn session", err)
 
 	const token = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
@@ -58,9 +58,9 @@ func TestBuildRegisteredTurnToolsUseSessionLoading(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-turn-sources")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build turn sources", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create turn source session", err)
 	decider := &decidetest.Fake{}
 	app.Sessions.Manager.Coordinator.Loading.SetDecider(decider)
@@ -97,7 +97,8 @@ func openTurnForLoading(t *testing.T, app *ServeApp, sess *wire.Session, text st
 	testutil.FailErr(t, "append opening", store.NewSQL(app.DB).Transcript.AppendMessages(t.Context(), sess.ID, msg))
 	rows := []wire.Message{msg}
 	loading := app.Sessions.Manager.Coordinator.Loading
-	decision := loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: text}, rows, rows, "implement", "coordinator", msg.ID)
+	decision, err := loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: text}, rows, rows, "implement_investigate", "coordinator", msg.ID)
+	testutil.FailErr(t, "begin turn loading", err)
 	if decision == nil {
 		t.Fatal("expected a turn-load decision")
 	}

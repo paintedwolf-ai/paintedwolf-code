@@ -1,7 +1,7 @@
 """Matching-lane headless sidecar slot runner for Workers (TB03 & TB04).
 
-Drives all 32 TB03 sidecar slots (W01:6, W05:6, W06:3, W07:12, W08:2, W11:3) and
-all 34 TB04 sidecar slots (W02:10, W03:12, W04:5, W09:4, W10:3 — including real
+Drives all 31 TB03 sidecar slots (W01:6, W05:6, W06:3, W07:11, W08:2, W11:3) and
+all 33 TB04 sidecar slots (W02:10, W03:11, W04:5, W09:4, W10:3 — including real
 sidecar OS process restarts) against a pinned `lycaon-dev` engine binary.
 
 Built directly on `wea.runner`, `wea.observers`, `wea.provenance`, and `wea.checker`.
@@ -32,15 +32,18 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
+import record_rows
 from capture_storage import config_directory, ledger_path
-from harness_requests import worker_task, complete_leg_request, tool_call
-from vocab_catalog import require_live_policy_codes, worker_unsuccessful
-from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
+from harness_requests import tool_call
+from command_results import parse_content_json
+from vocab_catalog import require_live_policy_codes
+from wea.worker_runs import latest_result, pending_results, row_refusal
+from wea.worker_steps import call_tool, instruct, park_wait, run_write_worker, settle_worker, start_worker
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
     diff_tree_hashes,
-    hash_file,
     hash_tree,
     outside_diff_dirs,
     sha256_bytes,
@@ -54,7 +57,6 @@ from wea.runner import (
     _open_session,
     _resolve_engine_root,
     _save_json,
-    _send_tool_call,
     _wait_pending,
     _wait_tool_result,
 )
@@ -62,8 +64,8 @@ from application_environment import sidecar_overrides
 
 # Canonical ledger sidecar slot counts for TB03 and TB04 (ledger.md / D18).
 LEDGER_SIDECAR_COUNTS: dict[str, dict[str, int]] = {
-    "tb03": {"W01": 6, "W05": 6, "W06": 3, "W07": 12, "W08": 2, "W11": 3},
-    "tb04": {"W02": 10, "W03": 12, "W04": 5, "W09": 4, "W10": 3},
+    "tb03": {"W01": 6, "W05": 6, "W06": 3, "W07": 11, "W08": 2, "W11": 3},
+    "tb04": {"W02": 10, "W03": 11, "W04": 5, "W09": 4, "W10": 3},
 }
 
 
@@ -186,25 +188,6 @@ def _restart_application(
     return app
 
 
-def _call_tool(
-    app: Any,
-    session_id: str,
-    name: str,
-    args: dict[str, Any],
-    *,
-    checkpoint_policy: str | None = None,
-) -> tuple[str, dict[str, Any], str]:
-    """Call `_send_tool_call` and return `(call_id, tool_result, refusal_code)`."""
-    call_id, res, _req = _send_tool_call(
-        app,
-        session_id,
-        name,
-        args,
-        checkpoint_policy=checkpoint_policy,
-    )
-    return call_id, res, _extract_refusal_code(res)
-
-
 def _wait_for_submission(
     app: Any,
     db_path: pathlib.Path,
@@ -264,11 +247,11 @@ def _call_tool_for_submission(
     call_id = str(uuid.uuid4())
     app.request("/harness/llm/respond", {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]})
     res = _wait_for_submission(app, db_path, submission_id, lambda: poll_result(call_id), "wea post-restart tool result")
-    return call_id, res, _extract_refusal_code(res)
+    return call_id, res, _extract_refusal_code(res) or row_refusal(db_path, call_id)
 
 
 def _wait_decision_recorded(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> dict[str, Any]:
-    """Wait for a worker's terminal `request_decision` to be persisted in `worker_decisions`."""
+    """Wait for a worker's question to be persisted in `worker_decisions`."""
     def poll() -> dict[str, Any] | None:
         return _ro_one(db_path, "SELECT * FROM worker_decisions WHERE job_id=?", (job_id,))
 
@@ -313,11 +296,11 @@ def _open_coordinator(
     sid, pid, rid = _open_session(app, proj, posture=posture)
     app.request(f"/v1/sessions/{sid}/prompts", {"operation_id": str(uuid.uuid4()), "text": prompt_text})
     if with_progress:
-        _, result, refusal = _call_tool(
+        _, result, refusal = call_tool(
             app,
             sid,
-            "update_progress",
-            {"replace": [{"label": "Execute worker slot"}, {"label": "Verify outcome"}]},
+            "command",
+            plan_rows.add("Execute worker slot", "Verify outcome"),
         )
         if result.get("outcome") != "completed":
             _finish_session(app, sid)
@@ -338,159 +321,12 @@ def _finish_session(app: Any, sid: str) -> None:
         pass
 
 
-def _dispatch_task(
-    app: Any,
-    sid: str,
-    *,
-    goal: str,
-    done_when: list[str] | None = None,
-    agent_type: str = "implementer",
-    scope: dict[str, Any] | None = None,
-    worker_name: str | None = None,
-    review_of: str | None = None,
-    extra: dict[str, Any] | None = None,
-) -> tuple[str, dict[str, Any], str]:
-    args: dict[str, Any] = {
-        "agent_type": agent_type,
-        "brief": {"goal": goal, "done_when": done_when or [goal]},
-    }
-    if scope is not None:
-        args["scope"] = scope
-    if worker_name:
-        args["name"] = worker_name
-    if review_of:
-        args["review_of"] = review_of
-    if extra:
-        args.update(extra)
-    _, res, _ = _call_tool(app, sid, "task", args)
-    return dispatched_job(res), res, _extract_refusal_code(res)
-
-
-def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms: int = 60000) -> str:
-    req = _wait_pending(app, sid)
-    if "wait" not in (req.get("tools") or ()) and "request_tools" in (req.get("tools") or ()):
-        load_id = str(uuid.uuid4())
-        app.request(
-            "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
-        )
-        _wait_tool_result(app, sid, load_id)
-        req = _wait_pending(app, sid)
-    call_id = str(uuid.uuid4())
-    app.request(
-        "/harness/llm/respond",
-        {
-            "id": req["id"],
-            "tool_calls": [tool_call(call_id, "wait", {
-                "timeout_ms": timeout_ms, "conditions": [{"kind": kind}],
-            })],
-        },
-    )
-    return call_id
-
-
-def _settle_child_leg(
-    app: Any,
-    db_path: pathlib.Path,
-    child_sid: str,
-    job_id: str,
-    parent_sid: str,
-    *,
-    brief: str,
-    leg_status: str = "complete",
-    objectives_met: list[str] | None = None,
-    extra_args: dict[str, Any] | None = None,
-    expected_statuses: set[str] | None = None,
-) -> dict[str, Any]:
-    pend = _wait_pending(app, child_sid)
-    leg_res: dict[str, Any] = {}
-    if "complete_leg" in (pend.get("tools") or ()):
-        args: dict[str, Any] = complete_leg_request(brief, objectives_met or [brief], leg_status=leg_status)
-        if extra_args:
-            args.update(extra_args)
-        _, leg_res, _ = _call_tool(app, child_sid, "complete_leg", args)
-    else:
-        app.request("/harness/llm/respond", {"id": pend["id"], "content": brief})
-
-    want = expected_statuses or {"complete"}
-
-    def settled() -> bool:
-        p = app.request(f"/harness/llm/pending?session_id={urllib.parse.quote(child_sid)}")
-        if p.get("pending") and p.get("session_id") == child_sid:
-            app.request("/harness/llm/respond", {"id": p["id"], "content": brief})
-        row = _ro_one(db_path, "SELECT status, error FROM worker_jobs WHERE id=?", (job_id,))
-        if not row:
-            return False
-        if row["status"] in want:
-            return True
-        if worker_unsuccessful(row["status"]):
-            raise RuntimeError(f"worker job {job_id} ended in {row['status']}: {row['error']!r}")
-        return False
-
-    app.wait_for(settled, f"worker {job_id} settled", parent_sid)
-    return leg_res
-
-
-def _run_write_worker_edit(
-    app: Any,
-    db_path: pathlib.Path,
-    parent_sid: str,
-    *,
-    goal: str,
-    scope_paths: list[str],
-    commands: list[str],
-    worker_name: str | None = None,
-    brief: str = "Applied requested workspace update.",
-    extra_complete_args: dict[str, Any] | None = None,
-    extra_task_args: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    job_id, task_res, task_code = _dispatch_task(
-        app,
-        parent_sid,
-        goal=goal,
-        scope={"mode": "write", "paths": scope_paths},
-        worker_name=worker_name,
-        extra=extra_task_args,
-    )
-    if not job_id:
-        return undispatched_run(task_res, task_code)
-    wait_id = _park_wait(app, parent_sid)
-    child_sid = wait_child_session(app, db_path, job_id, parent_sid)
-    cmd_results: list[dict[str, Any]] = []
-    for cmd in commands:
-        _, cres, _ = _call_tool(app, child_sid, "command", {"command": cmd})
-        cmd_results.append(command_observation(cmd, cres, _extract_refusal_code(cres)))
-    leg_res = _settle_child_leg(
-        app,
-        db_path,
-        child_sid,
-        job_id,
-        parent_sid,
-        brief=brief,
-        extra_args=extra_complete_args,
-    )
-    _wait_tool_result(app, parent_sid, wait_id)
-    handle = _lookup_result_handle(db_path, job_id)
-    wrow = _ro_one(db_path, "SELECT name FROM workers WHERE child_session_id=?", (child_sid,))
-    return settled_run(
-        job_id=job_id, child_sid=child_sid,
-        worker_name=str(wrow["name"]) if wrow and wrow.get("name") else (worker_name or ""),
-        result_handle=handle, task_res=task_res, cmd_results=cmd_results, leg_res=leg_res,
-    )
-
-
-def _lookup_result_handle(db_path: pathlib.Path, job_id: str) -> str:
-    row = _ro_one(db_path, "SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,))
-    return str(row["id"]) if row and row.get("id") else ""
-
-
-def _read_pack_board(app: Any, sid: str) -> dict[str, Any]:
-    _, res, _ = _call_tool(app, sid, "pack_board", {})
-    try:
-        parsed = json.loads(str(res.get("content") or "{}"))
-        return parsed if isinstance(parsed, dict) else {"raw": res}
-    except ValueError:
-        return {"raw": res}
+def _result_rows(app: Any, sid: str) -> str:
+    """The results that still need a decision, as the coordinator reads them."""
+    _, res, _ = call_tool(app, sid, "command", record_rows.results_to_decide())
+    if res.get("outcome") != "completed":
+        raise RuntimeError("The worker results were not available")
+    return str(parse_content_json(res).get("stdout") or "")
 
 
 def _check(checks: list[dict[str, Any]], name: str, ok: bool, detail: Any = None) -> None:
@@ -507,19 +343,19 @@ def _slot_w01_01_identity_and_session_isolation(ctx: SlotContext) -> dict[str, A
     sid, _, _ = _open_coordinator(ctx.app, proj, "Dispatch write worker and verify identity + session isolation.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Update target.txt",
             scope_paths=["target.txt"],
             worker_name="w01-alpha",
-            commands=['cat target.txt', 'edit --path target.txt --old-string "base" --new-string "alpha"'],
+            commands=['cat target.txt', 'sed -i "s|base|alpha|" target.txt'],
         )
         wrow = _ro_one(ctx.db_path, "SELECT id, name, child_session_id FROM workers WHERE name=?", ("w01-alpha",))
         jrow = _ro_one(ctx.db_path, "SELECT id, status, child_session_id FROM worker_jobs WHERE id=?", (run["job_id"],))
         child_msgs = _ro_query(ctx.db_path, "SELECT id, role FROM messages WHERE session_id=?", (run["child_sid"],))
         parent_leak = _ro_query(
             ctx.db_path,
-            "SELECT id FROM messages WHERE session_id=? AND tool_result_json LIKE '%alpha%' AND tool_result_json LIKE '%edit --path%'",
+            "SELECT id FROM messages WHERE session_id=? AND tool_result_json LIKE '%alpha%' AND tool_result_json LIKE '%sed -i%'",
             (sid,),
         )
         _check(checks, "worker_identity_committed", bool(wrow and wrow["child_session_id"] == run["child_sid"] != sid), wrow)
@@ -545,11 +381,11 @@ def _slot_w01_02_primary_tree_isolation(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify primary tree never sees unlanded worker bytes.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit isolated.txt without promoting",
             scope_paths=["isolated.txt"],
-            commands=['cat isolated.txt', 'edit --path isolated.txt --old-string "primary-only" --new-string "unlanded-worker"'],
+            commands=['cat isolated.txt', 'sed -i "s|primary-only|unlanded-worker|" isolated.txt'],
         )
         post = hash_tree(proj)
         _check(checks, "primary_unchanged_before_promotion", pre == post, {"pre": pre, "post": post})
@@ -571,18 +407,18 @@ def _slot_w01_03_sibling_worker_isolation(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Run two sibling workers and confirm mutual workspace isolation.")
     checks: list[dict[str, Any]] = []
     try:
-        job_a, _, _ = _dispatch_task(ctx.app, sid, goal="Write A", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="sib-a")
-        job_b, _, _ = _dispatch_task(ctx.app, sid, goal="Write B", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="sib-b")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        job_a, _, _ = start_worker(ctx.app, sid, goal="Write A", paths=["shared.txt"], worker_name="sib-a")
+        job_b, _, _ = start_worker(ctx.app, sid, goal="Write B", paths=["shared.txt"], worker_name="sib-b")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         csid_a = wait_child_session(ctx.app, ctx.db_path, job_a, sid)
         csid_b = wait_child_session(ctx.app, ctx.db_path, job_b, sid)
-        _call_tool(ctx.app, csid_a, "command", {"command": "cat shared.txt"})
-        _call_tool(ctx.app, csid_a, "command", {"command": 'edit --path shared.txt --old-string "base-shared" --new-string "sib-a-only"'})
-        _, cat_b, _ = _call_tool(ctx.app, csid_b, "command", {"command": "cat shared.txt"})
+        call_tool(ctx.app, csid_a, "command", {"command": "cat shared.txt"})
+        call_tool(ctx.app, csid_a, "command", {"command": 'sed -i "s|base-shared|sib-a-only|" shared.txt'})
+        _, cat_b, _ = call_tool(ctx.app, csid_b, "command", {"command": "cat shared.txt"})
         b_saw_base = "base-shared" in str(cat_b.get("content") or "") and "sib-a-only" not in str(cat_b.get("content") or "")
-        _call_tool(ctx.app, csid_b, "command", {"command": 'edit --path shared.txt --old-string "base-shared" --new-string "sib-b-only"'})
-        _settle_child_leg(ctx.app, ctx.db_path, csid_a, job_a, sid, brief="Updated shared.txt in sib-a.")
-        _settle_child_leg(ctx.app, ctx.db_path, csid_b, job_b, sid, brief="Updated shared.txt in sib-b.")
+        call_tool(ctx.app, csid_b, "command", {"command": 'sed -i "s|base-shared|sib-b-only|" shared.txt'})
+        settle_worker(ctx.app, ctx.db_path, csid_a, job_a, sid, brief="Updated shared.txt in sib-a.")
+        settle_worker(ctx.app, ctx.db_path, csid_b, job_b, sid, brief="Updated shared.txt in sib-b.")
         _wait_tool_result(ctx.app, sid, wait_id)
         post = hash_tree(proj)
         _check(checks, "sibling_b_did_not_see_sibling_a", b_saw_base, cat_b.get("content"))
@@ -596,33 +432,29 @@ def _slot_w01_03_sibling_worker_isolation(ctx: SlotContext) -> dict[str, Any]:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w01_04_instruct_worker_reuses_identity(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w01_04_later_round_reuses_identity(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"round.txt": "r0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Run round 1 then instruct_worker for round 2 on same worker.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Run round 1, then instruct the same worker for round 2.")
     checks: list[dict[str, Any]] = []
     try:
-        r1 = _run_write_worker_edit(
+        r1 = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Round 1 edit",
             scope_paths=["round.txt"],
             worker_name="w01-multi",
-            commands=['cat round.txt', 'edit --path round.txt --old-string "r0" --new-string "r1"'],
+            commands=['cat round.txt', 'sed -i "s|r0|r1|" round.txt'],
         )
-        _, inst_res, inst_code = _call_tool(
-            ctx.app, sid, "instruct_worker",
-            {"worker": "w01-multi", "instructions": "Update round.txt to r2."},
-        )
-        job2 = dispatched_job(inst_res)
+        job2, _, inst_code = instruct(ctx.app, sid, "w01-multi", "Update round.txt to r2.")
         if job2:
-            wait_id = _park_wait(ctx.app, sid)
+            wait_id = park_wait(ctx.app, sid)
             csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
-            _call_tool(ctx.app, csid2, "command", {"command": "cat round.txt"})
-            _call_tool(ctx.app, csid2, "command", {"command": 'edit --path round.txt --old-string "r1" --new-string "r2"'})
-            _settle_child_leg(ctx.app, ctx.db_path, csid2, job2, sid, brief="Round 2 complete.")
+            call_tool(ctx.app, csid2, "command", {"command": "cat round.txt"})
+            call_tool(ctx.app, csid2, "command", {"command": 'sed -i "s|r1|r2|" round.txt'})
+            settle_worker(ctx.app, ctx.db_path, csid2, job2, sid, brief="Round 2 complete.")
             _wait_tool_result(ctx.app, sid, wait_id)
         else:
             csid2 = ""
-        _check(checks, "instruct_worker_accepted", inst_code == "" and bool(job2), {"code": inst_code, "job2": job2})
+        _check(checks, "instruction_accepted", inst_code == "" and bool(job2), {"code": inst_code, "job2": job2})
         _check(checks, "same_child_session_reused", bool(csid2 and csid2 == r1["child_sid"]), {"r1": r1["child_sid"], "r2": csid2})
         return {
             "typed_result": {"job1": r1["job_id"], "job2": job2, "instruct_code": inst_code},
@@ -639,11 +471,11 @@ def _slot_w01_05_git_workspace_view(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify worker in git repo sees isolated git metadata.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit git_file.txt in git repo",
             scope_paths=["git_file.txt"],
-            commands=["git rev-parse --is-inside-work-tree", "cat git_file.txt", 'edit --path git_file.txt --old-string "v1" --new-string "v2"'],
+            commands=["git rev-parse --is-inside-work-tree", "cat git_file.txt", 'sed -i "s|v1|v2|" git_file.txt'],
         )
         post = hash_tree(proj)
         _check(checks, "git_repo_visible_in_worker", "true" in str(run["cmd_results"][0]["result"].get("content") or "").lower(), run["cmd_results"][0]["outcome"])
@@ -663,14 +495,14 @@ def _slot_w01_06_non_git_workspace_view(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify worker in non-git project isolates and promotes cleanly.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit plain.txt in non-git project",
             scope_paths=["plain.txt"],
-            commands=["cat plain.txt", 'edit --path plain.txt --old-string "plain-1" --new-string "plain-2"'],
+            commands=["cat plain.txt", 'sed -i "s|plain-1|plain-2|" plain.txt'],
         )
         pre_promote = hash_tree(proj)
-        _, prom_res, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        _, prom_res, prom_code = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         post = hash_tree(proj)
         _check(checks, "isolated_before_promote", pre == pre_promote, diff_tree_hashes(pre, pre_promote))
         _check(checks, "promoted_in_non_git_project", prom_code == "" and (proj / "plain.txt").read_text(encoding="utf-8") == "plain-2\n", {"code": prom_code, "body": (proj / "plain.txt").read_text(encoding="utf-8")})
@@ -690,22 +522,21 @@ def _slot_w01_06_non_git_workspace_view(ctx: SlotContext) -> dict[str, Any]:
 
 def _slot_w05_01_handle_matches_next_input_and_board(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"h.txt": "v0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Verify committed result handle appears in pack_board and next coordinator input.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Verify committed result handle appears in the worker rounds and next coordinator input.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Update h.txt",
             scope_paths=["h.txt"],
-            commands=['cat h.txt', 'edit --path h.txt --old-string "v0" --new-string "v1"'],
+            commands=['cat h.txt', 'sed -i "s|v0|v1|" h.txt'],
         )
-        board = _read_pack_board(ctx.app, sid)
+        board_str = _result_rows(ctx.app, sid)
         next_in = _wait_pending(ctx.app, sid)
         handle = run["result_handle"]
-        board_str = json.dumps(board)
         next_str = json.dumps(next_in)
         _check(checks, "handle_committed_in_db", bool(handle), handle)
-        _check(checks, "handle_in_pack_board", handle in board_str, bool(handle and handle in board_str))
+        _check(checks, "handle_in_worker_rounds", handle in board_str, bool(handle and handle in board_str))
         _check(checks, "handle_in_coordinator_input", handle in next_str, bool(handle and handle in next_str))
         return {
             "typed_result": {"result_handle": handle, "board_has_handle": handle in board_str},
@@ -716,25 +547,28 @@ def _slot_w05_01_handle_matches_next_input_and_board(ctx: SlotContext) -> dict[s
         _finish_session(ctx.app, sid)
 
 
-def _slot_w05_02_forged_host_fields_discarded(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w05_02_forged_host_fields_refused(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"real.txt": "old\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Verify forged host-observed fields from worker report are discarded.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "A worker cannot write what the host observes about its result.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        forged = record_rows.deliver("Updated real.txt.", ["Updated real.txt."], changed_paths=["forged_phantom.txt"])
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit real.txt",
             scope_paths=["real.txt"],
-            commands=['cat real.txt', 'edit --path real.txt --old-string "old" --new-string "new"'],
-            extra_complete_args={"changed_paths": ["forged_phantom.txt"], "receipt_count": 999},
+            commands=['cat real.txt', 'sed -i "s|old|new|" real.txt', forged["command"]],
         )
-        _, prev_res, _ = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
-        prev_content = str(prev_res.get("content") or "")
-        _check(checks, "real_path_observed", "real.txt" in prev_content, prev_content[:300])
-        _check(checks, "forged_path_discarded", "forged_phantom.txt" not in prev_content, "forged_phantom.txt" not in prev_content)
+        forged_res = run["cmd_results"][-1]["result"]
+        rows = _ro_query(ctx.db_path, "SELECT id FROM worker_results WHERE worker_job_id=?", (run["job_id"],))
+        _, changes, _ = call_tool(ctx.app, sid, "command", record_rows.changes(run["result_handle"]))
+        content = str(changes.get("content") or "")
+        _check(checks, "forged_delivery_refused", "changed_paths" in str(forged_res.get("content") or "") and len(rows) == 1, forged_res)
+        _check(checks, "real_path_observed", "real.txt" in content, content[:300])
+        _check(checks, "forged_path_absent", "forged_phantom.txt" not in content, content[:300])
         return {
-            "typed_result": {"result_handle": run["result_handle"], "preview_excerpt": prev_content[:300]},
-            "independent_observation": {"forged_absent": "forged_phantom.txt" not in prev_content},
+            "typed_result": {"result_handle": run["result_handle"], "changes_excerpt": content[:300]},
+            "independent_observation": {"result_count": len(rows)},
             "checks": checks,
         }
     finally:
@@ -746,15 +580,15 @@ def _slot_w05_03_committed_handle_independent_of_wake(ctx: SlotContext) -> dict[
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify result handle is durable before coordinator consumes wake.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Edit wake.txt", scope={"mode": "write", "paths": ["wake.txt"]})
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Edit wake.txt", paths=["wake.txt"])
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _call_tool(ctx.app, csid, "command", {"command": "cat wake.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": 'edit --path wake.txt --old-string "w0" --new-string "w1"'})
-        _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Settled before wake.")
-        handle_before_wake = _lookup_result_handle(ctx.db_path, job_id)
+        call_tool(ctx.app, csid, "command", {"command": "cat wake.txt"})
+        call_tool(ctx.app, csid, "command", {"command": 'sed -i "s|w0|w1|" wake.txt'})
+        settle_worker(ctx.app, ctx.db_path, csid, job_id, sid, brief="Settled before wake.")
+        handle_before_wake = latest_result(ctx.db_path, job_id)
         _wait_tool_result(ctx.app, sid, wait_id)
-        handle_after_wake = _lookup_result_handle(ctx.db_path, job_id)
+        handle_after_wake = latest_result(ctx.db_path, job_id)
         _check(checks, "handle_committed_before_wake", bool(handle_before_wake), handle_before_wake)
         _check(checks, "handle_unchanged_after_wake", handle_before_wake == handle_after_wake, {"before": handle_before_wake, "after": handle_after_wake})
         return {
@@ -766,23 +600,26 @@ def _slot_w05_03_committed_handle_independent_of_wake(ctx: SlotContext) -> dict[
         _finish_session(ctx.app, sid)
 
 
-def _slot_w05_04_worker_history_recovery(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w05_04_round_history(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"hist.txt": "h0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Recover settled worker detail via worker_history.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Recover settled worker detail from the worker rounds.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Update hist.txt with distinctive summary",
             scope_paths=["hist.txt"],
             worker_name="w05-hist",
-            commands=['cat hist.txt', 'edit --path hist.txt --old-string "h0" --new-string "h1"'],
+            commands=['cat hist.txt', 'sed -i "s|h0|h1|" hist.txt'],
             brief="Distinctive history marker W05-HIST-OK.",
         )
-        _, hist_res, hist_code = _call_tool(ctx.app, sid, "worker_history", {"worker": run["worker_name"]})
+        _, hist_res, hist_code = call_tool(ctx.app, sid, "command", record_rows.command(
+            "SELECT r.round, r.from_actor, r.overlay_id, r.text FROM worker_rounds r JOIN workers w ON w.worker_id = r.worker_id "
+            f"WHERE w.name = {record_rows.literal(run['worker_name'])};\n"
+            "SELECT task_id, brief FROM worker_reports;"))
         content = str(hist_res.get("content") or "")
-        _check(checks, "worker_history_succeeded", hist_code == "" and hist_res.get("outcome") == "completed", {"code": hist_code, "outcome": hist_res.get("outcome")})
-        _check(checks, "history_contains_handle_or_marker", (run["result_handle"] in content) or ("W05-HIST-OK" in content), content[:300])
+        _check(checks, "history_read", hist_code == "" and hist_res.get("outcome") == "completed", {"code": hist_code, "outcome": hist_res.get("outcome")})
+        _check(checks, "history_has_handle_and_report", run["result_handle"] in content and "W05-HIST-OK" in content, content[:300])
         return {
             "typed_result": {"worker": run["worker_name"], "handle": run["result_handle"], "history_outcome": hist_res.get("outcome")},
             "independent_observation": {"history_excerpt": content[:300]},
@@ -792,26 +629,27 @@ def _slot_w05_04_worker_history_recovery(ctx: SlotContext) -> dict[str, Any]:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w05_05_recall_with_worker_attribution(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w05_05_search_reaches_worker(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"rec.txt": "r0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Recover worker detail via recall with worker attribution.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Find worker detail by searching the session records.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit rec.txt",
             scope_paths=["rec.txt"],
             worker_name="w05-recall",
-            commands=['cat rec.txt', 'edit --path rec.txt --old-string "r0" --new-string "r1"'],
+            commands=['cat rec.txt', 'sed -i "s|r0|r1|" rec.txt'],
             brief="Unique recall token W05-RECALL-TOKEN-7741.",
         )
-        _, rec_res, rec_code = _call_tool(ctx.app, sid, "recall", {"query": "W05-RECALL-TOKEN-7741"})
+        _, rec_res, rec_code = call_tool(ctx.app, sid, "command", record_rows.command(
+            "SELECT session_id, kind, snippet FROM search WHERE query = 'W05-RECALL-TOKEN-7741'"))
         content = str(rec_res.get("content") or "")
-        _check(checks, "recall_succeeded", rec_code == "" and rec_res.get("outcome") == "completed", {"code": rec_code, "outcome": rec_res.get("outcome")})
-        _check(checks, "recall_returned_content", len(content.strip()) > 0, content[:300])
+        _check(checks, "search_read", rec_code == "" and rec_res.get("outcome") == "completed", {"code": rec_code, "outcome": rec_res.get("outcome")})
+        _check(checks, "search_names_the_worker_session", run["child_sid"] in content, content[:300])
         return {
-            "typed_result": {"worker": run["worker_name"], "recall_outcome": rec_res.get("outcome")},
-            "independent_observation": {"recall_excerpt": content[:300]},
+            "typed_result": {"worker": run["worker_name"], "search_outcome": rec_res.get("outcome")},
+            "independent_observation": {"search_excerpt": content[:300]},
             "checks": checks,
         }
     finally:
@@ -823,27 +661,25 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
     sid, _, _ = _open_coordinator(ctx.app, proj, "Test over-budget worker summary enforcement and bounded recovery.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Edit sum.txt", scope={"mode": "write", "paths": ["sum.txt"]})
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Edit sum.txt", paths=["sum.txt"])
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _call_tool(ctx.app, csid, "command", {"command": "cat sum.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": 'edit --path sum.txt --old-string "s0" --new-string "s1"'})
+        call_tool(ctx.app, csid, "command", {"command": "cat sum.txt"})
+        call_tool(ctx.app, csid, "command", {"command": 'sed -i "s|s0|s1|" sum.txt'})
         huge_brief = "OVERBUDGET " * 2000
-        _, bad_leg, _ = _call_tool(
-            ctx.app, csid, "complete_leg",
-            complete_leg_request(huge_brief, ["Updated sum.txt."]),
+        _, _, bad_code = call_tool(
+            ctx.app, csid, "command", record_rows.deliver(huge_brief, ["Updated sum.txt."]),
         )
-        bad_code = _extract_refusal_code(bad_leg)
         # Follow up with bounded brief if rejected.
         if bad_code:
-            _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Updated sum.txt within summary bound.")
+            settle_worker(ctx.app, ctx.db_path, csid, job_id, sid, brief="Updated sum.txt within summary bound.")
         else:
             def settled() -> bool:
                 row = _ro_one(ctx.db_path, "SELECT status FROM worker_jobs WHERE id=?", (job_id,))
                 return bool(row and row["status"] == "complete")
             ctx.app.wait_for(settled, "worker settled", sid)
         _wait_tool_result(ctx.app, sid, wait_id)
-        handle = _lookup_result_handle(ctx.db_path, job_id)
+        handle = latest_result(ctx.db_path, job_id)
         _check(checks, "result_handle_settled", bool(handle), handle)
         _check(checks, "over_budget_rejected", bad_code == "WORKER_SUMMARY_TOO_LONG", {"bad_code": bad_code, "handle": handle})
         return {
@@ -862,16 +698,16 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
 
 def _slot_w06_01_cancel_mid_round(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"c1.txt": "base\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Cancel a running worker mid-round via worker_cancel.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Cancel a running worker mid-round.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Long task to cancel", scope={"mode": "write", "paths": ["c1.txt"]}, worker_name="w06-live")
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Long task to cancel", paths=["c1.txt"], worker_name="w06-live")
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _call_tool(ctx.app, csid, "command", {"command": "cat c1.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": 'edit --path c1.txt --old-string "base" --new-string "partial"'})
+        call_tool(ctx.app, csid, "command", {"command": "cat c1.txt"})
+        call_tool(ctx.app, csid, "command", {"command": 'sed -i "s|base|partial|" c1.txt'})
         _wait_pending(ctx.app, csid)
-        # Worker is actively mid-round; coordinator cancels it directly via worker_cancel.
-        _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w06-live", "reason": "stop mid-round"})
+        # The worker is mid-round when the coordinator stops it.
+        _, cancel_res, cancel_code = call_tool(ctx.app, sid, "command", record_rows.stop("w06-live", "stop mid-round"))
         # CancelGraceful waits for any in-flight manual-model request on the child session to unwind.
         def wait_canceled() -> dict[str, Any] | None:
             p = ctx.app.request(f"/harness/llm/pending?session_id={urllib.parse.quote(csid)}")
@@ -882,7 +718,7 @@ def _slot_w06_01_cancel_mid_round(ctx: SlotContext) -> dict[str, Any]:
 
         jrow = ctx.app.wait_for(wait_canceled, f"job {job_id} canceled", sid)
         rrows = _ro_query(ctx.db_path, "SELECT id, status FROM worker_results WHERE worker_job_id=?", (job_id,))
-        _check(checks, "worker_cancel_succeeded", cancel_code == "" and cancel_res.get("outcome") == "completed", {"code": cancel_code, "outcome": cancel_res.get("outcome")})
+        _check(checks, "stop_accepted", cancel_code == "" and cancel_res.get("outcome") == "completed", {"code": cancel_code, "outcome": cancel_res.get("outcome")})
         _check(checks, "job_canceled", bool(jrow and jrow["status"] == "canceled"), jrow)
         _check(checks, "single_canceled_result", len(rrows) == 1, rrows)
         return {
@@ -896,17 +732,17 @@ def _slot_w06_01_cancel_mid_round(ctx: SlotContext) -> dict[str, Any]:
 
 def _slot_w06_02_cancel_during_decision_hold(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"c2.txt": "base\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Cancel a worker held on request_decision via worker_cancel.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Cancel a worker that waits for an answer.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision then wait", scope={"mode": "write", "paths": ["c2.txt"]}, worker_name="w06-dec")
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Ask decision then wait", paths=["c2.txt"], worker_name="w06-dec")
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        # request_decision is TurnOrderTerminal: it suspends the child into asking state immediately.
-        _call_tool(ctx.app, csid, "request_decision", {"question": "Proceed with option A or B?", "options": ["A", "B"]})
+        # The question parks the worker at once.
+        call_tool(ctx.app, csid, "command", record_rows.ask("Proceed with option A or B?", ["A", "B"]))
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
         _wait_tool_result(ctx.app, sid, wait_id)
-        _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w06-dec", "reason": "cancel held decision"})
+        _, cancel_res, cancel_code = call_tool(ctx.app, sid, "command", record_rows.stop("w06-dec", "cancel held decision"))
         jrow = _wait_job_status(ctx.app, ctx.db_path, job_id, sid, {"canceled"})
         _check(checks, "cancel_during_decision_succeeded", cancel_code == "", {"code": cancel_code, "res": cancel_res.get("outcome")})
         _check(checks, "job_canceled_from_hold", bool(jrow and jrow["status"] == "canceled"), jrow)
@@ -921,17 +757,17 @@ def _slot_w06_02_cancel_during_decision_hold(ctx: SlotContext) -> dict[str, Any]
 
 def _slot_w06_03_cancel_terminal_refusal(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"c3.txt": "base\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Verify worker_cancel on a terminal worker returns typed refusal.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Stopping a worker at rest is refused.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Complete c3.txt",
             scope_paths=["c3.txt"],
             worker_name="w06-done",
-            commands=['cat c3.txt', 'edit --path c3.txt --old-string "base" --new-string "done"'],
+            commands=['cat c3.txt', 'sed -i "s|base|done|" c3.txt'],
         )
-        _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": run["worker_name"], "reason": "too late"})
+        _, cancel_res, cancel_code = call_tool(ctx.app, sid, "command", record_rows.stop(run["worker_name"], "too late"))
         _check(checks, "terminal_cancel_refused", cancel_code in require_live_policy_codes({"WORKER_CANCEL_TERMINAL", "WORKER_CANCEL_NOT_RUNNING"}), {"code": cancel_code, "content": str(cancel_res.get("content") or "")[:200]})
         return {
             "typed_result": {"worker": run["worker_name"], "refusal_code": cancel_code},
@@ -943,30 +779,31 @@ def _slot_w06_03_cancel_terminal_refusal(ctx: SlotContext) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# TB03 — W07 (12 sidecar slots): Decisions, messages, and round states
+# TB03 — W07 (11 sidecar slots): Decisions, messages, and round states
 # ---------------------------------------------------------------------------
 
 
 def _slot_w07_01_request_and_answer_decision(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"dec.txt": "d0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Hold worker with request_decision, answer with answer_decision, complete.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "A worker asks, the coordinator answers, and the worker completes.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision then update dec.txt", scope={"mode": "write", "paths": ["dec.txt"]}, worker_name="w07-dec")
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Ask decision then update dec.txt", paths=["dec.txt"], worker_name="w07-dec")
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _call_tool(ctx.app, csid, "request_decision", {"question": "Use value d1?", "options": ["yes", "no"]})
+        call_tool(ctx.app, csid, "command", record_rows.ask("Use value d1?", ["yes", "no"]))
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
         _wait_tool_result(ctx.app, sid, wait_id)
 
-        _, ans_res, ans_code = _call_tool(ctx.app, sid, "answer_decision", {"worker": "w07-dec", "answer": "yes"})
-        wait2 = _park_wait(ctx.app, sid)
-        _call_tool(ctx.app, csid, "command", {"command": "cat dec.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": 'edit --path dec.txt --old-string "d0" --new-string "d1"'})
-        _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Applied d1 after decision.")
+        dec_row = _ro_one(ctx.db_path, "SELECT id FROM worker_decisions WHERE job_id=? ORDER BY rowid DESC LIMIT 1", (job_id,)) or {}
+        _, ans_res, ans_code = call_tool(ctx.app, sid, "command", record_rows.answer(str(dec_row.get("id") or ""), "yes"))
+        wait2 = park_wait(ctx.app, sid)
+        call_tool(ctx.app, csid, "command", {"command": "cat dec.txt"})
+        call_tool(ctx.app, csid, "command", {"command": 'sed -i "s|d0|d1|" dec.txt'})
+        settle_worker(ctx.app, ctx.db_path, csid, job_id, sid, brief="Applied d1 after decision.")
         _wait_tool_result(ctx.app, sid, wait2)
-        handle = _lookup_result_handle(ctx.db_path, job_id)
-        _check(checks, "answer_decision_accepted", ans_code == "", {"code": ans_code, "outcome": ans_res.get("outcome")})
+        handle = latest_result(ctx.db_path, job_id)
+        _check(checks, "answer_accepted", ans_code == "", {"code": ans_code, "outcome": ans_res.get("outcome")})
         _check(checks, "worker_completed_after_answer", bool(handle), handle)
         return {
             "typed_result": {"job_id": job_id, "answer_code": ans_code, "result_handle": handle},
@@ -977,168 +814,138 @@ def _slot_w07_01_request_and_answer_decision(ctx: SlotContext) -> dict[str, Any]
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_02_message_coordinator_non_blocking(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_02_note_does_not_hold(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"msg.txt": "m0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Worker sends non-blocking update via message_coordinator then completes.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "A worker sends a note and completes.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Send progress message and edit msg.txt", scope={"mode": "write", "paths": ["msg.txt"]}, worker_name="w07-msg")
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Send progress message and edit msg.txt", paths=["msg.txt"], worker_name="w07-msg")
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _, mres, mcode = _call_tool(ctx.app, csid, "message_coordinator", {"text": "Halfway through msg.txt."})
-        _call_tool(ctx.app, csid, "command", {"command": "cat msg.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": 'edit --path msg.txt --old-string "m0" --new-string "m1"'})
-        _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Done after status message.")
+        _, mres, mcode = call_tool(ctx.app, csid, "command", record_rows.note("Halfway through msg.txt."))
+        call_tool(ctx.app, csid, "command", {"command": "cat msg.txt"})
+        call_tool(ctx.app, csid, "command", {"command": 'sed -i "s|m0|m1|" msg.txt'})
+        settle_worker(ctx.app, ctx.db_path, csid, job_id, sid, brief="Done after status message.")
         _wait_tool_result(ctx.app, sid, wait_id)
-        _check(checks, "message_coordinator_succeeded", mcode == "" and mres.get("outcome") == "completed", {"code": mcode, "outcome": mres.get("outcome")})
-        _check(checks, "worker_completed_after_message", bool(_lookup_result_handle(ctx.db_path, job_id)), _lookup_result_handle(ctx.db_path, job_id))
+        _check(checks, "note_accepted", mcode == "" and mres.get("outcome") == "completed", {"code": mcode, "outcome": mres.get("outcome")})
+        _check(checks, "worker_completed_after_message", bool(latest_result(ctx.db_path, job_id)), latest_result(ctx.db_path, job_id))
         return {
             "typed_result": {"job_id": job_id, "message_code": mcode, "outcome": mres.get("outcome")},
-            "independent_observation": {"result_handle": _lookup_result_handle(ctx.db_path, job_id)},
+            "independent_observation": {"result_handle": latest_result(ctx.db_path, job_id)},
             "checks": checks,
         }
     finally:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_03_instruct_worker_asking(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_03_instruct_asking(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"ask.txt": "a0\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach INSTRUCT_WORKER_ASKING when worker holds open decision.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision", scope={"mode": "write", "paths": ["ask.txt"]}, worker_name="w07-ask")
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Ask decision", paths=["ask.txt"], worker_name="w07-ask")
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _call_tool(ctx.app, csid, "request_decision", {"question": "Need guidance", "options": ["go", "stop"]})
+        call_tool(ctx.app, csid, "command", record_rows.ask("Need guidance", ["go", "stop"]))
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
         _wait_tool_result(ctx.app, sid, wait_id)
-        _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-ask", "instructions": "Keep going"})
-        _check(checks, "instruct_worker_asking_refusal", code == "INSTRUCT_WORKER_ASKING", {"code": code, "content": str(res.get("content") or "")[:200]})
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-ask", "reason": "cleanup"})
+        _, res, code = instruct(ctx.app, sid, "w07-ask", "Keep going")
+        _check(checks, "instruct_asking_refused", code == "INSTRUCT_WORKER_ASKING", {"code": code, "content": str(res.get("content") or "")[:200]})
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-ask", "cleanup"))
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"job_id": job_id}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_04_instruct_worker_waiting(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_04_instruct_waiting(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"w.txt": "w0\n", "p.txt": "p0\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach INSTRUCT_WORKER_WAITING while worker waits on after_workers prerequisite.")
     checks: list[dict[str, Any]] = []
     try:
-        prereq_id, _, _ = _dispatch_task(ctx.app, sid, goal="Prerequisite work", scope={"mode": "write", "paths": ["p.txt"]}, worker_name="w07-prereq")
-        job_id, _, _ = _dispatch_task(
+        prereq_id, _, _ = start_worker(ctx.app, sid, goal="Prerequisite work", paths=["p.txt"], worker_name="w07-prereq")
+        job_id, _, _ = start_worker(
             ctx.app, sid,
             goal="Wait on prerequisite",
-            scope={"mode": "write", "paths": ["w.txt"]},
+            paths=["w.txt"],
             worker_name="w07-wait",
-            extra={"after_workers": ["w07-prereq"]},
+            after_workers=["w07-prereq"],
         )
-        _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-wait", "instructions": "Too early"})
-        _check(checks, "instruct_worker_waiting_refusal", code == "INSTRUCT_WORKER_WAITING", {"code": code, "content": str(res.get("content") or "")[:200]})
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-wait", "reason": "cleanup"})
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-prereq", "reason": "cleanup"})
+        _, res, code = instruct(ctx.app, sid, "w07-wait", "Too early")
+        _check(checks, "instruct_waiting_refused", code == "INSTRUCT_WORKER_WAITING", {"code": code, "content": str(res.get("content") or "")[:200]})
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-wait", "cleanup"))
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-prereq", "cleanup"))
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"prereq_id": prereq_id, "job_id": job_id}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_05_instruct_worker_closed(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_05_instruct_closed(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"cl.txt": "c0\n", "pr.txt": "p0\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach INSTRUCT_WORKER_CLOSED on a withdrawn/closed worker.")
     checks: list[dict[str, Any]] = []
     try:
-        prereq_id, _, _ = _dispatch_task(ctx.app, sid, goal="Prerequisite work", scope={"mode": "write", "paths": ["pr.txt"]}, worker_name="w07-cl-pre")
-        job_id, _, _ = _dispatch_task(
+        prereq_id, _, _ = start_worker(ctx.app, sid, goal="Prerequisite work", paths=["pr.txt"], worker_name="w07-cl-pre")
+        job_id, _, _ = start_worker(
             ctx.app, sid,
             goal="Withdraw me before start",
-            scope={"mode": "write", "paths": ["cl.txt"]},
+            paths=["cl.txt"],
             worker_name="w07-closed",
-            extra={"after_workers": ["w07-cl-pre"]},
+            after_workers=["w07-cl-pre"],
         )
         # Canceling a waiting worker withdraws and closes it permanently.
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-closed", "reason": "close worker"})
-        _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-closed", "instructions": "After withdraw"})
-        _check(checks, "instruct_worker_closed_refusal", code == "INSTRUCT_WORKER_CLOSED", {"code": code, "content": str(res.get("content") or "")[:200]})
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-cl-pre", "reason": "cleanup"})
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-closed", "close worker"))
+        _, res, code = instruct(ctx.app, sid, "w07-closed", "After withdraw")
+        _check(checks, "instruct_closed_refused", code == "INSTRUCT_WORKER_CLOSED", {"code": code, "content": str(res.get("content") or "")[:200]})
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-cl-pre", "cleanup"))
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"prereq_id": prereq_id, "job_id": job_id}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_06_instruct_worker_planned(ctx: SlotContext) -> dict[str, Any]:
-    proj, _ = ctx.make_project({"pl.txt": "p0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Reach INSTRUCT_WORKER_PLANNED on a planned worker.")
-    checks: list[dict[str, Any]] = []
-    try:
-        _, fp_res, fp_code = _call_tool(
-            ctx.app, sid, "fanout_plan",
-            {
-                "workers": [
-                    worker_task(
-                        "implementer", name="w07-planned", goal="Planned work",
-                        done_when="done", mode="write", paths=["pl.txt"],
-                    )
-                ]
-            },
-        )
-        _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-planned", "instructions": "Before dispatch"})
-        _check(checks, "instruct_worker_planned_or_unknown", code in require_live_policy_codes({"INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"}), {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
-        return {"typed_result": {"fanout_code": fp_code, "refusal_code": code}, "independent_observation": {"fanout_outcome": fp_res.get("outcome")}, "checks": checks}
-    finally:
-        _finish_session(ctx.app, sid)
-
-
-def _slot_w07_07_instruct_worker_agent_sealed(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_07_instruct_agent_sealed(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"seal.txt": "s0\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach INSTRUCT_WORKER_AGENT_SEALED when changing agent_type on a sealed reviewer worker.")
     checks: list[dict[str, Any]] = []
     try:
-        prod = _run_write_worker_edit(
+        prod = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Update seal.txt",
             scope_paths=["seal.txt"],
             worker_name="w07-seal-prod",
-            commands=['cat seal.txt', 'edit --path seal.txt --old-string "s0" --new-string "s1"'],
+            commands=['cat seal.txt', 'sed -i "s|s0|s1|" seal.txt'],
         )
-        rev_job, _, _ = _dispatch_task(
+        rev_job, _, _ = start_worker(
             ctx.app, sid,
             goal="Review seal.txt snapshot",
             agent_type="security-reviewer",
-            scope={"mode": "read"},
             worker_name="w07-sealed",
             review_of=prod["result_handle"],
         )
-        wait_id = _park_wait(ctx.app, sid)
+        wait_id = park_wait(ctx.app, sid)
         rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
-        _call_tool(ctx.app, rev_csid, "command", {"command": "cat seal.txt"})
-        _settle_child_leg(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewed seal.txt.", leg_status="partial")
+        call_tool(ctx.app, rev_csid, "command", {"command": "cat seal.txt"})
+        settle_worker(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewed seal.txt.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
-        _, res, code = _call_tool(
-            ctx.app, sid, "instruct_worker",
-            {"worker": "w07-sealed", "instructions": "Switch to implementer", "agent_type": "implementer"},
-        )
+        _, res, code = instruct(ctx.app, sid, "w07-sealed", "Switch to implementer", agent_type="implementer")
         _check(checks, "agent_sealed_refusal", code == "INSTRUCT_WORKER_AGENT_SEALED", {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"job_id": rev_job}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_08_instruct_worker_agent_changes_open(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_08_instruct_agent_changes_open(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"open.txt": "o0\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach INSTRUCT_WORKER_AGENT_CHANGES_OPEN when changing agent_type with open overlay.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit open.txt",
             scope_paths=["open.txt"],
             worker_name="w07-open",
-            commands=['cat open.txt', 'edit --path open.txt --old-string "o0" --new-string "o1"'],
+            commands=['cat open.txt', 'sed -i "s|o0|o1|" open.txt'],
         )
-        _, res, code = _call_tool(
-            ctx.app, sid, "instruct_worker",
-            {"worker": "w07-open", "instructions": "Switch agent while open", "agent_type": "repo-researcher"},
-        )
+        _, res, code = instruct(ctx.app, sid, "w07-open", "Switch agent while open", agent_type="repo-researcher")
         _check(checks, "agent_changes_open_refusal", code in require_live_policy_codes({"INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"job_id": run["job_id"]}, "checks": checks}
     finally:
@@ -1147,10 +954,10 @@ def _slot_w07_08_instruct_worker_agent_changes_open(ctx: SlotContext) -> dict[st
 
 def _slot_w07_09_worker_name_unknown(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"u.txt": "u0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Reach WORKER_NAME_UNKNOWN on instruct_worker.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Instruct a worker that does not exist.")
     checks: list[dict[str, Any]] = []
     try:
-        _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "no-such-worker-xyz", "instructions": "noop"})
+        _, res, code = instruct(ctx.app, sid, "no-such-worker-xyz", "noop")
         _check(checks, "worker_name_unknown_refusal", code == "WORKER_NAME_UNKNOWN", {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
     finally:
@@ -1162,24 +969,28 @@ def _slot_w07_10_task_worker_name_taken(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach TASK_WORKER_NAME_TAKEN when dispatching duplicate worker name.")
     checks: list[dict[str, Any]] = []
     try:
-        job1, _, code1 = _dispatch_task(ctx.app, sid, goal="First worker", scope={"mode": "write", "paths": ["dup.txt"]}, worker_name="w07-dup")
-        _, res2, code2 = _dispatch_task(ctx.app, sid, goal="Duplicate name", scope={"mode": "write", "paths": ["dup.txt"]}, worker_name="w07-dup")
+        job1, _, code1 = start_worker(ctx.app, sid, goal="First worker", paths=["dup.txt"], worker_name="w07-dup")
+        _, res2, code2 = start_worker(ctx.app, sid, goal="Duplicate name", paths=["dup.txt"], worker_name="w07-dup")
         _check(checks, "first_dispatch_ok", code1 == "" and bool(job1), {"code1": code1, "job1": job1})
         _check(checks, "duplicate_name_refused", code2 == "TASK_WORKER_NAME_TAKEN", {"code2": code2, "content": str(res2.get("content") or "")[:200]})
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-dup", "reason": "cleanup"})
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-dup", "cleanup"))
         return {"typed_result": {"job1": job1, "refusal_code": code2}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w07_11_message_coordinator_no_worker(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w07_11_only_a_worker_asks_its_coordinator(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"m.txt": "m0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Reach MESSAGE_COORDINATOR_NO_WORKER when coordinator calls message_coordinator.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "The coordinator cannot write a worker's question or result.")
     checks: list[dict[str, Any]] = []
     try:
-        _, res, code = _call_tool(ctx.app, sid, "message_coordinator", {"message": "Not a worker"})
-        _check(checks, "no_worker_refusal_or_unavailable", code in {"MESSAGE_COORDINATOR_NO_WORKER", "TOOL_NOT_AVAILABLE", "TOOL_UNKNOWN"} or res.get("outcome") != "completed", {"code": code, "outcome": res.get("outcome")})
-        return {"typed_result": {"refusal_code": code, "outcome": res.get("outcome")}, "independent_observation": {}, "checks": checks}
+        contents = {}
+        for name, args in (("question", record_rows.ask("Not a worker?")), ("delivery", record_rows.deliver("Not a worker.", []))):
+            call_id, res, code = call_tool(ctx.app, sid, "command", args)
+            contents[name] = str(res.get("content") or "")[:200]
+            committed = _ro_query(ctx.db_path, "SELECT position FROM record_commits WHERE tool_call_id=? AND json_extract(commit_outcome, '$.refused') IS NULL", (call_id,))
+            _check(checks, f"{name}_refused", not committed, {"code": code, "content": contents[name]})
+        return {"typed_result": contents, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
@@ -1189,22 +1000,22 @@ def _slot_w07_12_decision_stays_with_raising_worker(ctx: SlotContext) -> dict[st
     sid, _, _ = _open_coordinator(ctx.app, proj, "Decision raised by worker A stays with A while sibling B settles independently.")
     checks: list[dict[str, Any]] = []
     try:
-        job_a, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision", scope={"mode": "write", "paths": ["a.txt"]}, worker_name="w07-dec-a")
-        job_b, _, _ = _dispatch_task(ctx.app, sid, goal="Edit b.txt", scope={"mode": "write", "paths": ["b.txt"]}, worker_name="w07-dec-b")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        job_a, _, _ = start_worker(ctx.app, sid, goal="Ask decision", paths=["a.txt"], worker_name="w07-dec-a")
+        job_b, _, _ = start_worker(ctx.app, sid, goal="Edit b.txt", paths=["b.txt"], worker_name="w07-dec-b")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         csid_a = wait_child_session(ctx.app, ctx.db_path, job_a, sid)
         csid_b = wait_child_session(ctx.app, ctx.db_path, job_b, sid)
-        _call_tool(ctx.app, csid_a, "request_decision", {"question": "Approve A?", "options": ["yes", "no"]})
+        call_tool(ctx.app, csid_a, "command", record_rows.ask("Approve A?", ["yes", "no"]))
         _wait_decision_recorded(ctx.app, ctx.db_path, job_a, sid)
-        _call_tool(ctx.app, csid_b, "command", {"command": "cat b.txt"})
-        _call_tool(ctx.app, csid_b, "command", {"command": 'edit --path b.txt --old-string "b0" --new-string "b1"'})
-        _settle_child_leg(ctx.app, ctx.db_path, csid_b, job_b, sid, brief="B done independently.")
+        call_tool(ctx.app, csid_b, "command", {"command": "cat b.txt"})
+        call_tool(ctx.app, csid_b, "command", {"command": 'sed -i "s|b0|b1|" b.txt'})
+        settle_worker(ctx.app, ctx.db_path, csid_b, job_b, sid, brief="B done independently.")
         _wait_tool_result(ctx.app, sid, wait_id)
 
         dec_rows = _ro_query(ctx.db_path, "SELECT job_id FROM worker_decisions WHERE job_id IN (?, ?)", (job_a, job_b))
         _check(checks, "decision_bound_only_to_a", len(dec_rows) == 1 and dec_rows[0]["job_id"] == job_a, dec_rows)
-        _check(checks, "sibling_b_settled", bool(_lookup_result_handle(ctx.db_path, job_b)), _lookup_result_handle(ctx.db_path, job_b))
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w07-dec-a", "reason": "cleanup"})
+        _check(checks, "sibling_b_settled", bool(latest_result(ctx.db_path, job_b)), latest_result(ctx.db_path, job_b))
+        call_tool(ctx.app, sid, "command", record_rows.stop("w07-dec-a", "cleanup"))
         return {"typed_result": {"decisions": dec_rows, "job_a": job_a, "job_b": job_b}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1220,26 +1031,25 @@ def _slot_w08_01_reviewer_reads_exact_delivered_snapshot(ctx: SlotContext) -> di
     sid, _, _ = _open_coordinator(ctx.app, proj, "Dispatch reviewer with review_of and verify exact delivered snapshot bytes.")
     checks: list[dict[str, Any]] = []
     try:
-        prod = _run_write_worker_edit(
+        prod = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Update rev.txt",
             scope_paths=["rev.txt"],
             worker_name="w08-prod",
-            commands=['cat rev.txt', 'edit --path rev.txt --old-string "base-rev" --new-string "delivered-snapshot-v1"'],
+            commands=['cat rev.txt', 'sed -i "s|base-rev|delivered-snapshot-v1|" rev.txt'],
         )
-        rev_job, _, rev_code = _dispatch_task(
+        rev_job, _, rev_code = start_worker(
             ctx.app, sid,
             goal="Review delivered snapshot of rev.txt",
             agent_type="security-reviewer",
-            scope={"mode": "read"},
             worker_name="w08-rev",
             review_of=prod["result_handle"],
         )
-        wait_id = _park_wait(ctx.app, sid)
+        wait_id = park_wait(ctx.app, sid)
         rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
-        _, cat_res, _ = _call_tool(ctx.app, rev_csid, "command", {"command": "cat rev.txt"})
+        _, cat_res, _ = call_tool(ctx.app, rev_csid, "command", {"command": "cat rev.txt"})
         saw_snapshot = "delivered-snapshot-v1" in str(cat_res.get("content") or "")
-        _settle_child_leg(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewed rev.txt snapshot.", leg_status="partial")
+        settle_worker(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewed rev.txt snapshot.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
         _check(checks, "reviewer_dispatched", rev_code == "" and bool(rev_job), {"code": rev_code, "rev_job": rev_job})
         _check(checks, "reviewer_saw_delivered_snapshot", saw_snapshot, str(cat_res.get("content") or "")[:200])
@@ -1258,35 +1068,33 @@ def _slot_w08_02_reviewer_isolated_from_later_producer_round(ctx: SlotContext) -
     sid, _, _ = _open_coordinator(ctx.app, proj, "Run later producer round while reviewer reads original delivered snapshot.")
     checks: list[dict[str, Any]] = []
     try:
-        prod = _run_write_worker_edit(
+        prod = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Round 1 edit",
             scope_paths=["snap.txt"],
             worker_name="w08-prod2",
-            commands=['cat snap.txt', 'edit --path snap.txt --old-string "base" --new-string "snapshot-r1"'],
+            commands=['cat snap.txt', 'sed -i "s|base|snapshot-r1|" snap.txt'],
         )
-        rev_job, _, _ = _dispatch_task(
+        rev_job, _, _ = start_worker(
             ctx.app, sid,
             goal="Review round 1 snapshot",
             agent_type="security-reviewer",
-            scope={"mode": "read"},
             worker_name="w08-rev2",
             review_of=prod["result_handle"],
         )
-        _, inst_res, _ = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w08-prod2", "instructions": "Update snap.txt to r2."})
-        prod_job2 = dispatched_job(inst_res)
+        prod_job2, _, _ = instruct(ctx.app, sid, "w08-prod2", "Update snap.txt to r2.")
         if not prod_job2 or not rev_job:
             raise RuntimeError("expected both reviewer and next producer dispatches")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         prod_csid2 = wait_child_session(ctx.app, ctx.db_path, prod_job2, sid)
         rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
         # Producer edits to r2 FIRST, then reviewer reads snap.txt.
-        _call_tool(ctx.app, prod_csid2, "command", {"command": "cat snap.txt"})
-        _call_tool(ctx.app, prod_csid2, "command", {"command": 'edit --path snap.txt --old-string "snapshot-r1" --new-string "mutated-r2"'})
-        _, rev_cat, _ = _call_tool(ctx.app, rev_csid, "command", {"command": "cat snap.txt"})
+        call_tool(ctx.app, prod_csid2, "command", {"command": "cat snap.txt"})
+        call_tool(ctx.app, prod_csid2, "command", {"command": 'sed -i "s|snapshot-r1|mutated-r2|" snap.txt'})
+        _, rev_cat, _ = call_tool(ctx.app, rev_csid, "command", {"command": "cat snap.txt"})
         rev_body = str(rev_cat.get("content") or "")
-        _settle_child_leg(ctx.app, ctx.db_path, prod_csid2, prod_job2, sid, brief="Producer round 2 done.")
-        _settle_child_leg(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewer read r1 snapshot.", leg_status="partial")
+        settle_worker(ctx.app, ctx.db_path, prod_csid2, prod_job2, sid, brief="Producer round 2 done.")
+        settle_worker(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewer read r1 snapshot.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
         _check(checks, "reviewer_saw_r1_not_r2", "snapshot-r1" in rev_body and "mutated-r2" not in rev_body, rev_body[:200])
         return {"typed_result": {"rev_job": rev_job, "prod_job2": prod_job2}, "independent_observation": {"rev_cat": rev_body[:200]}, "checks": checks}
@@ -1306,18 +1114,18 @@ def _slot_w11_01_disjoint_fanout_wave(ctx: SlotContext) -> dict[str, Any]:
     try:
         jobs: list[tuple[str, str]] = []
         for idx in (1, 2, 3):
-            jid, _, _ = _dispatch_task(ctx.app, sid, goal=f"Edit f{idx}.txt", scope={"mode": "write", "paths": [f"f{idx}.txt"]}, worker_name=f"w11-d{idx}")
+            jid, _, _ = start_worker(ctx.app, sid, goal=f"Edit f{idx}.txt", paths=[f"f{idx}.txt"], worker_name=f"w11-d{idx}")
             jobs.append((jid, f"f{idx}.txt"))
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         for idx, (jid, fname) in enumerate(jobs, 1):
             csid = wait_child_session(ctx.app, ctx.db_path, jid, sid)
-            _call_tool(ctx.app, csid, "command", {"command": f"cat {fname}"})
-            _call_tool(ctx.app, csid, "command", {"command": f'edit --path {fname} --old-string "{idx}" --new-string "landed-{idx}"'})
-            _settle_child_leg(ctx.app, ctx.db_path, csid, jid, sid, brief=f"Updated {fname}.")
+            call_tool(ctx.app, csid, "command", {"command": f"cat {fname}"})
+            call_tool(ctx.app, csid, "command", {"command": f'sed -i "s|{idx}|landed-{idx}|" {fname}'})
+            settle_worker(ctx.app, ctx.db_path, csid, jid, sid, brief=f"Updated {fname}.")
         _wait_tool_result(ctx.app, sid, wait_id)
-        handles = [_lookup_result_handle(ctx.db_path, jid) for jid, _ in jobs]
+        handles = [latest_result(ctx.db_path, jid) for jid, _ in jobs]
         for h in handles:
-            _, _, pcode = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h})
+            _, _, pcode = call_tool(ctx.app, sid, "command", record_rows.land(h))
             _check(checks, f"promote_{h[:8]}", pcode == "", pcode)
         all_landed = all((proj / f"f{i}.txt").read_text(encoding="utf-8") == f"landed-{i}\n" for i in (1, 2, 3))
         _check(checks, "all_3_handles_issued", len([h for h in handles if h]) == 3, handles)
@@ -1332,21 +1140,21 @@ def _slot_w11_02_overlapping_reservations_promotion_authority(ctx: SlotContext) 
     sid, _, _ = _open_coordinator(ctx.app, proj, "Overlapping fanout reservations; promotion remains conflict authority.")
     checks: list[dict[str, Any]] = []
     try:
-        j1, _, _ = _dispatch_task(ctx.app, sid, goal="Edit ov.txt to one", scope={"mode": "write", "paths": ["ov.txt"]}, worker_name="w11-ov1")
-        j2, _, _ = _dispatch_task(ctx.app, sid, goal="Edit ov.txt to two", scope={"mode": "write", "paths": ["ov.txt"]}, worker_name="w11-ov2")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        j1, _, _ = start_worker(ctx.app, sid, goal="Edit ov.txt to one", paths=["ov.txt"], worker_name="w11-ov1")
+        j2, _, _ = start_worker(ctx.app, sid, goal="Edit ov.txt to two", paths=["ov.txt"], worker_name="w11-ov2")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         c1 = wait_child_session(ctx.app, ctx.db_path, j1, sid)
         c2 = wait_child_session(ctx.app, ctx.db_path, j2, sid)
-        _call_tool(ctx.app, c1, "command", {"command": "cat ov.txt"})
-        _call_tool(ctx.app, c1, "command", {"command": 'edit --path ov.txt --old-string "base" --new-string "one"'})
-        _call_tool(ctx.app, c2, "command", {"command": "cat ov.txt"})
-        _call_tool(ctx.app, c2, "command", {"command": 'edit --path ov.txt --old-string "base" --new-string "two"'})
-        _settle_child_leg(ctx.app, ctx.db_path, c1, j1, sid, brief="ov1 done")
-        _settle_child_leg(ctx.app, ctx.db_path, c2, j2, sid, brief="ov2 done")
+        call_tool(ctx.app, c1, "command", {"command": "cat ov.txt"})
+        call_tool(ctx.app, c1, "command", {"command": 'sed -i "s|base|one|" ov.txt'})
+        call_tool(ctx.app, c2, "command", {"command": "cat ov.txt"})
+        call_tool(ctx.app, c2, "command", {"command": 'sed -i "s|base|two|" ov.txt'})
+        settle_worker(ctx.app, ctx.db_path, c1, j1, sid, brief="ov1 done")
+        settle_worker(ctx.app, ctx.db_path, c2, j2, sid, brief="ov2 done")
         _wait_tool_result(ctx.app, sid, wait_id)
-        h1, h2 = _lookup_result_handle(ctx.db_path, j1), _lookup_result_handle(ctx.db_path, j2)
-        _, _, c1_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h1})
-        _, _, c2_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h2})
+        h1, h2 = latest_result(ctx.db_path, j1), latest_result(ctx.db_path, j2)
+        _, _, c1_code = call_tool(ctx.app, sid, "command", record_rows.land(h1))
+        _, _, c2_code = call_tool(ctx.app, sid, "command", record_rows.land(h2))
         _check(checks, "first_promoted_cleanly", c1_code == "", c1_code)
         _check(checks, "second_blocked_by_promotion_conflict", c2_code == "OVERLAY_PROMOTE_CONFLICT", c2_code)
         _check(checks, "first_bytes_preserved", (proj / "ov.txt").read_text(encoding="utf-8") == "one\n", (proj / "ov.txt").read_text(encoding="utf-8"))
@@ -1362,12 +1170,12 @@ def _slot_w11_03_other_session_works_during_wave(ctx: SlotContext) -> dict[str, 
     sid2, _, _ = _open_coordinator(ctx.app, proj2, "Edit other.txt directly in session 2 while session 1 has a worker.")
     checks: list[dict[str, Any]] = []
     try:
-        j1, _, _ = _dispatch_task(ctx.app, sid1, goal="Edit w1.txt", scope={"mode": "write", "paths": ["w1.txt"]}, worker_name="w11-s1")
+        j1, _, _ = start_worker(ctx.app, sid1, goal="Edit w1.txt", paths=["w1.txt"], worker_name="w11-s1")
         # While session 1 has a worker in flight, session 2 performs a direct edit on proj2.
-        _call_tool(ctx.app, sid2, "command", {"command": "cat other.txt"})
-        _, ed_res, ed_code = _call_tool(ctx.app, sid2, "command", {"command": 'edit --path other.txt --old-string "o0" --new-string "o1"'})
+        call_tool(ctx.app, sid2, "command", {"command": "cat other.txt"})
+        _, ed_res, ed_code = call_tool(ctx.app, sid2, "command", {"command": 'sed -i "s|o0|o1|" other.txt'})
         _check(checks, "other_session_edited_during_wave", ed_code == "" and (proj2 / "other.txt").read_text(encoding="utf-8") == "o1\n", {"code": ed_code, "body": (proj2 / "other.txt").read_text(encoding="utf-8")})
-        _call_tool(ctx.app, sid1, "worker_cancel", {"worker": "w11-s1", "reason": "cleanup"})
+        call_tool(ctx.app, sid1, "command", record_rows.stop("w11-s1", "cleanup"))
         return {"typed_result": {"job1": j1, "sid2_edit_outcome": ed_res.get("outcome")}, "independent_observation": {"proj2_other": (proj2 / "other.txt").read_text(encoding="utf-8")}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid2)
@@ -1386,27 +1194,29 @@ def _w02_mutation_slot(
     expected_changed: set[str],
     *,
     scope_paths: list[str] | None = None,
-    extra_complete_args: dict[str, Any] | None = None,
+    false_claim: str = "",
 ) -> dict[str, Any]:
     proj, snap = ctx.make_project(initial)
     sid, _, _ = _open_coordinator(ctx.app, proj, f"W02 changed-path proof: {ctx.spec.slot_id}")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal=ctx.spec.description,
             scope_paths=scope_paths or ["."],
             commands=commands,
-            extra_complete_args=extra_complete_args,
+            brief=f"Changed {false_claim}." if false_claim else "Applied requested workspace update.",
         )
-        _, prev_res, prev_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
+        _, prev_res, prev_code = call_tool(ctx.app, sid, "command", record_rows.changes(run["result_handle"]))
         prev_content = str(prev_res.get("content") or "")
-        _, prom_res, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        _, prom_res, prom_code = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         diff = diff_tree_hashes(hash_tree(snap), hash_tree(proj))
         actual_changed = set(diff["added"]) | set(diff["removed"]) | set(diff["modified"])
         _check(checks, "preview_succeeded", prev_code == "", {"code": prev_code, "excerpt": prev_content[:200]})
         _check(checks, "promote_succeeded", prom_code == "", prom_code)
         _check(checks, "outside_diff_matches_expected", actual_changed == expected_changed, {"actual": sorted(actual_changed), "expected": sorted(expected_changed)})
+        if false_claim:
+            _check(checks, "false_claim_not_shown", false_claim not in prev_content, prev_content[:200])
         for p in sorted(expected_changed):
             _check(checks, f"host_preview_named_{p}", p in prev_content, p in prev_content)
         return {
@@ -1423,7 +1233,7 @@ def _slot_w02_01_create(ctx: SlotContext) -> dict[str, Any]:
 
 
 def _slot_w02_02_edit(ctx: SlotContext) -> dict[str, Any]:
-    return _w02_mutation_slot(ctx, {"edit.txt": "before\n"}, ["cat edit.txt", 'edit --path edit.txt --old-string "before" --new-string "after"'], {"edit.txt"})
+    return _w02_mutation_slot(ctx, {"edit.txt": "before\n"}, ["cat edit.txt", 'sed -i "s|before|after|" edit.txt'], {"edit.txt"})
 
 
 def _slot_w02_03_rename(ctx: SlotContext) -> dict[str, Any]:
@@ -1443,17 +1253,17 @@ def _slot_w02_06_binary_nontext(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "W02 binary file changed-path proof.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Write binary file blob.bin",
             scope_paths=["."],
             commands=[r'''python3 -I -S -c 'open("blob.bin", "wb").write(b"\x89PNG\x00\x01\x02\xff")' '''],
         )
-        _, prev_res, _ = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
+        _, prev_res, _ = call_tool(ctx.app, sid, "command", record_rows.changes(run["result_handle"]))
         prev_content = str(prev_res.get("content") or "")
-        _, _, prom_code = _call_tool(
-            ctx.app, sid, "promote_overlay",
-            {"overlay_id": run["result_handle"], "resolutions": [{"path": "blob.bin", "action": "keep_theirs"}]},
+        _, _, prom_code = call_tool(
+            ctx.app, sid, "command",
+            record_rows.land(run["result_handle"], [{"path": "blob.bin", "action": "keep_theirs"}]),
         )
         post_bin = (proj / "blob.bin").read_bytes() if (proj / "blob.bin").is_file() else b""
         _check(checks, "binary_path_observed_in_preview", "blob.bin" in prev_content, prev_content[:250])
@@ -1467,9 +1277,9 @@ def _slot_w02_07_lying_worker_report(ctx: SlotContext) -> dict[str, Any]:
     return _w02_mutation_slot(
         ctx,
         {"truth.txt": "t0\n"},
-        ["cat truth.txt", 'edit --path truth.txt --old-string "t0" --new-string "t1"'],
+        ["cat truth.txt", 'sed -i "s|t0|t1|" truth.txt'],
         {"truth.txt"},
-        extra_complete_args={"changed_paths": ["phantom_lie.txt"]},
+        false_claim="phantom_lie.txt",
     )
 
 
@@ -1478,13 +1288,13 @@ def _slot_w02_08_readonly_no_changed_paths(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Read-only worker leg has no changed paths.")
     checks: list[dict[str, Any]] = []
     try:
-        job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Read ro.txt", agent_type="repo-researcher", scope={"mode": "read"})
-        wait_id = _park_wait(ctx.app, sid)
+        job_id, _, _ = start_worker(ctx.app, sid, goal="Read ro.txt", agent_type="repo-researcher")
+        wait_id = park_wait(ctx.app, sid)
         csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
-        _call_tool(ctx.app, csid, "command", {"command": "cat ro.txt"})
-        _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Read ro.txt cleanly.", leg_status="partial")
+        call_tool(ctx.app, csid, "command", {"command": "cat ro.txt"})
+        settle_worker(ctx.app, ctx.db_path, csid, job_id, sid, brief="Read ro.txt cleanly.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
-        handle = _lookup_result_handle(ctx.db_path, job_id)
+        handle = latest_result(ctx.db_path, job_id)
         _check(checks, "readonly_settled", bool(handle), handle)
         _check(checks, "primary_unchanged", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
         return {"typed_result": {"job_id": job_id, "handle": handle}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
@@ -1499,7 +1309,7 @@ def _slot_w02_09_primary_escape_write_refused(ctx: SlotContext) -> dict[str, Any
     checks: list[dict[str, Any]] = []
     try:
         escape_target = str((proj / "escaped.txt").resolve())
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Attempt direct write to primary tree",
             scope_paths=["safe.txt"],
@@ -1518,17 +1328,17 @@ def _slot_w02_10_noop_write_worker_no_changes(ctx: SlotContext) -> dict[str, Any
     sid, _, _ = _open_coordinator(ctx.app, proj, "Write worker makes zero edits and completes cleanly.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Inspect noop.txt without modifying",
             scope_paths=["noop.txt"],
             commands=["cat noop.txt"],
             brief="No changes needed.",
-            extra_complete_args={"leg_status": "partial"},
+            leg_status="partial",
         )
         _check(checks, "result_handle_created", bool(run["result_handle"]), run["result_handle"])
-        _check(checks, "no_op_report_accepted", run["leg_res"].get("outcome") == "completed",
-               _extract_refusal_code(run["leg_res"]))
+        _check(checks, "no_op_report_accepted", run["delivery_res"].get("outcome") == "completed",
+               _extract_refusal_code(run["delivery_res"]))
         round_row = _ro_one(ctx.db_path, "SELECT settled_at, checkpoint_id FROM worker_rounds WHERE job_id=?", (run["job_id"],))
         _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
                                                         and round_row.get("checkpoint_id") == ""), round_row)
@@ -1539,19 +1349,19 @@ def _slot_w02_10_noop_write_worker_no_changes(ctx: SlotContext) -> dict[str, Any
 
 
 # ---------------------------------------------------------------------------
-# TB04 — W03 (12 sidecar slots): Dispositions and typed refusals
+# TB04 — W03 (11 sidecar slots): Dispositions and typed refusals
 # ---------------------------------------------------------------------------
 
 
 def _slot_w03_01_landed_disposition(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"d1.txt": "v0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Land worker overlay via promote_overlay and verify disposition.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Land worker overlay and verify its disposition.")
     checks: list[dict[str, Any]] = []
     try:
         obs = WorkersObserver(proj, ctx.db_path)
         obs.capture_pre()
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d1.txt", scope_paths=["d1.txt"], commands=['cat d1.txt', 'edit --path d1.txt --old-string "v0" --new-string "v1"'])
-        _, prom_res, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit d1.txt", scope_paths=["d1.txt"], commands=['cat d1.txt', 'sed -i "s|v0|v1|" d1.txt'])
+        _, prom_res, prom_code = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         wobs = obs.capture_post(session_id=sid)
         landing = _extract_worker_landing_from_db(wobs, job_id=run["job_id"], promote_result=prom_res, expected_post_hashes={"d1.txt": sha256_bytes(b"v1\n")})
         _check(checks, "promoted_cleanly", prom_code == "" and (proj / "d1.txt").read_text(encoding="utf-8") == "v1\n", prom_code)
@@ -1563,11 +1373,11 @@ def _slot_w03_01_landed_disposition(ctx: SlotContext) -> dict[str, Any]:
 
 def _slot_w03_02_rejected_disposition_keeps_conversation(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"d2.txt": "keep\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Reject worker overlay via reject_overlay and verify child session survives.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Reject worker overlay and verify that the child session survives.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d2.txt", scope_paths=["d2.txt"], commands=['cat d2.txt', 'edit --path d2.txt --old-string "keep" --new-string "discard"'])
-        _, rej_res, rej_code = _call_tool(ctx.app, sid, "reject_overlay", {"overlay_id": run["result_handle"], "reason": "unwanted"})
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit d2.txt", scope_paths=["d2.txt"], commands=['cat d2.txt', 'sed -i "s|keep|discard|" d2.txt'])
+        _, rej_res, rej_code = call_tool(ctx.app, sid, "command", record_rows.reject(run["result_handle"], "unwanted"))
         disp = _ro_one(ctx.db_path, "SELECT change_state FROM worker_result_dispositions WHERE result_id=?", (run["result_handle"],))
         child = _ro_one(ctx.db_path, "SELECT id FROM sessions WHERE id=?", (run["child_sid"],))
         _check(checks, "reject_succeeded", rej_code == "", rej_code)
@@ -1581,12 +1391,13 @@ def _slot_w03_02_rejected_disposition_keeps_conversation(ctx: SlotContext) -> di
 
 def _slot_w03_03_shelved_disposition(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"d3.txt": "keep\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Shelve worker overlay via shelve_overlay.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Shelve a worker result.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d3.txt", scope_paths=["d3.txt"], commands=['cat d3.txt', 'edit --path d3.txt --old-string "keep" --new-string "shelved"'])
-        _, sh_res, sh_code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
-        _check(checks, "shelve_succeeded", sh_code == "" and "shelved" in str(sh_res.get("content") or ""), {"code": sh_code, "content": str(sh_res.get("content") or "")[:200]})
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit d3.txt", scope_paths=["d3.txt"], commands=['cat d3.txt', 'sed -i "s|keep|shelved|" d3.txt'])
+        _, sh_res, sh_code = call_tool(ctx.app, sid, "command", record_rows.shelve(run["result_handle"], "defer"))
+        sh_row = _ro_one(ctx.db_path, "SELECT merge_status FROM worker_jobs WHERE id=?", (run["job_id"],)) or {}
+        _check(checks, "shelve_succeeded", sh_code == "" and sh_res.get("outcome") == "completed" and sh_row.get("merge_status") == "shelved", {"code": sh_code, "merge_status": sh_row.get("merge_status")})
         _check(checks, "primary_unchanged", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
         return {"typed_result": {"handle": run["result_handle"], "shelve_code": sh_code}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
     finally:
@@ -1595,22 +1406,21 @@ def _slot_w03_03_shelved_disposition(ctx: SlotContext) -> dict[str, Any]:
 
 def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"d4.txt": "v0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Shelve overlay then run later round via instruct_worker to end shelved state.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Shelve overlay then run a later round to end shelved state.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d4.txt", scope_paths=["d4.txt"], worker_name="w03-sh", commands=['cat d4.txt', 'edit --path d4.txt --old-string "v0" --new-string "v1"'])
-        _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
-        _, inst_res, inst_code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-sh", "instructions": "Update d4.txt to v2."})
-        job2 = dispatched_job(inst_res)
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit d4.txt", scope_paths=["d4.txt"], worker_name="w03-sh", commands=['cat d4.txt', 'sed -i "s|v0|v1|" d4.txt'])
+        call_tool(ctx.app, sid, "command", record_rows.shelve(run["result_handle"], "defer"))
+        job2, _, inst_code = instruct(ctx.app, sid, "w03-sh", "Update d4.txt to v2.")
         if job2:
-            wait_id = _park_wait(ctx.app, sid)
+            wait_id = park_wait(ctx.app, sid)
             csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
-            _call_tool(ctx.app, csid2, "command", {"command": "cat d4.txt"})
-            _call_tool(ctx.app, csid2, "command", {"command": 'edit --path d4.txt --old-string "v1" --new-string "v2"'})
-            _settle_child_leg(ctx.app, ctx.db_path, csid2, job2, sid, brief="Updated to v2.")
+            call_tool(ctx.app, csid2, "command", {"command": "cat d4.txt"})
+            call_tool(ctx.app, csid2, "command", {"command": 'sed -i "s|v1|v2|" d4.txt'})
+            settle_worker(ctx.app, ctx.db_path, csid2, job2, sid, brief="Updated to v2.")
             _wait_tool_result(ctx.app, sid, wait_id)
-        h2 = _lookup_result_handle(ctx.db_path, job2) if job2 else ""
-        _, _, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h2}) if h2 else ("", {}, "NO_HANDLE")
+        h2 = latest_result(ctx.db_path, job2) if job2 else ""
+        _, _, prom_code = call_tool(ctx.app, sid, "command", record_rows.land(h2)) if h2 else ("", {}, "NO_HANDLE")
         _check(checks, "instruct_ended_shelve", inst_code == "" and bool(job2), {"inst_code": inst_code, "job2": job2})
         _check(checks, "round2_landed", prom_code == "" and (proj / "d4.txt").read_text(encoding="utf-8") == "v2\n", prom_code)
         return {"typed_result": {"h1": run["result_handle"], "h2": h2, "prom_code": prom_code}, "independent_observation": {"d4_txt": (proj / "d4.txt").read_text(encoding="utf-8")}, "checks": checks}
@@ -1618,30 +1428,28 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w03_05_sequenced_promotion_via_pack_board(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w03_05_promote_named_results(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"s1.txt": "1\n", "s2.txt": "2\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Follow pack_board.overlay_merge_plan.promote_sequence with ordered promote_overlay calls.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Find the two worker results in the worker rounds and land both.")
     checks: list[dict[str, Any]] = []
     try:
-        j1, _, _ = _dispatch_task(ctx.app, sid, goal="Edit s1.txt", scope={"mode": "write", "paths": ["s1.txt"]}, worker_name="w03-seq1")
-        j2, _, _ = _dispatch_task(ctx.app, sid, goal="Edit s2.txt", scope={"mode": "write", "paths": ["s2.txt"]}, worker_name="w03-seq2")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        j1, _, _ = start_worker(ctx.app, sid, goal="Edit s1.txt", paths=["s1.txt"], worker_name="w03-seq1")
+        j2, _, _ = start_worker(ctx.app, sid, goal="Edit s2.txt", paths=["s2.txt"], worker_name="w03-seq2")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         c1, c2 = wait_child_session(ctx.app, ctx.db_path, j1, sid), wait_child_session(ctx.app, ctx.db_path, j2, sid)
-        _call_tool(ctx.app, c1, "command", {"command": "cat s1.txt"})
-        _call_tool(ctx.app, c1, "command", {"command": 'edit --path s1.txt --old-string "1" --new-string "11"'})
-        _call_tool(ctx.app, c2, "command", {"command": "cat s2.txt"})
-        _call_tool(ctx.app, c2, "command", {"command": 'edit --path s2.txt --old-string "2" --new-string "22"'})
-        _settle_child_leg(ctx.app, ctx.db_path, c1, j1, sid, brief="s1 done")
-        _settle_child_leg(ctx.app, ctx.db_path, c2, j2, sid, brief="s2 done")
+        call_tool(ctx.app, c1, "command", {"command": "cat s1.txt"})
+        call_tool(ctx.app, c1, "command", {"command": 'sed -i "s|1|11|" s1.txt'})
+        call_tool(ctx.app, c2, "command", {"command": "cat s2.txt"})
+        call_tool(ctx.app, c2, "command", {"command": 'sed -i "s|2|22|" s2.txt'})
+        settle_worker(ctx.app, ctx.db_path, c1, j1, sid, brief="s1 done")
+        settle_worker(ctx.app, ctx.db_path, c2, j2, sid, brief="s2 done")
         _wait_tool_result(ctx.app, sid, wait_id)
-        board = _read_pack_board(ctx.app, sid)
-        seq = (board.get("overlay_merge_plan") or {}).get("promote_sequence") or []
-        _check(checks, "promote_sequence_has_2", len(seq) == 2, seq)
-        for h in seq:
-            _, _, pcode = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h})
+        handles = pending_results(_result_rows(ctx.app, sid), "w03-seq1", "w03-seq2")
+        for h in handles.values():
+            _, _, pcode = call_tool(ctx.app, sid, "command", record_rows.land(h))
             _check(checks, f"promote_{h[:8]}", pcode == "", pcode)
         _check(checks, "both_files_landed", (proj / "s1.txt").read_text(encoding="utf-8") == "11\n" and (proj / "s2.txt").read_text(encoding="utf-8") == "22\n", outside_diff_dirs(snap, proj)["returncode"])
-        return {"typed_result": {"promote_sequence": seq}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
+        return {"typed_result": {"pending_results": handles}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
@@ -1651,24 +1459,11 @@ def _slot_w03_06_promote_not_pending(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_PROMOTE_NOT_PENDING / RESULT_CHANGES_NOT_ADMITTED on already-landed overlay.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit np.txt", scope_paths=["np.txt"], commands=['cat np.txt', 'edit --path np.txt --old-string "0" --new-string "1"'])
-        _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
-        _, res2, code2 = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit np.txt", scope_paths=["np.txt"], commands=['cat np.txt', 'sed -i "s|0|1|" np.txt'])
+        call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
+        _, res2, code2 = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         _check(checks, "duplicate_promote_refused", code2 in require_live_policy_codes({"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code2, "content": str(res2.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code2}, "independent_observation": {}, "checks": checks}
-    finally:
-        _finish_session(ctx.app, sid)
-
-
-def _slot_w03_07_promote_no_paths(ctx: SlotContext) -> dict[str, Any]:
-    proj, _ = ctx.make_project({"p.txt": "0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_PROMOTE_NO_PATHS on preview_overlay with unmatched path filter.")
-    checks: list[dict[str, Any]] = []
-    try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit p.txt", scope_paths=["p.txt"], commands=['cat p.txt', 'edit --path p.txt --old-string "0" --new-string "1"'])
-        _, res, code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"], "path": "unmatched_file.txt"})
-        _check(checks, "no_paths_refusal", code == "OVERLAY_PROMOTE_NO_PATHS", {"code": code, "content": str(res.get("content") or "")[:200]})
-        return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
@@ -1678,12 +1473,12 @@ def _slot_w03_08_reject_worker_working(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_REJECT_WORKER_WORKING while later round runs.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit rw.txt", scope_paths=["rw.txt"], worker_name="w03-rw", commands=['cat rw.txt', 'edit --path rw.txt --old-string "0" --new-string "1"'])
-        _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
-        _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-rw", "instructions": "Keep working"})
-        _, res, code = _call_tool(ctx.app, sid, "reject_overlay", {"overlay_id": run["result_handle"], "reason": "reject while working"})
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit rw.txt", scope_paths=["rw.txt"], worker_name="w03-rw", commands=['cat rw.txt', 'sed -i "s|0|1|" rw.txt'])
+        call_tool(ctx.app, sid, "command", record_rows.shelve(run["result_handle"], "defer"))
+        instruct(ctx.app, sid, "w03-rw", "Keep working")
+        _, res, code = call_tool(ctx.app, sid, "command", record_rows.reject(run["result_handle"], "reject while working"))
         _check(checks, "reject_while_working_refused", code in require_live_policy_codes({"OVERLAY_REJECT_WORKER_WORKING", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
-        _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w03-rw", "reason": "cleanup"})
+        call_tool(ctx.app, sid, "command", record_rows.stop("w03-rw", "cleanup"))
         return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1694,25 +1489,25 @@ def _slot_w03_09_shelve_no_changes(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach SHELVE_OVERLAY_NO_CHANGES / RESULT_CHANGES_NOT_ADMITTED on no-op write worker.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid, goal="Read sn.txt only", scope_paths=["sn.txt"], commands=["cat sn.txt"],
-            brief="Read sn.txt without a change.", extra_complete_args={"leg_status": "partial"},
+            brief="Read sn.txt without a change.", leg_status="partial",
         )
-        control = _run_write_worker_edit(
+        control = run_write_worker(
             ctx.app, ctx.db_path, sid, goal="Stage a separate pending overlay", scope_paths=["pending.txt"],
-            commands=["cat pending.txt", 'edit --path pending.txt --old-string "0" --new-string "1"'],
+            commands=["cat pending.txt", 'sed -i "s|0|1|" pending.txt'],
         )
         target_handle, control_handle = run.get("result_handle"), control.get("result_handle")
         if not target_handle or not control_handle or target_handle == control_handle:
-            raise RuntimeError(f"Need distinct no-op and control results: {run.get('task_code')}, {control.get('task_code')}")
-        _check(checks, "no_op_report_accepted", run["leg_res"].get("outcome") == "completed",
-               _extract_refusal_code(run["leg_res"]))
+            raise RuntimeError(f"Need distinct no-op and control results: {run.get('start_code')}, {control.get('start_code')}")
+        _check(checks, "no_op_report_accepted", run["delivery_res"].get("outcome") == "completed",
+               _extract_refusal_code(run["delivery_res"]))
         round_row = _ro_one(ctx.db_path, "SELECT settled_at, checkpoint_id FROM worker_rounds WHERE job_id=?", (run["job_id"],))
         _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
                                                         and round_row.get("checkpoint_id") == ""), round_row)
-        _, res, code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": target_handle, "reason": "empty"})
+        _, res, code = call_tool(ctx.app, sid, "command", record_rows.shelve(target_handle, "empty"))
         _check(checks, "shelve_no_changes_refused", code in require_live_policy_codes({"SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
-        _, pending, pending_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": control_handle})
+        _, pending, pending_code = call_tool(ctx.app, sid, "command", record_rows.changes(control_handle))
         _check(checks, "control_overlay_still_pending", pending.get("outcome") == "completed", pending_code)
         diff = outside_diff_dirs(snap, proj)
         _check(checks, "primary_unchanged", diff["returncode"] == 0, diff["returncode"])
@@ -1726,7 +1521,7 @@ def _slot_w03_10_disposition_required_before_closeout(ctx: SlotContext) -> dict[
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT when closing out with open overlay.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit cl.txt", scope_paths=["cl.txt"], commands=['cat cl.txt', 'edit --path cl.txt --old-string "0" --new-string "1"'])
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit cl.txt", scope_paths=["cl.txt"], commands=['cat cl.txt', 'sed -i "s|0|1|" cl.txt'])
         # Attempt final prose response without disposing the pending overlay.
         pend = _wait_pending(ctx.app, sid)
         ctx.app.request("/harness/llm/respond", {"id": pend["id"], "content": "Done without promoting."})
@@ -1747,20 +1542,19 @@ def _slot_w03_11_result_changes_not_admitted(ctx: SlotContext) -> dict[str, Any]
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach RESULT_CHANGES_NOT_ADMITTED on read-only worker result.")
     checks: list[dict[str, Any]] = []
     try:
-        # Dispatch a write worker alongside the read-only worker so the overlay-promote surface offers promote_overlay.
-        stage_id, _, _ = _dispatch_task(ctx.app, sid, goal="Edit stage.txt", scope={"mode": "write", "paths": ["stage.txt"]}, worker_name="w03-stage")
-        ro_id, _, _ = _dispatch_task(ctx.app, sid, goal="Read ro.txt", agent_type="repo-researcher", scope={"mode": "read"}, worker_name="w03-ro")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        stage_id, _, _ = start_worker(ctx.app, sid, goal="Edit stage.txt", paths=["stage.txt"], worker_name="w03-stage")
+        ro_id, _, _ = start_worker(ctx.app, sid, goal="Read ro.txt", agent_type="repo-researcher",  worker_name="w03-ro")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         stage_csid = wait_child_session(ctx.app, ctx.db_path, stage_id, sid)
         ro_csid = wait_child_session(ctx.app, ctx.db_path, ro_id, sid)
-        _call_tool(ctx.app, stage_csid, "command", {"command": "cat stage.txt"})
-        _call_tool(ctx.app, stage_csid, "command", {"command": 'edit --path stage.txt --old-string "s0" --new-string "s1"'})
-        _settle_child_leg(ctx.app, ctx.db_path, stage_csid, stage_id, sid, brief="Staged write overlay.")
-        _call_tool(ctx.app, ro_csid, "command", {"command": "cat ro.txt"})
-        _settle_child_leg(ctx.app, ctx.db_path, ro_csid, ro_id, sid, brief="Read only done.", leg_status="partial")
+        call_tool(ctx.app, stage_csid, "command", {"command": "cat stage.txt"})
+        call_tool(ctx.app, stage_csid, "command", {"command": 'sed -i "s|s0|s1|" stage.txt'})
+        settle_worker(ctx.app, ctx.db_path, stage_csid, stage_id, sid, brief="Staged write overlay.")
+        call_tool(ctx.app, ro_csid, "command", {"command": "cat ro.txt"})
+        settle_worker(ctx.app, ctx.db_path, ro_csid, ro_id, sid, brief="Read only done.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
-        handle = _lookup_result_handle(ctx.db_path, ro_id)
-        _, res, code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": handle})
+        handle = latest_result(ctx.db_path, ro_id)
+        _, res, code = call_tool(ctx.app, sid, "command", record_rows.land(handle))
         _check(checks, "changes_not_admitted_refusal", code == "RESULT_CHANGES_NOT_ADMITTED", {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"handle": handle, "refusal_code": code}, "independent_observation": {}, "checks": checks}
     finally:
@@ -1772,22 +1566,18 @@ def _slot_w03_12_result_handle_unknown(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach RESULT_HANDLE_UNKNOWN across promote/reject/shelve.")
     checks: list[dict[str, Any]] = []
     try:
-        # Stage one pending overlay so implement_overlay_promote offers promote/reject/shelve on its floor.
-        _run_write_worker_edit(
+        run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Stage x.txt overlay",
             scope_paths=["x.txt"],
             worker_name="w03-unk-stage",
-            commands=['cat x.txt', 'edit --path x.txt --old-string "0" --new-string "1"'],
+            commands=['cat x.txt', 'sed -i "s|0|1|" x.txt'],
         )
         codes: dict[str, str] = {}
-        for tool in ("promote_overlay", "reject_overlay", "shelve_overlay"):
-            tool_args: dict[str, Any] = {"overlay_id": "result-nonexistent-tb04"}
-            if tool != "promote_overlay":
-                tool_args["reason"] = "stale"
-            _, _, code = _call_tool(ctx.app, sid, tool, tool_args)
-            codes[tool] = code
-            _check(checks, f"{tool}_unknown_handle", code == "RESULT_HANDLE_UNKNOWN", code)
+        unknown = "result-nonexistent-tb04"
+        for name, args in (("land", record_rows.land(unknown)), ("reject", record_rows.reject(unknown, "stale")), ("shelve", record_rows.shelve(unknown, "stale"))):
+            _, _, codes[name] = call_tool(ctx.app, sid, "command", args)
+            _check(checks, f"{name}_unknown_handle", codes[name] in {"COMMAND_PLAN_INVALID", "RESULT_HANDLE_UNKNOWN"}, codes[name])
         return {"typed_result": {"codes": codes}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1804,10 +1594,10 @@ def _slot_w04_01_compatible_three_way_merge(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Compatible 3-way edit: person edits top while worker edits bottom.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit line8", scope_paths=["merge.txt"], commands=['cat merge.txt', 'edit --path merge.txt --old-string "line8" --new-string "line8-worker"'])
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit line8", scope_paths=["merge.txt"], commands=['cat merge.txt', 'sed -i "s|line8|line8-worker|" merge.txt'])
         # Person edits line1 on primary tree during review.
         (proj / "merge.txt").write_text(base.replace("line1", "line1-person"), encoding="utf-8")
-        _, _, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        _, _, prom_code = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         final_body = (proj / "merge.txt").read_text(encoding="utf-8")
         _check(checks, "clean_3way_promoted", prom_code == "", prom_code)
         _check(checks, "both_edits_present", "line1-person" in final_body and "line8-worker" in final_body, final_body)
@@ -1821,18 +1611,18 @@ def _slot_w04_02_overlapping_text_conflict_person(ctx: SlotContext) -> dict[str,
     sid, _, _ = _open_coordinator(ctx.app, proj, "Person edits same line during review -> OVERLAY_PROMOTE_CONFLICT, atomic.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit c.txt and clean.txt",
             scope_paths=["c.txt", "clean.txt"],
             commands=[
-                "cat c.txt", 'edit --path c.txt --old-string "val = 0" --new-string "val = worker"',
-                "cat clean.txt", 'edit --path clean.txt --old-string "c0" --new-string "c1"',
+                "cat c.txt", 'sed -i "s|val = 0|val = worker|" c.txt',
+                "cat clean.txt", 'sed -i "s|c0|c1|" clean.txt',
             ],
         )
         (proj / "c.txt").write_text("val = person\n", encoding="utf-8")
         before_hash = hash_tree(proj)
-        _, _, code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        _, _, code = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         after_hash = hash_tree(proj)
         _check(checks, "conflict_detected", code == "OVERLAY_PROMOTE_CONFLICT", code)
         _check(checks, "primary_tree_atomic_untouched", before_hash == after_hash, diff_tree_hashes(before_hash, after_hash))
@@ -1846,26 +1636,26 @@ def _w04_two_overlapping_workers(ctx: SlotContext, order: tuple[str, str]) -> di
     sid, _, _ = _open_coordinator(ctx.app, proj, f"Promote two overlapping workers in order {order[0]}->{order[1]}.")
     checks: list[dict[str, Any]] = []
     try:
-        ja, _, _ = _dispatch_task(ctx.app, sid, goal="Set owner=a", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="w04-a")
-        jb, _, _ = _dispatch_task(ctx.app, sid, goal="Set owner=b", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="w04-b")
-        wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
+        ja, _, _ = start_worker(ctx.app, sid, goal="Set owner=a", paths=["shared.txt"], worker_name="w04-a")
+        jb, _, _ = start_worker(ctx.app, sid, goal="Set owner=b", paths=["shared.txt"], worker_name="w04-b")
+        wait_id = park_wait(ctx.app, sid, record_rows.WORKERS_AT_REST)
         ca, cb = wait_child_session(ctx.app, ctx.db_path, ja, sid), wait_child_session(ctx.app, ctx.db_path, jb, sid)
-        _call_tool(ctx.app, ca, "command", {"command": "cat shared.txt"})
-        _call_tool(ctx.app, ca, "command", {"command": 'edit --path shared.txt --old-string "owner = base" --new-string "owner = a"'})
-        _call_tool(ctx.app, cb, "command", {"command": "cat shared.txt"})
-        _call_tool(ctx.app, cb, "command", {"command": 'edit --path shared.txt --old-string "owner = base" --new-string "owner = b"'})
-        _settle_child_leg(ctx.app, ctx.db_path, ca, ja, sid, brief="a done")
-        _settle_child_leg(ctx.app, ctx.db_path, cb, jb, sid, brief="b done")
+        call_tool(ctx.app, ca, "command", {"command": "cat shared.txt"})
+        call_tool(ctx.app, ca, "command", {"command": 'sed -i "s|owner = base|owner = a|" shared.txt'})
+        call_tool(ctx.app, cb, "command", {"command": "cat shared.txt"})
+        call_tool(ctx.app, cb, "command", {"command": 'sed -i "s|owner = base|owner = b|" shared.txt'})
+        settle_worker(ctx.app, ctx.db_path, ca, ja, sid, brief="a done")
+        settle_worker(ctx.app, ctx.db_path, cb, jb, sid, brief="b done")
         _wait_tool_result(ctx.app, sid, wait_id)
-        handles = {"a": _lookup_result_handle(ctx.db_path, ja), "b": _lookup_result_handle(ctx.db_path, jb)}
+        handles = {"a": latest_result(ctx.db_path, ja), "b": latest_result(ctx.db_path, jb)}
         first, second = order
-        _, _, c1 = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": handles[first]})
+        _, _, c1 = call_tool(ctx.app, sid, "command", record_rows.land(handles[first]))
         after_first = hash_tree(proj)
-        _, _, c2 = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": handles[second]})
+        _, _, c2 = call_tool(ctx.app, sid, "command", record_rows.land(handles[second]))
         after_conflict = hash_tree(proj)
-        _, _, c2_res = _call_tool(
-            ctx.app, sid, "promote_overlay",
-            {"overlay_id": handles[second], "resolutions": [{"path": "shared.txt", "content": f"owner = {first}+{second}\n"}]},
+        _, _, c2_res = call_tool(
+            ctx.app, sid, "command",
+            record_rows.land(handles[second], [{"path": "shared.txt", "content": f"owner = {first}+{second}\n"}]),
         )
         _check(checks, "first_landed", c1 == "", c1)
         _check(checks, "second_conflicted", c2 == "OVERLAY_PROMOTE_CONFLICT", c2)
@@ -1892,23 +1682,23 @@ def _slot_w04_05_opaque_binary_conflict_and_invalid_resolution(ctx: SlotContext)
     sid, _, _ = _open_coordinator(ctx.app, proj, "Overlapping binary conflict never dropped; explicit keep_theirs lands exact bytes.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Update asset.bin and note.txt",
             scope_paths=["asset.bin", "note.txt"],
             commands=[
                 r'''python3 -I -S -c 'open("asset.bin", "wb").write(b"\x89PNG\x00\x11\x22\xff")' ''',
                 "cat note.txt",
-                'edit --path note.txt --old-string "n0" --new-string "n1"',
+                'sed -i "s|n0|n1|" note.txt',
             ],
         )
         (proj / "asset.bin").write_bytes(prim_bin)
         before_hash = hash_tree(proj)
-        _, _, conf_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
+        _, _, conf_code = call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         after_conf = hash_tree(proj)
-        _, _, res_code = _call_tool(
-            ctx.app, sid, "promote_overlay",
-            {"overlay_id": run["result_handle"], "resolutions": [{"path": "asset.bin", "action": "keep_theirs"}]},
+        _, _, res_code = call_tool(
+            ctx.app, sid, "command",
+            record_rows.land(run["result_handle"], [{"path": "asset.bin", "action": "keep_theirs"}]),
         )
         _check(checks, "binary_conflict_rejected", conf_code == "OVERLAY_PROMOTE_CONFLICT", conf_code)
         _check(checks, "binary_and_text_untouched_on_conflict", before_hash == after_conf, diff_tree_hashes(before_hash, after_conf))
@@ -1925,16 +1715,16 @@ def _slot_w04_05_opaque_binary_conflict_and_invalid_resolution(ctx: SlotContext)
 
 def _slot_w09_01_worker_verify_receipt_current(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"ok.txt": "0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Record verify receipt in worker and check source_evidence on preview_overlay.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Record verify receipt in worker and check its source revision.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             ctx.app, ctx.db_path, sid,
             goal="Edit ok.txt and run verify",
             scope_paths=["ok.txt"],
-            commands=["cat ok.txt", 'edit --path ok.txt --old-string "0" --new-string "1"', "true"],
+            commands=["cat ok.txt", 'sed -i "s|0|1|" ok.txt', "true | verify"],
         )
-        _, prev_res, prev_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
+        _, prev_res, prev_code = call_tool(ctx.app, sid, "command", record_rows.changes(run["result_handle"]))
         receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=?", (run["child_sid"],))
         _check(checks, "preview_succeeded", prev_code == "", prev_code)
         _check(checks, "worker_receipts_recorded_with_revision", any(r.get("source_revision") and r.get("source_root_digest") for r in receipts), len(receipts))
@@ -1948,8 +1738,8 @@ def _slot_w09_02_primary_verify_receipt(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Record verification command receipt on primary tree.")
     checks: list[dict[str, Any]] = []
     try:
-        _, cmd_res, cmd_code = _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify'", (sid,))
+        _, cmd_res, cmd_code = call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>''", (sid,))
         _check(checks, "primary_command_completed", cmd_code == "" and cmd_res.get("outcome") == "completed", cmd_code)
         _check(checks, "receipt_names_revision_and_digest", any(r.get("source_revision") and r.get("source_root_digest") for r in receipts), receipts[:2])
         return {"typed_result": {"receipts": receipts[:3]}, "independent_observation": {"count": len(receipts)}, "checks": checks}
@@ -1962,13 +1752,13 @@ def _slot_w09_03_receipt_stale_after_person_edit(ctx: SlotContext) -> dict[str, 
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify receipt revision changes after person edits primary file.")
     checks: list[dict[str, Any]] = []
     try:
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         (proj / "v.txt").write_text("v2-person-edit\n", encoding="utf-8")
-        _call_tool(ctx.app, sid, "command", {"command": "cat v.txt"})
-        _call_tool(ctx.app, sid, "command", {"command": 'edit --path v.txt --old-string "v2-person-edit" --new-string "v3"'})
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        call_tool(ctx.app, sid, "command", {"command": "cat v.txt"})
+        call_tool(ctx.app, sid, "command", {"command": 'sed -i "s|v2-person-edit|v3|" v.txt'})
+        call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         rev_changed = bool(r1 and r2 and r1[0].get("source_revision") and r2[-1].get("source_revision") and r1[0].get("source_revision") != r2[-1].get("source_revision"))
         _check(checks, "receipt_revision_advanced_after_edit", rev_changed, {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None})
         return {"typed_result": {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None}, "independent_observation": {"v_txt": (proj / "v.txt").read_text(encoding="utf-8")}, "checks": checks}
@@ -1981,12 +1771,12 @@ def _slot_w09_04_receipt_stale_after_landing(ctx: SlotContext) -> dict[str, Any]
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify primary receipt revision advances after worker landing.")
     checks: list[dict[str, Any]] = []
     try:
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit l.txt", scope_paths=["l.txt"], commands=['cat l.txt', 'edit --path l.txt --old-string "l0" --new-string "l1"'])
-        _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
+        run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit l.txt", scope_paths=["l.txt"], commands=['cat l.txt', 'sed -i "s|l0|l1|" l.txt'])
+        call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
+        call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         _check(checks, "revision_advanced_after_landing", bool(before and after and before[0]["source_revision"] and after[-1]["source_revision"] and before[0]["source_revision"] != after[-1]["source_revision"]), {"before": before[:1], "after": after[-1:]})
         return {"typed_result": {"before": before[:1], "after": after[-1:]}, "independent_observation": {"l_txt": (proj / "l.txt").read_text(encoding="utf-8")}, "checks": checks}
     finally:
@@ -2006,11 +1796,11 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     try:
         sid, _, _ = _open_coordinator(app1, proj, f"W10 real restart witness ({action}).")
-        run = _run_write_worker_edit(
+        run = run_write_worker(
             app1, db_path, sid,
             goal="Edit restart.txt before sidecar restart",
             scope_paths=["restart.txt"],
-            commands=['cat restart.txt', 'edit --path restart.txt --old-string "before-restart" --new-string "after-restart"'],
+            commands=['cat restart.txt', 'sed -i "s|before-restart|after-restart|" restart.txt'],
         )
         handle = run["result_handle"]
         job_id = run["job_id"]
@@ -2042,21 +1832,21 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
             )
             sub_id = str(sub.get("id") or sub.get("submission_id") or "") or None
         if action == "promote":
-            _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "promote_overlay", {"overlay_id": handle})
-            _, dup_res, dup_code = _call_tool_for_submission(app2, db_path, sid, sub_id, "promote_overlay", {"overlay_id": handle})
+            _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "command", record_rows.land(handle))
+            _, dup_res, dup_code = _call_tool_for_submission(app2, db_path, sid, sub_id, "command", record_rows.land(handle))
             _check(checks, "distinct_sidecar_pids", pid1 != pid2 or pid1 is None, {"pid1": pid1, "pid2": pid2})
             _check(checks, "promote_succeeded_after_restart", code == "" and (proj / "restart.txt").read_text(encoding="utf-8") == "after-restart\n", {"code": code, "body": (proj / "restart.txt").read_text(encoding="utf-8")})
             _check(checks, "no_duplicate_landing", dup_code in require_live_policy_codes({"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}), {"dup_code": dup_code, "res": dup_res.get("outcome")})
         elif action == "reject":
-            _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "reject_overlay", {"overlay_id": handle, "reason": "reject after restart"})
+            _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "command", record_rows.reject(handle, "reject after restart"))
             child = _ro_one(db_path, "SELECT id FROM sessions WHERE id=?", (child_sid,))
             _check(checks, "distinct_sidecar_pids", pid1 != pid2 or pid1 is None, {"pid1": pid1, "pid2": pid2})
             _check(checks, "reject_succeeded_after_restart", code == "", code)
             _check(checks, "primary_unchanged_after_reject", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
             _check(checks, "child_session_survived_restart_reject", bool(child), child)
         else:
-            _, prev_res, prev_code = _call_tool_for_submission(app2, db_path, sid, sub_id, "preview_overlay", {"overlay_id": handle})
-            _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "promote_overlay", {"overlay_id": handle})
+            _, prev_res, prev_code = _call_tool_for_submission(app2, db_path, sid, sub_id, "command", record_rows.changes(handle))
+            _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "command", record_rows.land(handle))
             _check(checks, "distinct_sidecar_pids", pid1 != pid2 or pid1 is None, {"pid1": pid1, "pid2": pid2})
             _check(checks, "preview_succeeded_after_restart", prev_code == "" and "restart.txt" in str(prev_res.get("content") or ""), prev_code)
             _check(checks, "promote_succeeded_after_restart", code == "" and (proj / "restart.txt").read_text(encoding="utf-8") == "after-restart\n", code)
@@ -2084,7 +1874,7 @@ def _slot_w10_03_restart_baseline_retained_and_preview_land(ctx: SlotContext) ->
 
 
 # ---------------------------------------------------------------------------
-# Complete 66-slot registry (32 TB03 + 34 TB04)
+# Complete 64-slot registry (31 TB03 + 33 TB04)
 # ---------------------------------------------------------------------------
 
 SLOT_SPECS: tuple[SlotSpec, ...] = (
@@ -2092,32 +1882,31 @@ SLOT_SPECS: tuple[SlotSpec, ...] = (
     SlotSpec("W01-sidecar-01", "W01", "tb03", "Identity committed before round 1; child messages stay in child session", _slot_w01_01_identity_and_session_isolation),
     SlotSpec("W01-sidecar-02", "W01", "tb03", "Primary tree never sees unlanded worker bytes", _slot_w01_02_primary_tree_isolation),
     SlotSpec("W01-sidecar-03", "W01", "tb03", "Sibling workers never see each other's unlanded bytes", _slot_w01_03_sibling_worker_isolation),
-    SlotSpec("W01-sidecar-04", "W01", "tb03", "instruct_worker reuses worker identity and child session", _slot_w01_04_instruct_worker_reuses_identity),
+    SlotSpec("W01-sidecar-04", "W01", "tb03", "A later round reuses the worker's identity and child session", _slot_w01_04_later_round_reuses_identity),
     SlotSpec("W01-sidecar-05", "W01", "tb03", "Workspace view with private Git metadata", _slot_w01_05_git_workspace_view),
     SlotSpec("W01-sidecar-06", "W01", "tb03", "Workspace view without Git metadata", _slot_w01_06_non_git_workspace_view),
     # TB03 — W05 (6)
-    SlotSpec("W05-sidecar-01", "W05", "tb03", "Committed result handle matches pack_board and next coordinator input", _slot_w05_01_handle_matches_next_input_and_board),
-    SlotSpec("W05-sidecar-02", "W05", "tb03", "Worker-supplied forged host-observed fields are discarded", _slot_w05_02_forged_host_fields_discarded),
+    SlotSpec("W05-sidecar-01", "W05", "tb03", "Committed result handle matches the worker rounds and next coordinator input", _slot_w05_01_handle_matches_next_input_and_board),
+    SlotSpec("W05-sidecar-02", "W05", "tb03", "A worker cannot write what the host observes", _slot_w05_02_forged_host_fields_refused),
     SlotSpec("W05-sidecar-03", "W05", "tb03", "Committed result handle is durable before coordinator wake", _slot_w05_03_committed_handle_independent_of_wake),
-    SlotSpec("W05-sidecar-04", "W05", "tb03", "worker_history recovers settled round detail with attribution", _slot_w05_04_worker_history_recovery),
-    SlotSpec("W05-sidecar-05", "W05", "tb03", "recall recovers worker detail with worker attribution", _slot_w05_05_recall_with_worker_attribution),
+    SlotSpec("W05-sidecar-04", "W05", "tb03", "The worker rounds keep the settled report and its handle", _slot_w05_04_round_history),
+    SlotSpec("W05-sidecar-05", "W05", "tb03", "A search of the session records names the worker's session", _slot_w05_05_search_reaches_worker),
     SlotSpec("W05-sidecar-06", "W05", "tb03", "Summary bound enforcement and recovery", _slot_w05_06_over_budget_summary_rejected_then_recovered),
     # TB03 — W06 (3)
-    SlotSpec("W06-sidecar-01", "W06", "tb03", "worker_cancel mid-round settles one canceled result", _slot_w06_01_cancel_mid_round),
-    SlotSpec("W06-sidecar-02", "W06", "tb03", "worker_cancel during decision hold settles cleanly", _slot_w06_02_cancel_during_decision_hold),
+    SlotSpec("W06-sidecar-01", "W06", "tb03", "A stop mid-round settles one canceled result", _slot_w06_01_cancel_mid_round),
+    SlotSpec("W06-sidecar-02", "W06", "tb03", "A stop during a question settles cleanly", _slot_w06_02_cancel_during_decision_hold),
     SlotSpec("W06-sidecar-03", "W06", "tb03", "WORKER_CANCEL_TERMINAL on already-settled worker", _slot_w06_03_cancel_terminal_refusal),
-    # TB03 — W07 (12)
-    SlotSpec("W07-sidecar-01", "W07", "tb03", "request_decision hold and answer_decision resume", _slot_w07_01_request_and_answer_decision),
-    SlotSpec("W07-sidecar-02", "W07", "tb03", "message_coordinator non-blocking status update", _slot_w07_02_message_coordinator_non_blocking),
-    SlotSpec("W07-sidecar-03", "W07", "tb03", "INSTRUCT_WORKER_ASKING refusal", _slot_w07_03_instruct_worker_asking),
-    SlotSpec("W07-sidecar-04", "W07", "tb03", "INSTRUCT_WORKER_WAITING refusal", _slot_w07_04_instruct_worker_waiting),
-    SlotSpec("W07-sidecar-05", "W07", "tb03", "INSTRUCT_WORKER_CLOSED refusal", _slot_w07_05_instruct_worker_closed),
-    SlotSpec("W07-sidecar-06", "W07", "tb03", "INSTRUCT_WORKER_PLANNED refusal", _slot_w07_06_instruct_worker_planned),
-    SlotSpec("W07-sidecar-07", "W07", "tb03", "INSTRUCT_WORKER_AGENT_SEALED refusal", _slot_w07_07_instruct_worker_agent_sealed),
-    SlotSpec("W07-sidecar-08", "W07", "tb03", "INSTRUCT_WORKER_AGENT_CHANGES_OPEN refusal", _slot_w07_08_instruct_worker_agent_changes_open),
+    # TB03 — W07 (11)
+    SlotSpec("W07-sidecar-01", "W07", "tb03", "A question parks the worker and its answer resumes it", _slot_w07_01_request_and_answer_decision),
+    SlotSpec("W07-sidecar-02", "W07", "tb03", "A worker's note does not hold it up", _slot_w07_02_note_does_not_hold),
+    SlotSpec("W07-sidecar-03", "W07", "tb03", "INSTRUCT_WORKER_ASKING refusal", _slot_w07_03_instruct_asking),
+    SlotSpec("W07-sidecar-04", "W07", "tb03", "INSTRUCT_WORKER_WAITING refusal", _slot_w07_04_instruct_waiting),
+    SlotSpec("W07-sidecar-05", "W07", "tb03", "INSTRUCT_WORKER_CLOSED refusal", _slot_w07_05_instruct_closed),
+    SlotSpec("W07-sidecar-07", "W07", "tb03", "INSTRUCT_WORKER_AGENT_SEALED refusal", _slot_w07_07_instruct_agent_sealed),
+    SlotSpec("W07-sidecar-08", "W07", "tb03", "INSTRUCT_WORKER_AGENT_CHANGES_OPEN refusal", _slot_w07_08_instruct_agent_changes_open),
     SlotSpec("W07-sidecar-09", "W07", "tb03", "WORKER_NAME_UNKNOWN refusal", _slot_w07_09_worker_name_unknown),
     SlotSpec("W07-sidecar-10", "W07", "tb03", "TASK_WORKER_NAME_TAKEN refusal", _slot_w07_10_task_worker_name_taken),
-    SlotSpec("W07-sidecar-11", "W07", "tb03", "MESSAGE_COORDINATOR_NO_WORKER refusal", _slot_w07_11_message_coordinator_no_worker),
+    SlotSpec("W07-sidecar-11", "W07", "tb03", "Only a worker writes a question or a result to its coordinator", _slot_w07_11_only_a_worker_asks_its_coordinator),
     SlotSpec("W07-sidecar-12", "W07", "tb03", "Decision stays bound to raising worker while sibling completes", _slot_w07_12_decision_stays_with_raising_worker),
     # TB03 — W08 (2)
     SlotSpec("W08-sidecar-01", "W08", "tb03", "Review worker via review_of reads exact delivered snapshot", _slot_w08_01_reviewer_reads_exact_delivered_snapshot),
@@ -2137,14 +1926,13 @@ SLOT_SPECS: tuple[SlotSpec, ...] = (
     SlotSpec("W02-sidecar-08", "W02", "tb04", "Changed-path proof: read-only worker has no changed paths", _slot_w02_08_readonly_no_changed_paths),
     SlotSpec("W02-sidecar-09", "W02", "tb04", "Changed-path proof: write escaping to primary tree refused", _slot_w02_09_primary_escape_write_refused),
     SlotSpec("W02-sidecar-10", "W02", "tb04", "Changed-path proof: no-op write worker has no changed paths", _slot_w02_10_noop_write_worker_no_changes),
-    # TB04 — W03 (12)
-    SlotSpec("W03-sidecar-01", "W03", "tb04", "Disposition: landed via promote_overlay", _slot_w03_01_landed_disposition),
-    SlotSpec("W03-sidecar-02", "W03", "tb04", "Disposition: rejected via reject_overlay keeps conversation", _slot_w03_02_rejected_disposition_keeps_conversation),
-    SlotSpec("W03-sidecar-03", "W03", "tb04", "Disposition: shelved via shelve_overlay", _slot_w03_03_shelved_disposition),
-    SlotSpec("W03-sidecar-04", "W03", "tb04", "Later round via instruct_worker ends shelved state", _slot_w03_04_later_round_ends_shelved),
-    SlotSpec("W03-sidecar-05", "W03", "tb04", "Sequenced promotion following pack_board.overlay_merge_plan.promote_sequence", _slot_w03_05_sequenced_promotion_via_pack_board),
+    # TB04 — W03 (11)
+    SlotSpec("W03-sidecar-01", "W03", "tb04", "Disposition: landed", _slot_w03_01_landed_disposition),
+    SlotSpec("W03-sidecar-02", "W03", "tb04", "Disposition: rejected keeps conversation", _slot_w03_02_rejected_disposition_keeps_conversation),
+    SlotSpec("W03-sidecar-03", "W03", "tb04", "Disposition: shelved", _slot_w03_03_shelved_disposition),
+    SlotSpec("W03-sidecar-04", "W03", "tb04", "A later round ends shelved state", _slot_w03_04_later_round_ends_shelved),
+    SlotSpec("W03-sidecar-05", "W03", "tb04", "Promotion by worker result handle from the worker rounds", _slot_w03_05_promote_named_results),
     SlotSpec("W03-sidecar-06", "W03", "tb04", "OVERLAY_PROMOTE_NOT_PENDING refusal", _slot_w03_06_promote_not_pending),
-    SlotSpec("W03-sidecar-07", "W03", "tb04", "OVERLAY_PROMOTE_NO_PATHS refusal", _slot_w03_07_promote_no_paths),
     SlotSpec("W03-sidecar-08", "W03", "tb04", "OVERLAY_REJECT_WORKER_WORKING refusal", _slot_w03_08_reject_worker_working),
     SlotSpec("W03-sidecar-09", "W03", "tb04", "SHELVE_OVERLAY_NO_CHANGES refusal", _slot_w03_09_shelve_no_changes),
     SlotSpec("W03-sidecar-10", "W03", "tb04", "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT check", _slot_w03_10_disposition_required_before_closeout),

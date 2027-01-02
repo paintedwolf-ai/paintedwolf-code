@@ -9,8 +9,4 @@ capabilities:
   - external
 topology_roles:
   - worker
-dispatch_lanes:
-  - read
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/web-researcher.md

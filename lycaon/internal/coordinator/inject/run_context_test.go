@@ -109,7 +109,7 @@ func TestActiveWorkflowInjectRendersFlowBrief(t *testing.T) {
 		"Gates:",
 		"[ ] `evidence_passed:plan_review`",
 		"### Phase exit",
-		"call `workflow_advance`",
+		"INSERT INTO phase_exits(transition_id) VALUES ('next')",
 		"Next: approve",
 	} {
 		if !strings.Contains(block, want) {
@@ -167,7 +167,7 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 	}
 
 	withExit := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "exit_dormant_gate"} {
+	for _, want := range []string{"workflow_work_id", "Inspect the workflow runtime", "exit_dormant_gate"} {
 		if !strings.Contains(withExit, want) {
 			t.Fatalf("missing %q in:\n%s", want, withExit)
 		}
@@ -211,7 +211,7 @@ func TestActiveWorkflowInjectListsChoiceTransitions(t *testing.T) {
 		},
 	}
 	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"`deepen`", "`critique`", "workflow_transition"} {
+	for _, want := range []string{"VALUES ('deepen')", "VALUES ('critique')"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in:\n%s", want, block)
 		}
@@ -251,10 +251,13 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 	block, err := RenderActiveWorkflowInject(context.Background(), renderer, testCoordReader(t), "sess-inject-test", frame, nil, nil, nil)
 	testutil.FailErr(t, "RenderActiveWorkflowInject failed", err)
 
-	var allowedLine string
+	var allowedLine, unavailableLine string
 	for _, line := range strings.Split(block, "\n") {
 		if strings.Contains(line, "**allowed_agents**") {
 			allowedLine = line
+		}
+		if strings.Contains(line, "**unavailable this turn**") {
+			unavailableLine = line
 		}
 	}
 	if allowedLine == "" {
@@ -264,8 +267,11 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 		if strings.Contains(allowedLine, "`"+ex.Name+"`") {
 			t.Fatalf("excluded agent %q advertised as allowed: %s", ex.Name, allowedLine)
 		}
-		if !strings.Contains(block, "`"+ex.Name+"` ("+ex.Code+")") {
-			t.Fatalf("excluded agent %q not disclosed with code %q in:\n%s", ex.Name, ex.Code, block)
+		if !strings.Contains(unavailableLine, "`"+ex.Name+"` (") {
+			t.Fatalf("excluded agent %q not disclosed in unavailable line:\n%s", ex.Name, block)
+		}
+		if strings.Contains(unavailableLine, ex.Code.String()) {
+			t.Fatalf("unavailable line exposed internal code %q:\n%s", ex.Code, unavailableLine)
 		}
 	}
 }
@@ -301,7 +307,7 @@ func renderTestImplementSpawn(t *testing.T, allowedAgents []string) string {
 
 func TestImplementSpawnInjectIncludesSpawnMatrix(t *testing.T) {
 	block := renderTestImplementSpawn(t, spawn.AmbientAllowedAgents())
-	for _, want := range []string{ImplementSpawnInjectSentinel, "`implementer`", "`repo-researcher`", "`path-explorer`", "`code-reviewer`", "DISALLOWED_AGENT", "plan-writer", "Product edits only — dispatch with scope.mode write + paths; host rejects read/default. Read-only survey → repo-researcher", "(command)", fmt.Sprintf("**%d** in-flight", spawn.MaxInFlightTaskWorkers)} {
+	for _, want := range []string{ImplementSpawnInjectSentinel, "`implementer`", "`repo-researcher`", "`path-explorer`", "`code-reviewer`", "DISALLOWED_AGENT", "plan-writer", fmt.Sprintf("**%d** in-flight", spawn.MaxInFlightTaskWorkers)} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in:\n%s", want, block)
 		}

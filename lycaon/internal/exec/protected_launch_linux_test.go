@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -187,7 +189,7 @@ func TestEveryLaunchIsRelayedInsideTheProtectedLaunch(t *testing.T) {
 		sigs <- syscall.Signal(0)
 		launchbroker.SendEvent(callPair[1], launchbroker.Event{Exited: true, Code: 7})
 	}()
-	if code := relayEvents(callClient, sigs); code != 7 {
+	if code := relayEvents(callClient, sigs, nil); code != 7 {
 		t.Fatalf("relayEvents exit code = %d, want 7", code)
 	}
 
@@ -196,7 +198,7 @@ func TestEveryLaunchIsRelayedInsideTheProtectedLaunch(t *testing.T) {
 	errClient := os.NewFile(uintptr(errPair[0]), "err-client")
 	defer func() { _ = errClient.Close(); _ = unix.Close(errPair[1]) }()
 	launchbroker.SendEvent(errPair[1], launchbroker.Event{Error: "broker error"})
-	if code := relayEvents(errClient, make(chan os.Signal)); code != 125 {
+	if code := relayEvents(errClient, make(chan os.Signal), nil); code != 125 {
 		t.Fatalf("relayEvents error code = %d, want 125", code)
 	}
 
@@ -205,18 +207,43 @@ func TestEveryLaunchIsRelayedInsideTheProtectedLaunch(t *testing.T) {
 	eofClient := os.NewFile(uintptr(eofPair[0]), "eof-client")
 	_ = unix.Close(eofPair[1])
 	defer func() { _ = eofClient.Close() }()
-	if code := relayEvents(eofClient, make(chan os.Signal)); code != 125 {
+	if code := relayEvents(eofClient, make(chan os.Signal), nil); code != 125 {
 		t.Fatalf("relayEvents eof code = %d, want 125", code)
 	}
 }
 
-func TestBrokerRelaySubprocess(t *testing.T) {
-	if os.Getenv("PW_TEST_BROKER_RELAY_SUBPROCESS") == "1" {
-		if code := runBrokerRelay([]string{"0", "/bin/true", "true"}); code != 9 {
-			t.Fatalf("runBrokerRelay = %d, want 9", code)
-		}
-		return
+// A service's exit is what the broker delivered, whatever the relay itself does.
+func TestAServiceExitIsTheOneThatTheBrokerDelivered(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  launchbroker.Event
+		want int // -1 when nobody knows the service's exit
+	}{
+		{"success", launchbroker.Event{Exited: true}, 0},
+		{"failure", launchbroker.Event{Exited: true, Code: 9}, 9},
+		{"the relay's own failure status", launchbroker.Event{Exited: true, Code: 125}, 125},
+		{"broker failure", launchbroker.Event{Error: "failed"}, -1},
+		{"no final event", launchbroker.Event{}, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, err := runServiceRelay(t, tc.end)
+			if tc.want < 0 {
+				if status != nil || !errors.Is(err, ErrBrokerExitUnknown) {
+					t.Fatalf("unconfirmed exit: status %v, error %v", status, err)
+				}
+				return
+			}
+			if status == nil || status.ExitCode() != tc.want || errors.Is(err, ErrBrokerExitUnknown) || (err == nil) != (tc.want == 0) {
+				t.Fatalf("delivered exit %d: status %v, error %v", tc.want, status, err)
+			}
+		})
 	}
+}
+
+// runServiceRelay runs a relay as StartPreparedWith does, against a broker that
+// reports end.
+func runServiceRelay(t *testing.T, end launchbroker.Event) (*os.ProcessState, error) {
+	t.Helper()
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate test binary", err)
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
@@ -226,42 +253,54 @@ func TestBrokerRelaySubprocess(t *testing.T) {
 	defer func() { _ = brokerChild.Close(); _ = brokerServer.Close() }()
 
 	done := make(chan error, 1)
-	go func() {
-		payload := make([]byte, launchbroker.MaxRequest+1)
-		control := make([]byte, launchbroker.ControlSpace())
-		n, oobn, _, _, err := unix.Recvmsg(int(brokerServer.Fd()), payload, control, unix.MSG_CMSG_CLOEXEC)
-		if err != nil {
-			done <- err
-			return
-		}
-		request, fds, err := launchbroker.Decode(payload[:n], control[:oobn])
-		if err != nil {
-			done <- err
-			return
-		}
-		for _, fd := range fds[1:] {
-			_ = unix.Close(fd)
-		}
-		if request.ExtraFileLayout != "0" {
-			done <- fmt.Errorf("relay changed closed-slot layout to %q", request.ExtraFileLayout)
-			_ = unix.Close(fds[0])
-			return
-		}
-		launchbroker.SendEvent(fds[0], launchbroker.Event{Started: os.Getpid()})
-		launchbroker.SendEvent(fds[0], launchbroker.Event{Exited: true, Code: 9})
-		_ = unix.Close(fds[0])
-		done <- nil
-	}()
+	go func() { done <- serveRelayOnce(brokerServer, end) }()
 
-	cmd := exec.Command(self, "-test.run=^TestBrokerRelaySubprocess$", "-test.v=false")
-	cmd.Env = append(os.Environ(), "PW_TEST_BROKER_RELAY_SUBPROCESS=1")
+	cmd := exec.CommandContext(t.Context(), self, relayCommand, "0", "/bin/true", "true")
+	cmd.Env = os.Environ()
 	if coverDir := os.Getenv("PW_GO_CHILD_COVERDIR"); coverDir != "" {
 		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
 	}
 	// Slot 0 (fd 3) is nil to exercise closed-slot padding; slot 1 (fd 4) is the broker.
 	cmd.ExtraFiles = []*os.File{nil, brokerChild}
-	testutil.FailErr(t, "run broker relay subprocess", cmd.Run())
+	state := &preparedLifecycle{}
+	preparedLifecycles.Store(cmd, state)
+	defer preparedLifecycles.Delete(cmd)
+	reported, err := state.reportServiceExit(cmd)
+	testutil.FailErr(t, "attach the exit report", err)
+	defer func() { _ = state.exitReport.Close() }()
+	startErr := cmd.Start()
+	reported()
+	_ = brokerChild.Close()
+	testutil.FailErr(t, "start broker relay subprocess", startErr)
+	status, waitErr := WaitPrepared(cmd)
 	testutil.FailErr(t, "serve broker relay request", <-done)
+	return status, waitErr
+}
+
+// serveRelayOnce answers one relay request with a start and, unless it is empty, end.
+func serveRelayOnce(broker *os.File, end launchbroker.Event) error {
+	payload := make([]byte, launchbroker.MaxRequest+1)
+	control := make([]byte, launchbroker.ControlSpace())
+	n, oobn, _, _, err := unix.Recvmsg(int(broker.Fd()), payload, control, unix.MSG_CMSG_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	request, fds, err := launchbroker.Decode(payload[:n], control[:oobn])
+	if err != nil {
+		return err
+	}
+	for _, fd := range fds[1:] {
+		_ = unix.Close(fd)
+	}
+	defer func() { _ = unix.Close(fds[0]) }()
+	if request.ExtraFileLayout != "0" {
+		return fmt.Errorf("relay changed closed-slot layout to %q", request.ExtraFileLayout)
+	}
+	launchbroker.SendEvent(fds[0], launchbroker.Event{Started: os.Getpid()})
+	if end != (launchbroker.Event{}) {
+		launchbroker.SendEvent(fds[0], end)
+	}
+	return nil
 }
 
 func TestPreparedInputsSurviveBrokerAndSupervisorPrefixes(t *testing.T) {
@@ -290,22 +329,12 @@ func TestPreparedInputsSurviveBrokerAndSupervisorPrefixes(t *testing.T) {
 	testutil.FailErr(t, "validate supervised relayed input", confine.ValidateProcessInputs(t.Context(), cmd))
 }
 
-// Inside the module view the caller's programs are not executable by the
-// engine itself, so a bare name resolves by its execute bits and the broker
-// starts it outside.
-func TestRelayedProgramsResolveWithoutAskingTheModuleView(t *testing.T) {
+func TestRelayedProgramsResolveOnTheLaunchPath(t *testing.T) {
 	dir := t.TempDir()
 	program := filepath.Join(dir, "tool")
 	testutil.FailErr(t, "write program", os.WriteFile(program, []byte("#!/bin/sh\n"), 0o755))
-	data := filepath.Join(dir, "notes")
-	testutil.FailErr(t, "write data", os.WriteFile(data, []byte("x"), 0o644))
-	if found, err := relayedExecutable(program); err != nil || found != program {
-		t.Fatalf("program with execute bits: %q %v", found, err)
-	}
-	for _, path := range []string{data, dir, filepath.Join(dir, "missing")} {
-		if _, err := relayedExecutable(path); err == nil {
-			t.Fatalf("%s resolved as a program", path)
-		}
+	if _, err := relayedExecutable(program); err == nil {
+		t.Fatal("resolved an executable without a broker")
 	}
 	t.Setenv("PATH", dir)
 	unresolved := func() *exec.Cmd {
@@ -320,5 +349,109 @@ func TestRelayedProgramsResolveWithoutAskingTheModuleView(t *testing.T) {
 	resolveRelayedProgram(cmd, protectedLaunch{})
 	if cmd.Path != "tool" || cmd.Err == nil {
 		t.Fatal("a program was resolved outside the protected launch")
+	}
+}
+
+func TestBrokerRelayDistinguishesProcess125FromMissingDelivery(t *testing.T) {
+	runState := func(t *testing.T, script string) *os.ProcessState {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", script)
+		_ = cmd.Run()
+		if cmd.ProcessState == nil {
+			t.Fatalf("no process state for %q", script)
+		}
+		return cmd.ProcessState
+	}
+	exit125 := runState(t, "exit 125")
+	killed := runState(t, "kill -KILL $$")
+	termed := runState(t, "kill -TERM $$")
+	for _, tc := range []struct {
+		name    string
+		end     launchbroker.Event
+		reaped  *os.ProcessState
+		wantErr bool
+	}{
+		{"target exit 125", launchbroker.Event{Exited: true, Code: 125}, exit125, false},
+		{"target exit 125 killed relay", launchbroker.Event{Exited: true, Code: 125}, killed, true},
+		{"broker failure", launchbroker.Event{Error: "failed"}, exit125, true},
+		{"lost final event", launchbroker.Event{}, exit125, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+			testutil.FailErr(t, "broker pair", err)
+			client := os.NewFile(uintptr(pair[0]), "client")
+			defer func() { _ = client.Close() }()
+			launchbroker.SendEvent(pair[1], launchbroker.Event{Started: os.Getpid()})
+			if tc.end.Exited || tc.end.Error != "" {
+				launchbroker.SendEvent(pair[1], tc.end)
+			}
+			_ = unix.Close(pair[1])
+			read, write, err := os.Pipe()
+			testutil.FailErr(t, "supervisor reports", err)
+			reportEnd(json.NewEncoder(write), osprocess.Ended{}, nil)
+			code := relayEvents(client, make(chan os.Signal), write)
+			testutil.FailErr(t, "close reports", write.Close())
+			start := supervisorStart{read: read}
+			cmd := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
+			end := start.takeEnd(cmd, json.NewDecoder(read)).err(tc.reaped)
+			if code != 125 || errors.Is(end, ErrBrokerExitUnknown) != tc.wantErr || (!tc.wantErr && end != nil) {
+				t.Fatalf("relay code %d, delivery error %v (want unknown=%t)", code, end, tc.wantErr)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		receipt brokerExitReceipt
+		reaped  *os.ProcessState
+		wantErr bool
+	}{
+		{"signal match", brokerExitReceipt{Delivered: true, Code: 128 + int(syscall.SIGTERM), Signal: int(syscall.SIGTERM)}, termed, false},
+		{"signal mismatch", brokerExitReceipt{Delivered: true, Code: 128 + int(syscall.SIGTERM), Signal: int(syscall.SIGTERM)}, killed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read, write, err := os.Pipe()
+			testutil.FailErr(t, "supervisor reports", err)
+			enc := json.NewEncoder(write)
+			reportEnd(enc, osprocess.Ended{}, nil)
+			testutil.FailErr(t, "encode receipt", enc.Encode(supervisorLastReport{Delivery: &tc.receipt}))
+			testutil.FailErr(t, "close reports", write.Close())
+			start := supervisorStart{read: read}
+			cmd := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
+			end := start.takeEnd(cmd, json.NewDecoder(read)).err(tc.reaped)
+			if errors.Is(end, ErrBrokerExitUnknown) != tc.wantErr || (!tc.wantErr && end != nil) {
+				t.Fatalf("delivery error %v (want unknown=%t)", end, tc.wantErr)
+			}
+		})
+	}
+}
+
+// What the relay reports of a supervisor that ended before its own report says
+// nothing about the programs that the supervisor may have left.
+func TestARelayedSupervisorThatNeverReportedIsAnIncompleteStop(t *testing.T) {
+	for script, delivery := range map[string]*brokerExitReceipt{
+		"kill -KILL $$": {Delivered: true, Signal: int(syscall.SIGKILL)},
+		"exit 7":        {Delivered: true, Code: 7},
+	} {
+		t.Run(script, func(t *testing.T) {
+			read, write, err := os.Pipe()
+			testutil.FailErr(t, "supervisor reports", err)
+			testutil.FailErr(t, "report as the relay", json.NewEncoder(write).Encode(supervisorLastReport{Delivery: delivery}))
+			testutil.FailErr(t, "close reports", write.Close())
+			relay := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
+			raw, err := newRunGuard(ProcessPriorityNormal)
+			testutil.FailErr(t, "newRunGuard", err)
+			guard, end := raw.(*unixGuard), supervisorStart{read: read}.takeEnd(relay, json.NewDecoder(read))
+			guard.supervised = true
+			guard.supervisorEnd = func(state *os.ProcessState) (osprocess.Ended, error) { return end.ended, end.err(state) }
+
+			mirror := exec.Command("sh", "-c", script)
+			testutil.FailErr(t, "start the relay's exit", mirror.Start())
+			if err := guard.wait(mirror); errors.Is(err, ErrBrokerExitUnknown) {
+				t.Errorf("the delivered exit is unknown: %v", err)
+			}
+			if err := guard.release(); !errors.Is(err, ErrStopIncomplete) {
+				t.Errorf("the stop returned %v", err)
+			}
+		})
 	}
 }

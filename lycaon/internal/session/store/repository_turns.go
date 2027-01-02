@@ -5,16 +5,20 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TurnRepository persists turn execution, model output and progress records.
 type TurnRepository interface {
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
+	// CloseAnsweredTurn and ListAnsweredTurns finish turns that a stored answer ended.
+	CloseAnsweredTurn(ctx context.Context, turn AnsweredTurn, answer api.Message) error
+	ListAnsweredTurns(ctx context.Context, sessionID string) ([]AnsweredTurn, error)
 	BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, error)
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase TurnPhase, checkpointJSON string) error
 	ClearContinuationHandoff(ctx context.Context, sessionID string) error
 	ConfigureModelLimit(ctx context.Context, sessionID string, limit int) error
-	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string) error
+	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error
 	FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error)
 	HasTurnDecision(ctx context.Context, sessionID string) (bool, error)
 	LatestTurnClock(ctx context.Context, sessionID string) (TurnClock, bool, error)
@@ -22,7 +26,7 @@ type TurnRepository interface {
 	LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error)
 	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnHeadState(ctx context.Context, sessionID string) (TurnHeadState, error)
-	ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error)
+	ListSessionsWithPendingModelOutputs(ctx context.Context, after string, limit int) ([]string, error)
 	ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error)
 	ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error)

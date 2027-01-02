@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,7 +92,7 @@ func Search(ctx context.Context, opts SearchOptions) WebSearchResult {
 	}
 
 	stats := newSearchStats(newSearchID())
-	ctx = withSearchStats(ctx, stats)
+	ctx = withSearchDeadline(withSearchStats(ctx, stats), start.Add(directChainTimeout))
 	fanCtx, fanCancel := context.WithCancel(ctx)
 	defer fanCancel()
 	tasks, skipped := buildSearchTasks(fanCtx, explicit, q, maxResults, opts)
@@ -116,7 +117,7 @@ func Search(ctx context.Context, opts SearchOptions) WebSearchResult {
 	for _, s := range skipped {
 		outcomes = append(outcomes, providerOutcome{providerID: s.Provider, reason: s.Reason})
 	}
-	result := finalizeSearchResult(q, maxResults, outcomes, soft)
+	result := finalizeSearchResult(q, maxResults, outcomes, soft, stats.unaskedProviders())
 	result.Period = opts.Period.String()
 	result.residualURLs = stats.residuals()
 	if strong, maxR, part := stats.directOutcome(); part {
@@ -181,23 +182,36 @@ func validateProvider(provider string, reg *Registry) error {
 }
 
 // finalizeSearchResult fuses primary hits, using soft fallback hits only when
-// primary providers found none. Failure, the skipped list and the cause cover
-// primary outcomes; soft fallbacks without hits are only counted.
-func finalizeSearchResult(q string, maxResults int, outcomes []providerOutcome, soft map[string]struct{}) WebSearchResult {
+// primary providers found none. Failure and the cause cover primary outcomes.
+// The skipped list names those, every seed provider in unasked, and each soft
+// fallback that was needed but not asked; the others without hits are only
+// counted.
+func finalizeSearchResult(q string, maxResults int, outcomes []providerOutcome, soft map[string]struct{}, unasked []string) WebSearchResult {
 	primary, softOutcomes := partitionSoftOutcomes(outcomes, soft)
 	skipped := skippedProviders(primary)
+	for _, id := range unasked {
+		skipped = append(skipped, SkippedProvider{Provider: id, Reason: ReasonPaced})
+	}
 	merged := fuseHits(primary, maxResults)
-	if len(merged) == 0 && len(softOutcomes) > 0 {
+	askedFallbacks := 0
+	if len(merged) == 0 {
+		for _, o := range softOutcomes {
+			if o.reason == ReasonPaced {
+				skipped = append(skipped, SkippedProvider{Provider: o.providerID, Reason: o.reason})
+			} else {
+				askedFallbacks++
+			}
+		}
 		merged = fuseHits(softOutcomes, maxResults)
 	}
 	if len(merged) > 0 {
-		partial := false
+		partial := len(unasked) > 0
 		for _, o := range primary {
 			partial = partial || !o.ok
 		}
 		return WebSearchResult{OK: true, Query: q, Results: merged, ProvidersSkipped: skipped, Partial: partial}
 	}
-	result := WebSearchResult{OK: true, Query: q, ProvidersSkipped: skipped, FallbackEmptyCount: len(softOutcomes)}
+	result := WebSearchResult{OK: true, Query: q, ProvidersSkipped: skipped, FallbackEmptyCount: askedFallbacks}
 	if primaryFailed(primary) {
 		parts := make([]string, 0, len(primary))
 		for _, o := range primary {
@@ -269,7 +283,18 @@ type fanTask struct {
 	// soft marks Direct-bundled results-only providers. Soft hits never start
 	// early-cancel grace and only fuse when primary providers return no hits.
 	soft bool
-	run  func() providerOutcome
+	// turns counts the task's requests that wait for their turn.
+	turns *turnWaits
+	run   func() providerOutcome
+}
+
+// catalogTask asks one catalog provider.
+func catalogTask(ctx context.Context, p SearchProvider, settings Settings, query string, maxResults int, soft bool) fanTask {
+	turns := &turnWaits{}
+	ctx = withTurnWaits(ctx, turns)
+	return fanTask{soft: soft, turns: turns, run: func() providerOutcome {
+		return p.Search(ctx, settings, query, maxResults)
+	}}
 }
 
 func buildSearchTasks(ctx context.Context, explicit, query string, maxResults int, opts SearchOptions) ([]fanTask, []SkippedProvider) {
@@ -292,13 +317,7 @@ func buildExplicitTasks(ctx context.Context, explicit, query string, maxResults 
 	if !p.Configured(opts.Settings) {
 		return nil, []SkippedProvider{{Provider: explicit, Reason: ReasonAuthMissing}}
 	}
-	settings := opts.Settings
-	catalogQuery := opts.Period.providerQuery(query)
-	return []fanTask{{
-		run: func() providerOutcome {
-			return p.Search(withProviderGateWait(ctx, firstAttemptGateWait), settings, catalogQuery, maxResults)
-		},
-	}}, nil
+	return []fanTask{catalogTask(ctx, p, opts.Settings, opts.Period.providerQuery(query), maxResults, false)}, nil
 }
 
 func directTask(ctx context.Context, query string, maxResults int, opts SearchOptions) func() providerOutcome {
@@ -330,13 +349,7 @@ func buildFanOut(ctx context.Context, query string, maxResults int, opts SearchO
 			skipped = append(skipped, SkippedProvider{Provider: id, Reason: ReasonNotConfigured})
 			return
 		}
-		provider := p
-		tasks = append(tasks, fanTask{
-			soft: soft,
-			run: func() providerOutcome {
-				return provider.Search(withProviderGateWait(ctx, firstAttemptGateWait), settings, catalogQuery, maxResults)
-			},
-		})
+		tasks = append(tasks, catalogTask(ctx, p, settings, catalogQuery, maxResults, soft))
 	}
 
 	for _, id := range settings.EnabledProviders {
@@ -435,14 +448,18 @@ func runProviderTasks(ctx context.Context, cancel context.CancelFunc, tasks []fa
 				cancel()
 				break
 			}
+			// A provider that waits for its turn is not slow, so neither clock
+			// runs. Fallbacks no longer matter once a primary has hits.
 			if fanOutPartialHits(tasks, snapOutcomes, snapDone) > 0 {
-				if graceStart.IsZero() {
+				if graceStart.IsZero() || fanOutAwaitsTurn(tasks, false) {
 					graceStart = time.Now()
 				} else if fanOutGraceExpired(ctx, time.Since(graceStart)) {
 					// Preserve siblings waiting for host approval.
 					cancel()
 					break
 				}
+			} else if fanOutAwaitsTurn(tasks, true) {
+				fanoutStart = time.Now()
 			} else if fanOutZeroHitExpired(ctx, time.Since(fanoutStart)) {
 				cancel()
 				break
@@ -479,6 +496,10 @@ func runProviderTasks(ctx context.Context, cancel context.CancelFunc, tasks []fa
 	}
 	<-finished
 	return outcomes
+}
+
+func fanOutAwaitsTurn(tasks []fanTask, fallbacks bool) bool {
+	return slices.ContainsFunc(tasks, func(task fanTask) bool { return (fallbacks || !task.soft) && task.turns.any() })
 }
 
 func fanOutGraceExpired(ctx context.Context, elapsed time.Duration) bool {

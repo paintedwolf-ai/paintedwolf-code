@@ -13,10 +13,11 @@ import (
 // account an enclosing time reads. Prefix commands pass it to their inner
 // command unchanged; native owners never launch with it.
 type ChildProcess struct {
-	Limits       []ResourceLimit
-	IgnoreHangup bool
-	Signals      *SignalRelay
-	Times        *ProcessTimes
+	ConsumerClosed func(error) bool
+	Limits         []ResourceLimit
+	IgnoreHangup   bool
+	Signals        *SignalRelay
+	Times          *ProcessTimes
 }
 
 // Signal is a portable signal: the same number on every supported platform.

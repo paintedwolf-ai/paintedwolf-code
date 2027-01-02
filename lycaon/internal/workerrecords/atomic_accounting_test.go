@@ -58,7 +58,7 @@ func TestSetChangeAtomicAccounting(t *testing.T) {
 				t.Fatalf("refused SetChange left partial disposition = %+v", d)
 			}
 		}
-		_, _, replayed, err := f.store.Operation(t.Context(), f.coord, "shelve-conflict")
+		_, _, replayed, err := f.store.Operation(t.Context(), f.coord, op("shelve-conflict"))
 		testutil.FailErr(t, "check shelve-conflict receipt", err)
 		if replayed {
 			t.Fatal("refused SetChange recorded operation receipt")

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,6 +22,14 @@ type RecordLocation struct {
 	FromPath       string                 `json:",omitempty"`
 	EntryKind      string                 `json:",omitempty"`
 	NativeRecovery *NativeRecoveryBinding `json:",omitempty"`
+	// MovedTo is where a removed entry now is, when its removal ends a move.
+	MovedTo *MovedTo `json:",omitempty"`
+}
+
+// MovedTo addresses the entry that took a removed one's place.
+type MovedTo struct {
+	BranchID     sourcebranch.ID `json:",omitempty"`
+	RootID, Path string
 }
 
 // NativeRecoveryBinding binds an entry to a verified native recovery operation.

@@ -258,14 +258,14 @@ func harvestMatchesOCR(ctx context.Context, m *Matcher, s string) []Match {
 	canonS := c.canonicalize(s)
 	var hits []Match
 	for _, v := range values {
-		for _, n := range harvestNeedles(v.Secret, MinNeedleRunes(v.NonDisclosable)) {
-			hits = append(hits, needleMatchesOCR(s, canonS, n, v, c)...)
+		for _, n := range v.needles() {
+			hits = append(hits, needleMatchesOCR(canonS, n, v, c)...)
 		}
 	}
 	return hits
 }
 
-func needleMatchesOCR(s, canonS string, n needle, v HarvestedValue, c ocrConfusionCatalog) []Match {
+func needleMatchesOCR(canonS string, n needle, v HarvestedValue, c ocrConfusionCatalog) []Match {
 	canonNeedle := c.canonicalize(n.text)
 	if canonNeedle == "" || len(canonNeedle) > len(canonS) {
 		return nil
@@ -280,7 +280,7 @@ func needleMatchesOCR(s, canonS string, n needle, v HarvestedValue, c ocrConfusi
 		}
 		at := byteAt + rel
 		byteAt = at + len(canonNeedle)
-		if !v.NonDisclosable && wordBounded(s, at, byteAt) {
+		if n.partOfWord(canonS, at, byteAt, v) {
 			continue
 		}
 		occurrences++

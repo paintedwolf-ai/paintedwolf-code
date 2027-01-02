@@ -4,8 +4,4 @@ description: Implementer persona on the read-only review profile
 tool_profile: worker_readonly
 topology_roles:
   - worker
-dispatch_lanes:
-  - read
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/implementer.md

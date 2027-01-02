@@ -12,16 +12,18 @@ groups:
   home_prompt_refresh: Read the current launch state before retrying a first prompt.
   home_replacement_refresh: Read the current launch state after a first prompt replacement races admission.
   mode_upgrade_refusal: The host refused a session mode upgrade definitively.
+  no_editable_file: No file that can be edited is at the requested path.
   notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
   project_removal_unconfirmed: The host may have removed the project despite the failed response.
   provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
   refused_before_write: The host refused the request before committing any write.
+  recovery_snapshot_unusable: The retained recovery snapshot cannot be restored; only a backup archive can.
   search_query_lint: The search query or pattern syntax was rejected by the host.
   socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
   source_analysis_degraded: Source symbol analysis is incomplete or unavailable.
   source_history_conflict: The source history or mutation diverged under the caller.
   source_interest_backoff: Back off and retry viewport interest when the source view is at capacity.
-  source_observation_missing: The command observation, its session, or its source history no longer exists.
+  source_observation_missing: The command observation or its session no longer exists.
   source_only_document: The file is readable as source but cannot be opened as an editable document.
   source_presentation_history_stale: The source presentation effect changed or its history was not found.
   source_presentation_stale: The source presentation effect changed or is no longer found.
@@ -38,6 +40,10 @@ values:
     status: 422
     comment: >-
       Approval authority exceeds the bounded decision capacity.
+  - id: approval_setup_failed
+    status: 422
+    comment: >-
+      Approved filesystem setup could not be applied; nothing was allowed or run and the checkpoint remains pending.
   - id: source_view_not_found
     status: 404
     comment: >-
@@ -49,7 +55,7 @@ values:
     status: 409
     comment: >-
       Numeric source coordinates or intent refer to an outdated revision.
-    groups: [source_view_moved, source_view_retryable]
+    groups: [notice_rail_suppressed, source_view_moved, source_view_retryable]
   - id: source_view_capacity
     groups: [source_interest_backoff]
     status: 503
@@ -121,6 +127,19 @@ values:
     status: 400
     comment: >-
       uploaded backup archive failed structural validation
+  - id: backup_storage_failed
+    status: 500
+    comment: >-
+      the uploaded archive could not be written to the data directory
+  - id: backup_upload_incomplete
+    status: 400
+    comment: >-
+      the archive body ended or failed before its last byte
+  - id: recovery_snapshot_not_found
+    status: 409
+    comment: >-
+      no upgrade recovery snapshot passes verification
+    groups: [recovery_snapshot_unusable]
   - id: backup_incomplete
     status: 409
     comment: >-
@@ -129,6 +148,7 @@ values:
     status: 409
     comment: >-
       backup archive schema does not match this build
+    groups: [recovery_snapshot_unusable]
   - id: backup_unavailable
     status: 503
     comment: >-
@@ -137,6 +157,10 @@ values:
     status: 503
     comment: >-
       store cannot be served by this build; recovery mode only
+  - id: history_integrity_failed
+    status: 503
+    comment: >-
+      history storage failed its integrity check and the engine is stopping for recovery
   - id: export_format_invalid
     status: 400
     comment: >-
@@ -271,6 +295,18 @@ values:
     comment: >-
       exact retained bytes or Git history needed for the selected source version are
       unavailable
+  - id: root_without_repository
+    status: 422
+    comment: >-
+      no Git repository serves the named project root
+  - id: git_comparison_failed
+    status: 422
+    comment: >-
+      Git could not read a commit, the index, or the difference between two sides
+  - id: git_movement_commit_unrecorded
+    status: 422
+    comment: >-
+      the recorded Git movement lacks its source or destination commit
   - id: choice_transition_not_found
     status: 404
     comment: >-
@@ -345,7 +381,11 @@ values:
   - id: worktree_already_bound
     status: 409
     comment: >-
-      bind refused because the chat already has a worktree, or delete refused while bound
+      bind refused because the chat already has a worktree
+  - id: session_has_worktree
+    status: 409
+    comment: >-
+      chat deletion refused while the chat has a worktree binding
   - id: worktree_branch_exists
     status: 409
     comment: >-
@@ -354,10 +394,38 @@ values:
     status: 409
     comment: >-
       land/remove refused because the worktree has uncommitted changes
+  - id: worktree_save_pending
+    status: 409
+    comment: >-
+      worktree removal refused while a file save in it is unfinished
+  - id: worktree_save_conflict
+    status: 409
+    comment: >-
+      worktree removal refused while a file save in it waits for a conflict decision
+  - id: worktree_unsaved_edits
+    status: 409
+    comment: >-
+      worktree removal refused while an open document in it has unsaved edits
+  - id: worktree_unmanaged
+    status: 409
+    comment: >-
+      worktree removal refused because the host did not create the worktree
+  - id: worktree_replaced
+    status: 409
+    comment: >-
+      worktree removal refused because another directory took the worktree path
+  - id: worktree_branch_changed
+    status: 409
+    comment: >-
+      worktree removal refused because the checkout is on another branch than its binding
+  - id: worktree_damaged
+    status: 409
+    comment: >-
+      worktree removal refused because the checkout fails validation
   - id: worktree_stale
     status: 409
     comment: >-
-      land or turn refused because the worktree directory is missing
+      land or turn refused because the worktree is missing or fails validation
   - id: worktree_land_blocked
     status: 409
     comment: >-
@@ -500,6 +568,10 @@ values:
     comment: >-
       Model assignment could not be established because provider discovery failed. No
       assignment was saved.
+  - id: model_assignment_refused
+    status: 400
+    comment: >-
+      a role assignment names a provider or model the policy cannot accept
   - id: invalid_workflow_transition
     status: 409
     comment: >-
@@ -614,6 +686,13 @@ values:
       content the host did not apply; saving would replace it, so the file must
       be fixed first
     groups: [refused_before_write]
+  - id: device_settings_need_repair
+    status: 409
+    comment: >-
+      a settings file of this device was edited and the host cannot read it;
+      saving would replace it, so the file must be fixed first. details.file
+      names it
+    groups: [refused_before_write]
   - id: project_limits_device_only
     status: 400
     comment: >-
@@ -646,7 +725,12 @@ values:
   - id: root_busy
     status: 409
     comment: >-
-      folder has in-flight dependents; use ?force=true to cancel
+      folder has in-flight dependents; a removal with force ends them, or records
+      the work it could not end
+  - id: local_data_in_use
+    status: 409
+    comment: >-
+      some of this data was kept because a program may still be using it
   - id: duplicate_root
     status: 409
     comment: >-
@@ -785,6 +869,7 @@ values:
     status: 403
     comment: >-
       path is outside the project sandbox
+    groups: [no_editable_file]
   - id: source_path_protected
     status: 403
     comment: >-
@@ -810,7 +895,7 @@ values:
     status: 404
     comment: >-
       file not found under project or worker workspace roots
-    groups: [file_changed]
+    groups: [file_changed, no_editable_file]
   - id: source_binary_denied
     status: 415
     comment: >-
@@ -824,7 +909,7 @@ values:
     status: 415
     comment: >-
       editor document requires editable text
-    groups: [source_only_document]
+    groups: [no_editable_file, source_only_document]
   - id: unsupported_encoding
     status: 415
     comment: >-
@@ -864,6 +949,18 @@ values:
     status: 409
     comment: >-
       document update does not belong to the invoking registered replica
+  - id: window_identity_mismatch
+    status: 409
+    comment: >-
+      the client window is registered to another person
+  - id: python_activity_ambiguous
+    status: 409
+    comment: >-
+      execution_id matches more than one retained Python activity
+  - id: python_activity_not_visible
+    status: 403
+    comment: >-
+      Python activity belongs to another session or worker
   - id: editor_root_detached
     status: 409
     comment: >-
@@ -877,6 +974,11 @@ values:
     status: 409
     comment: >-
       in-app file create refused because a file or folder already occupies that path
+    groups: [file_changed]
+  - id: source_has_unsaved_text
+    status: 409
+    comment: >-
+      rename refused because a document at the destination has no file and holds unsaved text; details.path names it
     groups: [file_changed]
   - id: source_cross_root
     status: 400
@@ -1142,7 +1244,7 @@ values:
   - id: no_scanner_available
     status: 409
     comment: >-
-      no selected scanner can run a full pass for the project
+      no selected scanner can run a full pass for the project, or the selection can't be read
   - id: invalid_entry
     status: 400
     comment: >-
@@ -1349,6 +1451,10 @@ values:
     status: 409
     comment: >-
       the run's pinned workflow version is no longer in the catalog, live or sealed
+  - id: workflow_phase_missing
+    status: 409
+    comment: >-
+      the run is in a phase its workflow does not have
   - id: workflow_run_not_found
     status: 404
     comment: >-
@@ -1402,6 +1508,7 @@ values:
     status: 409
     comment: >-
       the retained upgrade recovery snapshot failed structural validation
+    groups: [recovery_snapshot_unusable]
   - id: source_text_too_large
     status: 413
     comment: >-
@@ -1411,7 +1518,7 @@ values:
     status: 413
     comment: >-
       source content exceeds the editor's open and save cap
-    groups: [document_too_large, document_update_refusal, source_only_document]
+    groups: [document_too_large, document_update_refusal, no_editable_file, source_only_document]
   - id: source_version_changed
     status: 409
     comment: >-
@@ -1522,7 +1629,16 @@ values:
     status: 404
     comment: >-
       source history, presentation, or baseline pin not found
-    groups: [file_changed, source_observation_missing, source_presentation_history_stale]
+    groups: [file_changed, source_presentation_history_stale]
+  - id: source_location_not_found
+    status: 404
+    comment: >-
+      chat location outside the project is not recorded
+  - id: command_observation_not_found
+    status: 404
+    comment: >-
+      command window is pruned or not recorded for this caller's chat
+    groups: [source_observation_missing]
   - id: source_presentation_not_found
     status: 404
     comment: >-
@@ -1558,7 +1674,7 @@ values:
     status: 404
     comment: >-
       editor document id not found
-    groups: [document_update_refusal, source_only_document]
+    groups: [document_update_refusal, no_editable_file, source_only_document]
   - id: file_operation_not_found
     status: 404
     comment: >-

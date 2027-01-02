@@ -3,13 +3,16 @@ package hitl
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // Egress labels on Contained — locked vocabulary.
@@ -38,6 +41,9 @@ type Contained struct {
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
+	// UnheldPathRules are the path rules that a program outside the sandbox can
+	// pass without an answer, as the person wrote them.
+	UnheldPathRules []string
 	// FSJailed reports whether the write jail is active.
 	FSJailed bool
 	// Egress is empty when FSJailed is false.
@@ -99,7 +105,13 @@ type ActionConfineInputs struct {
 	// OverlayWriteRoots contains chat-scoped write grants.
 	OverlayWriteRoots []string
 	// PathGrants contains active session and project path grants from the gate.
-	PathGrants          []pathgrant.Path
+	PathGrants []pathgrant.Path
+	// ApprovedAccess is what the person approved for this call alone.
+	ApprovedAccess []pathgrant.Path
+	// PersonalPlaces are the person's own folders that are closed to programs.
+	PersonalPlaces confine.PersonalPlaces
+	// PathRules are the path rules that hold for the action.
+	PathRules           []pathrule.Rule
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	// OverlayReadPaths contains chat-scoped protected read grants.
@@ -145,23 +157,82 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		View:                 in.View,
 		ReadRoots:            append([]string(nil), in.ReadRoots...),
 		SocksProxyEnv:        in.SocksProxyEnv,
+		DirectIPDeclared:     append([]string(nil), in.DirectIPDeclared...),
+		LocalListen:          in.LocalListen,
+		LocalListenPorts:     append([]uint16(nil), in.LocalListenPorts...),
+		LoopbackConnect:      in.LoopbackConnect,
+		LoopbackConnectPorts: append([]uint16(nil), in.LoopbackConnectPorts...),
+		PersonalPlaces:       in.PersonalPlaces,
+		PathRules:            openedPathRules(in),
 	}
 	if in.DirectIP {
 		req.Egress = confine.EgressDirectIP
-		req.DirectIPDeclared = append([]string(nil), in.DirectIPDeclared...)
 		// Direct IP strips mediation env; SOCKS injection would be a no-op at best.
 		req.SocksProxyEnv = false
+	} else {
+		req.DirectIPDeclared = nil
 	}
-	if in.LocalListen {
-		req.LocalListen = true
-		req.LocalListenPorts = append([]uint16(nil), in.LocalListenPorts...)
+	if !in.LocalListen {
+		req.LocalListenPorts = nil
 	}
-	if in.LoopbackConnect {
-		req.LoopbackConnect = true
-		req.LoopbackConnectPorts = append([]uint16(nil), in.LoopbackConnectPorts...)
+	if !in.LoopbackConnect {
+		req.LoopbackConnectPorts = nil
 	}
-	applyPathGrantsToRequest(&req, in.PathGrants)
+	applyPathGrantsToRequest(&req, slices.Concat(in.PathGrants, in.ApprovedAccess))
 	return req
+}
+
+// openedPathRules are the path rules with what the person approved in them. A
+// standing grant opens the rules that its card named, and an approval of this
+// call any that hold.
+func openedPathRules(in ActionConfineInputs) []pathrule.Rule {
+	if len(in.PathRules) == 0 {
+		return nil
+	}
+	approved := slices.Clone(in.ApprovedAccess)
+	// The overlay repeats standing grants, without the rules that they name.
+	approve := func(grant pathgrant.Path) {
+		place := pathgrant.Canonical(grant.Path)
+		if !slices.ContainsFunc(in.PathGrants, func(standing pathgrant.Path) bool {
+			return standing.Access == grant.Access && pathgrant.Canonical(standing.Path) == place
+		}) {
+			approved = append(approved, grant)
+		}
+	}
+	for _, root := range in.OverlayWriteRoots {
+		approve(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true})
+	}
+	for _, path := range in.OverlayReadPaths {
+		approve(pathgrant.Path{Path: path, Access: pathgrant.AccessRead})
+	}
+	rules := slices.Clone(in.PathRules)
+	for n, grant := range slices.Concat(in.PathGrants, approved) {
+		standing := n < len(in.PathGrants)
+		place := pathgrant.Canonical(grant.Path)
+		if place == "" {
+			continue
+		}
+		// An approval of a folder alone is not one for the files in it, and
+		// without the folder's own names it opens nothing of use.
+		if info, err := os.Stat(place); !grant.Tree && err == nil && info.IsDir() {
+			continue
+		}
+		access := pathrule.Read
+		if grant.Access == pathgrant.AccessWrite {
+			access = pathrule.Write
+		}
+		for i := range rules {
+			if standing && !grant.Answers([]string{rules[i].Key()}) {
+				continue
+			}
+			if grant.Tree {
+				rules[i] = rules[i].Open(place, access)
+			} else {
+				rules[i] = rules[i].OpenEntry(place, access)
+			}
+		}
+	}
+	return rules
 }
 
 func applyPathGrantsToRequest(req *confine.Request, grants []pathgrant.Path) {
@@ -213,13 +284,19 @@ func ContainedForAction(in ActionConfineInputs) Contained {
 
 // ContainedForRequest derives the gate fact from applied confinement.
 func ContainedForRequest(req confine.Request) Contained {
-	return ContainedFromConfinement(confine.ConfinementFor(req, "policy"))
+	c, ok := confine.ConfinementFor(req, "policy")
+	contained := ContainedFromConfinement(c, ok)
+	if c == nil && confine.RequireApplied(false) == nil {
+		// The sandbox is switched off, so the program starts without one.
+		contained.UnheldPathRules = pathrule.Unheld(req.PathRules)
+	}
+	return contained
 }
 
 // ContainedFromConfinement reuses an existing confinement result.
 func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 	if c != nil && c.HostExecution {
-		return Contained{HostExecution: true, Roots: append([]string(nil), c.Roots...), BoundaryPermits: []BoundaryPermit{{Kind: "execution.host", Digest: "enabled", Count: 1}}}
+		return Contained{HostExecution: true, UnheldPathRules: pathrule.Unheld(c.PathRules), Roots: append([]string(nil), c.Roots...), BoundaryPermits: []BoundaryPermit{{Kind: "execution.host", Digest: "enabled", Count: 1}}}
 	}
 	if !ok || c == nil {
 		return Contained{}

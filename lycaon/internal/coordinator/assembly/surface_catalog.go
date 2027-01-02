@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -32,39 +33,73 @@ type promptSurface struct {
 }
 
 func (e *promptSurface) resolveSystemPromptRef(ctx context.Context, sess *api.Session) (string, error) {
-	coordinatorProfile := ""
-	if e != nil && e.deps.CoordinatorProfile != nil {
-		coordinatorProfile = e.deps.CoordinatorProfile(ctx, sess.ID)
+	var manifest ActiveWorkflowManifest
+	if e != nil && e.deps.Workflows != nil {
+		var err error
+		if manifest, err = e.deps.Workflows.ActiveManifest(ctx, sess.ID); err != nil {
+			return "", err
+		}
 	}
-	return ResolveSystemPromptTemplate(sess, e.agentsForSession(ctx, sess), coordinatorProfile), nil
+	return ResolveSystemPromptTemplate(sess, e.agentsForSession(ctx, sess), manifest.CoordinatorProfile), nil
 }
+
+// ListsFolders reports whether the system prompt that a chat gets on each turn
+// shows the folders of its project. A template of a project can leave them out.
+func (e *AssemblyEngine) ListsFolders(ctx context.Context, sess *api.Session) (bool, error) {
+	prompt, _ := newAssemblyDomains(e.deps(), &SessionPromptCache{})
+	rawEngine, err := prompt.projectPrompts(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+	engine, ok := rawEngine.(*prompts.FileTemplateEngine)
+	if !ok || engine == nil {
+		return false, errPromptEngineNotConfigured
+	}
+	ref, err := prompt.resolveSystemPromptRef(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+	return engine.Shows(ref, "workspace_roots")
+}
+
 func (e *promptSurface) agentsForSession(ctx context.Context, sess *api.Session) AgentProfileResolver {
 	if view := e.sessionCatalogView(ctx, sess); view != nil {
 		return view
 	}
 	return e.deps.Agents
 }
-func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) prompts.PromptTemplateEngine {
+func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, error) {
 	pe := e.deps.Prompts
 	fe, ok := pe.(*prompts.FileTemplateEngine)
 	if !ok || fe == nil || sess == nil {
-		return pe
+		return pe, nil
 	}
-	if archive := e.deps.WorkflowArchive; archive != nil {
-		fe = fe.WithWorkflowArchive(archive(ctx, sess.ID))
+	if e.deps.Workflows != nil {
+		// A retired run reads guidance from its sealed version.
+		manifest, err := e.deps.Workflows.ActiveManifest(ctx, sess.ID)
+		if err != nil {
+			return nil, err
+		}
+		fe = fe.WithWorkflowArchive(manifest.Archive)
 	}
 	// Empty trusted roots disable project prompt layers.
 	if resolve := e.deps.ProjectOverlayRootPaths; resolve != nil {
-		paths := resolve(ctx, sess)
-		if len(paths) == 0 {
-			return e.attachSessionCatalog(ctx, sess, fe)
+		paths, err := resolve(ctx, sess)
+		if err != nil {
+			return nil, err
 		}
-		return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlays(paths))
+		if len(paths) == 0 {
+			return e.attachSessionCatalog(ctx, sess, fe), nil
+		}
+		return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlays(paths)), nil
 	}
-	return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlay(sess.WorkspacePath))
+	return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlay(sess.WorkspacePath)), nil
 }
 func (e *promptSurface) projectPromptsSnapshot(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, string, error) {
-	pe := e.projectPrompts(ctx, sess)
+	pe, err := e.projectPrompts(ctx, sess)
+	if err != nil {
+		return nil, "", err
+	}
 	if pe == nil {
 		return nil, "", nil
 	}
@@ -132,6 +167,9 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 					if turn.ProcessSteps, err = prompts.PersonaProcessSteps(fe, agentType, reader); err != nil {
 						return "", err
 					}
+					if turn.PrefixInputs, err = personaInputs(agentType, fe.Revision(), reader, workerVars); err != nil {
+						return "", err
+					}
 				}
 				return out, nil
 			}
@@ -143,6 +181,17 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 		}
 	}
 	return pe.Render(ctx, templateRef, vars)
+}
+
+// personaInputs digests the facts a worker persona is rendered from.
+func personaInputs(agentType, revision string, reader prompts.Reader, vars map[string]any) (map[string]string, error) {
+	b, err := json.Marshal(map[string]any{
+		"agent": agentType, "prompt_revision": revision, "reader_fingerprint": reader.Fingerprint(), "vars": vars,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal worker prompt inputs: %w", err)
+	}
+	return digestFields(b)
 }
 
 // Only a child reports to a parent. A root can run a worker persona
@@ -200,30 +249,20 @@ func (e *promptSurface) workerProfileID(ctx context.Context, sess *api.Session) 
 	return prompts.ToolProfileForAgent(agentType)
 }
 
-// commandJobsReader is the request Reader the command-jobs ledger renders
-// against, with the wait schema that request carries.
-func (e *promptSurface) commandJobsReader(
+// recipientReader is what the coordinator or worker reading this turn can do.
+func (e *promptSurface) recipientReader(
 	ctx context.Context,
 	sess *api.Session,
 	coordinator bool,
 	frame inject.CoordinatorTurnFrame,
 	history []api.Message,
 	turn *TurnAssemblyScratch,
-) (prompts.Reader, map[string]any, error) {
-	var (
-		reader prompts.Reader
-		err    error
-	)
-	if coordinator {
-		if frame.Roster == nil {
-			frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
-		}
-		reader, err = e.turnReader(ctx, sess, frame, history, turn)
-	} else {
-		reader, err = e.workerTurnReader(ctx, sess, frame, turn)
+) (prompts.Reader, error) {
+	if !coordinator {
+		return e.workerTurnReader(ctx, sess, frame, turn)
 	}
-	if err != nil {
-		return prompts.Reader{}, nil, err
+	if frame.Roster == nil {
+		frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
 	}
-	return reader, reader.ProjectedSchema("wait"), nil
+	return e.turnReader(ctx, sess, frame, history, turn)
 }

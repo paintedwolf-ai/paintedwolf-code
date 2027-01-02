@@ -1,10 +1,15 @@
 package settings_test
 
 import (
+	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestEvaluateHostRule(t *testing.T) {
@@ -76,9 +81,27 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 			Category: settings.ApprovalCategoryPath, Pattern: root, Effect: settings.ApprovalEffectAsk,
 		}},
 	}
-	if rule, ok := settings.EvaluateWriteRootRuleLayers(rootLayers, root); !ok || rule.Effect != settings.ApprovalEffectDeny {
-		t.Fatalf("write-root rule = %#v matched=%v", rule, ok)
+	asking, denying := rulesFor(t, rootLayers, root)
+	if len(asking) != 0 || len(denying) != 1 || denying[0].Effect != string(settings.ApprovalEffectDeny) {
+		t.Fatalf("path rules = %#v, %#v", asking, denying)
 	}
+}
+
+type fixedRuleLayers settings.ApprovalRuleLayers
+
+func (l fixedRuleLayers) RuleLayers(context.Context, string) settings.ApprovalRuleLayers {
+	return settings.ApprovalRuleLayers(l)
+}
+
+func rulesFor(t *testing.T, layers settings.ApprovalRuleLayers, path string) (asking, denying []hitl.ApprovalRuleMatch) {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approvals", err)
+	sources := settingstest.EmptySources()
+	sources.ApprovalRules = fixedRuleLayers(layers)
+	asking, denying, err = settings.NewRuleApprovalGate(store, sources).RulesForPath(t.Context(), hitl.ActionScope{}, path)
+	testutil.FailErr(t, "find the rules", err)
+	return asking, denying
 }
 
 func TestEvaluateHostRulePreservesAuthoredPattern(t *testing.T) {
@@ -90,21 +113,23 @@ func TestEvaluateHostRulePreservesAuthoredPattern(t *testing.T) {
 	}
 }
 
-func TestEvaluateWriteRootRuleReturnsAskAndDeny(t *testing.T) {
-	rules := []settings.ApprovalRule{
+func TestPathRuleCoversTheFolderAndWhatIsInIt(t *testing.T) {
+	rules := settings.ApprovalRuleLayers{Device: []settings.ApprovalRule{
 		{Category: settings.ApprovalCategoryPath, Pattern: "/opt/cache", Effect: settings.ApprovalEffectAsk},
 		{Category: settings.ApprovalCategoryPath, Pattern: "/srv/data", Effect: settings.ApprovalEffectDeny},
-	}
+	}}
 	for root, effect := range map[string]settings.ApprovalEffect{
-		"/opt/cache/": settings.ApprovalEffectAsk,
-		"/srv/data":   settings.ApprovalEffectDeny,
+		"/opt/cache/":       settings.ApprovalEffectAsk,
+		"/opt/cache/subdir": settings.ApprovalEffectAsk,
+		"/srv/data":         settings.ApprovalEffectDeny,
 	} {
-		rule, ok := settings.EvaluateWriteRootRule(rules, root)
-		if !ok || rule.Effect != effect {
-			t.Fatalf("root %q = %+v/%v, want %q", root, rule, ok, effect)
+		asking, denying := rulesFor(t, rules, root)
+		got := slices.Concat(asking, denying)
+		if len(got) != 1 || got[0].Effect != string(effect) {
+			t.Fatalf("root %q = %+v, want %q", root, got, effect)
 		}
 	}
-	if _, ok := settings.EvaluateWriteRootRule(rules, "/opt/cache/subdir"); ok {
-		t.Fatal("write-root rule must not silently widen to descendant roots")
+	if asking, denying := rulesFor(t, rules, "/opt/cached"); len(asking)+len(denying) > 0 {
+		t.Fatal("the rule covers a folder beside the one it names")
 	}
 }

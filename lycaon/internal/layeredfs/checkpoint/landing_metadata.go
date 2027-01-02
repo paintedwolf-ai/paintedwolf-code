@@ -12,11 +12,16 @@ import (
 // A worker resolution decides only the fields that both changed differently.
 func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur TargetObservation, choice ResolutionChoice) (layeredfs.ChangeFinalAttr, bool) {
 	final := entry.Final
-	if entry.Deleted || (entry.Kind != layeredfs.EntryRegular && entry.Kind != layeredfs.EntryDirectory) || base.Kind != entry.Kind || cur.Kind != entry.Kind {
+	if entry.Deleted || (entry.Kind != layeredfs.EntryRegular && entry.Kind != layeredfs.EntryDirectory) || base.Kind == "" || cur.Kind != entry.Kind {
 		return final, false
 	}
 	var conflict bool
-	final.Mode, conflict = LandingMode(base.Mode, final.Mode, cur.Mode, choice)
+	if base.Kind == entry.Kind {
+		final.Mode, conflict = LandingMode(base.Mode, final.Mode, cur.Mode, choice)
+	} else {
+		base.Xattrs = nil
+		final.Mode, conflict = AddedMode(final.Mode, cur.Mode, choice)
+	}
 	attrs := make(map[string][]byte, len(cur.Xattrs))
 	maps.Copy(attrs, cur.Xattrs)
 	for name := range base.Xattrs {
@@ -61,7 +66,15 @@ func LandingMode(base, worker, project os.FileMode, choice ResolutionChoice) (os
 	if worker.Perm() == base.Perm() {
 		return worker&^0777 | project.Perm(), false
 	}
-	overlap := project.Perm() != base.Perm() && project.Perm() != worker.Perm()
+	if project.Perm() == base.Perm() {
+		return worker, false
+	}
+	return AddedMode(worker, project, choice)
+}
+
+// AddedMode settles the permissions of an entry that both sides gave theirs.
+func AddedMode(worker, project os.FileMode, choice ResolutionChoice) (os.FileMode, bool) {
+	overlap := project.Perm() != worker.Perm()
 	if overlap && choice == ResolutionManualBytes {
 		return project, true
 	}

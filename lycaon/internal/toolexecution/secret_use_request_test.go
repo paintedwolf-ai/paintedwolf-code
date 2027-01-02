@@ -276,9 +276,7 @@ func TestDescribeOutsideSinkAndClassifyPlace(t *testing.T) {
 		}},
 	}
 	argv := &commandprogram.ArgvReview{
-		Command:    "curl",
-		ValueSinks: map[string]string{"-H": "header"},
-		PairSinks:  map[string]string{"--arg": "value"},
+		Command: "curl",
 		Options: []commandprogram.ReviewedOption{
 			{Option: "-H", Values: []string{ref}},
 			{Option: "-o", Values: []string{ref}},

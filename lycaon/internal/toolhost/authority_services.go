@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,6 +46,15 @@ func (r *AuthorityServices) SetApprovalRuleSource(src settings.ApprovalRuleCatal
 	if r.gateBuilder != nil {
 		r.gateBuilder.WithApprovalRules(src)
 	}
+}
+
+// SetSensitiveLocations gives the approval gate the list of places and files
+// that ask. It runs before the gate is sealed.
+func (r *AuthorityServices) SetSensitiveLocations(list *sensitivepath.Catalog) {
+	if r == nil || r.gateBuilder == nil {
+		return
+	}
+	r.gateBuilder.WithSensitiveLocations(list)
 }
 
 func (r *AuthorityServices) SealApprovalGate() {
@@ -83,19 +93,6 @@ func (r *AuthorityServices) ApprovalsDisabled(projectDir string) bool {
 	}
 	cfg := effectiveEgressApprovalConfig(r.approvals, confine.EgressCommand{ProjectDir: projectDir})
 	return cfg.NeverAsk != nil && *cfg.NeverAsk
-}
-
-func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projectDir, root string) (settings.ApprovalRule, bool) {
-	if r == nil || r.approvals == nil {
-		return settings.ApprovalRule{}, false
-	}
-	scope := llm.SettingsScopeGlobal
-	ref := settings.ProjectRef{ID: projectID, Dir: projectDir}
-	if projectID != "" || projectDir != "" {
-		scope = llm.SettingsScopeProject
-	}
-	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
-	return settings.EvaluateWriteRootRuleLayers(layers, root)
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {

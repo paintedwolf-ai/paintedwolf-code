@@ -51,7 +51,7 @@ func TestDeliveryWinnerIsFrozen(t *testing.T) {
 				_, err = s.SetDelivery(ctx, o, a.Handle, DeliveryWake)
 				testutil.FailErr(t, "change", err)
 			case "stop":
-				_, err = s.FenceAndCancelSessions(ctx, []string{o.SessionID})
+				_, err = fenceAndCancel(ctx, s, []string{o.SessionID})
 				testutil.FailErr(t, "stop", err)
 			}
 			if first == "change" || first == "stop" {
@@ -155,7 +155,7 @@ func TestAuthorityIsRecheckedAtReplayAndClaim(t *testing.T) {
 	s.SetMatchReceiptMint(func(context.Context, *sql.Tx, string, string, string) (string, error) {
 		return "", errors.New("minted restricted evidence")
 	})
-	selected, err := s.SelectOrPark(ctx, SelectRequest{Owner: o, Handles: []string{a.Handle}})
+	selected, err := SelectOrPark(ctx, t, s, SelectRequest{Owner: o, Handles: []string{a.Handle}})
 	testutil.FailErr(t, "select restricted", err)
 	if len(selected.Matches) != 1 || !selected.Matches[0].Restricted || strings.Contains(selected.Winner.Report, "private") {
 		t.Fatal(selected)

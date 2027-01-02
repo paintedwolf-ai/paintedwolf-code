@@ -2,12 +2,13 @@ package worker
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // mergeApplyLease bounds promotion heartbeat gaps.
@@ -63,18 +64,21 @@ func (s *SQLStore) ExpireMergeApply(ctx context.Context, jobID, claimToken strin
 func (s *SQLStore) ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error {
 	jobID = strings.TrimSpace(jobID)
 	return s.mutateInTx(ctx, jobID, func(q *db.Queries) error {
-		n, err := q.ReleaseWorkerJobMergeApply(ctx, db.ReleaseWorkerJobMergeApplyParams{
-			ID:         jobID,
-			ClaimToken: db.NullString(claimToken),
-		})
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return errMergeApplyClaimLost
-		}
-		return nil
+		return releaseMergeClaim(ctx, q, jobID, claimToken)
 	})
+}
+
+func releaseMergeClaim(ctx context.Context, q *db.Queries, jobID, token string) error {
+	n, err := q.ReleaseWorkerJobMergeApply(ctx, db.ReleaseWorkerJobMergeApplyParams{
+		ID: jobID, ClaimToken: db.NullString(token),
+	})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errMergeApplyClaimLost
+	}
+	return nil
 }
 
 // ReclaimExpiredMergeApply takes over an expired apply lease.
@@ -98,6 +102,14 @@ func (s *SQLStore) ReclaimExpiredMergeApply(ctx context.Context, jobID string) (
 		return "", false, err
 	}
 	return token, true, nil
+}
+
+// MergeApplyLapsed reports whether ReclaimExpiredMergeApply would take the job.
+func (s *SQLStore) MergeApplyLapsed(ctx context.Context, jobID string) (bool, error) {
+	n, err := s.queries.CountLapsedWorkerJobMergeApply(ctx, db.CountLapsedWorkerJobMergeApplyParams{
+		ID: strings.TrimSpace(jobID), ExpiredBefore: db.NullString(timelayout.Format(time.Now().UTC())),
+	})
+	return n > 0, err
 }
 
 // ListMergeApplying returns job ids whose merge status is applying.

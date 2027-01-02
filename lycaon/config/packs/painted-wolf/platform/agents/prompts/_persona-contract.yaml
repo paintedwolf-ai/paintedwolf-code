@@ -75,7 +75,7 @@ agents:
       focus: "Review diffs after implement; advisory only."
       process:
         - "Read changed files; do not rewrite product code unless the brief allows."
-        - "Cite issues; inspector gates decide merge readiness."
+        - "Cite the file and line for every issue."
 
   skeptic:
     archetype: advisory_gate

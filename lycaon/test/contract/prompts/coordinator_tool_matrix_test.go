@@ -12,55 +12,52 @@ import (
 // toolExpectation names tools a surface must and must not offer at once.
 type toolExpectation struct{ requires, forbids []string }
 
-// surfaceTools holds what is particular to one surface. What a declared exit
-// or a worker dispatch implies is checked for every surface below.
+// surfaceTools holds what is particular to one surface. Acts on workers, plans
+// and phases are rows that a command writes, so every surface needs command.
 var surfaceTools = map[string]toolExpectation{
 	"implement_routing": {
-		// The host scan is ready when the project opens.
-		requires: []string{"command", "scan_query", "promote_overlay", "task"},
+		requires: []string{"command"},
 	},
 	"implement_dispatch": {
-		requires: []string{"command", "command_output", "command_stop", "task", "promote_overlay", "reject_overlay", "ask_user"},
-		forbids:  []string{"pack_board"},
+		requires: []string{"command"},
 	},
 	"implement_overlay_promote": {
-		requires: []string{"command", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
+		requires: []string{"command"},
 	},
 	"implement_overlay_review": {
 		// Sibling workers are still running, so nothing more loads here.
-		requires: []string{"command", "command_output", "command_stop", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
+		requires: []string{"command"},
 		forbids:  []string{"request_tools"},
 	},
 	"implement_synthesis": {
-		requires: []string{"command", "scan_pack", "scan_query", "render_view", "update_progress"},
-		forbids:  []string{"wait", "pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
+		requires: []string{"command", "render_view"},
 	},
 	"implement_park": {
 		// Every worker event re-enters this surface, so it stays closed.
-		requires: []string{"command", "command_output", "command_stop", "task", "pack_board"},
-		forbids:  []string{"promote_overlay", "request_tools"},
+		requires: []string{"command"},
+		forbids:  []string{"request_tools"},
 	},
 	"implement_investigate": {
-		requires: []string{"command", "skills_read", "request_tools", "ask_user"},
+		requires: []string{"command", "skills_read", "request_tools"},
 		forbids:  []string{"capture_page"},
 	},
-	"orchestrate_plan":    {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
-	"recon_reconcile":     {requires: []string{"workflow_transition"}, forbids: []string{"task", "fanout_plan", "workflow_advance"}},
-	"workflow_compose":    {requires: []string{"workflow_compose", "workflow_persist", "state_start"}, forbids: []string{"task"}},
-	"plan_stub":           {requires: []string{"ask_user", "update_progress"}, forbids: []string{"task", "workflow_advance"}},
-	"plan_research":       {requires: []string{"task", "workflow_advance"}},
-	"plan_approve":        {requires: []string{"workflow_transition"}, forbids: []string{"task"}},
-	"plan_execute":        {requires: []string{"plan_from_blueprint", "task"}},
-	"plan_review":         {requires: []string{"read_review", "task"}},
-	"survey_execute":      {requires: []string{"task", "pack_board"}, forbids: []string{"workflow_advance"}},
-	"review_adjudicate":   {requires: []string{"read_review", "task"}},
-	"decision_adjudicate": {requires: []string{"read_review", "task"}},
-	"await_user":          {requires: []string{"ask_user", "wait", "workflow_advance"}},
+	"orchestrate_plan":    {requires: []string{"command"}},
+	"recon_reconcile":     {requires: []string{"command"}},
+	"workflow_compose":    {requires: []string{"command"}},
+	"plan_stub":           {requires: []string{"command"}},
+	"plan_research":       {requires: []string{"command"}},
+	"plan_approve":        {requires: []string{"command"}},
+	"plan_execute":        {requires: []string{"command"}},
+	"plan_review":         {requires: []string{"command"}},
+	"survey_execute":      {requires: []string{"command"}},
+	"review_adjudicate":   {requires: []string{"command"}},
+	"decision_adjudicate": {requires: []string{"command"}},
+	"await_user":          {requires: []string{"command"}},
 	// The host moves the phase on.
-	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},
-	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools", "ask_user"}, forbids: []string{"terminal_open", "restore_version"}},
-	"observe_plan":        {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
-	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"wait", "worker_cancel", "answer_decision", "render_view"}},
+	"await_host":          {requires: []string{"command"}},
+	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools"}, forbids: []string{"terminal_open", "restore_version"}},
+	"observe_plan":        {requires: []string{"command"}},
+	"observe_synthesis":   {requires: []string{"command"}, forbids: []string{"render_view"}},
 }
 
 func TestCoordinatorSurfaceTools(t *testing.T) {
@@ -78,20 +75,9 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 			if !ok {
 				t.Fatal("surface has no expected tools")
 			}
-			row, err := catalog.Surface(id)
-			contractcheck.FailErr(t, "read the surface", err)
 			plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
 			contractcheck.FailErr(t, "compile the tool plan", err)
 			tools := plan.ImmediateNames()
-			if row.Exit == surfacecatalog.ExitReport {
-				want.forbids = append(slices.Clone(want.forbids), "task")
-			}
-			if row.Exit == surfacecatalog.ExitVerdict {
-				want.requires = append(slices.Clone(want.requires), "submit_verdict", "ask_user")
-			}
-			if slices.Contains(tools, "task") {
-				want.requires = append(slices.Clone(want.requires), "answer_decision", "worker_cancel", "wait")
-			}
 			for _, tool := range want.requires {
 				if !slices.Contains(tools, tool) {
 					t.Errorf("missing %s", tool)

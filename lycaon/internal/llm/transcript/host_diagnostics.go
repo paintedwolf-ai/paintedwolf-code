@@ -38,8 +38,6 @@ var diagnosticFields = []string{
 	"limit", "limit_unit", "limit_maximum", "limit_observed",
 	"program_id", "execution_id", "node_id", "source_unit_id", "model_tool_call_id", "program_detail_ref",
 	"program_replay_limitation",
-	"program_progress_state", "program_progress_ref", "program_progress_ref_omitted",
-	"program_progress_owner_invoked", "program_progress_execution_id", "program_progress_detail_ref",
 	"program_completed_details_retained_omitted", "program_unknown_details_retained_omitted", "program_stopped_details_omitted",
 	programEffectDetailFields[0], programEffectDetailFields[1], programEffectDetailFields[2],
 	"action", "work_id", "question_id", "revision", "workflow_phase", "agent",
@@ -49,8 +47,8 @@ var diagnosticFields = []string{
 	"index", "type", "locators", "locators_truncated", "interactive_truncated", "timeout",
 	"work_ids", "job_ids", "missing_claim_ids", "expected_claim_ids", "json_open_paths",
 	"json_trailing_members", "json_trailing_belongs_under", "misplaced_fields", "conflict_keys",
-	"issues", "schema_issues", "repairs", "unknown_groups", "unaccounted_group_ids",
-	"completed_actions", "interactive_controls",
+	"issues", "schema_issues", "repairs", "unknown_groups", "unaccounted_examples",
+	"input_sent", "navigation_pending", "completed_action_count", "completed_actions", "interactive_controls",
 }
 
 // The canonical result retains every detail. Only the outbound data projection

@@ -1,6 +1,7 @@
 import type {
   EventScope,
   WorkerContextUsage,
+  WorkerDependencyState,
   WorkerSummaryStatus,
   WorkerTask,
   WorkerEvent,
@@ -171,6 +172,9 @@ export function workerStoreFingerprint(worker: WorkerTask): string {
     JSON.stringify(worker.result?.completion_report ?? null),
     JSON.stringify(worker.result?.change_report ?? null),
     JSON.stringify(worker.result?.policy_feedback ?? null),
+    worker.kept_workspace ?? "",
+    worker.result?.unsaved_changes ?? "",
+    worker.result?.unread_facts?.join() ?? "",
     worker.failure?.code ?? "",
     worker.failure?.title ?? "",
     worker.failure?.message ?? "",
@@ -669,11 +673,20 @@ export function sessionWorkerRows(
   return sortWorkerTasks([...workers]);
 }
 
+export function workerDependencyCounts(worker: WorkerTask) {
+  const counts = Object.fromEntries(
+    Object.values(WORKER_DEPENDENCY_STATE).map((state) => [state, 0]),
+  ) as Record<WorkerDependencyState, number>;
+  for (const dependency of worker.dependencies ?? []) counts[dependency.state]++;
+  return counts;
+}
+
 export function workerDependencyLabel(worker: WorkerTask): string | undefined {
   if (worker.status !== WORKER_STATUS.PENDING) return undefined;
-  const blocked = worker.dependencies?.filter((item) => item.state === WORKER_DEPENDENCY_STATE.BLOCKED).length ?? 0;
-  if (blocked > 0) return blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`;
-  const waiting = worker.dependencies?.filter((item) => item.state === WORKER_DEPENDENCY_STATE.WAITING).length ?? 0;
-  if (waiting > 0) return waiting === 1 ? "Waiting for 1 producer" : `Waiting for ${waiting} producers`;
-  return undefined;
+  const { unreadable, blocked, waiting } = workerDependencyCounts(worker);
+  const reasons = [];
+  if (unreadable) reasons.push(unreadable === 1 ? "1 unreadable producer state" : `${unreadable} unreadable producer states`);
+  if (blocked) reasons.push(blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`);
+  if (waiting) reasons.push(waiting === 1 ? "Waiting for 1 producer" : `Waiting for ${waiting} producers`);
+  return reasons.join(" · ") || undefined;
 }

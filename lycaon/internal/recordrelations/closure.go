@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Column is one DDL column of a record relation.
@@ -23,6 +24,7 @@ type Table struct {
 // Vocabulary is the platform vocabulary an entry may use.
 type Vocabulary struct {
 	Owners        map[string]bool
+	Tools         map[string]bool
 	EvidenceKinds map[string]bool
 }
 
@@ -47,14 +49,20 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if t.Database != e.Database {
 			errs = append(errs, fmt.Errorf("record relation %s is declared in the %s database, catalog says %s", name, t.Database, e.Database))
 		}
-		if !vocab.Owners[e.Owner] {
+		if !vocab.Owners[e.Owner] && !slices.Contains(c.Owners, e.Owner) {
 			errs = append(errs, fmt.Errorf("record relation %s: owner %q is not a subsystem owner", name, e.Owner))
+		}
+		if e.RequiresTool != "" && !vocab.Tools[e.RequiresTool] {
+			errs = append(errs, fmt.Errorf("record relation %s: required tool %q is not a native tool", name, e.RequiresTool))
 		}
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
-		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
+		if strings.TrimSpace(e.Label) == "" {
+			errs = append(errs, fmt.Errorf("record relation %s has no label", name))
+		}
+		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns, ShowsEnd: e.ShowsEnd,
+			Untrusted: e.Untrusted, FileText: e.FileText, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Label: e.Label, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -72,29 +80,76 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			r.Columns = append(r.Columns, col.Name)
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
-		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.Untrusted)
-		for _, q := range e.Requires {
+		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.ReadColumns.Identity, e.ReadColumns.Content, e.Untrusted)
+		if e.ShowsEnd.Declared() {
+			named = append(append(named, e.ShowsEnd.ID), e.ShowsEnd.By...)
+		}
+		for _, q := range e.pins() {
 			named = append(named, q.Column)
 		}
+		if total := e.Presentation.Total; total != nil {
+			named = append(named, total.Sum, total.Level, total.Whole)
+		}
+		mappedCols := make(map[string]bool, len(e.Fields))
 		for _, f := range e.Fields {
 			if f.Column != "" {
 				named = append(named, f.Column)
+				mappedCols[f.Column] = true
 			}
 		}
+		for _, f := range e.Fields {
+			if f.Drop != DropDerived && f.Drop != DropUnhomed {
+				continue
+			}
+			if idx := strings.LastIndex(f.Field, "."); idx >= 0 {
+				colName := f.Field[idx+1:]
+				if slices.Contains(r.Columns, colName) && !mappedCols[colName] {
+					errs = append(errs, fmt.Errorf("record relation %s drops %q (%s), but column %s exists", name, f.Field, f.Drop, colName))
+				}
+			}
+		}
+		if e.Pattern != "" {
+			named = append(named, e.Pattern)
+		}
+		if e.ReadsFrom != "" {
+			named = append(named, e.ReadsFrom)
+		}
+		named = append(named, e.Watch.namedColumns()...)
 		for _, col := range named {
 			if !slices.Contains(all, col) {
 				errs = append(errs, fmt.Errorf("record relation %s names undeclared column %s", name, col))
 			}
 		}
-		for _, col := range slices.Concat(e.Evidence.Content, e.Untrusted) {
+		for _, col := range slices.Concat(e.Evidence.Content, e.ReadColumns.Content, e.Untrusted) {
 			if slices.Contains(r.Arguments, col) {
 				errs = append(errs, fmt.Errorf("record relation %s: argument %s cannot carry content", name, col))
 			}
 		}
+		if e.Write != nil {
+			for _, col := range t.Columns {
+				if spec, ok := e.Write.Columns[col.Name]; ok && spec.Authority == ColumnAgent {
+					spec.Shape = effectiveWriteShape(spec, col.Type)
+					e.Write.Columns[col.Name] = spec
+				}
+			}
+			errs = append(errs, validateWriteClosure(name, e.Write, r.Columns, r.Arguments)...)
+		}
 		out = append(out, r)
 	}
+	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
+	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
+	errs = append(errs, validateDatabaseLabels(c.DatabaseLabels)...)
+	if _, err := ResolveReleasedToolOperations(out, nil, nil); err != nil {
+		errs = append(errs, err)
+	}
 	for _, r := range out {
-		for _, q := range r.Requires {
+		if r.Write != nil {
+			errs = append(errs, validateReferences(r, tables)...)
+		}
+		for _, q := range r.Pins() {
+			if q.Example != "" {
+				continue
+			}
 			src, ok := tables[q.From.Relation]
 			if !ok || src.Database != r.Database {
 				errs = append(errs, fmt.Errorf("record relation %s takes %s from %s, outside its database", r.Name, q.Column, q.From.Relation))
@@ -107,7 +162,127 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			}
 		}
 	}
+	errs = append(errs, checkReleasedReads(out))
 	return out, errors.Join(errs...)
+}
+
+func validateWriteClosure(name Name, w *WriteSpec, visible, args []string) []error {
+	var errs []error
+	if err := w.validate(); err != nil {
+		errs = append(errs, fmt.Errorf("record relation %s: %w", name, err))
+	}
+	for _, col := range visible {
+		if _, ok := w.Columns[col]; !ok {
+			errs = append(errs, fmt.Errorf("record relation %s: write block omits visible column %s", name, col))
+		}
+	}
+	for col := range w.Columns {
+		if slices.Contains(args, col) {
+			errs = append(errs, fmt.Errorf("record relation %s: write block cannot classify hidden argument %s", name, col))
+		} else if !slices.Contains(visible, col) {
+			errs = append(errs, fmt.Errorf("record relation %s: write block names undeclared column %s", name, col))
+		}
+	}
+	for _, op := range w.Operations {
+		for _, f := range op.Forms {
+			if f.Kind != WriteFormUpdate {
+				continue
+			}
+			for _, col := range f.Columns {
+				spec, ok := w.Columns[col]
+				if !ok {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s update form names undeclared column %s", name, op.ID, col))
+					continue
+				}
+				if spec.Authority != ColumnAgent {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s update form cannot target host column %s", name, op.ID, col))
+				}
+			}
+		}
+		for _, owner := range op.Owner {
+			for _, col := range slices.Concat(owner.RequiredColumns, owner.HostColumns, owner.ForbiddenColumns) {
+				if !slices.Contains(visible, col) {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s owner %s names undeclared column %s", name, op.ID, owner.Role, col))
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func validateReferences(r Relation, tables map[Name]Table) []error {
+	var errs []error
+	for _, col := range r.Columns {
+		ref := r.Write.Columns[col].References
+		if ref == nil {
+			continue
+		}
+		target, ok := tables[ref.Relation]
+		if !ok || target.Database != r.Database || !slices.ContainsFunc(target.Columns, func(c Column) bool { return c.Name == ref.Column && !c.Hidden }) {
+			errs = append(errs, fmt.Errorf("record relation %s: %s references undeclared %s.%s in its database", r.Name, col, ref.Relation, ref.Column))
+		}
+	}
+	return errs
+}
+
+func validateUniqueWriteOperationIDs(relations []Relation) []error {
+	var errs []error
+	seen := map[string]Name{}
+	for _, r := range relations {
+		if r.Write == nil {
+			continue
+		}
+		for _, op := range r.Write.Operations {
+			if prev, exists := seen[op.ID]; exists {
+				errs = append(errs, fmt.Errorf("write operation id %q declared on both %s and %s", op.ID, prev, r.Name))
+			} else {
+				seen[op.ID] = r.Name
+			}
+		}
+	}
+	return errs
+}
+
+func effectiveWriteShape(spec WriteColumnSpec, ddlType string) ColumnShape {
+	if spec.Shape != "" {
+		return spec.Shape
+	}
+	if ddlType == "INTEGER" {
+		return ShapeInteger
+	}
+	return ShapeText
+}
+
+func validateCrossRelationWriteShapes(relations []Relation, tables map[Name]Table) []error {
+	var errs []error
+	type seenShape struct {
+		rel   Name
+		shape ColumnShape
+	}
+	seen := map[string]seenShape{}
+	for _, r := range relations {
+		if r.Write == nil {
+			continue
+		}
+		ddlByName := map[string]string{}
+		for _, c := range tables[r.Name].Columns {
+			ddlByName[c.Name] = c.Type
+		}
+		for _, col := range r.Columns {
+			spec, ok := r.Write.Columns[col]
+			if !ok || spec.Authority != ColumnAgent {
+				continue
+			}
+			shape := effectiveWriteShape(spec, ddlByName[col])
+			if prev, exists := seen[col]; exists && prev.shape != shape {
+				errs = append(errs, fmt.Errorf("agent-written column %q has conflicting shapes: %s (%s) vs %s (%s)",
+					col, prev.rel, prev.shape, r.Name, shape))
+			} else if !exists {
+				seen[col] = seenShape{rel: r.Name, shape: shape}
+			}
+		}
+	}
+	return errs
 }
 
 // Verify checks that the compiled catalog matches the DDL a session loads, so a

@@ -1,3 +1,10 @@
 steps:
-  - tool: "update_progress"
-    say: 'Review the settled worker rounds, then call {% if load %}{{ load }}, then {% endif %}{{ call }} passing their handles in `acknowledge_results`{% if paintedwolf.unaccounted_handles %} ({{ paintedwolf.unaccounted_handles }}){% endif %} alongside any row `update` changes.'
+  - when: "size(paintedwolf.unaccounted_handles) > 0"
+    record: "result_acknowledgements"
+    set: {result_ref: "{{ paintedwolf.unaccounted_handles }}"}
+    complete: true
+    say: "Review the settled worker rounds, then acknowledge them with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - when: "size(paintedwolf.unaccounted_handles) == 0"
+    record: "result_acknowledgements"
+    set: {result_ref: "RESULT"}
+    say: "Review the settled worker rounds, then acknowledge each with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."

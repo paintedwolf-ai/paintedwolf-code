@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -94,14 +95,14 @@ func validateCompactionSource(ctx context.Context, queries *db.Queries, sessionI
 		return errCompactionSourceChanged
 	}
 	if view.CoveredThroughOrd > 0 {
-		boundary, err := queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: view.CoveredThroughID})
+		boundary, err := queries.GetMessageOrd(ctx, db.GetMessageOrdParams{SessionID: sessionID, ID: view.CoveredThroughID})
 		if db.IsNoRows(err) {
 			return errCompactionSourceChanged
 		}
 		if err != nil {
 			return err
 		}
-		if boundary.Ord != view.CoveredThroughOrd {
+		if boundary != view.CoveredThroughOrd {
 			return errCompactionSourceChanged
 		}
 	}
@@ -233,6 +234,24 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 			return HistorySnapshot{}, err
 		}
 	}
+	var earlier EarlierMessages
+	if truncated && len(canonical) != 0 {
+		spans, err := qtx.ListEarlierMessageSpans(ctx, db.ListEarlierMessageSpansParams{
+			SessionID: sessionID, BeforeOrd: canonical[0].Ord,
+		})
+		if err != nil {
+			return HistorySnapshot{}, err
+		}
+		for _, span := range spans {
+			earlier.Spans = append(earlier.Spans, MessageSpan{First: span.FirstOrd, Last: span.LastOrd})
+		}
+		earlier.ReportOrds, err = qtx.ListEarlierWorkerReportOrds(ctx, db.ListEarlierWorkerReportOrdsParams{
+			SessionID: sessionID, BeforeOrd: canonical[0].Ord,
+		})
+		if err != nil {
+			return HistorySnapshot{}, err
+		}
+	}
 	byID := make(map[string]api.Message, len(canonical))
 	for _, msg := range canonical {
 		if msg.ID != "" {
@@ -274,6 +293,7 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 		View:             view,
 		ViewCurrent:      viewCurrent,
 		Canonical:        canonical,
+		Earlier:          earlier,
 		Truncated:        truncated,
 		BoundaryRow:      boundaryRow,
 		CurrentIntentRow: currentIntentRow,
@@ -324,6 +344,7 @@ func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID s
 		leading := make([]api.Message, 0, len(prefix)-1+drop)
 		leading = append(leading, prefix[1:]...)
 		leading = append(leading, canonical[:drop]...)
+		leading = api.DropMisplacedWorkerCards(append([]api.Message{prefix[0]}, leading...))[1:]
 		exchangeClosed := drop < len(canonical)
 		if validLeadingExchangeOpener(prefix[0], leading, exchangeClosed) {
 			combined := make([]api.Message, 0, len(prefix)+len(canonical))
@@ -377,25 +398,33 @@ func validLeadingExchangeOpener(opener api.Message, leading []api.Message, excha
 }
 
 func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {
-	position, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
+	row, err := readMessageRowTx(ctx, qtx, sessionID, messageID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	return messageFromRow(row)
+}
+
+func readMessageRowTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (db.ListSessionMessagesRow, error) {
+	position, err := qtx.GetMessageOrd(ctx, db.GetMessageOrdParams{
 		SessionID: sessionID, ID: messageID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return api.Message{}, ErrMessageNotFound
+		return db.ListSessionMessagesRow{}, ErrMessageNotFound
 	}
 	if err != nil {
-		return api.Message{}, err
+		return db.ListSessionMessagesRow{}, err
 	}
 	rows, err := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
-		SessionID: sessionID, Ord: position.Ord - 1, Limit: 1,
+		SessionID: sessionID, Ord: position - 1, Limit: 1,
 	})
 	if err != nil {
-		return api.Message{}, err
+		return db.ListSessionMessagesRow{}, err
 	}
 	if len(rows) != 1 || rows[0].ID != messageID {
-		return api.Message{}, ErrMessageNotFound
+		return db.ListSessionMessagesRow{}, ErrMessageNotFound
 	}
-	return messageFromRow(db.ListSessionMessagesRow(rows[0]))
+	return db.ListSessionMessagesRow(rows[0]), nil
 }
 
 func readCurrentIntentRowTx(ctx context.Context, qtx *db.Queries, sessionID string, byID map[string]api.Message) (*api.Message, error) {
@@ -477,14 +506,14 @@ func (s *sqlCompaction) TranscriptSeq(ctx context.Context, sessionID string) (in
 // the compaction lag ceiling.
 func (s *sqlCompaction) CompactionPrefixStable(ctx context.Context, sessionID string, throughOrd int64, throughID string, sinceSeq int64) (bool, error) {
 	if throughOrd > 0 {
-		boundary, err := s.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: throughID})
+		boundary, err := s.core.queries.GetMessageOrd(ctx, db.GetMessageOrdParams{SessionID: sessionID, ID: throughID})
 		if db.IsNoRows(err) {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		if boundary.Ord != throughOrd {
+		if boundary != throughOrd {
 			return false, nil
 		}
 	}

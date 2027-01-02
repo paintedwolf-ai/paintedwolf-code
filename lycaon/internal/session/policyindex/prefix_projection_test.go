@@ -44,9 +44,9 @@ type toggleRoots struct {
 	applies bool
 }
 
-func (r *toggleRoots) Applies(ctx context.Context, surface string, sess *api.Session) bool {
+func (r *toggleRoots) Applies(ctx context.Context, surface string, sess *api.Session) (bool, error) {
 	if !r.applies {
-		return false
+		return false, nil
 	}
 	return r.base.Applies(ctx, surface, sess)
 }
@@ -66,9 +66,11 @@ func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(contex
 	m.SetRenderer(pe)
 	eng := &assembly.AssemblyEngine{}
 	eng.SetDeps(assembly.AssemblyDeps{
-		Prompts:          pe,
-		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: prefixCoordCtx{},
 		TurnReader:       turnreadertest.Fixture{Lister: prompttest.CoordinatorTools}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
@@ -318,7 +320,7 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 	fitter := &history.Service{}
 	fitted, err := fitter.FitRequest(t.Context(), sess, []api.Message{compactedSummary, intent, subRead}, modelcall.CompletionRequest{Messages: compactedMsgs}, &policyFitBudget{window: 64000}, m)
 	testutil.FailErr(t, "fit compacted request", err)
-	manifest := m.ManifestFor(fitted.Messages)
+	manifest := deliveredManifest(m, fitted.Messages)
 	if len(manifest.Files) == 0 {
 		t.Fatal("expected policy manifest coverage after compaction fit")
 	}
@@ -350,7 +352,7 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 	}
 
 	// 7. Equal warmed state also preserves exact Role, Content, and PromptCacheBreakpoint parity.
-	m.Warm(t.Context(), sess)
+	warmIndex(m, sess)
 	m.observed.Delete(sess.ID)
 	warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent, subRead}, knownFrame)
 	testutil.FailErr(t, "BuildKnownPrefix warm", err)

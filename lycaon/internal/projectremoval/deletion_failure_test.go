@@ -15,7 +15,7 @@ func TestFailedDeletionReportsObservedProjectState(t *testing.T) {
 			o, reg, id := fixture(t)
 			install(t, o, id, "acme/one")
 			req := review(t, o, id, "acme/one")
-			o.Delete = func(context.Context, string, bool, string, func(wire.ProjectRemovalProgress)) error {
+			o.Delete = func(context.Context, Removal) error {
 				switch state {
 				case "deleted":
 					delete(reg.rows, id)
@@ -36,5 +36,19 @@ func TestFailedDeletionReportsObservedProjectState(t *testing.T) {
 				t.Fatalf("replay changed the recorded outcome: %+v", retry)
 			}
 		})
+	}
+}
+
+func TestRefusedDeletionNamesWhatItWouldLose(t *testing.T) {
+	o, _, id := fixture(t)
+	req := review(t, o, id)
+	o.Delete = func(context.Context, Removal) error {
+		return &Failure{Code: wire.ApiErrorCodeRootBusy, Overlays: 1, UnreadableWorkers: []string{"fixer"}, DependentsDigest: "digest"}
+	}
+	result, err := o.Remove(t.Context(), id, req)
+	testutil.FailErr(t, "remove", err)
+	if result.FailureCode != string(wire.ApiErrorCodeRootBusy) || result.Overlays != 1 || result.DependentsDigest != "digest" ||
+		len(result.UnreadableWorkers) != 1 || result.UnreadableWorkers[0] != "fixer" {
+		t.Fatalf("result = %+v", result)
 	}
 }

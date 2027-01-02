@@ -5,29 +5,41 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.settled_processes]
-when: paintedwolf.confine_applied && paintedwolf.settled_processes > 0
+requires_facts:
+  - paintedwolf.settled_processes
+  - paintedwolf.settled_programs
+  - paintedwolf.settled_sandboxed
+  - paintedwolf.settled_unsandboxed
+  - paintedwolf.settled_at_end
+  - paintedwolf.settled_at_stop
+  - paintedwolf.settled_at_time_limit
+when: paintedwolf.settled_processes > 0
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:command_settled_processes
 x-paintedwolf-families: [sandbox_post_invoke]
-message: command left processes running and they were stopped with it
-what: 'Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}.'
-fix: To keep a server running, start it as a background job in its foreground mode.
+message: programs that the command had left running were ended
+what: 'The host ended {% if paintedwolf.settled_programs %}programs that the command had left running: {{ paintedwolf.settled_programs }}. Processes ended: {{ paintedwolf.settled_processes }}.{% else %}processes that the command had left running. Processes ended: {{ paintedwolf.settled_processes }}.{% endif %}'
+cause: '{% if paintedwolf.settled_at_end %}What a sandboxed command leaves running ends when the command does. {% endif %}{% if paintedwolf.settled_at_stop %}The command was stopped, and stopping it ends what it had started. {% endif %}{% if paintedwolf.settled_at_time_limit %}The command reached its time limit, and that ends what it had started.{% endif %}'
+fix: '{% if paintedwolf.settled_sandboxed %}To keep a server running that works in the sandbox, start it as a background job in its foreground mode. {% endif %}{% if paintedwolf.settled_unsandboxed %}If a service that was started without the sandbox is still needed, start it again with a command that ends by itself once the service is up. What such a command leaves running without the sandbox goes on.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: one_process_stopped
+  - id: sandboxed_command_ended
     vars:
       tool: command
-      confine_applied: true
-      settled_processes: 1
-  - id: multiple_processes_stopped
-    vars:
-      tool: command
-      confine_applied: true
       settled_processes: 2
-  - id: command_output_stopped
+      settled_programs: [node, esbuild]
+      settled_sandboxed: true
+      settled_at_end: true
+  - id: unsandboxed_command_stopped
     vars:
-      tool: command_output
-      confine_applied: true
+      tool: command
       settled_processes: 1
+      settled_programs: [colima]
+      settled_unsandboxed: true
+      settled_at_stop: true
+  - id: unnamed_process_at_time_limit
+    vars:
+      tool: command
+      settled_processes: 1
+      settled_sandboxed: true
+      settled_at_time_limit: true

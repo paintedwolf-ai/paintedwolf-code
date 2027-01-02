@@ -54,6 +54,23 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 	}, true
 }
 
+// resolveBeyondLink gives the file outside the attached folders that a link in
+// them leads to, where a grant opens it. A worker's links stay in its branch.
+func resolveBeyondLink(tctx tools.ToolContext, abs string, op sandbox.PathOp) (Resolved, bool, error) {
+	if tctx.Source.WorkerBranchRoot != "" {
+		return Resolved{}, false, nil
+	}
+	reached := pathgrant.LeadsOutside(abs, workspaceRoots(tctx), op != sandbox.PathOpRead)
+	if reached == "" {
+		return Resolved{}, false, nil
+	}
+	if reject := controlPlaneReject(tctx, reached, op); reject != nil {
+		return Resolved{}, false, reject
+	}
+	granted, ok := resolveGranted(tctx, reached, op)
+	return granted, ok, nil
+}
+
 func relativeUnderAnchor(anchor, abs string) (string, bool) {
 	if scopeRel, err := filepath.Rel(anchor, abs); err == nil && scopeRel != ".." && !strings.HasPrefix(scopeRel, ".."+string(filepath.Separator)) {
 		if scopeRel == "." {
@@ -80,44 +97,37 @@ func relativeUnderAnchor(anchor, abs string) (string, bool) {
 	return filepath.ToSlash(filepath.Join(absParts[len(anchorParts):]...)), true
 }
 
-func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {
-	accesses := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
+func grantedAccessEntries(tctx tools.ToolContext, write bool) []pathgrant.Path {
+	entries := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
-		accesses = append(accesses, tctx.Files.PreparedFileAccess...)
+		entries = append(entries, tctx.Files.PreparedFileAccess...)
 	}
+	if tctx.Files.PathGrantsSource != nil {
+		entries = append(entries, tctx.Files.PathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID))...)
+		return entries
+	}
+	entries = append(entries, tctx.Files.PathGrants...)
+	if !write {
+		for _, root := range tctx.Files.ReadRoots {
+			if canonicalRoot := pathgrant.Canonical(root); canonicalRoot != "" {
+				entries = append(entries, pathgrant.Path{Path: canonicalRoot, Access: pathgrant.AccessRead, Tree: true})
+			}
+		}
+	}
+	return entries
+}
+
+func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {
 	reqAccess := pathgrant.AccessRead
 	if write {
 		reqAccess = pathgrant.AccessWrite
 	}
 	protectedTarget := targetProtectedForAccess(abs, write)
-	for _, access := range accesses {
-		if !grantPermitsTarget(access, abs, reqAccess, protectedTarget) {
-			continue
-		}
-		return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
-	}
-	if tctx.Files.PathGrantsSource != nil {
-		for _, grant := range tctx.Files.PathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID)) {
-			if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
-				continue
-			}
-			return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
-		}
-		return Access{}, false
-	}
-	for _, grant := range tctx.Files.PathGrants {
+	for _, grant := range grantedAccessEntries(tctx, write) {
 		if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
 			continue
 		}
 		return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
-	}
-	if !write {
-		for _, root := range tctx.Files.ReadRoots {
-			canonicalRoot := pathgrant.Canonical(root)
-			if canonicalRoot != "" && confine.PathAtOrUnder(abs, canonicalRoot) {
-				return Access{Path: canonicalRoot, Tree: true}, true
-			}
-		}
 	}
 	return Access{}, false
 }

@@ -1,0 +1,26 @@
+spec_version: "1.0"
+id: SANDBOX_REFUSED_PROGRAM_FAILED
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.confine_applied, paintedwolf.live_command_handles, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_failed_commands, paintedwolf.refused_failed_operations]
+when: paintedwolf.confine_applied && paintedwolf.process_running && size(paintedwolf.refused_failed_commands) > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [sandbox_post_invoke]
+message: a program of a running command failed after the sandbox refused it something
+what: 'The command is still running. In it, {{ paintedwolf.refused_failed_commands }} failed after the sandbox refused {{ paintedwolf.refused_failed_operations }}.'
+cause: 'The command itself may handle this failure.'
+fix: 'Act on this refusal only if the command fails. {{ paintedwolf.next_steps }}'
+x-paintedwolf-scenarios:
+  - id: probe_before_the_build
+    vars:
+      tool: command
+      confine_applied: true
+      process_running: true
+      live_command_handles: [cmd-1]
+      refused_failed_commands: ["devtool --probe"]
+      refused_failed_operations: ["mach-lookup com.example.agent (devtool)"]

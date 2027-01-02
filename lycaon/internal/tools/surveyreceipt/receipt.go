@@ -28,10 +28,8 @@ type SourceContext struct {
 	SHA256Short string `json:"sha256_12"`
 	// Recorded is true when the ledger's tracked head is exactly these bytes.
 	Recorded bool `json:"recorded"`
-	// VersionID addresses the recorded state (source_history, versions, Walk).
+	// VersionID addresses the state in the source ledger.
 	VersionID string `json:"version_id,omitempty"`
-	// LastChange is the newest recorded effect on this file.
-	LastChange *SourceChange `json:"last_change,omitempty"`
 	// Note explains a Recorded false: what the ledger could not place.
 	Note string `json:"note,omitempty"`
 	// Editor identifies reads from an open editor document.
@@ -45,15 +43,6 @@ type EditorContext struct {
 	Diverged bool  `json:"diverged,omitempty"`
 	// Absent says the document served text for a path that has no file.
 	Absent bool `json:"absent,omitempty"`
-}
-
-// SourceChange identifies an effect's actor relative to the reading session.
-type SourceChange struct {
-	Actor  string `json:"actor"`
-	Detail string `json:"detail,omitempty"`
-	Op     string `json:"op"`
-	At     string `json:"at"`
-	Turn   int    `json:"turn,omitempty"`
 }
 
 // RefContext compares resolvable file references by history and session read state.

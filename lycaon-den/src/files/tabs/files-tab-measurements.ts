@@ -23,16 +23,18 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
   let cancelTabGlide: (() => void) | undefined;
   let expectedGlideScrollLeft: number | undefined;
   let revealFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  // The position stays expected: the glide's last step reports its scroll event a frame later.
+  const stopTabGlide = () => {
+    const cancel = cancelTabGlide;
+    cancelTabGlide = undefined;
+    cancel?.();
+  };
   const cancelPendingTabScroll = () => {
     if (activeTabScrollFrame !== undefined) {
       cancelAnimationFrame(activeTabScrollFrame);
       activeTabScrollFrame = undefined;
     }
-    if (cancelTabGlide) {
-      const cancel = cancelTabGlide;
-      cancelTabGlide = undefined;
-      cancel();
-    }
+    stopTabGlide();
     expectedGlideScrollLeft = undefined;
     clearTimeout(revealFallbackTimer);
     revealFallbackTimer = undefined;
@@ -42,11 +44,7 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     if (activeTabScrollFrame !== undefined) {
       cancelAnimationFrame(activeTabScrollFrame);
     }
-    if (cancelTabGlide) {
-      const cancel = cancelTabGlide;
-      cancelTabGlide = undefined;
-      cancel();
-    }
+    stopTabGlide();
     activeTabScrollFrame = requestAnimationFrame(() => {
       activeTabScrollFrame = undefined;
       const key = untrack(aimedKey);
@@ -60,21 +58,14 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
         const delta = tabBox.left < box.left
           ? tabBox.left - box.left
           : tabBox.right > box.right ? Math.min(tabBox.left - box.left, tabBox.right - box.right) : 0;
-        if (cancelTabGlide) {
-          const cancel = cancelTabGlide;
-          cancelTabGlide = undefined;
-          cancel();
-        }
+        stopTabGlide();
         if (delta === 0) break;
         expectedGlideScrollLeft = scroller.scrollLeft;
         const cancel = glideScrollLeft(scroller, scroller.scrollLeft + delta, (next) => {
           scroller.scrollLeft = next;
           expectedGlideScrollLeft = scroller.scrollLeft;
         });
-        cancelTabGlide = () => {
-          cancel();
-          expectedGlideScrollLeft = undefined;
-        };
+        cancelTabGlide = cancel;
         break;
       }
     });

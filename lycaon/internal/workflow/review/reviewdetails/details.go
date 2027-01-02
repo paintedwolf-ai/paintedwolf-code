@@ -8,7 +8,7 @@ import (
 )
 
 // ProducerSymbol is the sole authoritative producer symbol for review refusal details.
-const ProducerSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
+const ProducerSymbol = "github.com/lycaon/lycaon/internal/workflow/review.refuseVerdict"
 
 // Details is the single concrete sealed carrier for authoritative review refusal
 // observations produced exclusively by internal/workflow/review, kept separate from

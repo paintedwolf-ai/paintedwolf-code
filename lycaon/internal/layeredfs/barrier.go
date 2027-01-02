@@ -34,7 +34,7 @@ func (c *Core) ReleaseView() error {
 	}
 	c.barrier.waitDrain()
 
-	var releaseErr error
+	releaseErr := c.restoreJournal()
 
 	c.mu.Lock()
 	type handleEntry struct {
@@ -79,6 +79,15 @@ func (c *Core) ReleaseView() error {
 	}
 
 	if releaseErr != nil {
+		state := c.WorkingStorage()
+		if errors.Is(state, ErrWorkingStorageLost) {
+			// A later attempt would find no more of it, and the mount would stay for ever.
+			releaseErr = nil
+		} else {
+			releaseErr = errors.Join(state, releaseErr)
+		}
+	}
+	if releaseErr != nil {
 		c.barrier.endReleaseAttempt(att, releaseErr)
 		return releaseErr
 	}
@@ -107,12 +116,14 @@ type releaseAttempt struct {
 }
 
 type barrierCoordinator struct {
-	viewID      string
-	mu          sync.Mutex
-	cond        *sync.Cond
-	active      bool
-	closing     bool
-	released    bool
+	viewID   string
+	mu       sync.Mutex
+	cond     *sync.Cond
+	active   bool
+	closing  bool
+	released bool
+	// ending closes when the first release begins.
+	ending      chan struct{}
 	curAttempt  *releaseAttempt
 	inFlight    int64
 	opsInFlight int64
@@ -156,7 +167,7 @@ func (b *barrierCoordinator) park(closeBacking func()) bool {
 }
 
 func newBarrierCoordinator(viewID string) *barrierCoordinator {
-	b := &barrierCoordinator{viewID: viewID}
+	b := &barrierCoordinator{viewID: viewID, ending: make(chan struct{})}
 	b.cond = sync.NewCond(&b.mu)
 	return b
 }
@@ -226,6 +237,9 @@ func (b *barrierCoordinator) beginRelease() (bool, bool, *releaseAttempt) {
 		return false, true, b.curAttempt
 	}
 	att := &releaseAttempt{done: make(chan struct{})}
+	if !b.closing {
+		close(b.ending)
+	}
 	b.closing = true
 	b.curAttempt = att
 	b.cond.Broadcast()
@@ -448,11 +462,11 @@ func flushDirtyFiles(ctx context.Context, c *Core, changed map[string]uint64) er
 	return flushErr
 }
 
-// flushDirtyFile flushes one file. One that is gone needs no flush.
+// flushDirtyFile flushes one file. One that is gone from storage that is there needs no flush.
 func flushDirtyFile(c *Core, path string) error {
 	hookErr := runJournalSyncHook(c, "dirty_backing:"+path)
 	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if err = c.backing.fileError(err); errors.Is(err, os.ErrNotExist) {
 		return hookErr
 	}
 	if err != nil {
@@ -463,6 +477,9 @@ func flushDirtyFile(c *Core, path string) error {
 
 // flushBackingState flushes what changed since FlushChangedFiles, and the folders. Writes are held.
 func flushBackingState(ctx context.Context, c *Core) error {
+	if err := c.restoreJournal(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	if c.state.released {
 		c.mu.Unlock()

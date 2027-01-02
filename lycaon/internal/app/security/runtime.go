@@ -23,7 +23,7 @@ import (
 
 type Runtime struct {
 	Authority              *authzcontext.Capturer
-	spawnAgents            func(context.Context, string) []string
+	spawnAgents            func(context.Context, string) ([]string, error)
 	Sockets                *approvalstate.SocketCapabilityRuntime
 	DirectIP               *approvalstate.DirectIPCapabilityRuntime
 	Detections             *Detections

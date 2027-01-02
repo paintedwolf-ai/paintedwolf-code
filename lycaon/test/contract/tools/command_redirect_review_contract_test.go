@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -17,7 +16,7 @@ import (
 // Native verification redirects receive the same prepared-change review as writes.
 func TestVerificationRedirectTargetsAreReviewedLikeNativeWrites(t *testing.T) {
 	f, recorder := verificationProgramFixture(t)
-	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "printf checked > result.txt"}, (&native.VerifyTool{Programs: f.Runtime}).Run)
+	raw, err := f.Call(t, t.Context(), "printf checked > result.txt | verify")
 	contractcheck.FailErr(t, "verification redirect", err)
 	action, ok := changeReviewFor(recorder, "write", filepath.Join(f.Dir, "result.txt"))
 	if !ok {

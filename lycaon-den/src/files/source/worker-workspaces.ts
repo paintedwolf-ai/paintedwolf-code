@@ -69,6 +69,17 @@ export function onWorkerSourceChanges(
   };
 }
 
+/** A worker folder is addressed by its key, even when no job has used it. */
+export function workerSourceKeys(
+  folders: readonly WorkerWorkspaceDescriptor[],
+  event: import("../../api/types.ts").SourceChangesEvent,
+): Set<string> {
+  const key = event.workspace_id?.trim();
+  if (key && folders.some((ws) => ws.workspace_key === key)) return new Set([key]);
+  const jobs = new Set(event.changes.map((c) => c.worker_id?.trim()).filter(Boolean));
+  return new Set(folders.filter((ws) => ws.binding_job_id && jobs.has(ws.binding_job_id)).map((ws) => ws.workspace_key));
+}
+
 /** Routes a worker-kind source event to subscribed tree views and invalidates cached file change facts. */
 export function notifyWorkerSourceChanges(
   projectId: string,
@@ -78,22 +89,12 @@ export function notifyWorkerSourceChanges(
   if (pid) {
     const state = byProject.get(pid);
     if (state) {
-      const workspaceId = event.workspace_id?.trim();
-      const changedWorkerIds = new Set(
-        event.changes.map((c) => c.worker_id?.trim()).filter((id): id is string => Boolean(id)),
-      );
       let cleared = false;
-      if (workspaceId && state.descriptors.has(workspaceId)) {
-        cleared = clearWorkspaceFileChanges(state, workspaceId) || cleared;
+      const keys = workerSourceKeys([...state.descriptors.values()], event);
+      for (const key of keys) {
+        cleared = clearWorkspaceFileChanges(state, key) || cleared;
       }
-      for (const workerId of changedWorkerIds) {
-        for (const [wsKey, desc] of state.descriptors) {
-          if (desc.binding_job_id === workerId) {
-            cleared = clearWorkspaceFileChanges(state, wsKey) || cleared;
-          }
-        }
-      }
-      if (!cleared && !workspaceId && changedWorkerIds.size === 0 && state.fileChanges.size > 0) {
+      if (keys.size === 0 && !event.workspace_id && !event.changes.some((c) => c.worker_id) && state.fileChanges.size > 0) {
         state.fileChanges.clear();
         cleared = true;
       }
@@ -176,6 +177,10 @@ function sameWorkerWorkspaceRoots(
   return true;
 }
 
+export function sameWorkerPreparation(a: WorkerWorkspaceDescriptor, b: WorkerWorkspaceDescriptor): boolean {
+  return a.preparation === b.preparation;
+}
+
 /** Records the current chat family's worker workspaces reported by the paged tree view. */
 export function recordWorkerWorkspaces(
   projectId: string,
@@ -191,9 +196,10 @@ export function recordWorkerWorkspaces(
     const ws = workspaces[i]!;
     nextOrder.push(ws.workspace_key);
     const prev = state.descriptors.get(ws.workspace_key);
+    const replaced = !prev || !sameWorkerPreparation(prev, ws);
     if (
       state.order[i] !== ws.workspace_key ||
-      !prev ||
+      replaced ||
       prev.state !== ws.state ||
       prev.incarnation !== ws.incarnation ||
       prev.worker_name !== ws.worker_name ||
@@ -205,13 +211,21 @@ export function recordWorkerWorkspaces(
     ) {
       changed = true;
     }
-    if (
+    if (replaced || prev.incarnation !== ws.incarnation) {
+      // A first opening can reach the tree before its restore response.
+      // Once an opened folder changes again, that request cannot apply.
+      const restore = state.restore.get(ws.workspace_key);
+      if (replaced || prev.incarnation || !restore?.restoring) {
+        if (!replaced && restore?.report) state.restore.set(ws.workspace_key, { restoring: false, error: null, report: restore.report });
+        else state.restore.delete(ws.workspace_key);
+        state.inFlightRestore.delete(ws.workspace_key);
+      }
+      clearWorkspaceFileChanges(state, ws.workspace_key);
+    } else if (
       ws.state !== WORKER_WORKSPACE_STATE.READY ||
-      (prev &&
-        (prev.incarnation !== ws.incarnation ||
-          prev.changes_unavailable !== ws.changes_unavailable ||
-          prev.change_summary?.changed !== ws.change_summary?.changed ||
-          prev.change_summary?.deleted !== ws.change_summary?.deleted))
+      prev.changes_unavailable !== ws.changes_unavailable ||
+      prev.change_summary?.changed !== ws.change_summary?.changed ||
+      prev.change_summary?.deleted !== ws.change_summary?.deleted
     ) {
       if (clearWorkspaceFileChanges(state, ws.workspace_key)) changed = true;
     }
@@ -220,6 +234,8 @@ export function recordWorkerWorkspaces(
   for (const key of [...state.descriptors.keys()]) {
     if (!nextKeys.has(key)) {
       state.descriptors.delete(key);
+      state.restore.delete(key);
+      state.inFlightRestore.delete(key);
       clearWorkspaceFileChanges(state, key);
       changed = true;
     }
@@ -241,7 +257,7 @@ export function recordWorkerTreeRows(
     if (row.kind !== "file") continue;
     const workspaceKey = (row.address.workspace_key || row.workspace_key || "").trim();
     const rootId = row.address.root_id?.trim() ?? "";
-    const path = row.address.path?.trim() ?? "";
+    const path = row.address.path ?? "";
     if (!workspaceKey || !rootId || !path || path === ".") continue;
     const key = workerFileChangeKey(workspaceKey, rootId, path);
     const next: WorkerFileChangeFact = {
@@ -273,7 +289,7 @@ export function workerFileChangeFact(
   revision();
   const wsKey = workspaceKey?.trim();
   const rid = rootId?.trim();
-  const rel = path?.trim();
+  const rel = path;
   if (!wsKey || !rid || !rel) return undefined;
   return byProject.get(projectId.trim())?.fileChanges.get(workerFileChangeKey(wsKey, rid, rel));
 }
@@ -341,7 +357,7 @@ export function workerWorkspaceForWorker(
   const recordId = owner.recordId?.trim();
   const jobId = owner.jobId.trim();
   return workerWorkspacesForProject(projectId).find(
-    (ws) => (recordId && ws.worker_record_id === recordId) || ws.binding_job_id === jobId,
+    (ws) => recordId ? ws.worker_record_id === recordId : Boolean(jobId) && ws.binding_job_id === jobId,
   );
 }
 
@@ -387,7 +403,7 @@ export function workerRestoreState(
   );
 }
 
-/** Runs explicit person-initiated Restore single-flight per workspace and records its materialize report. */
+/** The tree and banner share a restore and its report for one preparation. */
 export function restoreWorkerWorkspace(
   client: LycaonClient,
   projectId: string,
@@ -398,20 +414,45 @@ export function restoreWorkerWorkspace(
   const state = projectState(pid);
   const existing = state.inFlightRestore.get(workspaceKey);
   if (existing) return existing;
+  const requested = state.descriptors.get(workspaceKey);
   const current = state.restore.get(workspaceKey);
-  state.restore.set(workspaceKey, {
+  const pending = {
     restoring: true,
     error: null,
     report: current?.report ?? null,
-  });
+  };
+  state.restore.set(workspaceKey, pending);
   bump();
+  const observedOpening = () => {
+    const latest = state.descriptors.get(workspaceKey);
+    return latest?.incarnation && latest.incarnation !== requested?.incarnation ? latest : undefined;
+  };
+  const abortRestore = () => {
+    if (state.restore.get(workspaceKey) === pending) {
+      state.restore.set(workspaceKey, { ...pending, restoring: false });
+      bump();
+    }
+    return new DOMException("Workspace changed", "AbortError");
+  };
   const promise = (async () => {
     try {
       const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
-      if (response.descriptor) {
-        state.descriptors.set(workspaceKey, response.descriptor);
-        if (!state.order.includes(workspaceKey)) state.order.push(workspaceKey);
+      if (state.restore.get(workspaceKey) !== pending) throw abortRestore();
+      const restored = response.descriptor;
+      const opening = observedOpening();
+      if (restored.workspace_key !== workspaceKey || restored.incarnation !== response.incarnation ||
+          (requested && !sameWorkerPreparation(requested, restored)) ||
+          (opening && opening.incarnation !== response.incarnation)) {
+        requestWorkerWorkspacesRefresh();
+        throw abortRestore();
       }
+      // Keep the tree's metadata when a job joined or Files already saw this opening.
+      const latest = state.descriptors.get(workspaceKey);
+      const descriptor = opening ?? (latest && latest !== requested
+        ? { ...latest, state: restored.state, incarnation: restored.incarnation, roots: restored.roots }
+        : restored);
+      state.descriptors.set(workspaceKey, descriptor);
+      if (!state.order.includes(workspaceKey)) state.order.push(workspaceKey);
       const unavailableFiles = response.unavailable_files ?? [];
       const substitutedFiles = response.substituted_files ?? [];
       state.restore.set(workspaceKey, {
@@ -424,8 +465,9 @@ export function restoreWorkerWorkspace(
       });
       bump();
       requestWorkerWorkspacesRefresh();
-      return response;
+      return { ...response, descriptor };
     } catch (error: unknown) {
+      if (state.restore.get(workspaceKey) !== pending || observedOpening()) throw abortRestore();
       const message =
         error instanceof Error && error.message.trim()
           ? error.message.trim()
@@ -473,6 +515,7 @@ export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined
       return "Cleared to save space";
     case WORKER_WORKSPACE_STATE.GONE:
       return "No longer available";
+    case WORKER_WORKSPACE_STATE.NONE:
     case WORKER_WORKSPACE_STATE.READY:
     case undefined:
       return "";
@@ -495,6 +538,7 @@ export function workerWorkspaceShortStateCopy(state: WorkerWorkspaceState | unde
       return "Cleared";
     case WORKER_WORKSPACE_STATE.GONE:
       return "Unavailable";
+    case WORKER_WORKSPACE_STATE.NONE:
     case WORKER_WORKSPACE_STATE.READY:
     case undefined:
       return "";

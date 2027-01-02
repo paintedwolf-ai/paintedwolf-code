@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,7 +54,9 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	bindRecoveryCheckpoint(t, overlay, primary, cpStore, "refs-only")
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
-	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+	testutil.FailErr(t, "mark complete", err)
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
 	testutil.FailErr(t, "completion fault", err)
@@ -165,7 +169,9 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(overlay)), meta))
 	_, err = store.SetWorkerWorkspace(ctx, jobID, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
-	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "mark complete", err)
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Advance trunk on app.go (clean 3-way merge) and conflict.txt (overlapping conflict).
 	testutil.FailErr(t, "trunk app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"), 0o644))
@@ -264,7 +270,7 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 		t.Fatalf("wrong choice: checkpoint %q with parents %v", manifest.CheckpointID, manifest.ParentCheckpoints)
 	}
 	capture := &withdrawRecord{path: filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), enginepaths.WorkerRecord.Name())}
-	svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir(), Workspace: f.manager, Captures: capture}
+	svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Lanes: &WorkerLanes{Records: workerrecords.New(f.db)}, DataDir: t.TempDir(), Workspace: f.manager, Captures: capture}
 	result, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "withdraw the selected record", capture.err)
 	if !capture.done || !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) || result.Status == api.WorkerMergeStatusMerged {
@@ -272,7 +278,7 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 	}
 	tx, err := beginPromoteTransaction(t.TempDir(), task.ID, nil)
 	testutil.FailErr(t, "begin separate application", err)
-	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+	if _, err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
 		t.Fatalf("applying a missing selection returned %v", err)
 	}
 	testutil.FailErr(t, "close separate application", tx.txn.Rollback(ctx))
@@ -359,16 +365,14 @@ func TestOnePreviewPerLandingRefusesMidLandingProjectEdits(t *testing.T) {
 				// Next attempt without mid-landing mutation sees the new project content.
 				svc.Captures = nil
 				res, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
-				if mode == "breaks_syntax" {
-					overlayRequireRejectCode(t, err, policycode.OverlayPromoteSyntaxUnhealthy.String())
-					assertFileHolds(t, filepath.Join(f.source, "main.go"), laterProject)
-					return
-				}
 				testutil.FailErr(t, "second attempt lands both", err)
 				if res.Status != api.WorkerMergeStatusMerged {
 					t.Fatalf("status = %v, want merged", res.Status)
 				}
 				want := strings.Replace(workerText, "b = 2", "b = 4", 1)
+				if mode == "breaks_syntax" {
+					want = strings.Replace(workerText, "middle", "*/ broken", 1)
+				}
 				assertFileHolds(t, filepath.Join(f.source, "main.go"), want)
 				if stacked {
 					assertFileHolds(t, filepath.Join(f.source, "parent.go"), "package main\nvar p = 1\n")
@@ -482,5 +486,211 @@ func TestEmptyCheckpointPromoteReusesBoundPreview(t *testing.T) {
 			assertFileHolds(t, filepath.Join(f.source, "parent.go"), wantParent)
 			assertFileHolds(t, filepath.Join(f.source, "child.go"), converged)
 		})
+	}
+}
+
+func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
+	for _, when := range []string{"plan", "finish", "empty"} {
+		t.Run(when, func(t *testing.T) {
+			seed := func(t *testing.T, file string) { writeProject(t, file, "base\n") }
+			edit := workerWrites("worker\n")
+			if when == "empty" {
+				edit = func(*testing.T, *layeredfs.Core) {}
+			}
+			result := newSharedFileResult(t, seed, edit, func(*testing.T, string) {})
+			task, ok := result.tasks.Get(result.jobID)
+			if !ok {
+				t.Fatal("pending checkpoint missing")
+			}
+			meta := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+			broken := false
+			fail := func() {
+				if broken {
+					t.Fatal("plan continued with inaccessible topology")
+				}
+				if when == "finish" {
+					got, err := os.ReadFile(result.file)
+					testutil.FailErr(t, "read applied file", err)
+					if string(got) != "worker\n" {
+						t.Fatalf("expected change before final listing, got %q", got)
+					}
+				}
+				testutil.FailErr(t, "move checkpoint record", os.Rename(meta, meta+".held"))
+				broken = true
+			}
+			if when == "plan" {
+				fail()
+			} else {
+				result.service.beforeSettle = func(context.Context) { fail() }
+			}
+			out, err := result.service.PromoteOverlay(t.Context(), "parent", result.jobID, api.PromoteOverlayInput{})
+			if !broken || err == nil || out.Status == api.WorkerMergeStatusMerged || out.OverlayPromotion != nil {
+				t.Fatalf("broken %v, promotion %s, error %v", broken, out.Status, err)
+			}
+			testutil.FailErr(t, "restore checkpoint record", os.Rename(meta+".held", meta))
+			got, err := os.ReadFile(result.file)
+			testutil.FailErr(t, "read project after failed listing", err)
+			if string(got) != "base\n" {
+				t.Fatalf("project left changed: %q", got)
+			}
+			pending, ok := result.tasks.Get(result.jobID)
+			if !ok || pending.MergeStatus != api.WorkerMergeStatusPending || pending.WorkspaceRoot != task.WorkspaceRoot {
+				t.Fatalf("pending checkpoint lost: %+v", pending)
+			}
+			if _, err := os.Stat(task.WorkspaceRoot); err != nil {
+				t.Fatalf("worker folder unavailable: %v", err)
+			}
+		})
+	}
+}
+
+func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
+	for _, action := range []api.WorkerPromoteResolutionAction{api.WorkerPromoteResolutionActionKeepTheirs, api.WorkerPromoteResolutionActionDrop} {
+		t.Run(string(action), func(t *testing.T) {
+			ctx := t.Context()
+			const literal, qualified = "./@library/file.txt", "@library/file.txt"
+			f := overlayNewSQLFixture(t, map[string][]byte{qualified: []byte("base\n")})
+			library := t.TempDir()
+			primaryFile, libraryFile := filepath.Join(f.primary, qualified), filepath.Join(library, "file.txt")
+			testutil.FailErr(t, "seed library", os.WriteFile(libraryFile, []byte("base\n"), 0644))
+			id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{ID: "literal", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.primary, AgentType: "implementer", Prompt: "edit", Brief: "edit", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+			testutil.FailErr(t, "enqueue", err)
+			branch := filepath.Join(f.dataDir, "worker-branches", id)
+			testutil.FailErr(t, "make branch", os.MkdirAll(branch, 0755))
+			baseline := testbaseline.Durable(t, "primary", f.sqlDB, id, f.primary)
+			store := openRecoveryCheckpointStore(t)
+			core, err := layeredfs.New(layeredfs.Config{ViewID: "view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{
+				{ID: "primary", Label: "primary", TrunkPath: f.primary, IsPrimary: true}, {ID: "library", Label: "library", TrunkPath: library}}})
+			testutil.FailErr(t, "open layered worker", err)
+			defer func() { _ = core.ReleaseView() }()
+			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: qualified}, []byte("worker\n"), 0644)
+			testutil.FailErr(t, "edit literal", err)
+			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "library", Rel: "file.txt"}, []byte("library\n"), 0644)
+			testutil.FailErr(t, "edit library", err)
+			pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{Core: core, Store: store, WorkerID: id, TaskID: id, ProjectID: testdbseed.DefaultProjectID})
+			testutil.FailErr(t, "make publisher", err)
+			_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "paired", Trigger: checkpoint.TriggerWorkerCompletion})
+			testutil.FailErr(t, "publish", err)
+			meta := workspace.JobMeta{Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: f.primary, IsPrimary: true}, {ID: "library", Label: "library", Path: library}}, SnapshotComplete: true, JobMetaLineage: workspace.JobMetaLineage{LastPublishedCheckpointID: "paired", CheckpointStoreDir: store.RootDir()}}
+			testutil.FailErr(t, "record checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
+			_, err = f.svcs.Queue.store.SetWorkerWorkspace(ctx, id, branch, baseline)
+			testutil.FailErr(t, "bind worker", err)
+			_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+			testutil.FailErr(t, "mark complete", err)
+			testdbseed.SetWorkerMergeStatus(t, f.sqlDB, id, api.WorkerMergeStatusPending)
+			testutil.FailErr(t, "diverge primary", os.WriteFile(primaryFile, []byte("trunk\n"), 0644))
+			if _, err := f.merge.PreviewForSession(ctx, f.parent, id, "summary", []string{qualified + " "}); err == nil {
+				t.Fatal("selected another file after removing part of its name")
+			}
+			for _, selection := range [][]string{{literal}, {qualified}, {literal, qualified}, {"./@library"}, {"@library"}, nil} {
+				out, err := f.merge.PreviewForSession(ctx, f.parent, id, "summary", selection)
+				testutil.FailErr(t, "preview", err)
+				wantLiteral, wantLibrary := selection == nil || slices.Contains(selection, literal) || slices.Contains(selection, "./@library"), selection == nil || slices.Contains(selection, qualified) || slices.Contains(selection, "@library")
+				if slices.Contains(out.Paths, literal) != wantLiteral || slices.Contains(out.Paths, qualified) != wantLibrary ||
+					slices.Contains(out.CleanPaths, qualified) != wantLibrary || slices.Contains(out.CleanPaths, literal) ||
+					(wantLiteral && (len(out.Conflicts) != 1 || out.Conflicts[0].Path != literal)) || (!wantLiteral && len(out.Conflicts) != 0) {
+					t.Errorf("selection %q reported paths %q clean %q conflicts %+v", selection, out.Paths, out.CleanPaths, out.Conflicts)
+				}
+			}
+			assertFile := func(file, want string) {
+				got, err := os.ReadFile(file)
+				testutil.FailErr(t, "read project", err)
+				if string(got) != want {
+					t.Fatalf("%s content %q, want %q", file, got, want)
+				}
+			}
+			if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
+				t.Fatal("accepted unresolved primary conflict")
+			}
+			assertFile(primaryFile, "trunk\n")
+			assertFile(libraryFile, "base\n")
+			out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: literal, Action: action}}})
+			testutil.FailErr(t, "resolve literal", err)
+			if out.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("status %s", out.Status)
+			}
+			if action == api.WorkerPromoteResolutionActionDrop {
+				assertFile(primaryFile, "trunk\n")
+			} else {
+				assertFile(primaryFile, "worker\n")
+			}
+			assertFile(libraryFile, "library\n")
+		})
+	}
+}
+
+func TestKeepTheirsLandsTheSealedSource(t *testing.T) {
+	const original = "package app\n"
+	const valid = "package app\nfunc Ready() {}\n"
+	const broken = "package app\nfunc Ready( {\n"
+	for _, source := range []string{"live", "sealed"} {
+		cases := []string{"valid", "broken"}
+		if source == "sealed" {
+			cases = append(cases, "superseded")
+		}
+		for _, syntax := range cases {
+			t.Run(source+"/"+syntax, func(t *testing.T) {
+				ctx := t.Context()
+				content, other := valid, broken
+				if syntax == "broken" {
+					content, other = broken, valid
+				}
+				const path = "app.go"
+				const id = "claimed"
+				f := overlayNewSQLFixture(t, map[string][]byte{path: []byte(original)})
+				if source == "live" {
+					f.seedPendingWorker(t, id, []string{path}, map[string][]byte{path: []byte(content)}, nil)
+				} else {
+					_, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{ID: id, ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.primary, AgentType: "implementer", Prompt: "edit", Brief: "edit", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+					testutil.FailErr(t, "enqueue", err)
+					branch := filepath.Join(f.dataDir, "worker-branches", id)
+					testutil.FailErr(t, "make branch", os.MkdirAll(branch, 0755))
+					baseline := testbaseline.Durable(t, "primary", f.sqlDB, id, f.primary)
+					store := openRecoveryCheckpointStore(t)
+					core, err := layeredfs.New(layeredfs.Config{ViewID: "view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: f.primary, IsPrimary: true}}})
+					testutil.FailErr(t, "open worker", err)
+					defer func() { _ = core.ReleaseView() }()
+					_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte(content), 0644)
+					testutil.FailErr(t, "edit source", err)
+					pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{Core: core, Store: store, WorkerID: id, TaskID: id, ProjectID: testdbseed.DefaultProjectID})
+					testutil.FailErr(t, "publisher", err)
+					_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "sealed", Trigger: checkpoint.TriggerWorkerCompletion})
+					testutil.FailErr(t, "publish", err)
+					bindRecoveryCheckpoint(t, branch, f.primary, store, "sealed")
+					_, err = f.svcs.Queue.store.SetWorkerWorkspace(ctx, id, branch, baseline)
+					testutil.FailErr(t, "bind worker", err)
+					_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+					testutil.FailErr(t, "mark complete", err)
+					testdbseed.SetWorkerMergeStatus(t, f.sqlDB, id, api.WorkerMergeStatusPending)
+					if syntax == "superseded" {
+						_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte("package app\nfunc Later() {}\n"), 0644)
+						testutil.FailErr(t, "later work", err)
+						_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "new-result", Trigger: checkpoint.TriggerWorkerCompletion})
+						testutil.FailErr(t, "publish later result", err)
+						f.merge.beforeSettle = func(context.Context) { bindRecoveryCheckpoint(t, branch, f.primary, store, "new-result") }
+					}
+					testutil.FailErr(t, "change live file", os.WriteFile(filepath.Join(branch, path), []byte(other), 0644))
+				}
+				out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: path, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
+				want := valid
+				switch syntax {
+				case "superseded":
+					want = original
+					if !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+						t.Fatalf("superseded result returned %v, status %s", err, out.Status)
+					}
+				case "broken":
+					want = broken
+					fallthrough
+				default:
+					testutil.FailErr(t, "land source", err)
+				}
+				got, err := os.ReadFile(filepath.Join(f.primary, path))
+				testutil.FailErr(t, "read landed file", err)
+				if string(got) != want {
+					t.Fatalf("landed %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }

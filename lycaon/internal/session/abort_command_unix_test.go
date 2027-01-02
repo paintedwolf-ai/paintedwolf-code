@@ -53,7 +53,11 @@ func TestAbortEndsATurnBlockedInACommand(t *testing.T) {
 		lock := mgr.Runner.Execution.Prompt.Acquire(sess.ID)
 		lock.Lock()
 		defer lock.Unlock()
-		turnCtx := mgr.Runner.Execution.Attach(context.Background(), sess.ID)
+		turnCtx, err := mgr.Runner.Execution.Attach(context.Background(), sess.ID)
+		if err != nil {
+			turnDone <- commandTurnResult{err: err}
+			return
+		}
 		defer mgr.Runner.Execution.Cancel(sess.ID)
 		output, err := programs.Call(t, turnCtx, "sh serve.sh "+strconv.Quote(pidFile))
 		turnDone <- commandTurnResult{output: output, err: err}
@@ -134,7 +138,7 @@ func waitForJobPID(t *testing.T, sessionID, path string, turnDone <-chan command
 		}
 		return false
 	})
-	if members, err := lineage.SessionMembers(sessionID); err == nil && len(members) > 0 {
+	if members, err := lineage.SessionLaunches(sessionID); err == nil && len(members) > 0 {
 		if _, ok := members[pid]; !ok {
 			for member := range members {
 				if member > pid {
@@ -144,7 +148,7 @@ func waitForJobPID(t *testing.T, sessionID, path string, turnDone <-chan command
 		}
 	}
 	t.Cleanup(func() {
-		members, err := lineage.SessionMembers(sessionID)
+		members, err := lineage.SessionLaunches(sessionID)
 		if err != nil {
 			return
 		}

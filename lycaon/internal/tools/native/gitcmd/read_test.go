@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fileclone"
@@ -208,7 +210,7 @@ func newUninitializedHarness(t *testing.T) *harness {
 	testutil.FailErr(t, "bundled git", err)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
-	owners, err := NewOwners(git.NewManager())
+	owners, err := NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "owners", err)
 	owners.Launch = UnconfinedLaunch
 	boundary := nativefixture.Boundary(t)
@@ -270,6 +272,11 @@ type run struct {
 // exec binds and invokes one git argv the way the umbrella dispatch does.
 func (h *harness) exec(words ...string) run {
 	h.t.Helper()
+	return h.execUnder(h.t.Context(), words...)
+}
+
+func (h *harness) execUnder(ctx context.Context, words ...string) run {
+	h.t.Helper()
 	inv := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "n1", ExecutionID: uuid.NewString()},
 		ActorID: "actor", SessionID: "s1", Scope: toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "p1", RootID: "r1"},
 		SourceUnitID: "program", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest()}
@@ -285,7 +292,7 @@ func (h *harness) exec(words ...string) run {
 		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}}
 	}
 	var stdout, stderr bytes.Buffer
-	result, err := prepared.InvokeOwner(h.t.Context(), h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(h.stdin)), Output: &stdout, Error: &stderr})
+	result, err := prepared.InvokeOwner(ctx, h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(h.stdin)), Output: &stdout, Error: &stderr})
 	if invalid := result.Validate(); invalid != nil {
 		h.t.Fatalf("%v produced an invalid result %+v: %v", words, result, invalid)
 	}
@@ -331,7 +338,13 @@ var readCases = []string{
 	"git config --get no.such",
 	"git stash list", "git worktree list", "git worktree list --porcelain",
 	"git ls-files", "git ls-files -m", "git ls-files -o --exclude-standard", "git ls-files -s", "git ls-files --cached -- sub",
-	"git ls-files -z",
+	"git ls-files -z", "git ls-files --error-unmatch a.txt", "git ls-files --error-unmatch new.txt", "git ls-files -u",
+	"git ls-files -o -i --exclude-standard", "git ls-files -o --directory", "git -C sub ls-files --full-name",
+	"git check-ignore a.txt", "git check-ignore -v ignored/build.log", "git check-ignore -v -n a.txt ignored/build.log",
+	"git check-ignore -q ignored/build.log", "git check-ignore --no-index a.txt", "git -C sub check-ignore b.txt",
+	"git log --follow --oneline -- a.txt", "git log -S one --oneline", "git log -Gone --oneline", "git log --numstat --oneline",
+	"git log --shortstat --oneline", "git log --date=iso -n 1", "git log --diff-filter=A --oneline", "git log -i --grep=SECOND --oneline",
+	"git show -p --date=iso", "git show --numstat", "git show --shortstat",
 	"git --no-pager log --oneline", "git -c core.quotepath=false status -s", "git -C sub log --oneline",
 	"git -C sub rev-parse --show-prefix", "git -C sub ls-files",
 	"git log --oneline nope", "git show nope",
@@ -340,6 +353,8 @@ var readCases = []string{
 func TestReadFormsMatchBundledGit(t *testing.T) {
 	t.Parallel()
 	base := newHarness(t)
+	base.write(".git/info/exclude", "ignored/\n")
+	base.write("ignored/build.log", "log\n")
 	for _, line := range readCases {
 		t.Run(line, func(t *testing.T) {
 			t.Parallel()
@@ -401,9 +416,11 @@ func TestEverydayFormsGolden(t *testing.T) {
 			t.Fatalf("%s:\nstdout %q\nwant   %q\nresult %+v err %v", c.argv, r.stdout, c.stdout, r.result, r.err)
 		}
 	}
-	diff := h.exec("git", "diff", "--exit-code", "--quiet")
-	if diff.result.Status != 1 || !diff.result.PublicationEligible || diff.result.PublicationBasis != toolcontract.NativeComparisonPublication {
-		t.Fatalf("diff --exit-code: %+v", diff.result)
+	for _, argv := range [][]string{{"git", "diff", "--exit-code", "--quiet"}, {"git", "check-ignore", "a.txt"}} {
+		answer := h.exec(argv...)
+		if answer.result.Status != 1 || !answer.result.PublicationEligible || answer.result.PublicationBasis != toolcontract.NativeComparisonPublication {
+			t.Fatalf("%v: %+v", argv, answer.result)
+		}
 	}
 }
 
@@ -494,6 +511,48 @@ func TestResolveSkipsGlobalOptions(t *testing.T) {
 	}
 }
 
+// The runner, the reach that texts are written from, and the read door name the
+// same command for every catalog name that extends a shorter one.
+func TestEveryReaderTakesTheLongestGitName(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load the command catalog", err)
+	longer := 0
+	for _, spec := range catalog.Commands {
+		words := strings.Fields(spec.Name)
+		if len(words) < 3 {
+			continue
+		}
+		longer++
+		shorter := strings.Join(words[:2], " ")
+		for _, tc := range []struct {
+			argv []string
+			want string
+		}{
+			{words, spec.Name},
+			{slices.Concat([]string{"git", "-C", "sub", "--no-pager"}, words[1:]), spec.Name},
+			{[]string{"git", words[1], "--", words[2]}, shorter},
+		} {
+			if got, _ := h.owners.Resolve(argvFields(tc.argv)); got != tc.want {
+				t.Errorf("the runner reads %v as %q, want %q", tc.argv, got, tc.want)
+			}
+			if got, ok := commandmode.Resolve(t.Context(), tc.argv); ok && got.Command != tc.want || !ok && tc.want == spec.Name {
+				t.Errorf("the reach reads %v as %q (%t), want %q", tc.argv, got.Command, ok, tc.want)
+			}
+		}
+		if got, _ := h.owners.Resolve(argvFields([]string{"git", words[1], "-C", "sub", words[2]})); got == spec.Name {
+			t.Errorf("an option inside the name still reads as %q", got)
+		}
+		if got := git.ReadForm(words[1:]); got != spec.ReadsOnly() {
+			t.Errorf("the read door admits %s = %t, want %t", spec.Name, got, spec.ReadsOnly())
+		}
+	}
+	if longer == 0 {
+		t.Fatal("the catalog has no name of three words")
+	}
+}
+
 func TestStreamBoundRefuses(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -515,6 +574,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 	testutil.FailErr(t, "new private Git manager", err)
 	h.owners.PrivateGit = mgr
 	h.tc.Identity.WorkerJobID = "worker-1"
+	h.tc.Source.WorkerBranchID = "worker-1"
 	h.tc.Source.WorkerBranchRoot = h.root
 	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 
@@ -522,7 +582,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 		result := h.exec(argv...)
 		refusedAsPrecondition(t, result)
 		reject := toolrejection.AsToolReject(result.err)
-		if reject.Data["reason"] != "addressed_session_required" || reject.Data["git_addressed_session_required"] != true {
+		if reject.Data["reason"] != string(git.RefusedGitViewUnavailable) {
 			t.Fatalf("%v refusal missing managed-view reason: %+v", argv, reject.Data)
 		}
 	}
@@ -535,6 +595,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 	t.Cleanup(func() { _ = mgr.ReleaseView("view-1") })
 	h.tc = nativefixture.Context(worktree)
 	h.tc.Identity.WorkerJobID = "worker-1"
+	h.tc.Source.WorkerBranchID = "worker-1"
 	h.tc.Source.WorkerBranchRoot = worktree
 	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	h.paths, err = projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, "")

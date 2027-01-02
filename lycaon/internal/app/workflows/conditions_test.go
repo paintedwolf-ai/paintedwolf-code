@@ -64,7 +64,6 @@ func buildWorkerCycleConditionRuntime(
 	if withWorkerState && withQueue {
 		st := &workeroutcomes.State{}
 		st.SetWorkers(workers.Tasks)
-		st.SetBoundedLedger(workers.Tasks.ParentReads)
 		condDeps.WorkerState = st
 	}
 	testutil.FailErr(t, "build conditions", rt.BuildConditions(t.Context(), condDeps))

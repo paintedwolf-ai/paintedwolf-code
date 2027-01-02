@@ -3,7 +3,6 @@ package invocation
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -21,14 +20,6 @@ type ProgramExecutionBinding struct {
 	DefinitionJSON   string
 	Invocation       toolcontract.OperationInvocation
 	Source           toolcontract.SourcePin
-}
-
-func (r *SQLRecorder) ReadProgramExecutionBinding(ctx context.Context, sessionID, executionID string) (ProgramExecutionBinding, error) {
-	var out ProgramExecutionBinding
-	if r == nil || r.database == nil {
-		return out, fmt.Errorf("invocation recorder is not configured")
-	}
-	return readProgramExecutionBinding(ctx, r.database, sessionID, executionID)
 }
 
 func readProgramExecutionBinding(ctx context.Context, reader db.DBTX, sessionID, executionID string) (ProgramExecutionBinding, error) {

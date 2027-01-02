@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -68,8 +69,10 @@ func DeclaredReader(catalog *extpacks.EffectiveCatalog, scopeID string) (Reader,
 		Profiles:       profiles,
 		Schemas:        schemas,
 		RootCount:      1,
+		FolderDatabase: true,
 		HasGit:         true,
 		WebSearch:      true,
+		WorkerLeg:      profileID != CoordinatorProfileID && profileID != editorturn.ToolProfileID,
 		SpawnAllowlist: spawnAllowlist,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Declared: true})
 }
@@ -112,17 +115,21 @@ func IsProjectFileTool(name string) bool {
 		return false
 	}
 	switch contract.Owner {
-	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger, toolcontract.OwnerSurvey:
+	case toolcontract.OwnerFilesystem:
 		return true
 	default:
 		return false
 	}
 }
 
-func offeredProjectFileTools(offeredSet map[string]bool) []string {
+// offeredProjectFileTools leaves out a command that reaches only records.
+func offeredProjectFileTools(offeredSet, reachHeld map[string]bool) []string {
 	var out []string
 	for name, ok := range offeredSet {
-		if ok && IsProjectFileTool(name) {
+		if !ok || name == toolcontract.ToolCommand && !toolcontract.HoldsTool(name, reachHeld) {
+			continue
+		}
+		if IsProjectFileTool(name) {
 			out = append(out, name)
 		}
 	}
@@ -173,41 +180,27 @@ func (r *factToolRecorder) tools(factKey string, list []string) []string {
 	return list
 }
 
-func toolOrCommandProgramContributors(offeredSet, reachHeld map[string]bool, toolName, programName string) []string {
-	var contributors []string
-	if offeredSet[toolName] {
-		contributors = append(contributors, toolName)
-	}
-	if toolcontract.CommandLanguageReachable(programName, reachHeld) {
-		contributors = append(contributors, "command")
-	}
-	return contributors
-}
-
 func deriveSpawnFactFlags(
 	host HostFacts,
-	surfaceID string,
 	catalog *extpacks.EffectiveCatalog,
-) (canSpawnImplementer, canSpawnWebResearch, canSpawnWorkers bool, err error) {
+) (canSpawnImplementer, canSpawnWorkers bool, err error) {
 	if len(host.SpawnAllowlist) == 0 {
-		return false, false, false, nil
+		return false, false, nil
 	}
 	if catalog == nil {
 		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
-			return false, false, false, fmt.Errorf("spawn facts catalog: %w", err)
+			return false, false, fmt.Errorf("spawn facts catalog: %w", err)
 		}
 	}
 	defs, err := agentdef.LoadEffectiveWithCatalog(catalog)
 	if err != nil {
-		return false, false, false, fmt.Errorf("load effective agents for spawn facts: %w", err)
+		return false, false, fmt.Errorf("load effective agents for spawn facts: %w", err)
 	}
 	byID := make(map[string]agentdef.Profile, len(defs))
 	for _, d := range defs {
 		byID[d.ID] = d
 	}
-	lane, laneGated := spawn.LaneForSurface(surfaceID)
 	seen := make(map[string]bool, len(host.SpawnAllowlist))
-	kept := 0
 	for _, raw := range host.SpawnAllowlist {
 		name := strings.TrimSpace(raw)
 		if name == "" || seen[name] {
@@ -220,8 +213,7 @@ func deriveSpawnFactFlags(
 		}
 		isExternal := slices.Contains(prof.Capabilities, agentdef.CapabilityExternal)
 		isWorker := slices.Contains(prof.TopologyRoles, agentdef.TopologyRoleWorker)
-		servesLane := !laneGated || len(prof.DispatchLanes) == 0 || slices.Contains(prof.DispatchLanes, strings.TrimSpace(lane))
-		if !isWorker || !servesLane {
+		if !isWorker {
 			continue
 		}
 		if !host.WebSearch && isExternal {
@@ -229,10 +221,10 @@ func deriveSpawnFactFlags(
 		}
 		caps, err := cachedAgentSurfaceChecksWithCatalog(catalog, name)
 		if err != nil {
-			return false, false, false, fmt.Errorf("agent surface checks for %q: %w", name, err)
+			return false, false, fmt.Errorf("agent surface checks for %q: %w", name, err)
 		}
 		if !caps.ok {
-			return false, false, false, fmt.Errorf("agent surface checks for %q: unresolved tool profile %q", name, prof.ToolProfile)
+			return false, false, fmt.Errorf("agent surface checks for %q: unresolved tool profile %q", name, prof.ToolProfile)
 		}
 		if host.SessionMode == string(api.SessionModeAsk) && caps.mutationCapable {
 			continue
@@ -240,27 +232,25 @@ func deriveSpawnFactFlags(
 		if host.RootCount == 0 && (caps.mutationCapable || caps.surveysProjectTree) {
 			continue
 		}
-		kept++
+		canSpawnWorkers = true
 		if caps.mutationCapable {
 			canSpawnImplementer = true
 		}
-		if isExternal {
-			canSpawnWebResearch = true
-		}
 	}
-	return canSpawnImplementer, canSpawnWebResearch, canSpawnImplementer || canSpawnWebResearch || kept > 0, nil
+	return canSpawnImplementer, canSpawnWorkers, nil
 }
 
 func buildReaderFacts(
 	host HostFacts,
 	turn TurnProjection,
 	profile sandbox.ToolProfile,
-	mode string,
-	offered, requestable []string,
+	view readerView,
 	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
-) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
-	loadNativeToolFamilies()
+	command commandFlags,
+	schemas *toolschema.Config,
+) (map[string]any, map[string][]string, *ReaderBindingSet, error) {
+	offered, requestable := view.Offered, view.Requestable
+	effectiveSchemas := view.Schemas.byTool
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
 	isCoordinator := surfaceID != "" || profileID == CoordinatorProfileID
 	role := ReaderRoleWorker
@@ -269,60 +259,51 @@ func buildReaderFacts(
 	}
 
 	catalog := host.Catalog
-	if catalog == nil {
-		var err error
-		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("reader catalog: %w", err)
-		}
-	}
 	readerBindings, err := HostReaderBindings(catalog)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("reader bindings: %w", err)
+		return nil, nil, nil, fmt.Errorf("reader bindings: %w", err)
 	}
 	pub, err := readerBindings.NewPublisher(role)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	offeredSet := toolNameSet(offered)
 	pub.allowOfferedTools(offeredSet)
 	deps := newFactToolRecorder(offeredSet)
-	command := commandEffectFlags(offeredSet["command"], effects)
-	reachHeld := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
 	rawCanRequest := requestableToolSet(offered, requestable)
-	schemas, effectiveSchemas := resolveReaderToolSchemas(host, turn, profile, offered, catalog, command.externalExec)
 
 	sessionPub, err := pub.ForSource(readerSourceSessionDerive)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
 	if err := publishSessionScalars(sessionPub, host, hasAnyGit); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	visionPub, err := pub.ForSource(readerSourceVision)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := PublishReaderScalar(visionPub, ReaderFactCapsVision, false); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	buildPub, err := pub.ForSource(readerSourceBuildFacts)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, deps); err != nil {
-		return nil, nil, nil, nil, err
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, view.Mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, view.Effects, command, view.Held, effectiveSchemas, catalog, view.ReadableTables, view.RecordOperations, deps); err != nil {
+		return nil, nil, nil, err
 	}
 
-	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, command, schemas, effectiveSchemas, turn.ProjectedSchemas != nil, catalog, deps); err != nil {
-		return nil, nil, nil, nil, err
+	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, view.RecordOperations, command, schemas, deps); err != nil {
+		return nil, nil, nil, err
 	}
-	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, reachHeld, deps); err != nil {
-		return nil, nil, nil, nil, err
+	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.Mints, view.ReadableTables, view.RecordOperations, deps); err != nil {
+		return nil, nil, nil, err
 	}
-	return pub.Project(), deps.deps, effectiveSchemas, readerBindings, nil
+	return pub.Project(), deps.deps, readerBindings, nil
 }
 
 func resolveReaderToolSchemas(
@@ -339,8 +320,18 @@ func resolveReaderToolSchemas(
 			schemas = loadedSchemas
 		}
 	}
-	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec, host.SessionMode == string(api.SessionModeAsk))
+	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec)
 	return schemas, effectiveSchemas
+}
+
+// recordDatabaseFacts names the relation whose reach decides each fact that
+// addresses the session records.
+var recordDatabaseFacts = []struct {
+	key      ReaderScalarKey[string]
+	relation recordrelations.Name
+}{
+	{ReaderFactSessionRecords, recordrelations.Messages},
+	{ReaderFactCoordinationRecords, recordrelations.Workers},
 }
 
 func publishTurnReaderScalars(
@@ -358,13 +349,14 @@ func publishTurnReaderScalars(
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	catalog *extpacks.EffectiveCatalog,
+	readable, writable []string,
 	deps *factToolRecorder,
 ) error {
 	loadableCommand := commandEffectFlags(rawCanRequest["command"], effects)
 	loadableToolSet := toolNameSet(append(slices.Clone(offered), requestable...))
 	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, effects, host.CommandExternalHidden)
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
-	canSpawnImpl, canSpawnWeb, canSpawnWorkers, err := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
+	canSpawnImpl, canSpawnWorkers, err := deriveSpawnFactFlags(host, catalog)
 	if err != nil {
 		return err
 	}
@@ -373,20 +365,41 @@ func publishTurnReaderScalars(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
 	runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted := secretVariableReaderFacts(
-		offered, offeredSet, effectiveSchemas, command.externalExec,
+		offered, offeredSet, reachHeld, effectiveSchemas, writable, command.externalExec,
 	)
-	projectFileTools := offeredProjectFileTools(offeredSet)
+	projectFileTools := offeredProjectFileTools(offeredSet, reachHeld)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
-	if offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind] {
+	for _, fact := range recordDatabaseFacts {
+		operand := ""
+		if slices.Contains(readable, string(fact.relation)) {
+			operand = host.RecordsDatabase
+		}
+		if err := PublishReaderScalar(buildPub, fact.key, operand); err != nil {
+			return err
+		}
+	}
+	if slices.Contains(readable, string(recordrelations.Workers)) {
 		orientTools = append(orientTools, "command")
+	}
+	startLimits, err := workerStartLimits()
+	if err != nil {
+		return err
+	}
+	researchDepths, err := planResearchDepthRows()
+	if err != nil {
+		return err
 	}
 
 	if err := firstErr(
 		PublishReaderScalar(buildPub, ReaderFactToolProfile, turn.ProfileID),
 		PublishReaderScalar(buildPub, ReaderFactSurfaceID, turn.SurfaceID),
-		PublishReaderScalar(buildPub, ReaderFactNativeEditLimitMiB, readcaps.MaxMutationBytes>>20),
 		PublishReaderScalar(buildPub, ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold/time.Second)),
+		PublishReaderScalar(buildPub, ReaderFactFindingSummaryCharacters, findings.SummaryMaxChars),
+		PublishReaderScalar(buildPub, ReaderFactFindingBodyBytes, findings.BodyMaxBytes),
+		PublishReaderScalar(buildPub, ReaderFactPlanStubHeadings, conditions.PlanStubHeadings()),
+		PublishReaderScalar(buildPub, ReaderFactWorkerStartLimits, startLimits),
+		PublishReaderScalar(buildPub, ReaderFactPlanResearchDepths, researchDepths),
 		PublishReaderScalar(buildPub, ReaderFactHasWorkspaceRoots, host.RootCount > 0),
 		PublishReaderScalar(buildPub, ReaderFactMultiRoot, host.RootCount > 1),
 		PublishReaderScalar(buildPub, ReaderFactCommandExternalShown, !host.CommandExternalHidden),
@@ -394,10 +407,7 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactExecutionMode, mode),
 		PublishReaderScalar(buildPub, ReaderFactCommandOnFloor, deps.bool("command_on_floor", commandOnFloor, "command")),
 		PublishReaderScalar(buildPub, ReaderFactHasFileTools, deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...)),
-		PublishReaderScalar(buildPub, ReaderFactMoreToolsLoadable, len(requestable) > 0),
-		PublishReaderScalar(buildPub, ReaderFactRecallMayWiden, isCoordinator),
 		PublishReaderScalar(buildPub, ReaderFactCanOrient, deps.bool("can_orient", len(orientTools) > 0, orientTools...)),
-		PublishReaderScalar(buildPub, ReaderFactCanAskUserSecret, deps.bool("can_ask_user_secret", offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]), "ask_user")),
 		PublishReaderScalar(buildPub, ReaderFactCanNameSecretVariable, deps.bool("can_name_secret_variable", len(canNameSecretVariableContributors) > 0, canNameSecretVariableContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactCanCommandExternalSelector, deps.bool("can_command_external_selector", reachHeld[toolcontract.ReachCommandExternalExecSelector], "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanCommandVerify, deps.bool("can_command_verify", offeredSet["command"] && command.externalExec, "command")),
@@ -406,11 +416,11 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactCanAnyGitRead, deps.bool("can_any_git_read", canAnyGitRead, "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanGitCommit, deps.bool("can_git_commit", canGitCommit, "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanGitBisect, deps.bool("can_git_bisect", canGitBisect, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCanCommandFileSearch, deps.bool("can_command_file_search", host.RootCount > 0 && holdsAllCommandPrograms(reachHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityFileSearch)...), "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitRead, canRequestGitRead),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitCommit, canRequestGitCommit),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitBisect, canRequestGitBisect),
 		PublishReaderScalar(buildPub, ReaderFactCanSpawnImplementer, canSpawnImpl),
-		PublishReaderScalar(buildPub, ReaderFactCanSpawnWebResearch, canSpawnWeb),
 		PublishReaderScalar(buildPub, ReaderFactCanSpawnWorkers, canSpawnWorkers),
 	); err != nil {
 		return err
@@ -433,34 +443,16 @@ func publishProfileAndRunnerScalars(
 	secretProcessEnvAdmitted bool,
 	deps *factToolRecorder,
 ) error {
-	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
-	runnerMutates := commandEffectFlags(true, effects).mutation
-	if offeredSet[toolcontract.ToolPython] && runnerMutates {
-		writeTools = append([]string{toolcontract.ToolPython}, writeTools...)
-	}
-	if command.mutation {
-		writeTools = append([]string{toolcontract.ToolCommand}, writeTools...)
-	}
+	writeTools := toolcontract.FileChangingTools(func(name string) bool { return offeredSet[name] }, effects)
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
-	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
-	surveyRepoContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "survey_repo", "repo-map")
-	summarizeContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "summarize", "summarize")
-	var codeRewriteContributors []string
-	if command.mutation {
-		codeRewriteContributors = toolOrCommandProgramContributors(offeredSet, reachHeld, "code_rewrite", "code-rewrite")
-		if len(codeRewriteContributors) > 0 {
-			codeRewriteContributors = append(codeRewriteContributors, "command")
-		}
-	}
 	var privateTmpPrograms []string
 	if !command.mutation {
 		privateTmpPrograms = toolcontract.PortablePythonPrograms(reachHeld)
 	}
 	deps.bool("private_tmp_programs", len(privateTmpPrograms) > 0, "command")
-	surveyTools := orderedEnabledTools(surveyToolDisplayOrder, offeredSet)
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
-	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
+	mutationCapable := toolcontract.CanChangeFiles(func(name string) bool { return allReachable[name] }, effects)
 	connects := command.mutation && command.externalExec
 	localListenTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)
 	loopbackConnectTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)
@@ -468,16 +460,14 @@ func publishProfileAndRunnerScalars(
 
 	return firstErr(
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandMutation, deps.bool("profile_command_mutation", command.mutation, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCommandRunsPrograms, deps.bool("command_runs_programs", toolcontract.HoldsTool("command", reachHeld), "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandExternalExec, deps.bool("profile_command_external_exec", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandNetworkEgress, deps.bool("profile_command_network_egress", command.networkEgress, "command")),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasCodeRewrite, deps.bool("profile_has_code_rewrite", len(codeRewriteContributors) > 0, codeRewriteContributors...)),
+		PublishReaderScalar(buildPub, ReaderFactTokenSessionOwnedProcessControl, deps.bool("token_session_owned_process_control", command.stopsJobs, "command")),
 		PublishReaderScalar(buildPub, ReaderFactPythonResolvesSecrets, deps.bool("python_resolves_secrets", host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets, "python")),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasManagedSecrets, deps.bool("profile_has_managed_secrets", len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet), nativeSecretTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasPageControls, deps.bool("profile_has_page_controls", len(pageControlTools) > 0, pageControlTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasRetrieval, deps.bool("profile_has_retrieval", len(retrievalTools) > 0, retrievalTools...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasScanDrilldown, deps.bool("profile_has_scan_drilldown", len(scanDrilldownTools) > 0, scanDrilldownTools...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasSummarize, deps.bool("profile_has_summarize", len(summarizeContributors) > 0, summarizeContributors...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasSurveyRepo, deps.bool("profile_has_survey_repo", len(surveyRepoContributors) > 0, surveyRepoContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasTerminalCapture, deps.bool("profile_has_terminal_capture", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileProducesVisual, producesVisual),
 		PublishReaderScalar(buildPub, ReaderFactProgramLocalListen, anyToolInClass(localListenTools, toolcontract.ClassProgramExecution)),
@@ -487,7 +477,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileMutationCapable, mutationCapable),
 		PublishReaderScalar(buildPub, ReaderFactPrivateTmpPrograms, privateTmpPrograms),
 		PublishReaderScalar(buildPub, ReaderFactProgressGatedTools, deps.tools("progress_gated_tools", progressGatedOfferedTools(offeredSet, command.mutation))),
-		PublishReaderScalar(buildPub, ReaderFactProgressUngatedLifecycleTools, deps.tools("progress_ungated_lifecycle_tools", progress.UngatedLifecycleTools(offeredSet))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerCapabilityRequestTools, deps.tools("runner_capability_request_tools", projectedSchemaTools(offered, effectiveSchemas, "capability_request", true))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerDirectIPTools, deps.tools("runner_direct_ip_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityDirectIP, "capability_request.direct_ip", connects))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerHostResourcesTools, deps.tools("runner_host_resources_tools", projectedSchemaTools(offered, effectiveSchemas, "capability_request.host_resources", false))),
@@ -499,10 +488,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerSocketTools, deps.tools("runner_socket_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilitySocket, "capability_request.socket_paths", connects))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerSocksProxyTools, deps.tools("runner_socks_proxy_tools", projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerWriteRootTools, deps.tools("runner_write_root_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec))),
-		PublishReaderScalar(buildPub, ReaderFactToolCheckScanDrilldownTools, deps.tools("tool_check_scan_drilldown_tools", scanDrilldownTools)),
-		PublishReaderScalar(buildPub, ReaderFactToolCheckSurveyTools, deps.tools("tool_check_survey_tools", surveyTools)),
-		PublishReaderScalar(buildPub, ReaderFactToolCheckVerifyTools, deps.tools("tool_check_verify_tools", verifyToolsForCheck(offeredSet, command.externalExec))),
-		PublishReaderScalar(buildPub, ReaderFactToolCheckWriteTools, deps.tools("tool_check_write_tools", writeTools)),
 	)
 }
 
@@ -532,11 +517,10 @@ func publishRoleReaderScalars(
 	surfaceID string,
 	offered, requestable []string,
 	offeredSet map[string]bool,
+	effects toolcontract.CommandEffects,
+	writable []string,
 	command commandFlags,
 	schemas *toolschema.Config,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-	catalog *extpacks.EffectiveCatalog,
 	deps *factToolRecorder,
 ) error {
 	runOffered := offered
@@ -555,52 +539,31 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, command.mutation, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, writable, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
 		return err
 	}
-	toolViews := buildAgentToolArgViews(offered, effectiveSchemas, explicitProjected, schemas)
-	return publishWorkerReaderFacts(workerPub, profile, offered, requestable, toolViews, schemas, catalog)
-}
-
-func buildAgentToolArgViews(
-	offered []string,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-	schemas *toolschema.Config,
-) []AgentToolArgView {
-	toolViews := make([]AgentToolArgView, 0, len(offered))
-	for _, name := range offered {
-		view := AgentToolArgView{Name: name}
-		if proj, ok := effectiveSchemas[name]; ok {
-			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
-		} else if !explicitProjected && schemas != nil {
-			if meta, ok := schemas.ToolMeta(name); ok {
-				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
-			}
-		}
-		toolViews = append(toolViews, view)
-	}
-	return toolViews
+	return publishWorkerReaderFacts(workerPub, profile, offered, requestable, schemas)
 }
 
 func secretVariableReaderFacts(
 	offered []string,
-	offeredSet map[string]bool,
+	offeredSet, reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
+	writable []string,
 	externalExec bool,
 ) ([]string, []string, bool) {
 	runnerSecretVariableTools := make([]string, 0, 2)
 	for _, tool := range offered {
-		if contract, ok := toolcontract.Lookup(tool); ok && contract.SecretReferenceSurface == toolcontract.SecretSurfaceCommand {
+		if contract, ok := toolcontract.Lookup(tool); ok && contract.SecretReferenceSurface == toolcontract.SecretSurfaceCommand && toolcontract.HoldsTool(tool, reachHeld) {
 			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
 		}
 	}
 	var canNameSecretVariableContributors []string
-	if offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable") {
-		canNameSecretVariableContributors = append(canNameSecretVariableContributors, "ask_user")
+	if slices.Contains(writable, "user_questions.insert_secret") {
+		canNameSecretVariableContributors = append(canNameSecretVariableContributors, toolcontract.ToolCommand)
 	}
 	if offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable") {
 		canNameSecretVariableContributors = append(canNameSecretVariableContributors, "secret_generate")
@@ -615,19 +578,12 @@ func publishCoordinatorReaderFacts(
 	surfaceID string,
 	offered, requestable []string,
 	offeredSet map[string]bool,
-	commandMutates bool,
+	effects toolcontract.CommandEffects,
+	writable []string,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
-	var (
-		scopeData CoordinatorPathScopeData
-		err       error
-	)
-	if surfaceID == "implement_investigate" {
-		scopeData, err = LoadInvestigatePathScopes()
-	} else {
-		scopeData, err = CoordinatorPathScopesFromProfiles(profiles)
-	}
+	scopeData, err := coordinatorPathScopes(profiles, surfaceID)
 	if err != nil {
 		return err
 	}
@@ -645,25 +601,25 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, requestable, commandMutates)
+		cv = CoordinatorSurfaceCardVars(card, SurfaceReach{
+			Dispatches: slices.ContainsFunc(writable, func(operation string) bool {
+				return toolcontract.IsClass(operation, toolcontract.ClassStartsWorkerRound)
+			}),
+			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
+			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
+		})
 	}
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),
 		PublishReaderScalar(coordPub, ReaderFactWriteGlobs, scopeData.WriteGlobs),
-		PublishReaderScalar(coordPub, ReaderFactLaneSSyncTools, deps.tools("lane_s_sync_tools", LaneSyncTools(offered))),
+		PublishReaderScalar(coordPub, ReaderFactReadScopeSet, sandbox.ScopeSet(scopeData.ReadGlobs)),
 		PublishReaderScalar(coordPub, ReaderFactVisualReviewCadence, "on_request"),
 		PublishReaderScalar(coordPub, ReaderFactRequestableCapabilities, reqCaps),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardLabel, cv.Label),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardRule, cv.Rule),
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
-		PublishReaderScalar(coordPub, ReaderFactCardMayEdit, cv.MayEdit),
-		PublishReaderScalar(coordPub, ReaderFactCardMayRun, cv.MayRun),
+		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactCardEditDeferred, cv.EditDeferred),
-		PublishReaderScalar(coordPub, ReaderFactCardOnlyTools, cv.OnlyTools),
-		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
-		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
-		PublishReaderScalar(coordPub, ReaderFactRejectCodes, []map[string]any(nil)),
 	)
 }
 
@@ -671,17 +627,8 @@ func publishWorkerReaderFacts(
 	workerPub *ReaderSourcePublisher,
 	profile sandbox.ToolProfile,
 	offered, requestable []string,
-	toolViews []AgentToolArgView,
 	schemas *toolschema.Config,
-	catalog *extpacks.EffectiveCatalog,
 ) error {
-	toolsCtx := make([]map[string]any, len(toolViews))
-	for i, t := range toolViews {
-		toolsCtx[i] = map[string]any{
-			"name":          t.Name,
-			"required_args": t.RequiredArgs,
-		}
-	}
 	var reqCaps []string
 	if len(requestable) > 0 {
 		roster, err := RequestableTools(requestable, schemas)
@@ -690,35 +637,29 @@ func publishWorkerReaderFacts(
 		}
 		reqCaps = RequestableCapabilities(roster)
 	}
-	var codesCtx []map[string]any
-	if catalog != nil {
-		if hints, err := loadHintCodeRowsCached(catalog); err == nil {
-			rejectCodes := recoverableRejectCodes(hints, append(slices.Clone(offered), requestable...))
-			codesCtx = make([]map[string]any, len(rejectCodes))
-			for i, c := range rejectCodes {
-				codesCtx[i] = map[string]any{
-					"code":               c.Code,
-					"branch_instruction": c.BranchInstruction,
-				}
-			}
-		}
-	}
 	return firstErr(
 		PublishReaderScalar(workerPub, ReaderFactReadGlobs, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactWriteGlobs, slices.Clone(profile.WriteGlobs)),
-		PublishReaderScalar(workerPub, ReaderFactLaneSSyncTools, []string(nil)),
+		PublishReaderScalar(workerPub, ReaderFactReadScopeSet, sandbox.ScopeSet(profile.ReadGlobs)),
 		PublishReaderScalar(workerPub, ReaderFactVisualReviewCadence, ""),
 		PublishReaderScalar(workerPub, ReaderFactRequestableCapabilities, reqCaps),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardLabel, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardRule, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayEdit, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayRun, false),
+		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactCardEditDeferred, false),
-		PublishReaderScalar(workerPub, ReaderFactCardOnlyTools, []string(nil)),
-		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
-		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
-		PublishReaderScalar(workerPub, ReaderFactRejectCodes, codesCtx),
 	)
+}
+
+// planResearchDepthRows are the research depths a plan may declare.
+func planResearchDepthRows() ([]map[string]any, error) {
+	depth, ok := conditions.PlanBlueprintField(conditions.ResearchDepthFieldKey)
+	if !ok {
+		return nil, fmt.Errorf("plan blueprint declares no %s", conditions.ResearchDepthFieldKey)
+	}
+	rows := make([]map[string]any, 0, len(depth.Values))
+	for _, value := range depth.Values {
+		rows = append(rows, map[string]any{"id": value.ID, "choose_when": value.ChooseWhen})
+	}
+	return rows, nil
 }

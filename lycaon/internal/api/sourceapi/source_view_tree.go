@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -15,7 +16,7 @@ import (
 
 func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request wire.SourceTreeViewCreate, locations chatLocationProjection, workers workerWorkspaceProjection) *sourceView {
 	ctx, cancel := context.WithCancel(s.background.Context())
-	view := &sourceView{scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: append([]string(nil), request.WorktreeIds...), workspaceID: p.WorkspaceID(),
+	view := &sourceView{responses: s.responses, scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: append([]string(nil), request.WorktreeIds...), workspaceID: p.WorkspaceID(),
 		ctx: ctx, cancel: cancel, state: wire.SourceViewStatePreparing, commands: pagedview.NewCommands[string](&s.sourceViews.receipts), expires: time.Now().Add(sourceViewLifetime), projectionRevision: uuid.NewString(), navigation: sourceViewNavigation{
 			treeIntent: request.Intent, roots: project.ToAPI(p).Roots}, reviewing: sourceViewReviewing{reviewGeneration: uuid.NewString(), reviewPreparing: true, reviewDirty: true}}
 	roots := make([]sourcetree.Root, 0, len(p.Roots))
@@ -32,7 +33,7 @@ func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request w
 	view.navigation.workers = workers.details
 	view.navigation.workerBranchRoots = workers.branchRoots
 	view.navigation.workerFamilySessions = workers.familySessions
-	view.navigation.workersUnavailable = false
+	view.navigation.workersUnread = workers.unread
 	roots = append(roots, locations.roots...)
 	view.navigation.tree = sourcetree.New(ctx, scope, roots, sourcecatalog.Process(), func() { s.treeViewChanged(view) })
 	if request.Intent.IncludeWorkers && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
@@ -57,8 +58,13 @@ func (s *Trees) prepareTreeView(view *sourceView, release func()) {
 			return
 		}
 		view.navigation.treeInitialized = true
+		refreshChat := view.navigation.chatRefreshDue
+		view.navigation.chatRefreshDue = false
 		done := view.navigation.tree.Prepare()
 		view.intentMu.Unlock()
+		if refreshChat {
+			s.refreshTreeChat(ctx, view)
+		}
 		select {
 		case <-done:
 		case <-view.ctx.Done():

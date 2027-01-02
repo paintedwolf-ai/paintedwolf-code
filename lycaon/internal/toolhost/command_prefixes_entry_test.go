@@ -17,10 +17,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -303,19 +301,18 @@ func TestCommandEntryNohupBackgroundJob(t *testing.T) {
 		t.Fatalf("active jobs = %+v, want the nohup job", jobs)
 	}
 	handle := jobs[0].Handle
-	output := &command.CommandOutputTool{Registry: f.Background}
-	var tc tools.ToolContext
-	tc.Identity.SessionID, tc.Identity.ProjectID = f.Session, testdbseed.DefaultProjectID
 	for {
-		raw, err := output.Run(t.Context(), map[string]any{"handle": handle}, tc)
+		read, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, handle, 0)
 		testutil.FailErr(t, "read job output", err)
-		if strings.Contains(raw, "listening") {
-			if strings.Contains(raw, "diagnostics") {
-				break
-			}
+		var said strings.Builder
+		for _, chunk := range read.Output.Chunks {
+			said.WriteString(chunk.Text)
 		}
-		if !strings.Contains(raw, `"running":true`) {
-			t.Fatalf("job ended before it listened (SIGHUP was not ignored): %s", raw)
+		if strings.Contains(said.String(), "listening") && strings.Contains(said.String(), "diagnostics") {
+			break
+		}
+		if !read.Output.Running {
+			t.Fatalf("job ended before it listened (SIGHUP was not ignored): %s", said.String())
 		}
 		select {
 		case <-t.Context().Done():

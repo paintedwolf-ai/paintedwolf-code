@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -39,12 +41,10 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 	if operationID == "" {
 		operationID = uuid.NewString()
 	}
-	inputRaw, err := json.Marshal(runstate.VerdictSubmission{SessionID: sessionID, Verdict: verdict, Cited: citedEvidence, CitedURLs: citedURLs})
+	_, inputDigest, err := encodeSubmission(runstate.VerdictSubmission{SessionID: sessionID, Verdict: verdict, Cited: citedEvidence, CitedURLs: citedURLs})
 	if err != nil {
 		return runstate.ReviewOutcome{}, err
 	}
-	digest := sha256.Sum256(inputRaw)
-	inputDigest := hex.EncodeToString(digest[:])
 	replay, err := m.resolveVerdictReplay(ctx, operationID, inputDigest)
 	if err != nil {
 		return runstate.ReviewOutcome{}, err
@@ -59,34 +59,136 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 	if target.Converged {
 		return runstate.ReviewOutcome{}, nil
 	}
-	active, rl, key := target.Run, target.Loop, target.Key
-	unlockVars := m.Vars.Lock(active.ID)
-	varsUnlocked := false
-	defer func() {
-		if !varsUnlocked {
-			unlockVars()
-		}
-	}()
-	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
+	unlockVars := m.Vars.LockOnce(target.Run.ID)
+	defer unlockVars()
+	decided, err := m.decideVerdict(ctx, target, operationID, runstate.VerdictSubmission{SessionID: sessionID, Verdict: verdict, Cited: citedEvidence, CitedURLs: citedURLs})
 	if err != nil {
 		return runstate.ReviewOutcome{}, err
+	}
+	stored, _, err := m.Records.PrepareVerdictOperation(ctx, decided.op)
+	if err != nil {
+		return decided.Outcome, err
+	}
+	decided.op = *stored
+	if err := m.Records.CommitVerdictOperation(ctx, decided.op, decided.Run, decided.projectDir, decided.vars, decided.Outcome); err != nil {
+		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == policycode.SubmitVerdictReviewContextChanged {
+			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code.String()); resolveErr != nil {
+				return decided.Outcome, resolveErr
+			}
+			out := decided.Outcome
+			out.Valid, out.Terminal, out.CoverageIssue = false, false, rejection
+			return out, nil
+		}
+		return decided.Outcome, err
+	}
+	decided.release = unlockVars
+	return decided.Outcome, decided.FollowUp(ctx)
+}
+
+// VerdictDecision is a judged verdict that is not committed yet. It holds the
+// run's variables until Release, so that what was judged is still true when it is
+// committed.
+//
+// What follows the commit may be lost with the host. The committed operation says
+// that its evidence is unpublished, and RecoverVerdictOperations picks it up.
+type VerdictDecision struct {
+	// Run is the run that the verdict is about.
+	Run     *api.WorkflowRun
+	Loop    workflowdef.ReviewLoopDef
+	Outcome runstate.ReviewOutcome
+
+	decision   string
+	service    *Verdicts
+	op         runstate.VerdictOperation
+	projectDir string
+	vars       map[string]any
+	release    func()
+}
+
+// CommitTx records the verdict in the caller's transaction. The caller calls
+// Announce and FollowUp once that has committed.
+func (d *VerdictDecision) CommitTx(ctx context.Context, tx *sql.Tx) error {
+	op, err := d.service.Records.RecordVerdictTx(ctx, tx, d.op, d.Run, d.projectDir, d.vars, d.Outcome)
+	if err == nil {
+		d.op = op
+	}
+	return err
+}
+
+// Announce delivers the events that CommitTx wrote.
+func (d *VerdictDecision) Announce() { d.service.Records.Announce() }
+
+// Release unlocks the run's variables. It may be called more than once.
+func (d *VerdictDecision) Release() {
+	if d.release != nil {
+		d.release()
+		d.release = nil
+	}
+}
+
+// FollowUp publishes the evidence of the committed verdict and lets the run go
+// on. It releases the decision once the evidence is out.
+func (d *VerdictDecision) FollowUp(ctx context.Context) error {
+	defer d.Release()
+	m, out, op := d.service, d.Outcome, d.op
+	op.Status = runstate.VerdictOperationCommitted
+	if err := m.publishVerdictEvidence(ctx, op, out); err != nil {
+		return err
+	}
+	d.Release()
+	if out.Terminal {
+		_, err := m.Phases.TryAutoAdvance(ctx, d.Run.ID)
+		return err
+	}
+	sessionID := d.Run.SessionID
+	if !out.Valid {
+		// Only an exceeded iteration cap requests a decision.
+		if out.IterationCapExceeded {
+			m.notifyReviewLoopHeld(ctx, sessionID, true)
+		}
+		return nil
+	}
+	if d.Loop.FollowupAttempts > 0 {
+		return nil
+	}
+	switch {
+	case out.Attempt < reviewLoopIterationCap(d.Loop):
+		m.notifyReviewLoopHeld(ctx, sessionID, false)
+	case out.Attempt == reviewLoopIterationCap(d.Loop):
+		m.notifyReviewLoopHeld(ctx, sessionID, true)
+	}
+	return nil
+}
+
+// decideVerdict judges a submission against the review that target names. The
+// caller has locked the run's variables.
+func (m *Verdicts) decideVerdict(ctx context.Context, target verdictTarget, operationID string, in runstate.VerdictSubmission) (*VerdictDecision, error) {
+	inputRaw, inputDigest, err := encodeSubmission(in)
+	if err != nil {
+		return nil, err
+	}
+	active, rl, key := target.Run, target.Loop, target.Key
+	verdict, citedEvidence, citedURLs := in.Verdict, in.Cited, in.CitedURLs
+	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
+	if err != nil {
+		return nil, err
 	}
 
 	checked, err := m.validateReviewSubmission(ctx, active, rl, verdict, vars, citedEvidence, citedURLs)
 	if err != nil {
-		return runstate.ReviewOutcome{}, err
+		return nil, err
 	}
 	out, questionVars := checked.Outcome, checked.Vars
 	if len(out.AcceptedWorkerJobs) > 0 {
 		if m.WorkerJobsSettled == nil {
-			return runstate.ReviewOutcome{}, fmt.Errorf("verdict worker result reader unavailable")
+			return nil, fmt.Errorf("verdict worker result reader unavailable")
 		}
 		ready, err := m.WorkerJobsSettled(ctx, active.SessionID, out.AcceptedWorkerJobs)
 		if err != nil {
-			return runstate.ReviewOutcome{}, err
+			return nil, err
 		}
 		if !ready {
-			return runstate.ReviewOutcome{}, &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context"}}
+			return nil, &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context"}}
 		}
 	}
 	var committedVars map[string]any
@@ -113,7 +215,7 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 	if out.Valid && committedVars != nil {
 		committedVars, err = runstate.ResolveReviewRepair(committedVars, active.CurrentPhase)
 		if err != nil {
-			return out, err
+			return nil, err
 		}
 	}
 	evidenceID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("verdict-evidence:"+operationID)).String()
@@ -121,49 +223,19 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		ToolCallID: operationID, RunID: active.ID, SourceRevision: active.Revision,
 		Phase: active.CurrentPhase, InputDigest: inputDigest, EvidenceRecordID: evidenceID, EvidenceJSON: string(inputRaw),
 	}
-	stored, _, prepareErr := m.Records.PrepareVerdictOperation(ctx, op)
-	if prepareErr != nil {
-		return out, prepareErr
+	return &VerdictDecision{
+		Run: active, Loop: rl, Outcome: out, service: m, op: op, vars: committedVars,
+		projectDir: m.Resolver.ProjectDirForRun(ctx, active),
+	}, nil
+}
+
+func encodeSubmission(in runstate.VerdictSubmission) (raw []byte, digest string, err error) {
+	raw, err = json.Marshal(in)
+	if err != nil {
+		return nil, "", err
 	}
-	op = *stored
-	projectDir := m.Resolver.ProjectDirForRun(ctx, active)
-	if err := m.Records.CommitVerdictOperation(ctx, op, active, projectDir, committedVars, out); err != nil {
-		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == policycode.SubmitVerdictReviewContextChanged {
-			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code.String()); resolveErr != nil {
-				return out, resolveErr
-			}
-			out.Valid, out.Terminal, out.CoverageIssue = false, false, rejection
-			return out, nil
-		}
-		return out, err
-	}
-	op.Status = runstate.VerdictOperationCommitted
-	if err := m.publishVerdictEvidence(ctx, op, out); err != nil {
-		return out, err
-	}
-	unlockVars()
-	varsUnlocked = true
-	if out.Terminal {
-		_, err = m.Phases.TryAutoAdvance(ctx, active.ID)
-		return out, err
-	}
-	if !out.Valid {
-		// Only an exceeded iteration cap requests a decision.
-		if out.IterationCapExceeded {
-			m.notifyReviewLoopHeld(ctx, sessionID, true)
-		}
-		return out, nil
-	}
-	if rl.FollowupAttempts > 0 {
-		return out, nil
-	}
-	switch {
-	case out.Attempt < reviewLoopIterationCap(rl):
-		m.notifyReviewLoopHeld(ctx, sessionID, false)
-	case out.Attempt == reviewLoopIterationCap(rl):
-		m.notifyReviewLoopHeld(ctx, sessionID, true)
-	}
-	return out, nil
+	sum := sha256.Sum256(raw)
+	return raw, hex.EncodeToString(sum[:]), nil
 }
 
 // verdictReplay carries a committed result or resumable receipt.
@@ -179,7 +251,7 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 		return verdictReplay{}, err
 	}
 	if existing.InputDigest != inputDigest {
-		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s: %w", operationID, runstate.ErrOperationConflict)
+		return verdictReplay{}, fmt.Errorf("verdict %s: %w", operationID, runstate.ErrOperationConflict)
 	}
 	switch {
 	case existing.Status == runstate.VerdictOperationCommitted:
@@ -195,7 +267,7 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 		}
 		return verdictReplay{Outcome: replayed, Replayed: true}, nil
 	case existing.Status == runstate.VerdictOperationDiverged:
-		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s can no longer apply: %s", operationID, existing.Error)
+		return verdictReplay{}, fmt.Errorf("verdict %s can no longer apply: %s", operationID, existing.Error)
 	case existing.Status.Pending():
 		return verdictReplay{Pending: existing}, nil
 	}
@@ -243,8 +315,11 @@ func (m *Verdicts) resolveVerdictTarget(
 	if err != nil {
 		return verdictTarget{}, err
 	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || def.ReviewLoop == nil {
+	def, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return verdictTarget{}, err
+	}
+	if def.ReviewLoop == nil {
 		return converge("phase " + active.CurrentPhase + " no longer carries a review loop")
 	}
 	rl := *def.ReviewLoop

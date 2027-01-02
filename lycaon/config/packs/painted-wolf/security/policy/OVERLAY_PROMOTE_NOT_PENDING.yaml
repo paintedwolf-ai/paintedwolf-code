@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: OVERLAY_PROMOTE_NOT_PENDING
 kind: policy
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {class: overlay_promote}
+selector: {}
 requires_facts: [paintedwolf.merge_status, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_NOT_PENDING"
 effect: block
@@ -14,8 +12,8 @@ message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{%
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no pending changes{% if paintedwolf.merge_status %} (merge_status={{ paintedwolf.merge_status }}){% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}'
 cause: 'Its changes were already landed, rejected, orphaned or aborted, or the round never had an isolated workspace.'
 why: 'Landing changes that are not pending would either do nothing or fail partway through.'
-fix: 'Check the worker''s latest result on the roster. Landed changes are already on primary; rejected, aborted, or orphaned results are terminal and cannot be promoted or rejected. If remaining work is still needed, instruct an eligible waiting worker or start a new worker against current primary. {{ paintedwolf.next_steps }}'
-instead: 'Branch on Code; check the result''s disposition before retrying'
+fix: 'Landed changes are in the project already. Nothing more can be decided about changes that were rejected or given up. {{ paintedwolf.next_steps }}'
+instead: 'Check the result''s disposition before retrying'
 x-paintedwolf-scenarios:
   - id: default
     vars:

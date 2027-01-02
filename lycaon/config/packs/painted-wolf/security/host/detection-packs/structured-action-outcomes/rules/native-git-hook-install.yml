@@ -13,12 +13,11 @@ references:
   - https://git-scm.com/docs/git-init
 author: Painted Wolf Code
 date: '2026-09-01'
-modified: '2026-09-22'
+modified: '2026-12-24'
 logsource: {product: lycaon, service: tool_exec}
 detection:
   selection:
-    Tool: [write, edit, replace_lines, code_rewrite, jq_edit, copy, move, delete, chmod, chown, git_restore, git_checkout, git_merge, git_stash]
-    TargetFile|re:
+    WrittenFile|re:
       - '^/usr/share/git-core/templates/hooks/(applypatch-msg|commit-msg|fsmonitor-watchman|p4-changelist|p4-post-changelist|p4-pre-submit|p4-prepare-changelist|post-applypatch|post-checkout|post-commit|post-index-change|post-merge|post-receive|post-rewrite|post-update|pre-applypatch|pre-auto-gc|pre-commit|pre-merge-commit|pre-push|pre-rebase|pre-receive|prepare-commit-msg|proc-receive|push-to-checkout|reference-transaction|sendemail-validate|update)$'
       - '(^|/)[^/]+[.]git/hooks/(applypatch-msg|commit-msg|fsmonitor-watchman|p4-changelist|p4-post-changelist|p4-pre-submit|p4-prepare-changelist|post-applypatch|post-checkout|post-commit|post-index-change|post-merge|post-receive|post-rewrite|post-update|pre-applypatch|pre-auto-gc|pre-commit|pre-merge-commit|pre-push|pre-rebase|pre-receive|prepare-commit-msg|proc-receive|push-to-checkout|reference-transaction|sendemail-validate|update)$'
   condition: selection

@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -51,34 +50,9 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 	}
 }
 
-func TestAskUserParseArgsRefusesMissingPromptAndMalformedSecret(t *testing.T) {
-	for _, tc := range []struct {
-		args map[string]any
-		want policycode.Code
-	}{
-		{map[string]any{}, policycode.AskUserPromptRequired},
-		{map[string]any{"prompt": " "}, policycode.AskUserPromptRequired},
-		{map[string]any{"prompt": "q", "secret": "token"}, policycode.AskUserSecretMetadataInvalid},
-	} {
-		_, err := parseAskUserArgs(tc.args)
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != tc.want {
-			t.Fatalf("parseAskUserArgs(%v) = %v want %s", tc.args, err, tc.want)
-		}
-	}
-}
-
-func TestAskUserParseArgsArtifacts(t *testing.T) {
-	req, err := parseAskUserArgs(map[string]any{
-		"prompt":    "Which?",
-		"artifacts": []any{"017d0ba9-2b68-4931-b1b5-124b62684e66", "52f0e958-f6b4-4f5c-9a4b-0644c65d76e7"},
-	})
-	testutil.FailErr(t, "parseAskUserArgs failed", err)
-	if len(req.Artifacts) != 2 || req.Artifacts[0] != "017d0ba9-2b68-4931-b1b5-124b62684e66" {
-		t.Fatalf("artifacts = %v", req.Artifacts)
-	}
-	// Several artifacts without a purpose are a review; compare is explicit.
-	norm, err := normalizeAskUserRequest(req)
+// Several images without a purpose are a review; comparing them is said.
+func TestSeveralImagesAreAReview(t *testing.T) {
+	norm, err := normalizeAskUserRequest(UserInputRequest{Prompt: "Which?", Artifacts: []string{"first", "second"}})
 	testutil.FailErr(t, "normalizeAskUserRequest failed", err)
 	if norm.purpose != "review" || len(norm.options) != 3 {
 		t.Fatalf("norm = %+v", norm)

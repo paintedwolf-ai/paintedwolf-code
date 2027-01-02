@@ -84,7 +84,7 @@ func TestRecoveryRecipesRequireUnrequestedSupportedCapabilities(t *testing.T) {
 func TestSocketRecoveryKeepsEndpointGuidanceAfterDeclaration(t *testing.T) {
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load recovery catalog", err)
-	for _, tool := range []string{"command", "verify", "read", "unknown_tool"} {
+	for _, tool := range []string{"command", "read", "unknown_tool"} {
 		for _, declared := range []bool{false, true} {
 			gc := NewGuardContext()
 			args := map[string]any{}
@@ -94,7 +94,7 @@ func TestSocketRecoveryKeepsEndpointGuidanceAfterDeclaration(t *testing.T) {
 			gc.ObserveToolCall(tool, args)
 			gc.Refusals.RefusedSocketPaths = []string{"/run/service.sock"}
 			fix := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes["SANDBOX_TRY_SOCKET_PATH"].Fix, mustActivation(t, gc)))
-			want := tool == "command" || tool == "verify"
+			want := tool == "command"
 			if want && (fix == "" || !strings.Contains(fix, "/run/service.sock")) {
 				t.Fatalf("tool=%s declared=%v lost socket endpoint guidance: %q", tool, declared, fix)
 			}

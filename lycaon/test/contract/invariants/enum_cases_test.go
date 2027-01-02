@@ -107,6 +107,48 @@ var handled = []any{api.Accepted, api.Kept, api.Finished, api.Passed}
 			"internal/session/verification/summary.go", "api.Passed}", "api.Passed, api.Full}",
 			"pkg/api/verification.go", 11, "Full",
 		},
+		{
+			"checkpoint-sentinel-errors-are-typed-and-classified",
+			map[string]string{
+				"internal/layeredfs/checkpoint/errors.go": "package checkpoint\ntype Error string\nconst ErrGone Error = \"gone\"\nconst ErrHeld Error = \"held\"\n",
+				"internal/worker/checkpointerrors/classify.go": `package checkpointerrors
+import "github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+func Classify(err checkpoint.Error) bool {
+	switch err {
+	case checkpoint.ErrGone:
+		return true
+	default:
+		return false
+	}
+}
+`,
+			},
+			"internal/worker/checkpointerrors/classify.go", "checkpoint.ErrGone:", "checkpoint.ErrGone, checkpoint.ErrHeld:",
+			"internal/layeredfs/checkpoint/errors.go", 4, "checkpoint-error-unclassified:ErrHeld",
+		},
+		{
+			"command-effect-classes-are-in-the-full-set",
+			map[string]string{
+				"internal/toolcontract/effects.go": "package toolcontract\ntype CommandEffectClass string\nconst Read CommandEffectClass = \"read_only\"\nconst Other CommandEffectClass = \"undeclared\"\nfunc AllCommandEffects() {}\n",
+			},
+			"internal/toolcontract/effects.go", "undeclared", "mutation",
+			"internal/toolcontract/effects.go", 4, "Other",
+		},
+		{
+			"command-effect-sets-come-from-the-class-table",
+			map[string]string{
+				"internal/toolcontract/effects.go": "package toolcontract\ntype CommandEffects uint16\nfunc NewCommandEffects() CommandEffects { return *new(CommandEffects) }\n",
+				"internal/worker/effects.go": `package worker
+import "github.com/lycaon/lycaon/internal/toolcontract"
+func allowed() (es toolcontract.CommandEffects) {
+	es = toolcontract.CommandEffects(15)
+	return es
+}
+`,
+			},
+			"internal/worker/effects.go", "CommandEffects(15)", "NewCommandEffects()",
+			"internal/worker/effects.go", 4, "internal/worker/effects.go:allowed",
+		},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			rule := invariantstest.Rule(t, enumclosure.Family, tc.rule)

@@ -4,26 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 )
 
 type transaction struct {
-	dirty bool
-	deps  proof
-	marks []mark
-	outer bool
+	affected int64
+	writes   int
+	dirty    bool
+	deps     proof
+	dropped  map[string]bool
+	marks    []mark
+	outer    bool
 	// Copy-on-write lets each savepoint retain the temporary table state.
 	tempFilled map[string]bool
 }
 type mark struct {
 	tempFilled map[string]bool
+	affected   int64
+	writes     int
 	output     int
 	name       string
 	dirty      bool
 	deps       proof
+	dropped    map[string]bool
 }
 
 // rollback ends an open transaction, also when the context has ended.
@@ -68,7 +76,8 @@ func (s *session) settle(ctx context.Context, own bool, cause error) error {
 // takeBack ends the open transaction, the program's too, and returns the cause.
 func (s *session) takeBack(ctx context.Context, cause error) error {
 	if err := s.store.rollback(ctx); err != nil {
-		return errors.Join(cause, err)
+		s.store.unsettled = errors.Join(cause, err)
+		return s.store.usable()
 	}
 	s.forget()
 	return cause
@@ -76,6 +85,9 @@ func (s *session) takeBack(ctx context.Context, cause error) error {
 
 // forget drops what the host kept for a transaction that did not commit.
 func (s *session) forget() {
+	if s.records != nil {
+		s.records.DiscardStaged()
+	}
 	s.discard(0)
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
@@ -85,6 +97,9 @@ func (s *session) forget() {
 func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own bool) error {
 	if !p.Persistent() {
 		return nil
+	}
+	if s.store.isStaged() {
+		return s.admitStaged(ctx, deps, own)
 	}
 	if s.store.in.OperationID == "" {
 		return fail(Admission, "persistent SQL requires operation identity")
@@ -121,6 +136,16 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 	return nil
 }
 
+// savepoint returns the position of the innermost savepoint of that name, or -1.
+func (tx *transaction) savepoint(name string) int {
+	for i := len(tx.marks) - 1; i >= 0; i-- {
+		if tx.marks[i].name == name {
+			return i
+		}
+	}
+	return -1
+}
+
 func (tx *transaction) mark(deps proof) {
 	if tx.deps == nil {
 		tx.deps = proof{}
@@ -129,15 +154,40 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
+// usable refuses work on a connection whose last transaction has no known end.
+func (s *workspaceStore) usable() error {
+	if s.unsettled == nil {
+		return nil
+	}
+	return classify(Uncertain, s.unsettled)
+}
+
 func (s *session) finish(ctx context.Context, sql string) error {
+	if s.store.tx.dirty || (s.records != nil && len(s.records.StagedRequests()) > 0) {
+		if ref, refused := s.copyState.Refused(); refused {
+			return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
+		}
+	}
+	requests := s.records.StagedRequests()
+	s.result.ask(requests)
+	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, requests)
+	if err != nil {
+		return s.takeBack(ctx, err)
+	}
 	if !s.store.tx.dirty {
 		if err := sqlconn.Change(ctx, s.store.c, sql); err != nil {
 			return err
 		}
 		s.connected.tempFilled = s.store.tx.tempFilled
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return nil
+		return s.keepRecord(s.store.commitRequests(ctx, proposal))
+	}
+	if s.store.isStaged() {
+		return s.finishStaged(ctx, sql)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -162,39 +212,54 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, commit.inputs); err != nil {
 		return err
 	}
-	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
-	err = s.store.publish(ctx, ids, func() error {
-		err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) })
-		if err == nil {
-			s.store.generations["main"] = commit.Generation
-			s.result.Commits = append(s.result.Commits, commit)
-			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
-			s.connected.tempFilled = s.store.tx.tempFilled
-			s.store.tx = transaction{}
-			return nil
-		}
-		return commitFailure(err)
+	requestErr, err := s.commit(ctx, sql, commit.Generation, proposal, func() {
+		s.store.generations["main"] = commit.Generation
+		s.result.Commits = append(s.result.Commits, commit)
+		s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 	})
-	if Kind(err) == RecordsCopyRefused {
-		return s.takeBack(ctx, err)
-	}
 	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
+		return err
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.settleTemp(context.WithoutCancel(ctx)))
+	return errors.Join(requestErr, s.flush(ctx))
 }
 
-// commitFailure separates a commit that did not happen from one whose result
-// is unknown. Only a storage failure can leave the second.
-func commitFailure(err error) error {
-	if storageKind(err) == Unreadable {
-		return classify(Uncertain, err)
+// commit is the one way a transaction that wrote is saved, in the database
+// itself or in a program's staged copy. After a refused copy it saves nothing
+// and takes the transaction back. requestErr is why the transaction's record
+// requests did not settle although the database did.
+func (s *session) commit(ctx context.Context, sql string, generation int64, proposal *recordcommits.Proposal, saved func()) (requestErr, err error) {
+	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	pending, err := s.store.prepareRequests(ctx, generation, proposal)
+	if err != nil {
+		return nil, s.takeBack(ctx, err)
 	}
-	return err
+	defer pending.Release()
+	committed := false
+	err = s.store.publish(ctx, ids, func() error {
+		err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) })
+		if err == nil {
+			committed = true
+			saved()
+			s.connected.tempFilled = s.store.tx.tempFilled
+			s.store.tx = transaction{}
+			s.records.DiscardStaged()
+			return nil
+		}
+		return commitFailure(err)
+	})
+	requestErr = s.keepRecord(s.store.finishRequests(ctx, pending, committed, generation))
+	if err != nil {
+		failed := errors.Join(requestErr, fmt.Errorf("workspace publication: %w", err))
+		if pending != nil || Kind(err) == RecordsCopyRefused {
+			return nil, s.takeBack(ctx, failed)
+		}
+		return nil, failed
+	}
+	return requestErr, nil
 }
 
 func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
@@ -212,13 +277,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	}
 	index := -1
 	if p.Control == "SAVEPOINT RELEASE" || p.Control == "SAVEPOINT ROLLBACK" {
-		for i := len(tx.marks) - 1; i >= 0; i-- {
-			if tx.marks[i].name == p.Savepoint {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
+		if index = tx.savepoint(p.Savepoint); index < 0 {
 			return errors.New("unknown savepoint")
 		}
 		if tx.outer && index == 0 && p.Control == "SAVEPOINT RELEASE" {
@@ -237,7 +296,10 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{tempFilled: tx.tempFilled, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{tempFilled: tx.tempFilled, affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
+		if s.records != nil {
+			s.records.PushSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		s.discard(m.output)
@@ -245,9 +307,16 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		tx.tempFilled = m.tempFilled
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
+		tx.dropped = maps.Clone(m.dropped)
 		tx.marks = tx.marks[:index+1]
+		if s.records != nil {
+			s.records.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
+		if s.records != nil {
+			s.records.ReleaseSavepoint(p.Savepoint)
+		}
 	case "ROLLBACK":
 		s.forget()
 	case "BEGIN":
@@ -276,8 +345,8 @@ func (s *session) checkDelivery(ctx context.Context) error {
 	return &AlreadyCommittedError{s.store.in.OperationID}
 }
 
-// priorCommits returns what this operation already committed, once the caller
-// may still read every root those commits rest on.
+// recordCommit writes a commit's receipt with it.
+// priorCommits reads the receipt back.
 func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	if s.in.OperationID == "" {
 		return nil, nil
@@ -310,14 +379,28 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 
 // Assert the generation vector while SQLite holds the read locks. A change
 // between dependency discovery and this point invalidates the whole plan.
+// A staged main image is private to this invocation and verified at open, so
+// TEMP-only transactions never take a SQLite read lock on main.
 func (s *workspaceStore) pin(ctx context.Context) error {
 	for alias, l := range s.leases {
 		if err := l.Validate(ctx); err != nil {
 			return err
+		}
+		if alias == "main" && s.isStaged() {
+			continue
 		}
 		if err := s.identity(ctx, alias); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// commitFailure separates a commit that did not happen from one whose result
+// is unknown. Only a storage failure can leave the second.
+func commitFailure(err error) error {
+	if storageKind(err) == Unreadable {
+		return classify(Uncertain, err)
+	}
+	return err
 }

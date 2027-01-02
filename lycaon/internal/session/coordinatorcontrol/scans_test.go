@@ -2,6 +2,11 @@ package coordinatorcontrol
 
 import (
 	"context"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
@@ -13,10 +18,6 @@ import (
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
 )
 
 type scanRecipients struct {
@@ -48,6 +49,7 @@ func (scanEvidence) ActiveRunOwnsScanEvidence(_ context.Context, id string) bool
 func TestScanDeltaPagesRecipientsWithoutDuplicatingWorkflowEvidence(t *testing.T) {
 	setupanchor.Install()
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.Anchors().SetSessions(testutil.ChatSession)
 	recipients := &scanRecipients{t: t}
 	scans := &Scans{Runtime: rt, Sessions: recipients, Evidence: scanEvidence{}}
 	findings := []api.SecurityFinding{{RuleID: "rule", Message: "observed finding"}}
@@ -106,11 +108,12 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 	renderNotice := func(t *testing.T, groups ScanDeltaGroups) string {
 		t.Helper()
 		rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+		rt.Anchors().SetSessions(testutil.ChatSession)
 		rt.Anchors().Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: []sandbox.ToolProfile{{
 				ID:    prompts.CoordinatorProfileID,
-				Tools: map[string]bool{"scan_query": true},
+				Tools: map[string]bool{"command": true},
 			}},
 		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 		testutil.FailErr(t, "build prompt reader", err)
@@ -193,6 +196,9 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 }
 
 func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
+	owed := map[string][]loopwake.OwedResult{
+		"sleeping-sess": {{Wake: anchor.ScanFinished, Subject: "scan-1", EndsWait: true, StartsTurn: true}},
+	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -200,11 +206,14 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 					return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 				},
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
 				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 					return workeroutcomes.ParentReading{Known: true}, nil
 				},
 				QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
+				OwedResults: func(_ context.Context, id string) ([]loopwake.OwedResult, error) { return owed[id], nil },
 			}
 		},
 	})
@@ -224,16 +233,18 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 	scans := &Scans{
 		Runtime: rt,
 		Wait: ScanWaitState{
-			Requested: func(_ context.Context, sessionID, scanID string) bool {
-				return scanID == "scan-1" && (sessionID == "sleeping-sess" || sessionID == "watch-sess")
+			Requested: func(_ context.Context, sessionID, scanID string) (bool, error) {
+				return scanID == "scan-1" && (sessionID == "sleeping-sess" || sessionID == "watch-sess"), nil
 			},
 		},
 		WatchSessions: func(context.Context) ([]string, error) {
 			return []string{"sleeping-sess", "unrequested-sess", "watch-sess"}, nil
 		},
-		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) bool {
+		OwedSessions: func(context.Context, string) ([]string, error) { return []string{"sleeping-sess"}, nil },
+		Owed:         &Owed{Runtime: rt},
+		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) error {
 			watched = append(watched, sessionID)
-			return true
+			return nil
 		},
 	}
 	for _, status := range append(api.CodeScanStatusActiveValues(), "", "future") {
@@ -251,7 +262,8 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 	if loop.Waits.IsSleeping("sleeping-sess") {
 		t.Fatal("terminal delivery left the subscribed session asleep")
 	}
-	if !reflect.DeepEqual(watched, []string{"watch-sess"}) {
-		t.Fatalf("watched scan sessions = %v, want [watch-sess]", watched)
+	// The watch store settles a match whose finish its session was already shown.
+	if want := []string{"sleeping-sess", "watch-sess"}; !reflect.DeepEqual(watched, want) {
+		t.Fatalf("watched scan sessions = %v, want %v", watched, want)
 	}
 }

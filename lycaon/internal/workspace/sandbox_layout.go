@@ -119,7 +119,7 @@ func createWorkerWorkspace(
 	}
 	defer releasePrep()
 	logicalRoot := m.jobRoot(keyPath, jobID)
-	logical, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, logicalRoot)
+	logical, err := acquireWorkspaceProvisionLock(ctx, m.placement.stateRoot, logicalRoot)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
@@ -134,7 +134,7 @@ func createWorkerWorkspace(
 	if err := m.checkVacancy(logical.project, jobID); err != nil {
 		return nil, SandboxLayout{}, err
 	}
-	decision, err := m.decidePlacement(ctx, logicalRoot, layout.Roots, sources.Roots)
+	decision, err := m.placement.decidePlacement(ctx, logicalRoot, layout.Roots, sources.Roots)
 	if err != nil {
 		return nil, SandboxLayout{}, errors.Join(classifyProvisionError(err), logical.removeCreated())
 	}
@@ -169,7 +169,7 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 	if decision.Folder == nil {
 		physical = logical
 	} else {
-		physical, err = acquireWorkspaceProvisionLock(ctx, m.stateRoot, root)
+		physical, err = acquireWorkspaceProvisionLock(ctx, m.placement.stateRoot, root)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, project *os.Root, bind
 	var overrun *adapter.BudgetOverrunError
 	for {
 		reportPreparation(ctx, PreparationProgress{Stage: "probing"})
-		choice, err := m.chooseWorkspaceAdapter(ctx, binding.Root, grants, projectID, decision, overrun, false)
+		choice, err := m.placement.chooseWorkspaceAdapter(ctx, binding.Root, grants, projectID, decision, overrun, false)
 		if err != nil {
 			return classifyProvisionError(err)
 		}

@@ -82,21 +82,6 @@ func (s *Store) snapshotDirty() dirtySnapshot {
 	}
 }
 
-func (s *Store) snapshotVerifiedPaths(paths []string) map[string]uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.verifiedPathSeq) == 0 || len(paths) == 0 {
-		return nil
-	}
-	out := make(map[string]uint64, len(paths))
-	for _, p := range paths {
-		if v, ok := s.verifiedPathSeq[p]; ok {
-			out[p] = v
-		}
-	}
-	return out
-}
-
 // markPathsCleaned records this process's verified sequence for published paths
 // and prunes dirtyPathSeq entries satisfied by verifiedSeq.
 func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
@@ -118,25 +103,18 @@ func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
 	}
 }
 
-// markPathsDeleted drops verifiedPathSeq entries for deleted files and prunes
-// dirtyPathSeq entries satisfied by verifiedSeq.
-func (s *Store) markPathsDeleted(paths []string, verifiedSeq uint64) {
-	if len(paths) == 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, p := range paths {
-		delete(s.verifiedPathSeq, p)
-		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
-			delete(s.dirtyPathSeq, p)
-		}
-	}
-}
-
 // settleAbsentPaths prunes dirtyPathSeq and verifiedPathSeq entries for paths
 // absent from a complete whole-folder scan up to verifiedSeq, preserving newer
 // invalidations (> verifiedSeq) and unsettled/unreadable paths.
+func pathUnsettled(rel string, unsettled []DeclarationFileError) bool {
+	for _, e := range unsettled {
+		if PathInSubtree(rel, e.Path) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) settleAbsentPaths(present map[string]struct{}, unsettled []DeclarationFileError, verifiedSeq uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -198,6 +176,7 @@ type coverageSnapshot struct {
 	verifiedSeq   uint64
 	verifiedScope int
 	owedReads     []string
+	admitsKey     string
 }
 
 func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
@@ -222,7 +201,7 @@ func (s *Store) recordCoverage(ws coverageSnapshot) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+	if s.retire.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
 		return
 	}
 	s.coverageID++
@@ -235,19 +214,24 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ws := s.coverage
-	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
+	if s.retire.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) ||
+		(ws.admitsKey != "" && ws.admitsKey != req.facts.AdmitsKey) {
 		return 0, 0, nil, false
 	}
 	return ws.verifiedSeq, ws.id, slices.Clone(ws.owedReads), true
+}
+
+func (s *Store) invalidations() uint64 {
+	return s.currentInvalidationSeq()
 }
 
 func (s *Store) updateCoverageOwed(snapshotID, verifiedSeq, newRevision uint64, resolvedPaths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ws := s.coverage
-	if s.retired || ws == nil || ws.id != snapshotID || ws.verifiedSeq != verifiedSeq || s.hasDirtyAfterLocked(verifiedSeq) {
+	if s.retire.retired || ws == nil || ws.id != snapshotID || ws.verifiedSeq != verifiedSeq || s.hasDirtyAfterLocked(verifiedSeq) {
 		return
 	}
 	if newRevision > ws.revision {

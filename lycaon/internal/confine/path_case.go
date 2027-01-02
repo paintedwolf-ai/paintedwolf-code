@@ -1,10 +1,13 @@
 package confine
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // pathFoldCache memoizes case behavior by directory.
@@ -18,7 +21,10 @@ var nearestDirCache sync.Map // string -> string
 // FoldsCase reports whether path's filesystem folds filename case.
 // Unknown behavior is treated as folded for protected paths.
 func FoldsCase(path string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return true
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." {
 		return true
 	}
@@ -53,7 +59,7 @@ func PathEqual(a, b string) bool {
 	if x == y {
 		return true
 	}
-	return FoldsCase(b) && strings.EqualFold(x, y)
+	return FoldsCase(b) && fspath.FoldName(x) == fspath.FoldName(y)
 }
 
 // PathAtOrUnder reports whether path is root or sits inside it.
@@ -62,13 +68,30 @@ func PathAtOrUnder(path, root string) bool {
 	if p == "" || r == "" {
 		return false
 	}
+	_, ok := RelUnder(p, r)
+	return ok
+}
+
+// RelUnder returns the slash path from root to path, or "." for root itself. It
+// keeps path's spelling and compares the way root's filesystem does.
+func RelUnder(path, root string) (string, bool) {
+	p, r := filepath.ToSlash(filepath.Clean(path)), filepath.ToSlash(filepath.Clean(root))
 	if atOrUnderExact(p, r) {
-		return true
+		return cmp.Or(strings.TrimPrefix(strings.TrimPrefix(p, r), "/"), "."), true
 	}
 	if !FoldsCase(root) {
-		return false
+		return "", false
 	}
-	return atOrUnderExact(strings.ToLower(p), strings.ToLower(r))
+	below, above := strings.Split(p, "/"), strings.Split(r, "/")
+	if len(below) < len(above) {
+		return "", false
+	}
+	for i, name := range above {
+		if fspath.FoldName(name) != fspath.FoldName(below[i]) {
+			return "", false
+		}
+	}
+	return cmp.Or(strings.Join(below[len(above):], "/"), "."), true
 }
 
 // PathStrictlyUnder reports whether path sits inside root without being root.
@@ -84,7 +107,7 @@ func NameContains(contextPath, haystack, needle string) bool {
 	if !FoldsCase(contextPath) {
 		return false
 	}
-	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
+	return strings.Contains(fspath.FoldName(haystack), fspath.FoldName(needle))
 }
 
 // GlobMatchesName applies the context filesystem's case behavior.
@@ -95,7 +118,7 @@ func GlobMatchesName(contextPath, glob, base string) bool {
 	if !FoldsCase(contextPath) {
 		return false
 	}
-	ok, err := filepath.Match(strings.ToLower(glob), strings.ToLower(base))
+	ok, err := filepath.Match(fspath.FoldName(glob), fspath.FoldName(base))
 	return err == nil && ok
 }
 
@@ -109,10 +132,9 @@ func atOrUnderExact(path, root string) bool {
 	return len(path) > len(root) && path[len(root)] == '/' && strings.HasPrefix(path, root)
 }
 
-// normalizeForCompare cleans paths for identity checks.
+// normalizeForCompare cleans paths for identity checks without trimming edge whitespace.
 func normalizeForCompare(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
 	clean := filepath.ToSlash(filepath.Clean(path))
@@ -127,7 +149,10 @@ func normalizeForCompare(path string) string {
 
 // nearestExistingDir returns the deepest existing ancestor.
 func nearestExistingDir(path string) string {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." {
 		return ""
 	}

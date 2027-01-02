@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import sqlite3
 import tempfile
 import unittest
 
@@ -20,7 +19,6 @@ from grounding.suites.gb06_writes_verdicts import (
 from grounding.suites.gb06_writes_verdicts.full_runner import (
     GB06_EXECUTION_SPECS_BY_SELECTOR,
     _build_gb06_review_workflow_manifest,
-    _dispatch_worker_and_get_child,
     _init_git_workspace,
     evaluate_wording_invariance,
     select_gb06_runs,
@@ -170,77 +168,6 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
             _init_git_workspace(ws_nogit, init_git=False)
             self.assertTrue((ws_nogit / "core.go").is_file())
             self.assertFalse((ws_nogit / ".git").exists())
-
-    def test_dispatch_worker_initializes_progress_and_resolves_child_from_worker_jobs(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            db_path = pathlib.Path(td) / "store.db"
-            conn = sqlite3.connect(db_path)
-            conn.execute(
-                "CREATE TABLE messages (id TEXT, session_id TEXT, role TEXT, tool_calls_json TEXT, tool_result_json TEXT, content TEXT)"
-            )
-            conn.execute(
-                "CREATE TABLE worker_jobs (id TEXT, parent_session_id TEXT, child_session_id TEXT, agent_type TEXT, status TEXT, merge_status TEXT, error TEXT)"
-            )
-            conn.commit()
-            conn.close()
-
-            calls: list[tuple[str, dict]] = []
-
-            class _FakeClient:
-                def __init__(self) -> None:
-                    self._step = 0
-
-                def send_prompt(self, sid: str, text: str) -> dict:
-                    return {"id": "sub-1"}
-
-                def wait_pending(self, sid: str, timeout: float = 120.0) -> dict:
-                    self._step += 1
-                    tools = ["update_progress", "request_tools"] if self._step == 1 else ["update_progress", "task", "wait"]
-                    return {"id": f"req-{self._step}", "session_id": sid, "tools": tools}
-
-                def respond(self, req_id: str, *, content: str = "", tool_calls=()) -> dict:
-                    for tc in tool_calls:
-                        name = tc["name"]
-                        calls.append((name, tc["args"]))
-                        c = sqlite3.connect(db_path)
-                        c.execute(
-                            "INSERT INTO messages VALUES (?, ?, 'tool', '', ?, '')",
-                            (f"m-{len(calls)}", "root-1", json.dumps({"tool_call_id": tc["id"], "tool": name, "outcome": "completed"})),
-                        )
-                        if name == "task":
-                            c.execute(
-                                "INSERT INTO worker_jobs VALUES ('job-1', 'root-1', 'child-1', 'implementer', 'running', '', '')"
-                            )
-                        c.commit()
-                        c.close()
-                    return {}
-
-                def get_pending(self, sid: str) -> dict | None:
-                    if sid == "child-1":
-                        return {"id": "req-child-1", "session_id": "child-1", "tools": ["command", "complete_leg"]}
-                    return None
-
-                def request(self, path: str) -> dict:
-                    return {"pending": False}
-
-            child_sid, child_req = _dispatch_worker_and_get_child(
-                _FakeClient(),
-                db_path=db_path,
-                root_sid="root-1",
-                agent_type="implementer",
-                scope_mode="write",
-                scope_paths=("core.go",),
-                goal="Execute W03-03",
-                ignore_sessions={"root-1"},
-                timeout=10.0,
-            )
-            self.assertEqual(child_sid, "child-1")
-            self.assertEqual(child_req["id"], "req-child-1")
-            self.assertEqual(calls[0][0], "update_progress")
-            self.assertEqual(calls[0][1], {"replace": [{"label": "Execute W03-03"}]})
-            self.assertEqual(calls[1][0], "task")
-            self.assertEqual(calls[1][1]["agent_type"], "implementer")
-            self.assertEqual(calls[1][1]["scope"]["mode"], "write")
 
 
 if __name__ == "__main__":

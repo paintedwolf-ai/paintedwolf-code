@@ -3,6 +3,7 @@ package mutation
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -38,7 +39,7 @@ func (d *Destinations) Capture(ctx context.Context, operand string) (Destination
 	if bound.Null {
 		return Destination{null: true}, nil
 	}
-	target, err := d.owners.captureDestination(ctx, d.tools, d.execution, bound.Resolved.Abs)
+	target, err := d.owners.captureDestination(ctx, d.tools, d.execution, bound.Resolved.Abs, operand)
 	if err != nil {
 		return Destination{}, err
 	}
@@ -47,11 +48,13 @@ func (d *Destinations) Capture(ctx context.Context, operand string) (Destination
 
 // Publish lands data at the captured destination; a moved destination
 // conflicts with COMMAND_REVISION_CONFLICT and nothing is retried.
-func (d *Destinations) Publish(ctx context.Context, destination Destination, data []byte) error {
+func (d *Destinations) Publish(ctx context.Context, destination Destination, data []byte, content evidence.ExternalContent) error {
 	if destination.null {
 		return nil
 	}
-	_, err := d.owners.publish(ctx, d.tools, destination.target, data)
+	_, err := d.owners.publish(ctx, d.tools, destination.target, data, evidence.FileChange{
+		Kind: evidence.FileWritten, HasURLs: true, External: content.Held, URLs: content.URLs,
+	})
 	return err
 }
 

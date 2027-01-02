@@ -22,8 +22,10 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -45,12 +47,20 @@ func TestComposedPythonRegistry(t *testing.T) {
 	composedRegistry(t, true)
 }
 
-func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
+// stagedGuest finds the packaged Python guest. Checkouts without one skip
+// unless the run requires native packages.
+func stagedGuest(t *testing.T) string {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil {
 		bundledpython.Missing(t, false, err)
 	}
+	return image
+}
+
+func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
+	t.Helper()
+	image := stagedGuest(t)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
@@ -68,9 +78,9 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
 			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
 			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
-				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}
+				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context, ...string) error { checks++; return nil }}
 			},
-				Help: func(_ context.Context, namespace, basename string) (string, error) {
+				Help: func(_ context.Context, namespace, basename string, _ bool) (string, error) {
 					renders++
 					if namespace != variable || basename != name {
 						t.Fatal("help rebound to a different scope")
@@ -91,14 +101,15 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	defer f.ResetProfile()
 	offered := []string{"command", "python"}
 	plan := toolsurface.Compile(offered, nil)
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
 	reader, err := prompts.NewReader(prompts.HostFacts{PythonServices: toolcontract.PythonServices{Runtime: true}, Profiles: []sandbox.ToolProfile{profile}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
 	renderPrompt := func() string {
-		rows, _, _, _ := svc.PromptRootRows(ctx, sess)
+		rows, _, _, _, err := svc.PromptRootRows(ctx, sess)
+		testutil.FailErr(t, "PromptRootRows", err)
 		rows = svc.ProjectDatabases(ctx, sess.ID, "fixture", rows)
 		projected := prompts.DatabaseClaims(reader, rows)
 		if len(projected) != 2 {
@@ -218,7 +229,7 @@ with sqlite3.connect("$db/root.db") as db:
 		answer func(portablepython.ToolResponse) string
 	}{
 		{query, 1, func(out portablepython.ToolResponse) string {
-			_, message, _ := strings.Cut(out.Stderr, "HostRefusalError: ")
+			_, message, _ := strings.Cut(out.Stderr, "QuotaExceededError: ")
 			return message
 		}},
 		{handled, 0, func(out portablepython.ToolResponse) string { return out.Stdout }},
@@ -273,7 +284,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 	stage("unicode/utf16/utf16.go")
 	partial := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='EncodeRune' ORDER BY line"`)
-	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || partial.CompletedEffects != 0 {
+	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: status=3 incomplete_evidence=true") || partial.CompletedEffects != 0 {
 		t.Fatalf("Go utf16 command %+v", partial)
 	}
 	uncertain := run(map[string]any{"code": `import os, sqlite3
@@ -323,6 +334,17 @@ func (d *workspaceDrafts) OpenDocument(_ context.Context, _ string, _ sourcebran
 	return *doc, true, nil
 }
 
+func (d *workspaceDrafts) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, doc := range d.docs {
+		if doc.ID == documentID && (revision == 0 || revision == doc.Revision) {
+			return tools.EditorDraftFile{Document: *doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func (d *workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, root, path string, recursive bool, visit func(tools.EditorDocumentState) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -335,6 +357,16 @@ func (d *workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ s
 		}
 	}
 	return nil
+}
+
+func (d *workspaceDrafts) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	revisions := make(map[string]int64, len(d.docs))
+	for _, doc := range d.docs {
+		revisions[doc.ID] = doc.Revision
+	}
+	return revisions, nil
 }
 
 func renderedPythonFolder(t *testing.T, text string) string {
@@ -369,8 +401,8 @@ func verifyPythonDrafts(t *testing.T, f *databaseFixture, run func(map[string]an
 	testutil.FailErr(t, "read saved fixture", err)
 	for rev, name := range []string{"Before", "After"} {
 		d.mu.Lock()
-		d.docs["root/source.go"] = &tools.EditorDocumentText{ID: "saved", Path: "source.go", RootID: "root", Revision: int64(rev + 1), Dirty: true, Text: "package src\nfunc " + name + "(){}\n"}
-		d.docs["root/new.go"] = &tools.EditorDocumentText{ID: "new", Path: "new.go", RootID: "root", Revision: int64(rev + 1), Dirty: true, Absent: true, Text: "package src\nfunc New" + name + "(){}\n"}
+		d.docs["root/source.go"] = &tools.EditorDocumentText{ID: "saved", Path: "source.go", RootID: "root", Revision: int64(rev + 1), Text: "package src\nfunc " + name + "(){}\n"}
+		d.docs["root/new.go"] = &tools.EditorDocumentText{ID: "new", Path: "new.go", RootID: "root", Revision: int64(rev + 1), Absent: true, Text: "package src\nfunc New" + name + "(){}\n"}
 		d.mu.Unlock()
 		cli := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT path,name FROM definitions WHERE kind='function' ORDER BY path"`)
 		want := "new.go|New" + name + "\nsource.go|" + name + "\n"

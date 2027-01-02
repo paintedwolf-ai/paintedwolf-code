@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 	"weak"
 
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -376,10 +375,12 @@ func TestCatalogKeepsLastReadyGenerationWhenRefreshFails(t *testing.T) {
 	}
 }
 
-// readList reads as a caller that can wait for the build it needs.
+// readList returns a settled generation, or the one of the build it needs.
 func readList(ctx context.Context, catalog *Catalog, projectID string, roots []Root) (Snapshot, error) {
-	snapshot, _, err := catalog.ObserveWithin(ctx, projectID, roots, time.Hour)
-	return snapshot, err
+	if snapshot, settled := catalog.CurrentSettled(ctx, projectID, roots); settled {
+		return snapshot, nil
+	}
+	return catalog.Snapshot(ctx, projectID, roots)
 }
 
 // recordKeys returns the signatures the catalog currently retains.

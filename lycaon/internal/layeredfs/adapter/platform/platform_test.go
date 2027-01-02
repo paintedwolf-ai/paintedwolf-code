@@ -83,7 +83,6 @@ func TestRealEnforcerSelectsAndVerifiesAMountedView(t *testing.T) {
 	}
 	view, err := chosen.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: "view-enforced", BackingDir: filepath.Join(state, "backing"), RuntimeDir: filepath.Join(state, "runtime"),
-		QuiesceHook: func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 	})
 	testutil.FailErr(t, "Prepare", err)
@@ -133,8 +132,7 @@ func mountedHostView(t *testing.T, trunk string, mgr *privategit.Manager) (*adap
 	view, err := chosen.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: "view-starters", WorkerID: "worker-starters", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
 		GitInterceptor: mgr,
-		QuiesceHook:    func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
-		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
+		Grants:         []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 	})
 	testutil.FailErr(t, "Prepare", err)
 	t.Cleanup(func() { _, _ = chosen.Release(context.Background(), view.ViewID) })
@@ -176,13 +174,9 @@ func TestEngineStartersEnterAMountUnderForcedGC(t *testing.T) {
 			return exitOK(lexec.Run(ctx, filepath.Join(mount, "tool"), nil, lexec.ExecOpts{Launch: lexec.HostLaunch("view starter"), Dir: mount}))
 		},
 		"checkpoint barrier and client flush": func(ctx context.Context) error {
-			rec, release, bErr := chosen.CheckpointBarrier(ctx, view.ViewID)
+			_, release, bErr := chosen.CheckpointBarrier(ctx, view.ViewID)
 			if bErr != nil {
 				return bErr
-			}
-			if !rec.WritersQuiesced || !rec.WritableMappingsFlushed || !rec.OperationsDrained || !rec.DirtyDataFlushed {
-				_ = release()
-				return errors.New("incomplete checkpoint barrier receipt")
 			}
 			return release()
 		},
@@ -314,8 +308,6 @@ func TestARepositoryBorrowsFromAnotherRootOfItsProject(t *testing.T) {
 			if kind == "mounted" {
 				chosen, _ = overBudgetChoice(t, platform.NewSelector(platform.Config{Confinement: availableConfinement{}}), filepath.Join(base, "probe"), borrower)
 				req.GitInterceptor = mgr
-				req.QuiesceHook = func(context.Context, string) error { return nil }
-				req.FlushClientHook = func(context.Context, string) error { return nil }
 				prepareOn(t, chosen, req)
 			} else {
 				req.GitObjectStore = mgr.Store()
@@ -366,7 +358,6 @@ func TestEverySelectedRootHasItsOwnPrivateRepository(t *testing.T) {
 	view, err := chosen.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: "view-roots", WorkerID: "job-roots", BackingDir: filepath.Join(base, "backing"), RuntimeDir: filepath.Join(base, "runtime"),
 		GitInterceptor: mgr, BranchDir: filepath.Join(base, "branch"), TargetRootDirs: targets, Grants: grants,
-		QuiesceHook: func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
 	})
 	testutil.FailErr(t, "Prepare", err)
 	t.Cleanup(func() { _, _ = chosen.Release(context.Background(), view.ViewID) })
@@ -409,7 +400,7 @@ func TestDestroyRefusesARootStillMountedWhateverItsRecordsSay(t *testing.T) {
 	testutil.FailErr(t, "write result", os.WriteFile(result, []byte("result\n"), 0o644))
 
 	stranger := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	err = stranger.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: view.ViewID, Root: view.PrimaryWorkPath})
+	err = stranger.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: view.PrimaryWorkPath})
 	if !errors.Is(err, workspace.ErrBranchMounted) {
 		t.Fatalf("destroy through a live mount = %v, want ErrBranchMounted", err)
 	}

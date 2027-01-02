@@ -75,7 +75,7 @@ func checkoutOperands(spec toolcontract.CommandSpecification, bound commandprogr
 		}
 		return nil
 	}
-	if len(bound.Operands()) == 0 {
+	if len(bound.Operands()) == 0 && !has(bound, "-f") {
 		return operandInvalid(spec, spec.Name, "a BRANCH, REF or PATH")
 	}
 	return nil
@@ -192,6 +192,9 @@ func cleanOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 	if has(bound, "-f") == has(bound, "-n") {
 		return operandInvalid(spec, spec.Name, "exactly one of -f or -n")
 	}
+	if has(bound, "-x") && has(bound, "-X") {
+		return operandInvalid(spec, "-X", "either -x or -X, not both")
+	}
 	return nil
 }
 
@@ -260,14 +263,7 @@ func splitDashOperands(spec toolcontract.CommandSpecification, args []string, bo
 	if !bound.EndOfOptions {
 		return all, nil
 	}
-	valueFlag := map[string]bool{}
-	for _, opt := range spec.Forms {
-		if opt.Scope != "global" && opt.Arity == 1 {
-			for _, s := range opt.Spellings {
-				valueFlag[s] = true
-			}
-		}
-	}
+	valueFlag := valueOptions(spec)
 	for idx := 1; idx < len(args); idx++ {
 		if args[idx] == "--" {
 			after := append([]string{}, args[idx+1:]...)
@@ -281,4 +277,17 @@ func splitDashOperands(spec toolcontract.CommandSpecification, args []string, bo
 		}
 	}
 	return all, nil
+}
+
+// valueOptions are the subcommand's options whose value is the next word.
+func valueOptions(spec toolcontract.CommandSpecification) map[string]bool {
+	options := map[string]bool{}
+	for _, form := range spec.Forms {
+		if form.Scope != "global" && form.Arity == 1 {
+			for _, spelling := range form.Spellings {
+				options[spelling] = true
+			}
+		}
+	}
+	return options
 }

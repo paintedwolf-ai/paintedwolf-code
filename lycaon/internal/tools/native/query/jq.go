@@ -39,6 +39,9 @@ type jqRun struct {
 	// exitStatus is -e; ret and last follow jq's process/last_result.
 	exitStatus bool
 	ret, last  int
+	// failed records an input that ended in an error, also when a later one
+	// succeeded and decides jq's status.
+	failed bool
 }
 
 // jqDialect is what a jq-language command reads and prints by default: jq
@@ -51,6 +54,14 @@ type jqDialect struct {
 	// files replaces the operand files (python yq -i runs one at a time).
 	files    commandprogram.Fields
 	captured *source
+	// edit takes the results of a program that rewrites its one file.
+	edit *jqEdit
+}
+
+// jqEdit is an in-place run: the documents its file holds and every result.
+type jqEdit struct {
+	documents []any
+	results   []nativejq.Output
 }
 
 // runJq compiles QUERY once and evaluates it over the input stream
@@ -64,7 +75,11 @@ type usageFailure struct{ message string }
 func (e *usageFailure) Error() string { return e.message }
 
 func runJqLanguage(inv *invocation, dialect jqDialect) error {
-	err := runJqProgram(inv, dialect)
+	return inv.reportUsage(runJqProgram(inv, dialect))
+}
+
+// reportUsage prints a command-line error and ends the run with its status.
+func (inv *invocation) reportUsage(err error) error {
 	var usage *usageFailure
 	if errors.As(err, &usage) {
 		_, _ = fmt.Fprintf(inv.stderr, "jq: %s\nUse jq --help for help with command-line options,\nor see the jq manpage, or online docs  at https://jqlang.org\n", usage.message)
@@ -87,7 +102,14 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 	if err != nil {
 		return err
 	}
+	if dialect.edit != nil {
+		// A file holds the values, not their text.
+		layout.raw = false
+	}
 	stream := &inputs{inv: inv, operands: args.files, raw: inv.flag("-R"), yaml: dialect.yamlInput || inv.flag("--yaml-input"), limit: safecmd.JQCaps().InputBytes, captured: dialect.captured}
+	if dialect.edit != nil {
+		stream.documents = dialect.edit.documents
+	}
 	defer stream.close()
 	stream.eventMode = inv.flag("--stream")
 	if !stream.yaml {
@@ -108,14 +130,22 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 		inv.status = jqUsage
 		return nil
 	}
-	program, err := nativejq.CompileProgram(args.query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: inv.request.Environment, Stderr: inv.stderr, Position: stream.current})
+	environ := inv.request.Environment
+	if inv.request.Marked != nil {
+		environ = inv.request.Marked.Environment
+	}
+	query, secrets, err := inv.placeSecrets(args.query, variables)
+	if err != nil {
+		return err
+	}
+	program, err := nativejq.CompileProgram(query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: environ, Functions: secrets.functions(), Stderr: inv.stderr, Position: stream.current})
 	if err != nil {
 		_, _ = fmt.Fprintf(inv.stderr, "jq: error: %s\njq: 1 compile error\n", err)
 		inv.status = jqCompile
 		return nil
 	}
 	run := &jqRun{inv: inv, program: program, stream: stream, exitStatus: inv.flag("-e"), ret: jqOK, last: jqLastUnseen,
-		emitter: &emitter{inv: inv, stream: stream, layout: layout, maxOutputs: inv.owners.limit("query_outputs"), maxValue: inv.owners.limit("query_value_bytes")}}
+		emitter: &emitter{inv: inv, secrets: secrets, stream: stream, layout: layout, edit: dialect.edit, maxOutputs: inv.owners.limit("query_outputs"), maxValue: inv.owners.limit("query_value_bytes")}}
 	if err := run.evaluateAll(); err != nil {
 		return err
 	}
@@ -126,6 +156,9 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 		return err
 	}
 	inv.status = run.status()
+	if dialect.edit != nil && run.failed && inv.status == jqOK {
+		inv.status = jqRuntime // the file would lose what that input held
+	}
 	return nil
 }
 
@@ -174,19 +207,29 @@ func (r *jqRun) evaluate(input any, positioned bool) (bool, error) {
 	// Only evaluation enters this cumulative clock. Reached-input preparation
 	// happens before evaluate; input/output callbacks invoked by the VM remain
 	// part of evaluation. Cancellation is cooperative at the existing VM boundary.
-	started := time.Now()
-	ctx, cancel := context.WithDeadline(r.inv.ctx, started.Add(max(time.Duration(0), maximum-r.elapsed)))
+	remaining := max(time.Duration(0), maximum-r.elapsed)
+	clock := r.inv.owners.Clock
+	if clock == nil {
+		clock = commandprogram.SystemClock()
+	}
+	started := clock.Now()
+	ctx, cancel := context.WithCancelCause(r.inv.ctx)
+	stopTimer := clock.AfterFunc(remaining, func() { cancel(context.DeadlineExceeded) })
 	halt, err := r.program.Run(ctx, input, r.emitter.emit)
-	r.elapsed += time.Since(started)
-	cancel()
+	stopTimer()
+	r.elapsed += max(time.Duration(0), clock.Now().Sub(started))
+	cancel(nil)
 	if err == nil && r.elapsed > maximum {
+		err = context.DeadlineExceeded
+	}
+	if errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 		err = context.DeadlineExceeded
 	}
 	var queryErr *nativejq.QueryError
 	switch {
 	case errors.As(err, &queryErr):
 		r.reportError(queryErr.Err, positioned)
-		r.ret = jqRuntime
+		r.ret, r.failed = jqRuntime, true
 		return true, nil
 	case errors.Is(err, context.DeadlineExceeded) && r.inv.ctx.Err() == nil:
 		maximum := r.inv.owners.limit("query_elapsed_ms")
@@ -431,11 +474,20 @@ type outputLayout struct {
 	nul, yaml, pythonYAML bool
 }
 
+// plain reports jq's default layout. Raw text and YAML say how a result is
+// shown and not how a file is laid out.
+func (l outputLayout) plain() bool {
+	l.raw, l.yaml, l.pythonYAML = false, false, false
+	return l == outputLayout{pretty: true, indent: "  "}
+}
+
 // emitter writes each result in jq's encoding within the output budgets.
 type emitter struct {
+	secrets              *jqSecrets
 	inv                  *invocation
 	stream               *inputs
 	layout               outputLayout
+	edit                 *jqEdit
 	count                int64
 	produced, openEnded  bool
 	last                 any
@@ -451,7 +503,13 @@ func (e *emitter) emit(v any) error {
 		return tools.CommandLimitExceeded("query_outputs", e.maxOutputs, e.count)
 	}
 	e.produced, e.last = true, v
-	encoded, err := e.encode(v)
+	if e.layout.yaml && e.layout.sortKeys {
+		v = nativejq.SortKeys(v)
+	}
+	if e.edit != nil {
+		e.edit.results = append(e.edit.results, nativejq.Output{Value: v, Input: e.stream.yamlDoc - 1})
+	}
+	encoded, err := e.encode(e.secrets.spell(v, e.layout))
 	if err != nil {
 		return err
 	}

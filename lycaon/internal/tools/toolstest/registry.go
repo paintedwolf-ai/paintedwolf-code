@@ -19,7 +19,7 @@ type Registry struct {
 func NewRegistry() *Registry {
 	r := &Registry{DefaultRegistry: tools.NewDefaultRegistry(), failures: make(map[string]error)}
 	for _, name := range []string{"read", "write"} {
-		err := r.Register(name, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+		_ = r.Register(name, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 			path, _ := args["path"].(string)
 			if name == "read" {
 				if path == "" {
@@ -29,11 +29,17 @@ func NewRegistry() *Registry {
 			}
 			return fmt.Sprintf("wrote %s", path), nil
 		})
-		if err != nil {
-			panic(err)
-		}
 	}
 	return r
+}
+
+// Register adds a handler, and stops a test whose tool no contract knows: its
+// calls would otherwise be refused under another name for the fault.
+func (r *Registry) Register(name string, handler tools.ToolHandler) error {
+	if err := r.DefaultRegistry.Register(name, handler); err != nil {
+		panic(err)
+	}
+	return nil
 }
 
 // SetFail injects a failure before a handler runs.

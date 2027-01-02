@@ -46,7 +46,7 @@ func TestAfterPromptPropagatesQueueAndTranscriptReadErrors(t *testing.T) {
 		sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "Create", err)
 
-		chatSvc := chats.New(repos.Sessions, nil, nil, nil, nil, chats.Lifecycle{})
+		chatSvc := chats.New(repos.Sessions, nil, nil, nil, chats.Lifecycle{})
 		txSvc := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
 		runner := turnexecution.New(repos.Sessions, repos.Turns, nil, turnexecution.Components{Transcript: txSvc})
 		mgr := &session.Host{Chats: chatSvc, Runner: runner}
@@ -68,7 +68,7 @@ func TestAfterPromptPropagatesQueueAndTranscriptReadErrors(t *testing.T) {
 		testutil.FailErr(t, "Create", err)
 
 		transcriptBoom := errors.New("transcript read failed")
-		chatSvc := chats.New(repos.Sessions, nil, nil, nil, nil, chats.Lifecycle{})
+		chatSvc := chats.New(repos.Sessions, nil, nil, nil, chats.Lifecycle{})
 		txSvc := transcript.New(repos.Sessions, failingTranscriptStore{Transcript: repos.Transcript, err: transcriptBoom}, repos.Turns, repos.People, nil)
 		runner := turnexecution.New(repos.Sessions, repos.Turns, nil, turnexecution.Components{Transcript: txSvc})
 		mgr := &session.Host{Chats: chatSvc, Runner: runner}

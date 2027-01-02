@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/lycaon/lycaon/internal/cost"
@@ -17,8 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -112,41 +110,6 @@ func (l *turnNudges) applySpendCeiling(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 	}
 	return out, nil
-}
-
-// windDownWithholds names the tools the spend wind-down round withholds:
-// every tool that starts or resumes a worker.
-func windDownWithholds(tool string) bool {
-	return guidance.StartsWorkerRound(tool) || toolcontract.IsClass(tool, toolcontract.ClassResumesWorker)
-}
-
-func filterSpendSoftStopToolCalls(calls []api.ToolCall) []api.ToolCall {
-	if len(calls) == 0 {
-		return calls
-	}
-	out := make([]api.ToolCall, 0, len(calls))
-	for _, call := range calls {
-		if windDownWithholds(call.Name) {
-			continue
-		}
-		out = append(out, call)
-	}
-	return out
-}
-
-func filterSpendSoftStopToolMetas(metas []tools.ToolMeta, selection modelcall.ToolSelection) []tools.ToolMeta {
-	if len(metas) == 0 {
-		return metas
-	}
-	out := make([]tools.ToolMeta, 0, len(metas))
-	for _, meta := range metas {
-		if windDownWithholds(meta.Name) {
-			selection.Withhold(meta.Name, modelcall.ToolSpend)
-			continue
-		}
-		out = append(out, meta)
-	}
-	return out
 }
 
 func (l *turnNudges) maybeSpendRunwayNudge(
@@ -314,7 +277,11 @@ func (l *modelTurn) resolveUsageMeta(sess *api.Session, completion *modelcall.Co
 	}
 	if l.Deps.LLMService != nil && l.Deps.LLMService.Registry != nil && l.Deps.LLMService.Router != nil {
 		ctx := context.Background()
-		router := l.Deps.LLMService.Router.WithOverlayRoots(l.Context.overlayRootPaths(ctx, sess))
+		paths, err := l.Context.overlayRootPaths(ctx, sess)
+		if err != nil {
+			return "", ""
+		}
+		router := l.Deps.LLMService.Router.WithOverlayRoots(paths)
 		sel, err := router.ResolveSession(ctx, sess)
 		if err == nil && sel != nil {
 			return sel.ProviderID, sel.Model
@@ -388,27 +355,12 @@ func (l *modelTurn) recordUsage(
 	}); err != nil {
 		return err
 	}
-	if l.Projection.Deps.Events != nil {
-		// Worker usage updates the root session rollup.
-		scopeID := l.costRollupScopeID(ctx, sess)
+	if scopeID := sessiontree.Root(sess); scopeID != "" && l.Projection.Deps.Events != nil {
 		if summary, err := l.Deps.Cost.Summary(ctx, api.CostScopeSession, scopeID, ""); err == nil {
 			l.Projection.Deps.Events.PublishCost(ctx, sessionProjectKey(sess), scopeID, cost.CostEventFromSummary(summary))
 		}
 	}
 	return nil
-}
-
-// costRollupScopeID returns the top-level session.
-func (l *modelTurn) costRollupScopeID(ctx context.Context, sess *api.Session) string {
-	if strings.TrimSpace(sess.ParentSessionID) == "" {
-		return sess.ID
-	}
-	if l.Context.Deps.RootSessionID != nil {
-		if root := strings.TrimSpace(l.Context.Deps.RootSessionID(ctx, sess.ID)); root != "" {
-			return root
-		}
-	}
-	return strings.TrimSpace(sess.ParentSessionID)
 }
 
 // recordAbandonedTurnUsage preserves observable usage after failure.

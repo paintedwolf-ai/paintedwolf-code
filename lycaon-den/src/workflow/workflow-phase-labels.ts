@@ -1,4 +1,4 @@
-import type { WorkflowRunObligation, WorkflowTopologyLeg } from "../api/types.ts";
+import type { WorkflowRun, WorkflowRunObligation, WorkflowTopologyLeg } from "../api/types.ts";
 import { LEG_STATUS_META } from "./workflow-explain-model.ts";
 
 /** Host-declared phase activity label. */
@@ -7,6 +7,12 @@ export function workflowPhaseLabel(hostLabel?: string): string {
   if (declared) return declared;
   return "—";
 }
+
+/** What a run waits for while its data cannot be read. */
+export const WAITS_FOR_UNREAD_LABELS = {
+  run: "Waiting because its records can’t be read",
+  workers: "Waiting because its workers can’t be read",
+} as const satisfies Record<NonNullable<NonNullable<WorkflowRun["ui"]>["waits_for_unread"]>, string>;
 
 /** Returns a label for pending host obligations. */
 export function workflowObligationSuffix(

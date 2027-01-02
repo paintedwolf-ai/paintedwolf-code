@@ -129,13 +129,18 @@ func runLs(inv *invocation) error {
 		if err == nil && !opts.directory && !opts.long && !opts.classify && !opts.physical && typeLetter(st.Mode) == 'l' {
 			// A command-line link to a directory lists that directory unless
 			// -l, -d, -F or -P describe the link itself.
-			if followed, followErr := bound.Stat(true); followErr == nil && typeLetter(followed.Mode) == 'd' {
-				st = followed
+			// An approved folder outside is bound by its own place.
+			target, targetErr := inv.paths.Bind(inv.ctx, operand, false)
+			if targetErr != nil || !target.Resolved.External {
+				target = bound
+			}
+			if followed, followErr := target.Stat(true); followErr == nil && typeLetter(followed.Mode) == 'd' {
+				bound, st = target, followed
 			}
 		}
 		if err != nil {
 			err = projectpaths.PathOperationError(operand, err)
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err); ok {
 				inv.fail(2, operand, reason)
 				continue
 			}

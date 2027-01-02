@@ -2,24 +2,22 @@ spec_version: "1.0"
 id: REQUEST_DECISION_ARTIFACT_SHAPE
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - request_decision
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "REQUEST_DECISION_ARTIFACT_SHAPE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:request_decision
-message: decision has conflicting artifact fields
-what: 'request_decision received an invalid attachment shape: {{ paintedwolf.rejection_reason }}.'
-cause: A decision can attach one nonempty artifact_id or a compare list of distinct nonempty artifact UUIDs.
+x-paintedwolf-emit: guard:tool
+message: The images of the question are not named correctly
+what: An entry of `artifacts` is not the ID of an image, or names an image a second time.
+cause: '`artifacts` is a JSON array of image IDs (UUIDs), each named once.'
 why: The card has one visual decision shape.
-fix: Use exactly one attachment field with valid IDs from actual results. Correct malformed entries explicitly; do not silently discard required evidence.
-instead: Branch on Code REQUEST_DECISION_ARTIFACT_SHAPE; use one artifact field
+fix: Use the IDs from actual results. Correct malformed entries explicitly; do not silently discard required evidence.
+instead: Name each image once, by its ID
 x-paintedwolf-scenarios:
   - id: default
     vars:
       detail: stub
       path: src/main.go
       profile: worker
-      tool: request_decision
+      tool: command

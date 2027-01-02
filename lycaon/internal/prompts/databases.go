@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -54,11 +55,30 @@ type DatabaseCandidate struct {
 // DatabaseClaim is the only database fact exposed on a workspace row.
 // Operand and Records, the chat's records database, are already quoted for
 // the command runtime. Index marks the one row that carries the discovery
-// command.
+// command. On that row, Code reports that the reader can query every table the
+// code lesson names, and TextSearch that it can run rg.
 type DatabaseClaim struct {
-	Operand         string
-	Records         string
-	Index, Writable bool
+	Operand          string
+	Records          string
+	Index, Writable  bool
+	Code, TextSearch bool
+}
+
+// codeTables are the tables named beside the code query.
+var codeTables = []string{"definitions", "refs", "calls", "imports", "capabilities"}
+
+// QueriesCode reports whether r can query the tables of the code lesson.
+func (r Reader) QueriesCode() bool {
+	return !slices.ContainsFunc(codeTables, func(name string) bool { return !r.CanQueryTable(name) })
+}
+
+// RecordsClaim is the row of the session records. Subjects name what they hold
+// for this reader. Its fields are flat because templates see an embedded struct
+// as a nested value.
+type RecordsClaim struct {
+	Operand  string
+	Index    bool
+	Subjects []string
 }
 
 // PythonDatabase carries independent string literals for an environment key and a path component.
@@ -70,9 +90,12 @@ func pythonDatabase(namespace, basename string) PythonDatabase {
 	return PythonDatabase{Namespace: strconv.Quote(namespace), Basename: strconv.Quote(basename)}
 }
 
-// WorkspacePythonFacts supplies the same authorized operand to package help.
-func WorkspacePythonFacts(namespace, basename string) map[string]any {
-	return map[string]any{"workspace_operand": pythonDatabase(namespace, basename)}
+// WorkspacePythonFacts supplies the same authorized operand and write authority to package help.
+func WorkspacePythonFacts(namespace, basename string, writable bool) map[string]any {
+	return map[string]any{
+		"workspace_operand":  pythonDatabase(namespace, basename),
+		"workspace_writable": writable,
+	}
 }
 
 // DatabaseClaims applies the actual request's projected command effects. The
@@ -84,14 +107,13 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 // The standing block and change notices share one projection, so a
 // notice repeats the current inventory and the discovery command only.
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
-	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := reader.Valid() && reader.CanReachProgram(toolcontract.SessionDatabaseCommand()) && reader.Effects().Allows(query) &&
-		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
-	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
+	visible := reader.view.queriesDatabases()
+	writable := visible && reader.Effects().Allows(save) && !reader.AskMode()
 	out := make([]map[string]any, len(rows))
-	python := reader.Valid() && reader.host.PythonServices.Runtime && slices.Contains(reader.offered, "python") &&
+	python := reader.Valid() && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "code")
+	code, search := visible && reader.QueriesCode(), reader.CanReachProgram("rg")
 	first := true
 	for i, src := range rows {
 		row := maps.Clone(src)
@@ -116,26 +138,33 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
 			continue
 		}
-		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
+		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable, Code: first && code, TextSearch: first && code && search}
 		first = false
 	}
 	return out
 }
 
-// RecordsOperand is the reader's quoted operand for records.db, or empty when
-// its request can open no database.
-func RecordsOperand(reader Reader) string {
-	facts, err := Vars(reader, nil)
-	if err != nil {
-		return ""
+func (v readerView) queriesDatabases() bool {
+	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	return toolcontract.CommandLanguageReachable(toolcontract.SessionDatabaseCommand(), v.Held) && v.Effects.Allows(query) &&
+		toolschema.SchemaAcceptsField(v.Schemas.byTool["command"], "command")
+}
+
+// recordsClaim is the row of the session records, or nil for a reader who can
+// query none of them. folders are the projected rows shown above it.
+func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
+	if reader.view.RecordsDatabase == "" {
+		return nil
 	}
-	rows, _ := facts["workspace_roots"].([]map[string]any)
-	for _, row := range rows {
-		if claim, ok := row["database"].(DatabaseClaim); ok && claim.Records != "" {
-			return claim.Records
-		}
+	subjects := recordrelations.Subjects(reader.view.ReadableTables)
+	if len(subjects) == 0 {
+		return nil
 	}
-	return ""
+	discovery := !slices.ContainsFunc(folders, func(row map[string]any) bool {
+		claim, ok := row["database"].(DatabaseClaim)
+		return ok && claim.Index
+	})
+	return &RecordsClaim{Operand: reader.view.RecordsDatabase, Index: discovery, Subjects: subjects}
 }
 
 func clearDatabaseIdentity(row map[string]any) {
@@ -144,13 +173,23 @@ func clearDatabaseIdentity(row map[string]any) {
 }
 
 func projectDatabaseClaims(reader Reader, out map[string]any) {
+	var projected []map[string]any
 	if input, present := out["workspace_roots"]; present {
 		rows, _ := input.([]map[string]any)
-		projected := DatabaseClaims(reader, rows)
+		projected = DatabaseClaims(reader, rows)
 		for _, row := range projected {
 			clearDatabaseIdentity(row)
 		}
 		out["workspace_roots"] = projected
+	}
+	setPythonScratch(out, projected)
+	delete(out, "records_database")
+	delete(out, "records_unreadable")
+	if reader.view.RecordsUnreadable && reader.view.queriesDatabases() {
+		out["records_unreadable"] = true
+	}
+	if claim := recordsClaim(reader, projected); claim != nil {
+		out["records_database"] = *claim
 	}
 	if out["root_notice"] != true {
 		return
@@ -176,8 +215,8 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	if !validRows || !validItems {
 		reader = Reader{}
 	}
-	projected := projectRoots(reader, rows, false)
-	for _, row := range projected {
+	current := projectRoots(reader, rows, false)
+	for _, row := range current {
 		clearDatabaseIdentity(row)
 	}
 	next := make([]map[string]any, len(items))
@@ -187,10 +226,20 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		ClearDatabaseClaims(next[i])
 	}
 	if hasAfter {
-		out["after"] = projected
+		out["after"] = current
 	}
 	if hasChanges {
 		out["changes"] = next
+	}
+}
+
+// setPythonScratch names the scratch folder's Python form for a reader whose
+// rows show that of a folder.
+func setPythonScratch(vars map[string]any, rows []map[string]any) {
+	delete(vars, "python_scratch")
+	scratch, _ := vars["session_scratch_dir"].(string)
+	if scratch != "" && slices.ContainsFunc(rows, func(row map[string]any) bool { return row["python_folder"] != nil }) {
+		vars["python_scratch"] = strconv.Quote(projectroot.VirtualScratchLabel)
 	}
 }
 

@@ -77,7 +77,7 @@ func TestReadSkillForToolGatesStockSkillsByOfferedToolsAndCopiesResources(t *tes
 
 // Tool-event skill selection must honor projected schemas in both wide->narrow and narrow->wide orders.
 func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
-	wideVerify := map[string]any{
+	wideCommand := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"capability_request": map[string]any{
@@ -86,14 +86,14 @@ func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 			},
 		},
 	}
-	narrowVerify := map[string]any{
+	narrowCommand := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}},
 	}
 	roster := []skills.Skill{{
 		Name:        "deploy-to-a-hosting-platform",
 		Description: "Deploy with host CLI access.",
-		Body:        "Run `verify`.",
+		Body:        "Run `command`.",
 		Metadata:    map[string]string{"host_resources": "cloud-cli"},
 	}}
 	for _, order := range []struct {
@@ -117,25 +117,25 @@ func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 				return sk.Body, nil
 			})
 			step := func(msgID string, wide bool) {
-				schema := narrowVerify
+				schema := narrowCommand
 				if wide {
-					schema = wideVerify
+					schema = wideCommand
 				}
 				ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 					OpeningMessageID: msgID,
 					Request:          "Deploy the app",
-					Loadable:         []string{"verify"},
+					Loadable:         []string{"command"},
 				}, turnload.Decision{})
 				m.ObserveToolCall(t.Context(), sess, tools.ToolContext{
 					Identity: tools.InvocationIdentity{Agent: "coordinator"},
-					Turn:     requestTurn(t, toolsurface.Compile([]string{"verify"}, nil), map[string]map[string]any{"verify": schema}),
-				}, "verify")
+					Turn:     requestTurn(t, toolsurface.Compile([]string{"command"}, nil), map[string]map[string]any{"command": schema}),
+				}, "command")
 				got := m.SkillPreload(sess.ID)
 				if wide && (got == nil || got.Name != "deploy-to-a-hosting-platform") {
-					t.Fatalf("wide verify missed preload: %+v", got)
+					t.Fatalf("wide command missed preload: %+v", got)
 				}
 				if !wide && got != nil {
-					t.Fatalf("narrow verify without host_resources preloaded %+v", got)
+					t.Fatalf("narrow command without host_resources preloaded %+v", got)
 				}
 			}
 			step("m1", order.wideFirst)

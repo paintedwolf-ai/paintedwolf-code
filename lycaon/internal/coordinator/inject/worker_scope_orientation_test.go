@@ -41,7 +41,6 @@ func TestRenderWorkerTaskAssignmentIncludesFileOrientation(t *testing.T) {
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-inject-test",
 		ProjectDir:  dir,
-		Charter:     testWorkerCharter("Tune velocity integration in game.py"),
 		AgentType:   "implementer",
 		WorkerJobID: "job-game-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"game.py"}},
@@ -62,6 +61,20 @@ func symbolRichJSON(t *testing.T, dir, name string, n int) {
 	}
 	b.WriteString("  \"last\": true\n}\n")
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o644))
+}
+
+// An outline shows a file's content, so it ends where the project folder ends.
+func TestScopeFileOrientationsStayInsideTheFolder(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "project")
+	testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
+	symbolRichJSON(t, parent, "beside.json", 1)
+	testutil.FailErr(t, "link out", os.Symlink(parent, filepath.Join(dir, "out")))
+	got, err := BuildScopeFileOrientations(t.Context(), dir, api.TaskScope{Paths: []string{"../beside.json", "out/beside.json"}})
+	testutil.FailErr(t, "BuildScopeFileOrientations", err)
+	if len(got) != 0 {
+		t.Errorf("outlined files outside the folder: %+v", got)
+	}
 }
 
 // An outline past the render ceiling must still render, and say what it dropped.
@@ -87,7 +100,6 @@ func TestRenderWorkerTaskAssignmentSurvivesSymbolRichScopeFile(t *testing.T) {
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-bounded",
 		ProjectDir:  dir,
-		Charter:     testWorkerCharter("Audit the lockfile"),
 		AgentType:   "security-reviewer",
 		WorkerJobID: "job-bounded-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"package-lock.json"}},
@@ -98,20 +110,15 @@ func TestRenderWorkerTaskAssignmentSurvivesSymbolRichScopeFile(t *testing.T) {
 	}
 }
 
-// Model-authored lists are bounded on the same contract as the outline.
+// Suggested paths are bounded while charter lists stay whole.
 func TestBuildWorkerTaskAssignmentDataBoundsModelAuthoredLists(t *testing.T) {
 	paths := make([]string, MaxScopePaths+7)
 	for i := range paths {
 		paths[i] = fmt.Sprintf("src/pkg%03d", i)
 	}
-	facts := make([]string, MaxCharterItems+3)
-	for i := range facts {
-		facts[i] = fmt.Sprintf("fact %d", i)
-	}
 	data := BuildWorkerTaskAssignmentData(t.Context(), WorkerTaskAssignmentInput{
 		SessionID:   "sess-bounds",
 		ProjectDir:  t.TempDir(),
-		Charter:     api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}, KnownFacts: facts},
 		AgentType:   "explorer",
 		WorkerJobID: "job-bounds",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: paths},
@@ -119,11 +126,8 @@ func TestBuildWorkerTaskAssignmentDataBoundsModelAuthoredLists(t *testing.T) {
 	if len(data.ScopePaths) != MaxScopePaths {
 		t.Fatalf("ScopePaths = %d, want %d", len(data.ScopePaths), MaxScopePaths)
 	}
-	if len(data.Charter.KnownFacts) != MaxCharterItems {
-		t.Fatalf("KnownFacts = %d, want %d", len(data.Charter.KnownFacts), MaxCharterItems)
-	}
-	if len(data.Elisions) != 2 {
-		t.Fatalf("Elisions = %v, want one note per shortened list", data.Elisions)
+	if len(data.Elisions) != 1 {
+		t.Fatalf("Elisions = %v, want one note for shortened scope paths", data.Elisions)
 	}
 }
 
@@ -133,7 +137,6 @@ func TestRenderWorkerTaskAssignmentCarriesRecordedVerdicts(t *testing.T) {
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-verdicts",
 		ProjectDir:  t.TempDir(),
-		Charter:     testWorkerCharter("Challenge the claims recorded under evidence_key survey_claims"),
 		AgentType:   "skeptic",
 		WorkerJobID: "job-skeptic-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"src"}},
@@ -160,7 +163,6 @@ func TestRenderWorkerTaskAssignmentOmitsTheVerdictBlockWhenNoneRecorded(t *testi
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-no-verdicts",
 		ProjectDir:  t.TempDir(),
-		Charter:     testWorkerCharter("Survey the attack surface"),
 		AgentType:   "security-reviewer",
 		WorkerJobID: "job-survey-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"src"}},
@@ -187,7 +189,6 @@ func TestBuildWorkerTaskAssignmentDataBoundsRecordedVerdicts(t *testing.T) {
 	data := BuildWorkerTaskAssignmentData(t.Context(), WorkerTaskAssignmentInput{
 		SessionID:        "sess-verdict-bounds",
 		ProjectDir:       t.TempDir(),
-		Charter:          api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}},
 		AgentType:        "skeptic",
 		WorkerJobID:      "job-bounds",
 		RecordedVerdicts: verdicts,

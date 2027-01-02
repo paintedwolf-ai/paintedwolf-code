@@ -108,6 +108,9 @@ type sessionLoads struct {
 	// offered is the order the tools offered beyond the floor joined the
 	// session's requests.
 	offered []string
+	// controls are the resource controls and worker tools requests were offered
+	// since the cache was last cold.
+	controls map[string]bool
 	// requested and used are what the chat has shown it needs; the engine
 	// reads them as state.
 	requested map[string]string
@@ -201,7 +204,7 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	}
 	kept := make(map[string]Load, len(s.standing))
 	for name, load := range s.standing {
-		if s.surfaceKnown && (!s.loadable[name] || !s.authorized[name] || !identityMatches(load, s.identities[name])) {
+		if s.surfaceKnown && !s.presents(name, load) {
 			continue
 		}
 		if !load.Source.OptionalForBudget() && load.Source != SourceCompanion {
@@ -214,7 +217,7 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	}
 	out := make(map[string]bool, len(kept))
 	for name := range kept {
-		if s.surfaceKnown && (!s.loadable[name] || !s.authorized[name] || !identityMatches(kept[name], s.identities[name])) {
+		if s.surfaceKnown && !s.presents(name, kept[name]) {
 			continue
 		}
 		out[name] = true
@@ -222,11 +225,12 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	return out
 }
 
-// Activate records tools request_tools loaded for need; they stand while
-// authorized with matching catalog identity.
-func (l *Ledger) Activate(sessionID string, names []string, need string) {
+// Activate records tools request_tools loaded for need and returns those the
+// current surface accepts; they stand while authorized with matching catalog
+// identity.
+func (l *Ledger) Activate(sessionID string, names []string, need string) (stand []string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" || len(names) == 0 {
-		return
+		return nil
 	}
 	need = strings.TrimSpace(need)
 	l.mu.Lock()
@@ -235,9 +239,10 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	joining := s.nextJoining(true)
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
-			if s.surfaceKnown && !s.loadable[name] {
+			if s.surfaceKnown && !s.accepts(name) {
 				continue
 			}
+			stand = append(stand, name)
 			s.requested[name] = need
 			id := strings.TrimSpace(s.identities[name])
 			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested || cur.Identity != id {
@@ -249,6 +254,7 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 			}
 		}
 	}
+	return stand
 }
 
 // StandingActivations groups the standing tools by the event that loaded them,
@@ -280,6 +286,26 @@ func (l *Ledger) StandingActivations(sessionID string) []ActivationRecord {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// JoinControls adds the controls of live resources and the worker tools of
+// this step to those the chat's requests were offered and returns all of them,
+// sorted. A tool stays when its resource or its workers end, until the prompt
+// cache goes cold.
+func (l *Ledger) JoinControls(sessionID string, live []string) []string {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return live
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.session(sessionID)
+	if s.controls == nil {
+		s.controls = make(map[string]bool, len(live))
+	}
+	for _, name := range live {
+		s.controls[name] = true
+	}
+	return sortedKeys(s.controls)
 }
 
 // Use records a tool the chat called.
@@ -351,6 +377,9 @@ func (s *sessionLoads) open(opening TurnOpening) {
 	s.request = strings.TrimSpace(opening.Request)
 	s.applySurface(opening.Surface())
 	s.epoch = opening.HistoryEpoch
+	if opening.Boundary.Cold() {
+		s.controls = nil
+	}
 	s.preload = nil
 	s.pointer = nil
 	s.toolEvent = ""
@@ -602,7 +631,11 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	s.authorized = map[string]bool{}
 	s.identities = map[string]string{}
 	s.standing = standing
-	s.offered = offered
+	// A turn's receipt precedes the turn's requests, so an order still held here
+	// is the later one and the one the provider's cached tools follow.
+	if len(s.offered) == 0 {
+		s.offered = offered
+	}
 	s.fullCatalog = recorded.FullCatalog
 	s.epoch = recorded.HistoryEpoch
 	s.preload = clonePreload(recorded.Skill)
@@ -610,6 +643,13 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	s.toolEvent = recorded.ToolEvent
 	s.requested = requested
 	s.used = used
+}
+
+// ToolNotLoaded is a named tool that stays unavailable, with the code of the
+// refusal that says why.
+type ToolNotLoaded struct {
+	Tool string `json:"tool"`
+	Code string `json:"code"`
 }
 
 // RequestToolsResult is the request_tools payload the ledger replays.
@@ -622,7 +662,9 @@ type RequestToolsResult struct {
 	// Nearest names the loaded tools that were the closest matches rather
 	// than confident ones; their descriptions decide whether they fit.
 	Nearest []string `json:"nearest,omitempty"`
-	Note    string   `json:"note,omitempty"`
+	// NotLoaded lists the tools the request named that the next request cannot offer.
+	NotLoaded []ToolNotLoaded `json:"not_loaded,omitempty"`
+	Note      string          `json:"note,omitempty"`
 }
 
 func replayLoads(history []api.Message) (requested map[string]string, used map[string]bool) {
@@ -650,7 +692,7 @@ func replayLoads(history []api.Message) (requested map[string]string, used map[s
 			continue
 		}
 		receipt := result.Invocation
-		if receipt == nil || receipt.Tool != "request_tools" || receipt.Owner != "tool_surface" || receipt.Status != api.InvocationStatusCompleted || !receipt.Invoked {
+		if receipt == nil || receipt.Tool != "request_tools" || receipt.Owner != "tool_surface" || receipt.Status != api.InvocationStatusCompleted || !receipt.WasInvoked() {
 			continue
 		}
 		var payload RequestToolsResult

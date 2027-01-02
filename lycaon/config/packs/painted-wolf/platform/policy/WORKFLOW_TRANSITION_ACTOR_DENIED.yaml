@@ -3,20 +3,19 @@ id: WORKFLOW_TRANSITION_ACTOR_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.next_phase_open, paintedwolf.open_transitions, paintedwolf.phase, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_ACTOR_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
-message: coordinator is not an allowed actor on this choice transition
-what: This choice leave does not list coordinator in actors
-cause: The edge ACL excludes the coordinator actor
-why: Only fire arms where actors includes coordinator
-fix: "Use only a transition permitted for the coordinator and appropriate to the task. If the selected transition requires a human, leave that decision to the human. Do not choose a different outcome merely to bypass the actor restriction."
-instead: "Preserve the current phase and wait for the authorized actor when coordinator advancement is not permitted."
+message: 'This exit of phase `{{ paintedwolf.phase }}` is not yours to take.'
+what: 'This exit of phase `{{ paintedwolf.phase }}` is not yours to take.'
+cause: 'The workflow leaves the choice to somebody else.'
+why: 'An exit belongs to the actors that the workflow names.'
+fix: '{% if paintedwolf.open_transitions %}Exits that are open now, as `transition_id`: {{ paintedwolf.open_transitions }}. {% endif %}{% if paintedwolf.next_phase_open %}The next phase is open with the `transition_id` `next`. {% else %}{% if paintedwolf.open_transitions %}{% else %}No exit of this phase is open to you now. {% endif %}{% endif %}If this exit is the right one, tell the person and leave the choice to them.'
+instead: 'Do not take a different exit only to get past this.'
 x-paintedwolf-scenarios:
   - id: default
-    vars:
-      phase: decide
-      tool: workflow_transition
-      transition_id: side_quest
+    vars: {phase: decide, transition_id: side_quest}
+  - id: other
+    vars: {phase: decide, transition_id: side_quest, open_transitions: [finish]}

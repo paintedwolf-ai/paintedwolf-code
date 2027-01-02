@@ -7,6 +7,7 @@ components:
       description: Closed machine-readable error identity emitted by the private Den-sidecar API.
       enum:
         - approval_capacity_exceeded
+        - approval_setup_failed
         - source_view_not_found
         - source_view_revision_changed
         - source_view_capacity
@@ -25,10 +26,14 @@ components:
         - diagnostics_export_failed
         - pricing_no_source
         - backup_invalid
+        - backup_storage_failed
+        - backup_upload_incomplete
+        - recovery_snapshot_not_found
         - backup_incomplete
         - backup_incompatible
         - backup_unavailable
         - store_incompatible
+        - history_integrity_failed
         - export_format_invalid
         - checkpoint_not_found
         - approval_grant_not_found
@@ -61,6 +66,9 @@ components:
         - file_briefing_not_found
         - file_briefing_unavailable
         - source_version_unavailable
+        - root_without_repository
+        - git_comparison_failed
+        - git_movement_commit_unrecorded
         - choice_transition_not_found
         - choice_transition_actor_denied
         - choice_transition_not_armed
@@ -79,8 +87,16 @@ components:
         - git_stash_failed
         - worktree_not_bound
         - worktree_already_bound
+        - session_has_worktree
         - worktree_branch_exists
         - worktree_dirty
+        - worktree_save_pending
+        - worktree_save_conflict
+        - worktree_unsaved_edits
+        - worktree_unmanaged
+        - worktree_replaced
+        - worktree_branch_changed
+        - worktree_damaged
         - worktree_stale
         - worktree_land_blocked
         - worktree_not_found
@@ -113,6 +129,7 @@ components:
         - event_replay_unavailable
         - invalid_request
         - provider_catalog_unavailable
+        - model_assignment_refused
         - invalid_workflow_transition
         - invalid_workflow_target
         - invalid_workflow_revision
@@ -139,12 +156,14 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - device_settings_need_repair
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required
         - project_approvals_need_repair
         - root_not_found
         - root_busy
+        - local_data_in_use
         - duplicate_root
         - duplicate_root_label
         - project_removal_assessment_changed
@@ -196,9 +215,13 @@ components:
         - editor_revision_conflict
         - editor_replica_epoch
         - editor_replica_identity
+        - window_identity_mismatch
+        - python_activity_ambiguous
+        - python_activity_not_visible
         - editor_root_detached
         - source_presentation_effect_changed
         - source_already_exists
+        - source_has_unsaved_text
         - source_cross_root
         - source_not_empty
         - source_inventory_pending
@@ -310,6 +333,7 @@ components:
         - workflow_not_found
         - workflow_not_runnable
         - workflow_version_unavailable
+        - workflow_phase_missing
         - workflow_run_not_found
         - report_not_found
         - managed_secret_revoked
@@ -350,6 +374,8 @@ components:
         - workflow_validation_failed
         - managed_secret_not_found
         - source_history_not_found
+        - source_location_not_found
+        - command_observation_not_found
         - source_presentation_not_found
         - source_pin_not_found
         - source_effect_not_found

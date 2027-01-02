@@ -16,6 +16,8 @@ type CitableStep struct {
 	// Tool calls a tool other than command with Args.
 	Tool string
 	Args map[string]any
+	// Call builds the step's tool call from what the turn did before it.
+	Call func() wire.ToolCall
 }
 
 // CitableScriptLLM answers each turn that offers command with its next step.
@@ -49,6 +51,9 @@ func (m *CitableScriptLLM) Complete(_ context.Context, req modelcall.CompletionR
 	}
 	if step.Command != "" {
 		out.ToolCalls = []wire.ToolCall{{ID: "call-" + string(rune('a'+m.next)), Name: "command", Args: map[string]any{"command": step.Command}}}
+	}
+	if step.Call != nil {
+		out.ToolCalls = []wire.ToolCall{step.Call()}
 	}
 	return out, nil
 }

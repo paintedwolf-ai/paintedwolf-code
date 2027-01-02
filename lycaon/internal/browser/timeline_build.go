@@ -68,12 +68,13 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 	}
 	stopRegions := session.sampleRegions(ctx, page)
 	var timed []timelinearchive.Action
+	settling := newSettleBudget()
 	results, runErr := runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
 		if act.Wait == "" {
 			act.Wait = DefaultWaitIdle
 		}
 		began := nowWallMS()
-		res, err := runAction(page, h.drive, act)
+		res, err := h.runAction(page, act, settling)
 		timed = append(timed, timelinearchive.Action{
 			Index: len(timed), Type: act.kind(), Label: actionCaption(act),
 			StartMS: roundTenth(began - start), EndMS: roundTenth(nowWallMS() - start), OK: err == nil && driverOK(res),
@@ -85,6 +86,7 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		}
 		return nil
 	})
+	runErr = h.withPendingNavigation(runErr)
 	// The tail runs after a failed step too: what the page did next is part of the answer.
 	if err := pause(page, opts.tail()); err != nil && runErr == nil {
 		runErr = err
@@ -100,10 +102,10 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		Actions:   timed,
 	}
 	if err := ctx.Err(); err != nil {
-		return partial, errors.Join(runErr, err, reportErr)
+		return partial, withCompleted(errors.Join(runErr, err, reportErr), actions, results)
 	}
 	if reportErr != nil {
-		return partial, errors.Join(runErr, reportErr)
+		return partial, withCompleted(errors.Join(runErr, reportErr), actions, results)
 	}
 	console, network, errs := h.Evidence.recordedSince(mark)
 	built, err := buildTimeline(ctx, h, timelineInput{
@@ -111,7 +113,7 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		console: console, network: network, errors: errs, actions: timed, watch: opts.Watch,
 	})
 	if err != nil {
-		return partial, errors.Join(runErr, err)
+		return partial, withCompleted(errors.Join(runErr, err), actions, results)
 	}
 	built.ActReport = report
 	return built, runErr

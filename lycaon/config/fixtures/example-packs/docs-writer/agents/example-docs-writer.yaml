@@ -4,6 +4,4 @@ description: Writes docs from code that already exists. Host blocks shell execut
 tool_profile: example_docs_only
 topology_roles:
   - worker
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/example-docs-writer.md

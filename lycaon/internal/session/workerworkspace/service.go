@@ -27,8 +27,14 @@ type Branches interface {
 	CheckFolder(context.Context, string) error
 	ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error)
 }
+
+// Siblings lists the jobs of a chat.
+type Siblings interface {
+	ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
+}
 type Calls interface {
 	Reserve(context.Context, string, []string, string) (*call.ReservationResult, error)
+	Release(context.Context, string, []string, string) error
 	ReleaseAll(context.Context, string, string) error
 	ListActiveReservations(context.Context, string) ([]call.ActiveReservation, error)
 }
@@ -42,6 +48,7 @@ type Service struct {
 	workspace              Workspace
 	tasks                  Tasks
 	branches               Branches
+	siblings               Siblings
 	calls                  Calls
 	reviewAssignments      ReviewAssignments
 	events                 *events.Publisher
@@ -50,6 +57,9 @@ type Service struct {
 	unregisterRepoObserver func()
 	names                  workercompletion.WorkerNames
 }
+
+// SetSiblings sets where the other workers of a chat are read.
+func (m *Service) SetSiblings(siblings Siblings) { m.siblings = siblings }
 
 // SetWorkerNames names the siblings that hold reserved paths.
 func (m *Service) SetWorkerNames(names workercompletion.WorkerNames) { m.names = names }

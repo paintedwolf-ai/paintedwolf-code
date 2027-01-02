@@ -5,11 +5,19 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func releaseScans(t *testing.T, store *SQLStore, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		testutil.FailErr(t, "release "+id, store.tx.queries.ReleaseFiles(t.Context(), db.ReleasedScan, id))
+	}
+}
 
 func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T) {
 	ctx := t.Context()
@@ -44,6 +52,7 @@ func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T
 	unrelatedFile := filepath.Join(unrelatedDir, "notes.txt")
 	testutil.FailErr(t, "write unrelated file", os.WriteFile(unrelatedFile, []byte("keep"), 0o600))
 
+	releaseScans(t, store, "orphan-scan", "orphan-empty-scan", "orphan-chunks-scan", "unrelated-dir", "important-folder")
 	removed, err := ReconcileSpills(ctx, dataDir, store)
 	testutil.FailErr(t, "ReconcileSpills", err)
 	if removed != 3 {
@@ -113,6 +122,8 @@ func TestReconcileSpillsRemovesOnlyRecognizedChunkAndStagingDirs(t *testing.T) {
 		keptFiles = append(keptFiles, file)
 	}
 
+	releaseScans(t, store, "orphan-chunks-v2", "orphan-legacy-chunks", "orphan-base-dir", "foreign-base-file", "foreign-chunks-file",
+		"mixed-foreign-file", "foreign-folder", "foreign-base-dir", "mixed-folder")
 	removed, err := ReconcileSpills(ctx, dataDir, store)
 	testutil.FailErr(t, "ReconcileSpills", err)
 	if removed != 3 {
@@ -158,6 +169,7 @@ func TestReconcileSpillsKeepsRunningScanInPathKeyedDirAndPrunesWhenEnded(t *test
 	testutil.FailErr(t, "mkdir orphan part", os.MkdirAll(filepath.Dir(orphanPart), 0o755))
 	testutil.FailErr(t, "write orphan part", os.WriteFile(orphanPart, []byte(`{"chunk":0}`), 0o600))
 
+	releaseScans(t, store, "scan-gone")
 	removedSpills, err := ReconcileSpills(ctx, dataDir, store)
 	testutil.FailErr(t, "ReconcileSpills", err)
 	if removedSpills != 1 {

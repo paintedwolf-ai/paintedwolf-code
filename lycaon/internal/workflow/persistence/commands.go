@@ -2,11 +2,14 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -49,22 +52,62 @@ func (s *Commands) ReplayCommandOperation(ctx context.Context, operationID, kind
 	return decodeWorkflowCommandReceipt(stored.Kind, stored.InputDigest, stored.ResponseJson, stored.RejectionJson, kind, inputDigest)
 }
 
+// CommitCommand commits mutation in a transaction of its own and announces it.
+// When another command consumed the run's revision, it returns what the same
+// command committed before, or the conflict.
 func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, mutation runstate.CommandMutation) error {
-	if run == nil || mutation.OperationID == "" || mutation.Kind == "" || mutation.InputDigest == "" {
-		return fmt.Errorf("complete workflow command required")
+	if run == nil {
+		return errIncompleteCommand
 	}
 	sourceRevision := run.Revision
-	committed := false
-	defer func() {
-		if !committed {
-			run.Revision = sourceRevision
-		}
-	}()
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	err = s.CommitCommandTx(ctx, tx, run, mutation)
+	if errors.Is(err, runstate.ErrRevisionConflict) {
+		_ = tx.Rollback()
+		replayed, ok, replayErr := s.ReplayCommand(ctx, run.ID, sourceRevision, mutation.Kind, mutation.InputDigest)
+		if replayErr != nil {
+			return replayErr
+		}
+		if !ok {
+			return err
+		}
+		*run = *replayed
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		run.Revision = sourceRevision
+		return err
+	}
+	s.transactions.announce()
+	return nil
+}
+
+// Announce delivers what a transaction with a CommitCommandTx wrote. The caller
+// calls it once the transaction has committed.
+func (s *Commands) Announce() { s.transactions.announce() }
+
+var errIncompleteCommand = errors.New("complete workflow command required")
+
+// CommitCommandTx commits mutation in the caller's transaction. A run at another
+// revision is an ErrRevisionConflict, and nothing was written. After any error
+// the caller rolls back.
+func (s *Commands) CommitCommandTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, mutation runstate.CommandMutation) (err error) {
+	if run == nil || mutation.OperationID == "" || mutation.Kind == "" || mutation.InputDigest == "" {
+		return errIncompleteCommand
+	}
+	sourceRevision := run.Revision
+	defer func() {
+		if err != nil {
+			run.Revision = sourceRevision
+		}
+	}()
 	queries := db.New(tx)
 	previous, err := queries.GetWorkflowRun(ctx, run.ID)
 	if err != nil {
@@ -99,17 +142,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		return err
 	}
 	if changed == 0 {
-		_ = tx.Rollback()
-		replayed, ok, replayErr := s.ReplayCommand(ctx, run.ID, sourceRevision, mutation.Kind, mutation.InputDigest)
-		if replayErr != nil {
-			return replayErr
-		}
-		if ok {
-			*run = *replayed
-			committed = true
-			return nil
-		}
-		return s.transactions.revisionConflict(ctx, run.ID, sourceRevision)
+		return revisionConflictAt(run.ID, sourceRevision, previous.Revision)
 	}
 	run.Revision++
 	event, previousPhase := workflowMutationEvent(previous.CurrentPhase, run.CurrentPhase)
@@ -139,7 +172,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			return err
 		}
 	}
-	if err := applyWorkerMutation(ctx, queries, run.ID, mutation.Workers); err != nil {
+	if err := applyWorkerMutation(ctx, queries, run, mutation.Workers); err != nil {
 		return err
 	}
 	if mutation.Workers != (runstate.WorkerMutation{}) || endsPause(previous.Status, run.Status) {
@@ -166,40 +199,32 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		}
 		rejectionJSON = string(rejection)
 	}
-	if err := queries.InsertWorkflowCommand(ctx, db.InsertWorkflowCommandParams{
+	return queries.InsertWorkflowCommand(ctx, db.InsertWorkflowCommandParams{
 		OperationID: mutation.OperationID, RunID: run.ID, SourceRevision: sourceRevision,
 		Kind: mutation.Kind, InputDigest: mutation.InputDigest, ResultRevision: run.Revision,
 		ResponseJson: string(response), RejectionJson: rejectionJSON, CommittedAt: timelayout.Format(time.Now().UTC()),
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
-	s.transactions.announce()
-	return nil
+	})
 }
 
 // applyWorkerMutation holds, cancels or supersedes the run's workers in the caller's transaction.
-func applyWorkerMutation(ctx context.Context, queries *db.Queries, runID string, workers runstate.WorkerMutation) error {
+func applyWorkerMutation(ctx context.Context, queries *db.Queries, run *api.WorkflowRun, workers runstate.WorkerMutation) error {
 	if workers.CancelAll && workers.CancelRunning {
 		return fmt.Errorf("workflow worker mutation cannot cancel all and running-only")
 	}
 	var err error
 	if workers.HoldPending {
-		if err = queries.SetWorkflowRunHoldsWorkers(ctx, runID); err == nil {
-			err = queries.HoldWorkflowWorkers(ctx, db.NullString(runID))
+		if err = queries.SetWorkflowRunHoldsWorkers(ctx, run.ID); err == nil {
+			err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
 		}
 	}
 	if err == nil && workers.CancelRunning {
 		err = queries.RequestRunningWorkflowWorkerCancellation(ctx, db.RequestRunningWorkflowWorkerCancellationParams{
-			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(runID),
+			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		})
 	}
 	if err == nil && workers.CancelAll {
 		err = queries.RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
-			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(runID),
+			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		})
 	}
 	if phase := strings.TrimSpace(workers.SupersedePhase); err == nil && phase != "" {
@@ -207,16 +232,19 @@ func applyWorkerMutation(ctx context.Context, queries *db.Queries, runID string,
 		err = queries.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
 			ClosedAt:      db.NullString(now),
 			ClosedReason:  workerrecords.CloseSuperseded,
-			WorkflowRunID: db.NullString(runID),
+			WorkflowRunID: db.NullString(run.ID),
 			WorkflowPhase: phase,
 		})
 		if err == nil {
 			err = queries.RequestPhaseWorkerCancellation(ctx, db.RequestPhaseWorkerCancellationParams{
 				RequestedAt:   db.NullString(now),
-				WorkflowRunID: db.NullString(runID),
+				WorkflowRunID: db.NullString(run.ID),
 				WorkflowPhase: phase,
 			})
 		}
+	}
+	if err == nil && (workers.CancelRunning || workers.CancelAll) {
+		err = recordRunStops(ctx, queries, run)
 	}
 	return err
 }
@@ -238,6 +266,16 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	runs, err := s.runs.listBySession(ctx, db.New(tx), target.SessionID, 64, api.WorkflowRunStatusActiveValues())
 	if err != nil {
 		return nil, err
+	}
+	if runstate.ExpectedRevision(ctx) <= 0 {
+		// Without a reviewed revision the cancellation ends the run as it
+		// stands now, also after a write since the caller read it.
+		for i := range runs {
+			if runs[i].ID == target.ID {
+				current := runs[i]
+				target = &current
+			}
+		}
 	}
 	now := time.Now().UTC()
 	queries := db.New(tx)

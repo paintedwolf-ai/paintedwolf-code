@@ -33,7 +33,14 @@ func controlWatcher(store *Store, status func(root string) repochange.SettleStat
 		ensure:   func(context.Context, string) {},
 		settle:   func(_ context.Context, root string, _ time.Duration) repochange.SettleStatus { return status(root) },
 		complete: func(root string) bool { return status(root) == repochange.SettleQuiet },
+		unproven: func(root string) bool { return status(root) == repochange.SettleUnproven },
 	}
+}
+
+// promiseNothing makes the file system prove no survey, so that each one that
+// needs a proof is repeated.
+func promiseNothing(store *Store) {
+	store.takeProof = func(string) *treeProof { return &treeProof{} }
 }
 
 func openSnapshotStore(t *testing.T) *Store {

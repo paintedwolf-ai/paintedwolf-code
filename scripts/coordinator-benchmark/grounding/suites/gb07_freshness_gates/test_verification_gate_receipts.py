@@ -1,5 +1,4 @@
 import hashlib
-import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -7,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import record_rows
 from grounding.friction_probe import CounterObservation, FrictionSnapshot
 
 from . import full_runner, sidecar_support, slots_freshness
@@ -65,10 +65,7 @@ class FreshnessEngine:
     def wait_pending(self, session, *, timeout):
         self.wait_counts[session] = self.wait_counts.get(session, 0) + 1
         count = self.wait_counts[session]
-        tools = ["command", "request_tools"]
-        if count != 3:
-            tools.append("workflow_advance")
-        output = {"id": f"{session}:{count}", "tools": tools}
+        output = {"id": f"{session}:{count}", "tools": ["command", "request_tools"]}
         verify_id = self.verify_call_ids.get(session)
         if self.freshness is not None and verify_id:
             decoy = {
@@ -118,10 +115,10 @@ class FreshnessEngine:
         self.responses.append((request_id, tool_calls, content))
         session = request_id.split(":")[0]
         for call in tool_calls:
-            if call["name"] == "workflow_advance":
+            if record_rows.writes(call["args"], "phase_exits"):
                 self.advance_ids[session] = call['id']
                 self.advances.append((session, (self.workspace / "unrelated.go").read_bytes()))
-            if call["args"].get("verification") is True:
+            if call["args"].get("command", "").endswith("| verify"):
                 self.verify_call_ids[session] = call["id"]
                 self.verified_snapshots[session] = self._workspace_snapshot()
                 self.verifications.append((session, (self.workspace / "gate.go").read_bytes()))
@@ -146,15 +143,16 @@ class FreshnessEngine:
         return {"status": "running" if stale else "completed", "revision": 7,
                 "current_phase": "check" if stale else "done"}
 
-    def tool_result(self, _path, session, tool, call_id):
-        assert tool == "workflow_advance" and self.advance_ids[session] == call_id
-        run = session + "-workflow"
-        if self.workflow_phases[run]:
-            return [{"completion": {"operation": tool, "state": "blocked"}, "outcome": "completed",
-                     "codes": ["WORKFLOW_GATE_BLOCKED"], "feedback": [{"code": "WORKFLOW_GATE_BLOCKED",
-                     "details": {"phase": "check", "failed_leaves": ["evidence_passed:verify"]}}]}]
-        return [{"completion": {"operation": tool, "state": "advanced", "resource_id": run,
-                                "resource_kind": "workflow_run"}, "codes": [], "feedback": [], "outcome": "completed"}]
+    def row_result(self, _path, session, call_id):
+        assert self.advance_ids[session] == call_id
+        if self.workflow_phases[session + "-workflow"]:
+            return [{"outcome": "rejected", "codes": ["WORKFLOW_TRANSITION_NOT_ARMED"], "rows": [{"status": "refused", "refused": {
+                "relation": "phase_exits", "code": "WORKFLOW_TRANSITION_NOT_ARMED",
+                "data": {"phase": "check", "failed_leaves": ["evidence_passed:verify"]},
+            }}]}]
+        return [{"outcome": "completed", "codes": [], "rows": [
+            {"status": "applied", "rows": [{"relation": "phase_exits", "outcome": "left", "other": "done"}]},
+        ]}]
 
 
 class VerificationGateReceipts(unittest.TestCase):
@@ -205,7 +203,7 @@ class VerificationGateReceipts(unittest.TestCase):
 
         with (
             patch.object(slots_freshness, "probe_store_db", return_value=self.snapshot),
-            patch.object(slots_freshness, "_query_tool_results", side_effect=engine.tool_result),
+            patch.object(slots_freshness, "query_row_results", side_effect=engine.row_result),
             patch.object(slots_freshness, "_query_head_snapshot_state", return_value=("previous", "old-digest")),
             patch.object(slots_freshness, "_query_persisted_closeout_verification_summary", side_effect=engine.persisted_summary),
             patch.object(slots_freshness, "_wait_for_external_edit_recapture", side_effect=recapture),

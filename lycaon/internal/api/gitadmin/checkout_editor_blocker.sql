@@ -1,5 +1,5 @@
 
-			SELECT document_id, root_id, path, status
+			SELECT root_id, path, status
 			FROM editor_mutations
 			WHERE project_id = ? AND branch_id = ? AND status IN (
 			  -- codegen:EditorMutationStatus.holds_document:start

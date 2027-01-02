@@ -100,7 +100,7 @@ export function bindFilesBufferSynchronization(options: BufferSynchronization): 
     },
     onForeignDeleteDirty: (bufs, event) => {
       if (!isCurrent()) return;
-      const path = event.path?.trim() || "";
+      const path = event.path ?? "";
       const rootId = event.root_id?.trim() || "";
       if (!path || !rootId) return;
       setBulkClose({

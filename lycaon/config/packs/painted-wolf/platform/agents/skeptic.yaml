@@ -11,8 +11,4 @@ capabilities:
 topology_roles:
   - worker
   - gate
-dispatch_lanes:
-  - review
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/skeptic.md

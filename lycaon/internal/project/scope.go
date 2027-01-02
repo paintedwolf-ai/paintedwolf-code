@@ -11,6 +11,7 @@ type ProjectScope struct {
 	ProjectID       string
 	WorkspaceRootID string
 	WorkspacePath   string
+	Roots           []projectroot.RootRef
 	HasRoots        bool
 }
 
@@ -44,6 +45,7 @@ func ScopeFromToolContext(projectID, activeRootID string, roots []projectroot.Ro
 		ProjectID:       projectID,
 		WorkspaceRootID: rootID,
 		WorkspacePath:   path,
+		Roots:           append([]projectroot.RootRef(nil), roots...),
 		HasRoots:        true,
 	}
 }

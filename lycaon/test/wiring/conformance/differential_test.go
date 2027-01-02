@@ -18,11 +18,10 @@ var goldenForms = map[string]string{
 	// Only the macOS base64 wraps with -b; its -D decode spelling is tested there too.
 	"base64:-b": "internal/tools/native/literal/forms_test.go",
 
-	// The syntax override admits intentionally broken source; no reference
-	// userland implements it, and the mutation lane's golden tests own it.
-	"edit:--syntax-override-reason":          "internal/tools/native/mutation/syntax_override_test.go",
-	"replace-lines:--syntax-override-reason": "internal/tools/native/mutation/syntax_override_test.go",
-	"tee:--syntax-override-reason":           "internal/tools/native/mutation/syntax_override_test.go",
+	// Upstream readtags has no source for the workspace's own declarations.
+	"readtags:--project-tags": "internal/toolhost/readtags_program_test.go",
+	// The recorded upstream runs select a sort method only by its long spelling.
+	"readtags:-s": "internal/tools/native/search/readtags_test.go",
 }
 
 func corpus(t *testing.T) []commandconformance.Case {
@@ -45,9 +44,9 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	recordCase := func(t *testing.T, input commandconformance.Case, readBefore ...string) {
+	recordCase := func(t *testing.T, c contractCase, input commandconformance.Case) {
 		t.Helper()
-		obs := runner.runCase(t, input, readBefore...)
+		obs := runner.runContract(t, c, input)
 		if obs.TopLevelReject != "" || obs.Outcome.Refusal != nil || obs.Outcome.State != "completed" {
 			t.Fatalf("case %s did not complete (reject=%q refusal=%+v state=%s)", input.ID, obs.TopLevelReject, obs.Outcome.Refusal, obs.Outcome.State)
 		}
@@ -67,7 +66,7 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 				if c.Prepare != nil {
 					input = c.Prepare(t, input)
 				}
-				recordCase(t, input, c.ReadBefore...)
+				recordCase(t, c, input)
 			})
 		}
 		for _, c := range contractCases {
@@ -80,7 +79,7 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 				if c.Prepare != nil {
 					input = c.Prepare(t, input)
 				}
-				recordCase(t, input, c.ReadBefore...)
+				recordCase(t, c, input)
 			})
 		}
 		for _, c := range corpusCases {
@@ -89,12 +88,13 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 				if status, ok := commandconformance.OwnerKindStatusOf(c); ok {
 					c = status.Case
 				}
-				recordCase(t, c)
+				recordCase(t, contractCase{}, c)
 			})
 		}
 	})
 
 	coverPythonForms(t, catalog.Commands, coveredCommands, coveredForms)
+	coverUpstreamRecordForms(t, catalog.Commands, coveredCommands, coveredForms)
 	assertCatalogCoverageGaps(t, catalog, coveredCommands, coveredForms, knownUncoveredCommands, knownUncoveredForms, goldenForms)
 }
 

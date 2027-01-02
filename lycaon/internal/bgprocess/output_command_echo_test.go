@@ -3,10 +3,15 @@ package bgprocess
 import (
 	"context"
 	"encoding/base64"
+	"math"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -16,14 +21,19 @@ func commandEchoHarness(t *testing.T, size int) *projectionHarness {
 	t.Helper()
 	h := newProjectionHarness(t, size)
 	h.proc.originTool = "command"
+	h.reg.Output.SetCaptureProjector(commandEchoProjector(0, 0))
+	return h
+}
+
+func commandEchoProjector(window, overlap int) *captureprojection.Projector {
 	matcher := &secretmatch.Matcher{}
+	matcher.SetScreenWindow(window, overlap)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Secret: projectionSecret, RuleID: secretmatch.ManagedRuleID,
 			Title: secretmatch.ManagedRuleTitle, Source: secretmatch.SourceRememberedMatch,
 			NonDisclosable: true, Reference: commandEchoReference}}
 	})
-	h.reg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
-	return h
+	return captureprojection.New(matcher, nil)
 }
 
 func TestCommandOutputProjectsOneReferenceAcrossChunksAndRawCursors(t *testing.T) {
@@ -85,6 +95,7 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	h.write("stderr", "secret-value")
 	h.write("stdout", strings.Repeat("B", 12))
 	h.write("stdout", strings.Repeat("C", 12))
+	h.write("stdout", strings.Repeat("D", 12))
 	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
 	if err != nil {
 		t.Fatalf("read command output: %v", err)
@@ -93,6 +104,94 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	if !snapshot.Output.Truncated || strings.Contains(text, "secret-value") {
 		t.Fatalf("evicted managed tail survived: %+v", snapshot.Output)
 	}
+}
+
+// Whatever part of a value reaches the buffer before screening works, and
+// wherever the buffer then begins, no reader gets the rest of the value.
+func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
+	const size, longest = 64, 128
+	inside := 0
+	// The longer beginning makes one write larger than the whole buffer.
+	for _, before := range []int{5, size} {
+		for _, after := range []int{0, 20, 40, size} {
+			for first := range len(projectionSecret) {
+				for second := first; second <= len(projectionSecret); second++ {
+					writes := []string{
+						strings.Repeat("A", before) + projectionSecret[:first], projectionSecret[first:second],
+						projectionSecret[second:] + strings.Repeat("B", after), strings.Repeat("C", 30),
+					}
+					for unseen := 1; unseen <= len(writes); unseen++ {
+						h := commandEchoHarness(t, size)
+						h.reg.Output.SetCaptureProjector(nil)
+						told := false
+						later := append(slices.Clone(writes), "D", strings.Repeat("D", longest+size), projectionSecret+"E")
+						for i, text := range later {
+							if text != "" {
+								h.write("stdout", text)
+							}
+							if i < unseen-1 {
+								continue
+							}
+							h.reg.Output.SetCaptureProjector(commandEchoProjector(2*longest, longest))
+							if at := h.proc.buffer.Head() - int64(before); 0 < at && at < int64(len(projectionSecret)) {
+								inside++
+							}
+							// A reader may show some beginning of a value still being written.
+							begun := ""
+							if written := []int{first, second}; i < len(written) && written[i] < len(projectionSecret) {
+								begun = projectionSecret[:written[i]]
+							}
+							shown := readEveryOutput(t, h, &told)
+							for _, text := range shown {
+								rest := strings.Trim(strings.ReplaceAll(text, commandEchoReference, ""), "ABCDE")
+								if !strings.HasPrefix(begun, rest) || i == len(later)-1 && !strings.HasSuffix(text, commandEchoReference+"E") {
+									t.Fatalf("%d before, parts end at %d and %d, %d after, %d writes unseen, write %d: output = %q", before, first, second, after, unseen, i, text)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if inside == 0 {
+		t.Fatal("no buffer started inside the value")
+	}
+}
+
+// readEveryOutput returns what each reader of a job's output gets, and checks
+// that the rows say where they begin and pass over nothing. told is set once a
+// row has shown the value by its reference, which leaves its later rows empty.
+func readEveryOutput(t *testing.T, h *projectionHarness, told *bool) []string {
+	t.Helper()
+	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+	if err != nil {
+		t.Fatalf("read command output: %v", err)
+	}
+	view, err := h.reg.Output.ReadOutput(t.Context(), "s1", "h1")
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	got, err := h.reg.Output.Rows(t.Context(), "s1", OutputWindow{Last: math.MaxUint64})
+	if err != nil || len(got.Tasks) != 1 {
+		t.Fatalf("read rows: %v, tasks = %+v", err, got.Tasks)
+	}
+	at, rows := got.Tasks[0].Head, ""
+	for _, row := range got.Rows {
+		*told = *told || strings.Contains(row.Text, commandEchoReference)
+		if row.Offset != at || row.Text == "" && !*told {
+			t.Fatalf("row %+v passes over output from %d", row, at)
+		}
+		at, rows = row.EndOffset, rows+row.Text
+	}
+	if at != got.Tasks[0].Held {
+		t.Fatalf("rows end at %d of %+v", at, got.Tasks[0])
+	}
+	shown := []string{joinOutputChunks(snapshot.Output.Chunks), rows}
+	for _, chunk := range view.Chunks {
+		shown = append(shown, chunk.Text)
+	}
+	return shown
 }
 
 func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
@@ -108,9 +207,62 @@ func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
 	}
 }
 
+// Wherever a limit stops the screening, the read shows what was screened before
+// it, in the words of the whole screening, and says that the rest is missing.
+func TestCommandOutputStoppedByALimitShowsItsScreenedBeginning(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
+	h := commandEchoHarness(t, DefaultRingBufferBytes)
+	line := strings.Repeat("ordinary é text ", 600) + projectionSecret + "\n"
+	raw := strings.Repeat(line, DefaultRingBufferBytes/len(line))
+	h.write("stdout", raw)
+	read := func() string {
+		snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+		if err != nil || snapshot.Output.Next != int64(len(raw)) {
+			t.Fatalf("read command output: next %d of %d, %v", snapshot.Output.Next, len(raw), err)
+		}
+		text := joinOutputChunks(snapshot.Output.Chunks)
+		if strings.Contains(text, projectionSecret) || !utf8.ValidString(text) {
+			t.Fatal("the output shows a secret or half a character")
+		}
+		return text
+	}
+	whole := read()
+	notice, err := guidance.RenderGuidance(t.Context(), guidance.UtilityBackgroundOutputUncheckedRef, nil)
+	if err != nil {
+		t.Fatalf("render notice: %v", err)
+	}
+	memory, err := h.reg.Output.screenMemory()
+	if err != nil {
+		t.Fatalf("projection memory: %v", err)
+	}
+	var complete, partial int
+	for free := int64(64 << 10); complete == 0 && free < memory.AvailableWorking(); free += 64 << 10 {
+		release, err := memory.Reserve(t.Context(), memory.AvailableWorking()-free)
+		if err != nil {
+			t.Fatalf("occupy projection memory: %v", err)
+		}
+		text := read()
+		release()
+		begun, stopped := strings.CutSuffix(text, notice)
+		switch {
+		case text == whole:
+			complete++
+		case text == captureUnavailableText:
+		case !stopped || !strings.HasPrefix(whole, strings.TrimSuffix(begun, "\n")):
+			t.Fatalf("with %d bytes free the output is no screened beginning: %.200q ... %q", free, text, text[max(0, len(text)-200):])
+		case begun != "":
+			partial++
+		}
+	}
+	if complete == 0 || partial == 0 {
+		t.Fatalf("%d complete and %d partial reads, want both", complete, partial)
+	}
+}
+
 func TestCommandOutputReleasesProjectionMemoryAndCoalescesWithheldRanges(t *testing.T) {
 	h := commandEchoHarness(t, DefaultRingBufferBytes)
-	h.proc.originTool = "verify"
+	h.proc.originTool = "command"
 	h.write("stdout", projectionSecret)
 	for i := 0; i < 20; i++ {
 		snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)

@@ -15,10 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -27,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -414,7 +418,7 @@ func TestListenDayGrantExpires(t *testing.T) {
 		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &past,
 	})
 	testutil.FailErr(t, "ApplyGrant expired", err)
-	if granted, _ := rt.SessionPorts("chat"); granted {
+	if granted, _ := rt.SessionPortsForProject("chat", ""); granted {
 		t.Fatal("expired day grant still authorizes")
 	}
 	future := time.Now().UTC().Add(time.Hour)
@@ -424,7 +428,7 @@ func TestListenDayGrantExpires(t *testing.T) {
 		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &future,
 	})
 	testutil.FailErr(t, "ApplyGrant live", err)
-	granted, ports := rt.SessionPorts("chat")
+	granted, ports := rt.SessionPortsForProject("chat", "")
 	if !granted || len(ports) != 1 || ports[0] != 8000 {
 		t.Fatalf("live day grant: granted=%v ports=%v", granted, ports)
 	}
@@ -506,6 +510,74 @@ func TestReconcileToolResultsProjectsSettledRefusals(t *testing.T) {
 	}
 	if got.Invocation == nil || got.Invocation.Failure == nil || got.Invocation.Failure.Code != "TEST_REFUSAL" {
 		t.Fatalf("result lost its refusal code: %+v", got.Invocation)
+	}
+}
+
+type storedCalls struct{ output string }
+
+func (storedCalls) InterruptedChanges(context.Context, string, string, string) (*toolrejection.ToolReject, error) {
+	return nil, nil
+}
+
+func (c storedCalls) CompletedCall(context.Context, string, api.InvocationReceipt) (execution.CompletedCall, error) {
+	return execution.CompletedCall{Output: c.output}, nil
+}
+
+// A call that completed before its result was stored gets one: its own output
+// where the owner kept it. It is never told as a failure.
+func TestRecoveryAnswersACompletedCallOnce(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	for _, output := range []string{"", "the stored output"} {
+		for _, boot := range []bool{false, true} {
+			t.Run(fmt.Sprintf("stored %t/boot %t", output != "", boot), func(t *testing.T) {
+				ctx := t.Context()
+				database := testdbfixture.Open(t, "completed-call.db")
+				testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+				sqlStore := store.NewSQL(database)
+				mgr := NewHost(sqlStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
+				recorder := invocation.NewSQLRecorder(database)
+				mgr.SetInvocationRecorder(recorder)
+				mgr.Stops.Recovery.SetCallRecords(storedCalls{output}, nil)
+				sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create session", err)
+				testutil.FailErr(t, "append call", sqlStore.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+					ID: "asst", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call", Name: "command"}},
+				}))
+				contract, _ := toolcontract.Lookup("command")
+				rec, err := recorder.Begin(ctx, invocation.Start{
+					ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID, AssistantMessageID: "asst",
+					ToolCallID: "call", ToolName: "command", Args: map[string]any{}, Contract: contract,
+				})
+				testutil.FailErr(t, "begin receipt", err)
+				_, err = recorder.Settle(ctx, rec.ID, invocation.Settlement{Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: "receipt"})
+				testutil.FailErr(t, "settle receipt", err)
+				for range 2 {
+					if boot {
+						err = mgr.Stops.Recovery.RecoverSettledToolResults(ctx)
+					} else {
+						err = mgr.Stops.Recovery.ReconcileToolResults(ctx, sess.ID)
+					}
+					testutil.FailErr(t, "restore results", err)
+				}
+				messages, err := sqlStore.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read messages", err)
+				var results []*api.ToolResult
+				for _, msg := range messages {
+					if msg.ToolResult != nil {
+						results = append(results, msg.ToolResult)
+					}
+				}
+				if len(results) != 1 || results[0].ToolCallID != "call" || results[0].Outcome != api.ToolResultOutcomeCompleted || len(results[0].Codes) != 0 {
+					t.Fatalf("results = %+v, want one completed result", results)
+				}
+				if results[0].FilesChanged != nil || !results[0].MayHaveChangedFiles() {
+					t.Fatalf("result = %+v, want the command's file changes unknown", results[0])
+				}
+				if output != "" && results[0].Content != output {
+					t.Fatalf("result = %q, want the stored output", results[0].Content)
+				}
+			})
+		}
 	}
 }
 

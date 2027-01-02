@@ -237,15 +237,6 @@ func TestSliceSourceMergesAndDropsRepeats(t *testing.T) {
 	}
 }
 
-// Form tools run as programs, so their activities show the program the host wrote.
-func TestFormToolActivityShowsTheHostsProgram(t *testing.T) {
-	activity := api.CommandActivity{ID: "a", State: "completed"}
-	result := api.ToolResult{Tool: "survey_repo", ToolArgs: map[string]any{"path": "src", "bundle": "api_routes"}}
-	if got := ForActivity(program(time.Now(), nil, activity), activity, result, nil).Ran.Text; got != "repo-map --path src --bundle api_routes" {
-		t.Fatalf("form program %q", got)
-	}
-}
-
 func TestCommandWithoutAProgramStatesItsRefusal(t *testing.T) {
 	result := commandCall("rm -rf /")
 	result.Outcome = api.ToolResultOutcomeRejected
@@ -354,5 +345,25 @@ func TestForActivityCopiesProcessTargetToRowTarget(t *testing.T) {
 	readDesc := ForActivity(p, read, commandCall("cat main.go"), nil)
 	if readDesc.RowTarget != "" {
 		t.Fatalf("non-process row_target = %q, want empty", readDesc.RowTarget)
+	}
+}
+
+// A stated number takes the second row slot, and an activity without one says
+// nothing about it.
+func TestActivityStatesOnlyTheNumberItWasGiven(t *testing.T) {
+	start := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	settled := start.Add(time.Second)
+	activity := api.CommandActivity{ID: "a", Label: "Recall", State: "completed", ExecutionIDs: []string{"e"}}
+	for _, found := range []*api.ActionFact{nil, {Kind: api.ActionFactFound, Noun: "results"}} {
+		activity.Found = found
+		d := ForActivity(program(start, &settled, activity), activity, commandCall("sqlite3 records.db"), nil)
+		want := []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}
+		if found != nil {
+			want[1] = api.ActionFactFound
+		}
+		got, stated := fact(d.Facts, api.ActionFactFound)
+		if !reflect.DeepEqual(d.Row, want) || stated != (found != nil) || (stated && !reflect.DeepEqual(got, *found)) {
+			t.Errorf("found %+v: row %v facts %+v", found, d.Row, d.Facts)
+		}
 	}
 }

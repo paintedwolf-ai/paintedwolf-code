@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 type windowsGuard struct {
@@ -38,6 +40,8 @@ func newRunGuard(priority ProcessPriority) (runGuard, error) {
 	}, nil
 }
 
+func (g *windowsGuard) start(cmd *exec.Cmd) error { return cmd.Start() }
+
 func (g *windowsGuard) configure(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -62,7 +66,7 @@ func (g *windowsGuard) terminate(cmd *exec.Cmd) {
 	g.kill(cmd)
 }
 
-func (g *windowsGuard) onStarted(cmd *exec.Cmd) error {
+func (g *windowsGuard) onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error {
 	if g == nil || g.job == 0 || cmd == nil || cmd.Process == nil {
 		return nil
 	}
@@ -74,7 +78,7 @@ func (g *windowsGuard) onStarted(cmd *exec.Cmd) error {
 	if err := windows.AssignProcessToJobObject(g.job, handle); err != nil {
 		return fmt.Errorf("assign process to job: %w", err)
 	}
-	return nil
+	return recordStarted(cmd, record)
 }
 
 func (g *windowsGuard) wait(cmd *exec.Cmd) error {
@@ -90,8 +94,10 @@ func (g *windowsGuard) confirmEnding(cmd *exec.Cmd, _ <-chan struct{}) bool {
 	return true
 }
 
-func (g *windowsGuard) settledProcesses() int { return 0 }
-func (g *windowsGuard) servedPID() int        { return 0 }
+func (g *windowsGuard) settledProcesses() osprocess.Ended { return osprocess.Ended{} }
+
+func (*windowsGuard) leftRunning() (left, outputOpen bool) { return false, false }
+func (g *windowsGuard) servedPID() int                     { return 0 }
 
 func (g *windowsGuard) kill(cmd *exec.Cmd) {
 	if g != nil && g.job != 0 {
@@ -103,9 +109,10 @@ func (g *windowsGuard) kill(cmd *exec.Cmd) {
 	}
 }
 
-func (g *windowsGuard) release() {
+func (g *windowsGuard) release() error {
 	if g != nil && g.job != 0 {
 		_ = windows.CloseHandle(g.job)
 		g.job = 0
 	}
+	return nil
 }

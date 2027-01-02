@@ -4,6 +4,7 @@ package surfacecatalog
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -78,8 +79,6 @@ type Surface struct {
 	ProseFinish bool `yaml:"prose_finish"`
 	// PublishesMidTurnText publishes valid text accompanying tool calls as a note.
 	PublishesMidTurnText bool `yaml:"publishes_mid_turn_text"`
-	// WatchManagement permits live-watch resource promotion on this surface.
-	WatchManagement bool `yaml:"watch_management"`
 	// Floor is offered on every model call.
 	Floor []string `yaml:"floor"`
 	// Loadable names the tools the turn may add; whatever is not loaded stays
@@ -87,10 +86,11 @@ type Surface struct {
 	Loadable []string `yaml:"loadable"`
 }
 
-// LoadableTools returns the tools a surface can load, with resource families
-// expanded so every member shares one availability decision.
+// LoadableTools returns the tools a surface can load beyond its floor, with
+// resource families expanded so every member shares one availability decision.
 func (s Surface) LoadableTools() []string {
-	return toolcontract.ExpandFamilies(s.Loadable)
+	floor := nameSet(s.FloorTools())
+	return slices.DeleteFunc(toolcontract.ExpandFamilies(s.Loadable), func(name string) bool { return floor[name] })
 }
 
 // FloorTools returns the floor offered on every call, families expanded.
@@ -197,7 +197,7 @@ func validate(rows map[string]Surface) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: turn_class %q is not %v", id, row.TurnClass, turnclass.All())
 		}
 		floor := nameSet(toolcontract.ExpandFamilies(row.Floor))
-		for _, name := range row.LoadableTools() {
+		for _, name := range row.Loadable {
 			if floor[name] {
 				return Catalog{}, fmt.Errorf("coordinator surface %q: tool %q is both on the floor and loadable", id, name)
 			}
@@ -304,8 +304,8 @@ func CommandEffects(surfaceID string) (toolcontract.CommandEffects, error) {
 	return cat.CommandEffects(surfaceID)
 }
 
-// RestrictCommandEffects narrows profileEffects by the surface's declared
-// command effects when surfaceID is set.
+// RestrictCommandEffects narrows profileEffects to the surface's declared
+// effect classes when surfaceID is set; the profile's tokens stand.
 func RestrictCommandEffects(profileEffects toolcontract.CommandEffects, surfaceID string) (toolcontract.CommandEffects, error) {
 	if strings.TrimSpace(surfaceID) == "" {
 		return profileEffects, nil
@@ -314,7 +314,7 @@ func RestrictCommandEffects(profileEffects toolcontract.CommandEffects, surfaceI
 	if err != nil {
 		return 0, err
 	}
-	return profileEffects & restriction, nil
+	return profileEffects.RestrictClasses(restriction), nil
 }
 
 // AdmittedCommandEffects resolves the command effects admitted for profileID
@@ -342,7 +342,7 @@ func (c Catalog) SurfaceIDs() []string {
 // NoFolderAllowlist returns the sorted rootless floor.
 func (c Catalog) NoFolderAllowlist() []string {
 	row := c.rows[NoFolderAllowlistID]
-	out := append([]string(nil), row.Floor...)
+	out := row.FloorTools()
 	sort.Strings(out)
 	return out
 }

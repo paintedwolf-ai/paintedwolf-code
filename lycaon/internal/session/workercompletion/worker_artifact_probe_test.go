@@ -165,22 +165,22 @@ type fakeArtifactGit struct {
 
 func (f *fakeArtifactGit) Status(ctx context.Context, _ string) (*git.GitStatus, error) {
 	if f.requireAuth {
-		dir, err := gitexec.MakeScratch(ctx, "artifact-probe-status-*")
+		_, remove, err := gitexec.MakeScratch(ctx, "artifact-probe-status-*")
 		if err != nil {
 			return nil, err
 		}
-		_ = os.RemoveAll(dir)
+		remove()
 	}
 	return f.status, f.statusErr
 }
 
 func (f *fakeArtifactGit) Compare(ctx context.Context, _, base, head string) (git.GitComparison, error) {
 	if f.requireAuth {
-		dir, err := gitexec.MakeScratch(ctx, "artifact-probe-compare-*")
+		_, remove, err := gitexec.MakeScratch(ctx, "artifact-probe-compare-*")
 		if err != nil {
 			return git.GitComparison{}, err
 		}
-		_ = os.RemoveAll(dir)
+		remove()
 	}
 	f.compareBase = base
 	f.compareHead = head
@@ -192,13 +192,13 @@ func mutationReceiptMessages() []api.Message {
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{ID: "tc-edit", Name: "edit", Args: map[string]any{"path": "main.go"}},
+				{ID: "tc-edit", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ main.go"}},
 			},
 		},
 		{
 			Role:       api.MessageRoleTool,
 			Content:    "edited main.go",
-			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted},
+			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)},
 		},
 	}
 }
@@ -353,7 +353,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.T) {
 	const baseOID = "1111111111111111111111111111111111111111"
 	agentCtx := gitexec.AgentEntry(t.Context())
-	if _, err := gitexec.MakeScratch(agentCtx, "artifact-probe-raw-*"); !errors.Is(err, gitexec.ErrLaunchAuthorityRequired) {
+	if _, _, err := gitexec.MakeScratch(agentCtx, "artifact-probe-raw-*"); !errors.Is(err, gitexec.ErrLaunchAuthorityRequired) {
 		t.Fatalf("raw AgentEntry MakeScratch err = %v, want ErrLaunchAuthorityRequired", err)
 	}
 

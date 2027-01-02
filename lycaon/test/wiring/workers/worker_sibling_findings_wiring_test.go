@@ -2,7 +2,6 @@ package workers
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,7 +10,8 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -70,24 +70,9 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
 
-	configDir := filepath.Join(dir, "internal", "config")
-	testutil.FailErr(t, "create config dir", os.MkdirAll(configDir, 0o755))
-	testutil.FailErr(t, "write resolver", os.WriteFile(
-		filepath.Join(configDir, "resolve.go"), []byte("package config\n"), 0o644,
-	))
-	testutil.FailErr(t, "store finding evidence", h.Store.Evidence.UpsertEvidenceRecord(ctx, childA.ID, evidence.Record{
-		Handle: "read#1", Kind: "read", Shape: "file_region", Fidelity: "structured",
-		SourceTool: "read", Path: "internal/config/resolve.go",
-		LineRanges: []evidence.LineRange{{Start: 1, End: 1}}, Body: []string{"package config"},
-	}))
-	tctx := wiring.WiringToolContext(childA.ID, dir, taskA.ID)
-
 	summary := "config resolver lives in internal/config/resolve.go:1"
-	_, err = h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": summary,
-		"ref":     "internal/config/resolve.go:1",
-	}, tctx)
-	testutil.FailErr(t, "record_finding worker a", err)
+	_, err = findingstest.Over(h.DB, findings.NewSQLStore(h.DB)).Append(ctx, parent.ID, taskA.ID, summary, "internal/config/resolve.go:1", "")
+	testutil.FailErr(t, "share the finding of worker a", err)
 
 	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(ctx, childB.ID, 0, 5)
 	testutil.FailErr(t, "read sibling notes", err)

@@ -35,15 +35,13 @@ type CoordinatorConfig struct {
 	WriteHook       func(dir, name string, raw []byte) error
 }
 
-// Coordinator manages durable worker lifecycle journals, mount identities, inventory, and retention.
+// Coordinator manages durable worker lifecycle journals, mount identities and retention.
 type Coordinator struct {
 	cfg            CoordinatorConfig
 	journalsDir    string
 	mountsDir      string
 	interruptedDir string
 	retentionDir   string
-	landingsDir    string
-	inventoryPath  string
 	mu             sync.Mutex
 	// identityMu serializes read-modify-write of a mount identity, since commands start concurrently.
 	identityMu sync.Mutex
@@ -59,7 +57,7 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		cfg.CurrentBootID = "boot-default"
 	}
 	c := coordinatorPaths(cfg)
-	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir, c.landingsDir} {
+	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
 		}
@@ -80,8 +78,6 @@ func coordinatorPaths(cfg CoordinatorConfig) *Coordinator {
 		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
 		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
 		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
-		landingsDir:    filepath.Join(cfg.RootDir, "landings"),
-		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
 	}
 }
 
@@ -106,6 +102,28 @@ func injectFault(c *Coordinator, phase TransitionPhase, step string) error {
 func (c *Coordinator) SaveWorkerJournal(j WorkerLifecycleJournal) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return saveWorkerJournalLocked(c, j)
+}
+
+// SetActiveRound records the round currently entering workspace in its lifecycle
+// journal. If no journal exists for workspace (non-layered workspace), it is a no-op.
+func (c *Coordinator) SetActiveRound(workspace WorkspaceID, round RoundID) error {
+	if strings.TrimSpace(string(workspace)) == "" || strings.TrimSpace(string(round)) == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j, err := loadWorkerJournalLocked(c, string(workspace))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if j.ActiveRoundID == round {
+		return nil
+	}
+	j.ActiveRoundID = round
 	return saveWorkerJournalLocked(c, j)
 }
 

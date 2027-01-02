@@ -120,6 +120,7 @@ func OpenCanonicalOutsideEntry(rel string, binding projectroot.OutsideBinding, a
 		return OutsideEntry{}, outsideOpenError(err)
 	}
 	if isDir {
+		_ = file.Close()
 		if !allowDir {
 			return OutsideEntry{}, ErrSourcePathDenied
 		}

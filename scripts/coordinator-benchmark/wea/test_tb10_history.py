@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import record_rows
 from capture_storage import ledger_path
 from host_route_stub import host_route
 from wea import tb10_history as history
@@ -45,8 +46,8 @@ class LandedHistoryChecks(unittest.TestCase):
                 return {}, {"outcome": "completed"}, "baseline-prompt"
 
             def promote(app, session, tool, arguments):
-                if tool == "promote_overlay":
-                    self.assertEqual(arguments, {"overlay_id": "worker-result"})
+                if record_rows.writes(arguments, "landings"):
+                    self.assertEqual(arguments, record_rows.land("worker-result"))
                     target.write_text(history.LANDED)
                 return "call", {"outcome": "completed"}, {"id": "promote-request"}
 
@@ -81,7 +82,7 @@ class LandedHistoryChecks(unittest.TestCase):
             app = SimpleNamespace(directory=root, request=request)
             with patch.multiple(history, _run_agent_edit_turn=seed, _http_call=endpoint, _send_tool_call=promote,
                                 observe_file_versions=lambda *args: (baseline, landed),
-                                _run_write_worker_edit=lambda *args, **kwargs: {"job_id": "worker", "result_handle": "worker-result"},
+                                run_write_worker=lambda *args, **kwargs: {"job_id": "worker", "result_handle": "worker-result"},
                                 _wait_pending=lambda *args: {"id": "first-request"},
                                 _complete_progress=lambda *args: None, _finish_turn_text=lambda *args: None):
                 outcome = history.exercise_landed_history(app, project, "session", "project", root_id, variant,

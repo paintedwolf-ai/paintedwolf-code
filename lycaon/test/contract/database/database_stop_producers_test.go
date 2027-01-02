@@ -28,10 +28,17 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -163,6 +170,7 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Unsupported:            {script: `sqlite3 "$db/root.db" '.shell ls'`},
 	shell.Syntax:                 {script: `sqlite3 "$db/root.db" 'SELECT ('`},
 	shell.UnknownObject:          {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
+	shell.ValueCount:             {script: `sqlite3 "$db/root.db" 'INSERT INTO kept(i) VALUES(2, 3)'`},
 	shell.AttachRefused:          {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
 	shell.Admission:              {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
 	shell.UncommittedTransaction: {script: `sqlite3 "$db/root.db" 'BEGIN; INSERT INTO kept VALUES(2)'`},
@@ -198,6 +206,27 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		testutil.FailErr(t, "hold its write lock", err)
 		t.Cleanup(func() { _ = held.Rollback() })
 	}},
+	// An earlier call of the chat still has its commit open.
+	shell.RecordsHeld: {script: `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO shared_findings(summary, body) VALUES ('later', 'text')"`, before: func(t *testing.T, w databaseWorld) {
+		bench := recordcommitstest.New(t, w.f.Session)
+		bench.After = recordcommitstest.Expired
+		bench.Roots = busyRoot{}
+		bench.Open()
+		earlier := bench.Store.Begin(w.f.Session, "earlier", "fixture")
+		proposal, err := earlier.Propose(t.Context(), "earlier", []recordrelations.WriteRequest{{
+			Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Op: recordrelations.RequestInsert,
+			Columns: []string{"summary"}, Values: map[string]any{"finding_id": "earlier", "summary": "earlier"}, ID: "earlier", Settles: recordrelations.SettleCommit,
+		}}, recordcommits.Admission{})
+		testutil.FailErr(t, "propose the earlier commit", err)
+		_, err = earlier.Prepare(t.Context(), proposal, "root", 1)
+		testutil.FailErr(t, "prepare the earlier commit", err)
+		writeRecords(w, bench, nil)
+	}},
+	shell.RecordsFailed: {script: `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO shared_findings(summary, body) VALUES ('later', 'text')"`, before: func(t *testing.T, w databaseWorld) {
+		bench := recordcommitstest.New(t, w.f.Session)
+		bench.Open()
+		writeRecords(w, bench, errors.New("the access of this call could not be read"))
+	}},
 	shell.Recovery: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(t *testing.T, w databaseWorld) {
 		testutil.FailErr(t, "empty the saved database", os.Truncate(w.saved(t), 0))
 	}},
@@ -211,6 +240,71 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Stale: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(_ *testing.T, w databaseWorld) {
 		w.reg.Roots[0].Authority = "two"
 	}},
+	// More unread files than one statement reads inline waits on the background
+	// reader and stops with filling when the statement deadline expires first.
+	shell.Filling: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls'`, before: func(t *testing.T, w databaseWorld) {
+		for i := range 135 {
+			name := fmt.Sprintf("fill_%03d.go", i)
+			body := fmt.Sprintf("package src\nfunc Fill%03d() {}\n", i)
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name), []byte(body), 0600))
+		}
+		held := &heldFillExtractor{
+			DeclarationExtractor: projectsource.DefaultDeclarationExtractor(),
+			reached:              make(chan struct{}),
+			resume:               make(chan struct{}),
+		}
+		release := sync.OnceFunc(func() { close(held.resume) })
+		t.Cleanup(release)
+		sourcecatalog.Process().Trees.FillFacts(t.Context(), sourcecatalog.DeclarationQuery{
+			ProjectID: testdbseed.DefaultProjectID,
+			Root:      sourcecatalog.Root{ID: "r1", Path: w.f.Dir},
+			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+			Extractor: held,
+		}, declindex.FactQuery{})
+		testutil.AwaitClosed(t, "background fill running", held.reached)
+	}},
+}
+
+// writeRecords lets the program write the bench's records. unread is why the
+// host cannot read the call's access at the commit, if it cannot.
+func writeRecords(w databaseWorld, bench *recordcommitstest.Bench, unread error) {
+	profile := w.f.defaultProfile
+	profile.Records = []recordrelations.Kind{"session", "root", "coordination", "sandbox"}
+	profile.RecordWriteOperations = recordcommitstest.Operations()
+	w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+	configure := w.f.Configure
+	w.f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = bench.Readers()
+	}
+	w.f.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
+		Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: w.f.Boundary,
+		Rules:   recordcommitstest.NoRules,
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, unread },
+	})
+}
+
+// busyRoot is a root whose writer has not finished.
+type busyRoot struct{}
+
+func (busyRoot) HoldRoot(context.Context, string, string) (recordcommits.HeldRoot, error) {
+	return nil, recordcommits.ErrRootBusy
+}
+
+type heldFillExtractor struct {
+	declindex.DeclarationExtractor
+	once    sync.Once
+	reached chan struct{}
+	resume  chan struct{}
+}
+
+func (e *heldFillExtractor) ExtractDeclarations(ctx context.Context, path string, content []byte) declindex.DeclarationExtraction {
+	e.once.Do(func() { close(e.reached) })
+	select {
+	case <-e.resume:
+	case <-ctx.Done():
+	}
+	return e.DeclarationExtractor.ExtractDeclarations(ctx, path, content)
 }
 
 // Each reason a stop can give comes out of a real program, and the policy it
@@ -367,7 +461,7 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 	contractcheck.FailErr(t, "recordrelations.Load failed", err)
 	for _, name := range catalog.Names() {
 		rel, _ := recordrelations.Lookup(string(name))
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			seen++
 			cause := projectpaths.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
 			if cause.Code != policycode.CommandRecordsFilterRequired || cause.Data["database_relation"] != string(rel.Name) ||
@@ -387,6 +481,14 @@ func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
 	}
 	if shell.ReadOnly.IsRecoverySafe() || shell.UnknownObject.IsRecoverySafe() {
 		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
+	}
+	for reason, refused := range map[shell.ErrorKind]error{
+		shell.PlanInvalid:       &recordrelations.RequestInvalidError{Table: "workers", Reason: "check_immutable"},
+		shell.DatabaseHostOwned: &recordrelations.HostOwnedError{Table: "workers", Column: "round"},
+	} {
+		if rel, ok := shell.RecoveryTarget(reason, refused); !ok || rel != "workers" {
+			t.Fatalf("%s names relation %q, %t", reason, rel, ok)
+		}
 	}
 	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {
 		t.Fatalf("RecordsReadOnly RecoveryTarget = (%q, %v), want (\"\", true)", rel, ok)
@@ -427,7 +529,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
 		}
 	}
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
@@ -455,7 +557,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 	cmdReach := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
+		promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
 	)
 
 	deliver := func(mode, profile string) string {

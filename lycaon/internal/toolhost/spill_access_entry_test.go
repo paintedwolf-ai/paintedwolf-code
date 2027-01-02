@@ -3,8 +3,10 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const spillBody = "alpha spill\nbeta spill\ngamma spill\n"
@@ -66,7 +70,7 @@ func TestSpillChildConsumesThroughNativeReaderPipeline_ACSPILL01(t *testing.T) {
 		"pipe logical":     "cat " + f.rel + " | /bin/cat",
 		"pipe converted":   "cat " + converted + " | /bin/cat",
 		"stdin redirect":   "/bin/cat < " + f.rel,
-		"scratch copy":     "cat " + f.rel + ` > "$scratch/spill.txt"; /bin/cat "$SCRATCH_DIR/spill.txt"`,
+		"scratch copy":     "cat " + f.rel + ` > "$scratch/spill.txt"; /bin/cat "$scratch/spill.txt"`,
 		"variable quoted":  "p=" + converted + "; cat \"$p\" | /bin/cat",
 		"from a subfolder": "mkdir sub; cd sub; cat " + f.rel + " | /bin/cat",
 	} {
@@ -266,5 +270,37 @@ func TestSpillConversionHoldsTheBodyPastReclamationGrace_ACSPILL02(t *testing.T)
 	testutil.FailErr(t, "reclaim unconverted", err)
 	if !removed {
 		t.Fatal("a read extended retention")
+	}
+}
+
+func TestUnknownWorkerNamesInFullPromotionResult(t *testing.T) {
+	fixture := newSpillFixture(t)
+	names := make([]string, worker.MaxOverlayHandleList+3)
+	for i := range names {
+		names[i] = fmt.Sprintf("editor-%03d", i)
+	}
+	out := api.WorkerMergeResult{
+		Mode: "preview", ResultHandle: "r-1", SpillHostDir: fixture.host,
+		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: names, UnnamedCount: 2},
+		PathStatus:     []api.WorkerPromotePathStatus{{Path: "shared", Status: api.WorkerPromotePathOutcomeClean, OverlapOverlayIDs: []string{"r-other"}}}, OverlapOverlayIDs: []string{"r-other"},
+	}
+	proj, err := worker.ProjectOverlayToolResult(out)
+	testutil.FailErr(t, "project preview", err)
+	got := proj.UnknownOverlap
+	if got == nil || got.UnnamedCount != 2 || got.WorkersOmitted != 3 || !slices.Equal(got.Workers, names[:worker.MaxOverlayHandleList]) {
+		t.Fatalf("projection %+v", got)
+	}
+	result := fixture.run(t, "cat "+proj.SpillPath)
+	if result.Status != 0 {
+		t.Fatalf("read retained preview status %d, stderr %q", result.Status, result.Stderr)
+	}
+	var full api.WorkerMergeResult
+	testutil.FailErr(t, "decode full receipt", json.Unmarshal([]byte(result.Stdout), &full))
+	if len(full.PathStatus) != 1 || !slices.Equal(full.PathStatus[0].OverlapOverlayIDs, []string{"r-other"}) {
+		t.Fatalf("shared paths lost in spill %+v", full.PathStatus)
+	}
+	all := full.UnknownOverlap
+	if all == nil || all.UnnamedCount != 2 || all.WorkersOmitted != 0 || !slices.Equal(all.Workers, names) || len(all.Workers) != len(got.Workers)+got.WorkersOmitted {
+		t.Fatalf("full receipt %+v", all)
 	}
 }

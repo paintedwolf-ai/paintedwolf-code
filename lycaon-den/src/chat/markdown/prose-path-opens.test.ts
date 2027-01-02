@@ -111,9 +111,10 @@ describe("buildProseCitationIndex", () => {
     expect(matchProseCitation(idx, "src/a.ts:50")).toEqual({ path: "src/a.ts", line: 50 });
   });
 
-  it("normalizes ./ prefixes and backslashes", () => {
-    const idx = index({ cited_evidence: [{ path: "./src\\a.ts", line: 3 }] });
+  it("drops a ./ prefix and keeps a backslash that belongs to a name", () => {
+    const idx = index({ cited_evidence: [{ path: "./src/a.ts", line: 3 }, { path: "./src\\a.ts", line: 4 }] });
     expect(idx.paths.get("src/a.ts")).toBe(3);
+    expect(idx.paths.get("src\\a.ts")).toBe(4);
   });
 
   it("uses the same key for equivalent citation sets regardless of order", () => {
@@ -232,6 +233,10 @@ describe("parseProsePathCandidate", () => {
       line: 12,
       endLine: 34,
     });
+  });
+
+  it("keeps a backslash that belongs to a name", () => {
+    expect(parseProsePathCandidate("src/odd\\name.ts:3")).toEqual({ path: "src/odd\\name.ts", line: 3 });
   });
 });
 

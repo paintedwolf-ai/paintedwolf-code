@@ -3,6 +3,7 @@ package textutil
 import (
 	"context"
 	"errors"
+	"hash"
 	"strconv"
 	"strings"
 
@@ -13,8 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // PosixRegexEngine compiles sed's regular expressions. textsearch.POSIXEngine,
@@ -56,6 +60,25 @@ func (p *preparedSed) close() {
 // place with -i. Output preserves a final record's missing newline; q and Q set
 // the exit status.
 func runSed(inv *invocation) error {
+	if inv.managedWrite != nil {
+		paths, err := newPaths(inv)
+		if err != nil {
+			return err
+		}
+		res, err := managedwrite.Execute(inv.ctx, managedwrite.ExecuteDeps{
+			Revisions:    inv.owners.Revisions,
+			Pins:         inv.owners.Pins,
+			Write:        inv.owners.Write,
+			Paths:        paths,
+			Memory:       inv.ports.Memory,
+			MaxFileBytes: inv.limit("whole_file_bytes"),
+			ExecutionID:  inv.request.Invocation.Identity.ExecutionID,
+		}, inv.ports.ToolContext, inv.managedWrite)
+		if res.Published {
+			inv.published = true
+		}
+		return err
+	}
 	if inv.owners.Regex == nil {
 		return toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{"command": "sed", "capability": "the shared POSIX regex engine"})
 	}
@@ -102,6 +125,15 @@ type sedRun struct {
 	stages  map[string]commandprogram.StagedOutput
 	// stdin carries mapped stdin through records sed prints unchanged.
 	stdin *commandprogram.InputProjection
+	// paths binds the files edited in place.
+	paths *projectpaths.ProgramPaths
+	// found is set once an edited file held what the script searched for;
+	// unmatched are those that did not. searched and written cover the current
+	// file and its output.
+	found     bool
+	searched  *sourceview.TextDigest
+	written   hash.Hash
+	unmatched []sourceview.Unmatched
 }
 
 func (r *sedRun) execute(script commandmode.SedSource) error {
@@ -229,8 +261,11 @@ func (o *Owners) prepareSed(ctx context.Context, spec toolcontract.CommandSpecif
 	if o.Revisions.Memory == nil {
 		return nil, "", errors.New("text utilities require program memory admission")
 	}
-	prepared, fail := commandmode.PrepareSedArguments(ctx, bound, request.Argv[0], o.Revisions.Memory, sedCompiler{o.Regex})
+	prepared, fail := commandmode.PrepareSedArguments(ctx, bound, request.Argv[0], o.Revisions.Memory, markedSedCompiler{sedCompiler{o.Regex}, request.Marks})
 	if fail != nil {
+		if reject := toolrejection.AsToolReject(fail.Err); reject != nil {
+			return nil, "", reject
+		}
 		if fail.Err != nil {
 			return nil, "", sedRefusalSpec(spec, fail.Word, fail.Err)
 		}
@@ -297,7 +332,7 @@ func readScriptFile(inv *invocation, word commandprogram.Field) (script string, 
 	}
 	reader, _, err := inv.capture(paths, word)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.ports.ToolContext.Effects.Out, word.Value, err); ok {
 			return "", inv.usage(word, "a readable script file: "+reason)
 		}
 		return "", pathRejection(err, word)

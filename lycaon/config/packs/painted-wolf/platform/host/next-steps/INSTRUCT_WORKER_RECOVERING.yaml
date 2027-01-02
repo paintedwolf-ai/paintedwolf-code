@@ -1,0 +1,21 @@
+steps:
+  - when: "paintedwolf.worker_result_unreadable && size(paintedwolf.unaccounted_handles) > 0"
+    record: "result_acknowledgements"
+    set: {result_ref: "{{ paintedwolf.unaccounted_handles }}"}
+    complete: true
+    say: "Acknowledge its results with {% if load %}{{ load }}, then {% endif %}{{ call }}, then instruct the same worker again."
+    otherwise: "The worker takes instructions again once these results are acknowledged."
+  - when: "(paintedwolf.worker_instructions_unreadable || paintedwolf.worker_round_unreadable || (paintedwolf.worker_result_unreadable && size(paintedwolf.unaccounted_handles) == 0)) && paintedwolf.worker_cancels_round"
+    record: "workers"
+    where: {name: "{{ paintedwolf.worker }}"}
+    set: {stop: "requested"}
+    complete: true
+    say: "Cancel its round with {% if load %}{{ load }}, then {% endif %}{{ call }}. Its work can go to a new worker."
+    otherwise: "This worker takes no more instructions. Its work can go to a new worker."
+  - when: "(paintedwolf.worker_instructions_unreadable || paintedwolf.worker_round_unreadable || (paintedwolf.worker_result_unreadable && size(paintedwolf.unaccounted_handles) == 0)) && !paintedwolf.worker_cancels_round"
+    record: "workers"
+    where: {name: "{{ paintedwolf.worker }}"}
+    set: {stop: "requested"}
+    complete: true
+    say: "Stop the worker with {% if load %}{{ load }}, then {% endif %}{{ call }}. Its work can go to a new worker."
+    otherwise: "This worker takes no more instructions. Its work can go to a new worker."

@@ -5,16 +5,20 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import plan_rows
+import record_rows
+
 from . import offline
 from .fireworks_transport import CHAT_PATH
 from .spend import MODEL
 from .synthetic import FIXTURE_KEY, SyntheticFireworks, review_fixture
 
 
-def send(fixture, names=(), *, stream=False):
+def send(fixture, names=(), *, stream=False, calls=()):
     body = json.dumps({
         "model": MODEL,
         "stream": stream,
+        "messages": [{"role": "assistant", "tool_calls": [{"id": call}]} for call in calls],
         "tools": [{"type": "function", "function": {"name": name}} for name in names],
     }).encode()
     return fixture(FIXTURE_KEY, CHAT_PATH, body)
@@ -35,13 +39,13 @@ class SyntheticProviderTests(unittest.TestCase):
 
     def test_stream_retry_keeps_worker_step_and_emits_one_usage_receipt(self):
         fixture = SyntheticFireworks(
-            coordinator_steps=(("wait", {"timeout_ms": 3}),),
-            worker_steps=(("complete_leg", {"leg_status": "complete"}),),
+            coordinator_steps=(("command", {"command": "start"}), ("command", {"command": "wait"})),
+            worker_steps=(("command", {"command": "deliver"}),),
             retry_once=True,
         )
-        refused = send(fixture, ("complete_leg",), stream=True)
+        refused = send(fixture, ("command",), stream=True)
         self.assertEqual(refused.status, 503)
-        streamed = send(fixture, ("complete_leg",), stream=True)
+        streamed = send(fixture, ("command",), stream=True)
         self.assertEqual(streamed.headers["Content-Type"], "text/event-stream")
         raw_events = streamed.read().decode().strip().split("\n\n")
         self.assertEqual(raw_events.pop(), "data: [DONE]")
@@ -49,32 +53,34 @@ class SyntheticProviderTests(unittest.TestCase):
         self.assertEqual(call["model"], MODEL)
         tool = call["choices"][0]["delta"]["tool_calls"][0]
         self.assertEqual((tool["id"], tool["index"]), ("call_d165_fixture_2", 0))
-        self.assertEqual(tool["function"]["name"], "complete_leg")
-        self.assertEqual(json.loads(tool["function"]["arguments"]), {"leg_status": "complete"})
+        self.assertEqual(tool["function"]["name"], "command")
+        self.assertEqual(json.loads(tool["function"]["arguments"]), {"command": "start"})
         self.assertEqual(finish["choices"][0]["finish_reason"], "tool_calls")
         self.assertEqual(usage["usage"], {"prompt_tokens": 98, "completion_tokens": 12, "total_tokens": 110})
-        coordinator = json.load(send(fixture, ("wait",)))
-        self.assertEqual(coordinator["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "wait")
-        self.assertEqual(json.load(send(fixture, ("wait",)))["choices"][0]["finish_reason"], "stop")
-        self.assertEqual(fixture.status_codes, [503, 200, 200, 200])
+        for calls, step in (((), "deliver"), ((tool["id"],), "wait")):
+            reply = json.load(send(fixture, ("command",), calls=calls))["choices"][0]["message"]["tool_calls"][0]
+            self.assertEqual(json.loads(reply["function"]["arguments"]), {"command": step})
+        self.assertEqual(json.load(send(fixture, ("command",)))["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(fixture.status_codes, [503, 200, 200, 200, 200])
 
     def test_review_fixture_preserves_head_of_each_steps_queue(self):
         fixture = review_fixture()
-        unavailable = json.load(send(fixture, ("wait",)))
+        unavailable = json.load(send(fixture, ("request_tools",)))
         self.assertEqual(unavailable["choices"][0]["finish_reason"], "stop")
 
-        def next_call(names):
-            response = json.load(send(fixture, names))
-            return response["choices"][0]["message"]["tool_calls"][0]["function"]
+        def next_call(*calls):
+            response = json.load(send(fixture, ("command",), calls=calls))
+            call = response["choices"][0]["message"]["tool_calls"][0]
+            return call["id"], json.loads(call["function"]["arguments"])
 
-        names = ("command", "complete_leg")
-        self.assertEqual(next_call(names)["name"], "command")
-        rejected = json.loads(next_call(names)["arguments"])
-        corrected = json.loads(next_call(names)["arguments"])
-        self.assertEqual(rejected["findings"][0]["evidence"], "read#999999")
-        self.assertEqual(corrected["findings"][0]["evidence"], "read#1")
-        coordinator_names = ("update_progress", "task", "wait")
-        self.assertEqual([next_call(coordinator_names)["name"] for _ in range(3)], list(coordinator_names))
+        first, planned = next_call()
+        self.assertTrue(plan_rows.changes_plan(planned))
+        self.assertTrue(record_rows.writes(next_call(first)[1], "workers"))
+        next_call()
+        rejected, corrected = next_call()[1], next_call()[1]
+        self.assertTrue(record_rows.writes(rejected, "deliveries"))
+        self.assertIn("read#999999", rejected["command"])
+        self.assertIn("read#1\"", corrected["command"])
 
 
 def reconciled_usage(usage, caller="coordinator"):
@@ -88,7 +94,7 @@ def reconciled_usage(usage, caller="coordinator"):
 class OfflineReconciliationTests(unittest.TestCase):
     def test_reconciliation_keeps_failed_send_held_and_checks_usage_identity(self):
         fixture = SyntheticFireworks(retry_once=True)
-        self.assertEqual(send(fixture, ("inspect_source",), stream=True).status, 503)
+        self.assertEqual(send(fixture, ("command",), stream=True).status, 503)
         usage = json.load(send(fixture))["usage"]
         charged, host = reconciled_usage(usage, "worker")
         report = {"calls": [{"charged": None}, charged], "host_model_calls": [host]}
@@ -117,7 +123,7 @@ class OfflineReconciliationTests(unittest.TestCase):
             self.assertEqual(options["fixture_context_length"], 32000)
             self.assertTrue(options["trace_friction"])
             options["output"].mkdir()
-            response = json.load(send(options["upstream"], ("inspect_source",)))
+            response = json.load(send(options["upstream"], ("command",)))
             self.assertEqual(response["choices"][0]["finish_reason"], "tool_calls")
             charged, host = reconciled_usage(response["usage"])
             return {

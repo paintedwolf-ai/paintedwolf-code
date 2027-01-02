@@ -120,9 +120,18 @@ func (c ToolContext) RecordChangedFile(ctx context.Context, absPath string) {
 		return
 	}
 	c.Effects.Out.RecordChangedFile(ctx, absPath)
+	c.NoteFileChange(absPath)
 }
 
-// RecordSourceContext merges a recalled source context into the tool result.
+// NoteFileChange states on the call that it changed the file at absPath. The
+// chat's scratch folder holds none of the person's work, so it does not count.
+func (c ToolContext) NoteFileChange(absPath string) {
+	if _, _, attached := c.SourceLocation(absPath); attached || !c.InSessionScratch(absPath) {
+		c.Effects.Out.NoteFilesChanged()
+	}
+}
+
+// RecordSourceContext adds the locations that recalled records come from.
 func (c ToolContext) RecordSourceContext(context *api.SourceContext) {
 	if context == nil || c.Effects.Out == nil {
 		return
@@ -131,6 +140,6 @@ func (c ToolContext) RecordSourceContext(context *api.SourceContext) {
 		c.RecordSourceLocation(target)
 	}
 	if context.Truncated {
-		c.Effects.Out.truncateSourceContext()
+		c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 	}
 }

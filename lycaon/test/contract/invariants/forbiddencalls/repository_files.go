@@ -45,7 +45,6 @@ var repositoryFiles = []invariants.Invariant{{
 	Claim:   "Readers use gitrepo to open files controlled by a repository.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/git/local_store.go:localStore.ReadDir", Reason: "opens a repository directory with DirectoryOpenFlags"},
 		{Call: "check", Finding: "violation", Key: "internal/gitexec/env.go:firstReadableFile", Reason: "probes system CA bundle files, not repository files"},
 		{Call: "check", Finding: "violation", Key: "internal/gitexec/hostconfig.go:fileFingerprint", Reason: "hashes the user's host Git configuration, not a repository file"},
 		{Call: "check", Finding: "violation", Key: "internal/gitrepo/repository_file.go:File.Open", Reason: "the safe repository-file reader itself"},
@@ -56,8 +55,6 @@ var repositoryFiles = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/worker_objects.go:(*checkRepo).requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
 		{Call: "check", Finding: "violation", Key: "internal/repochange/repochangetest/settle.go:Settle", Reason: "test helper settling its own fixture folder"},
-		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher.go:openWatchDirectory", Reason: "opens only a directory to observe the watched volume and its change floor"},
-		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher_adopt.go:(*worktreeWatcher).adoptCreatedTreeMeasured", Reason: "opens a watched directory with DirectoryOpenFlags"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
@@ -72,7 +69,7 @@ var repositoryFiles = []invariants.Invariant{{
 	Claim:   "Worker repositories are opened through the private Git reader.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "openPrivateRepo"), invariants.Func("internal/layeredfs/privategit", "openFolderIn")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go:openPrivateRepo", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go:openFolderBelow", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/project_folder.go:openResolvedFolder", Reason: "the person's own project, opened via DirectoryRootPath and verified against replaced ancestors"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/discovery.go:resolveSourceRepoLayout", Reason: "the person's own project"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/discovery.go:statVerifiedObjectDir", Reason: "the person's own project"},
@@ -96,13 +93,12 @@ var repositoryFiles = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_folder.go:visitBranchBases", Reason: "the state folder above all projects, to inventory workers"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_folder.go:openBranchProject", Reason: "the project folder above the workers on the state disk"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:RefuseMountedBranch", Reason: "the parent of a branch, to check for mounted folders"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/disconnected.go:(*Manager).DisconnectedRepositories", Reason: "a whole tree to locate disconnected repositories"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/disconnected.go:(*Manager).disconnectedRepositories", Reason: "a whole tree to locate disconnected repositories"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:PlanTreeExact", Reason: "a whole tree to plan the copy"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:FlushTree", Reason: "a whole tree to sync its contents"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/metadata_release.go:removeBranchMetadata", Reason: "the host metadata folder of a released branch"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:CopyTreeExact", Reason: "a whole tree, copied or hashed without reading a repository"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:TreeSHA256", Reason: "a whole tree, copied or hashed without reading a repository"},
-		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_survey.go:OverlaySurveyReadDir", Reason: "a worker's folder, to list it"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {
@@ -116,6 +112,9 @@ var repositoryFiles = []invariants.Invariant{{
 	Name:    "a-repository-is-found-by-the-resolver",
 	Claim:   "Repository discovery resolves the Git directory even when .git is a file.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "resolveSourceRepoLayout")},
+	Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct_git.go:restoreMadeRepository", Reason: "writes the .git folder of a repository the host makes anew, so there is none to find; a .git file in its place is replaced"},
+	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, projectRepositoryUsers, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
 			if call != nil && (name == "path/filepath.Join" || name == "path.Join") && joinsBelowDotGit(info, call.Args) {
@@ -165,7 +164,7 @@ func eachUse(r *invariants.Run, dirs []string, visit func(*invariants.GoFile, *a
 	r.Expect(uses, "function uses in the repository readers")
 }
 
-// opensNoFileContent accepts an opened folder listing itself and a file opened only to write it.
+// opensNoFileContent accepts an open that only a folder answers, a folder listing itself and a file opened only to write it.
 func opensNoFileContent(info *types.Info, name string, call *ast.CallExpr) bool {
 	if call == nil {
 		return false
@@ -176,6 +175,11 @@ func opensNoFileContent(info *types.Info, name string, call *ast.CallExpr) bool 
 	}
 	if name != "os.OpenFile" && name != "(*os.Root).OpenFile" {
 		return false
+	}
+	if folderOnly, ok := ast.Unparen(call.Args[1]).(*ast.SelectorExpr); ok {
+		if flag := info.Uses[folderOnly.Sel]; flag != nil && flag.Name() == "DirectoryOpenFlags" && flag.Pkg() != nil && strings.HasSuffix(flag.Pkg().Path(), "/internal/fspath") {
+			return true
+		}
 	}
 	flags := info.Types[call.Args[1]].Value
 	if flags == nil {

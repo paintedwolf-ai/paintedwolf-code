@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -142,6 +145,13 @@ func NamedTools(c *Catalog, copyText string) []string {
 	return out
 }
 
+// refusesRetired reports whether rule answers a call of a retired tool, the one
+// case in which the host still meets its name.
+func refusesRetired(rule *oar.Rule, tool string) bool {
+	_, retired := toolcontract.Retired(tool)
+	return retired && rule.ID == policycode.ToolNotOffered.String()
+}
+
 // CheckRules resolves the tool names a rule set authors. Selector clauses and
 // scenario fixtures must name real tools; Fix and Instead must name tools the
 // rule's audience holds.
@@ -160,14 +170,14 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 					rule.ID, tool))
 				continue
 			}
-			if !c.KnownPattern(tool) {
+			if !c.KnownPattern(tool) && !recordrelations.ValidWriteOperation(tool) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q: selector.tool names %q, which resolves to no registered tool — the clause can never match",
 					rule.ID, tool))
 			}
 		}
 		for _, operation := range rule.Operations() {
-			if !c.KnownPattern(operation) && !c.knownOperationPattern(operation) {
+			if !c.KnownPattern(operation) && !namesOperation(c.operations, operation) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q: selector paintedwolf.operation names %q, which resolves to no tool or operation — the clause can never match",
 					rule.ID, operation))
@@ -185,7 +195,7 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 		}
 		for _, sc := range rule.Scenarios {
 			tool, _ := sc.Vars["tool"].(string)
-			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] {
+			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] && !recordrelations.ValidWriteOperation(tool) && !refusesRetired(rule, tool) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q scenario %q: vars.tool is %q, which is not a registered tool or operation — the fixture would certify a name the host cannot produce",
 					rule.ID, sc.ID, tool))

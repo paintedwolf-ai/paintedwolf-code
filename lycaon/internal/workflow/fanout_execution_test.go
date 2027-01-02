@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,7 @@ func TestPlannedFanoutDoesNotAdvancePastMissingOrPartialWork(t *testing.T) {
 	run, err := startRun(ctx, mgr, "sess-1", "security-survey", "2.0.1")
 	testutil.FailErr(t, "start run", err)
 	run.CurrentPhase = "execute"
-	testutil.FailErr(t, "set execution phase", mgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "set execution phase", runstatetest.Save(ctx, mgr.Store, run))
 	plan := runstate.FanoutPlan{Phase: "execute", MaxAttempts: 2, Legs: []runstate.FanoutPlanLeg{{ID: "leg-1", AgentType: "security-reviewer", Prompt: "first"}, {ID: "leg-2", AgentType: "security-reviewer", Prompt: "second"}}}
 	testutil.FailErr(t, "stamp plan", mgr.Store.State.UpdateVars(ctx, run, dir, runstate.StampFanoutPlan(nil, plan)))
 	var tasks []api.WorkerTask
@@ -33,7 +34,8 @@ func TestPlannedFanoutDoesNotAdvancePastMissingOrPartialWork(t *testing.T) {
 	mgr.Verdicts.Questions.WorkerTasks = workflowTaskQuery1
 	mgr.Verdicts.WorkerTasks = workflowTaskQuery1
 	first := api.WorkerTask{ID: "one", AgentType: "security-reviewer", ParentSessionID: "sess-1", CreatedAt: time.Unix(1, 0)}
-	testutil.FailErr(t, "bind first leg", mgr.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}}, "leg-1", &first))
+	_, err = mgr.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}}, "leg-1", &first)
+	testutil.FailErr(t, "bind first leg", err)
 	if first.WorkflowRunID != run.ID || first.WorkflowPhase != "execute" {
 		t.Fatalf("task binding=%#v", first)
 	}
@@ -99,7 +101,7 @@ func TestPlannedFanoutRecoveryRequiresCompleteReadableLedger(t *testing.T) {
 	run, err := startRun(ctx, mgr, "sess-1", "security-survey", "2.0.1")
 	testutil.FailErr(t, "start recovery run", err)
 	run.CurrentPhase = "execute"
-	testutil.FailErr(t, "enter execution", mgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "enter execution", runstatetest.Save(ctx, mgr.Store, run))
 	plan := runstate.FanoutPlan{Phase: "execute", MaxAttempts: 2, Legs: []runstate.FanoutPlanLeg{{ID: "leg-1", AgentType: "security-reviewer", Prompt: "Review the boundary"}}}
 	testutil.FailErr(t, "retain plan", mgr.Store.State.UpdateVars(ctx, run, dir, runstate.StampFanoutPlan(nil, plan)))
 	before, err := mgr.Store.Runs.Get(ctx, run.ID)

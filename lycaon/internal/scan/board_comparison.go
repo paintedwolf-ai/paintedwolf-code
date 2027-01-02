@@ -10,27 +10,22 @@ import (
 
 // refreshBoardComparisons publishes comparisons alongside the assessment change.
 func refreshBoardComparisons(ctx context.Context, q *db.Queries, series *SeriesStore, scanID string) error {
-	paths, err := q.ScanAssessmentCanonicalPaths(ctx, scanID)
+	scopes, err := q.ScanAssessmentScopes(ctx, scanID)
 	if err != nil {
 		return err
 	}
-	if len(paths) == 0 {
-		rows, err := q.ScanMetadata(ctx, []string{scanID})
-		if err != nil || len(rows) == 0 {
-			return err
-		}
-		paths = []string{rows[0].CanonicalPath}
-	}
-	for _, canonicalPath := range paths {
-		if err := refreshBoardComparisonsForPath(ctx, q, series, canonicalPath); err != nil {
+	for _, scope := range scopes {
+		if err := refreshBoardComparisonsForPath(ctx, q, series, db.BoardAssessmentCandidatesParams{
+			CanonicalPath: scope.CanonicalPath, AllowedPathsJson: scope.AllowedPathsJson,
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *SeriesStore, canonicalPath string) error {
-	assessments, err := q.ComparisonAssessmentCandidates(ctx, canonicalPath)
+func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *SeriesStore, scope db.BoardAssessmentCandidatesParams) error {
+	assessments, err := q.BoardAssessmentCandidates(ctx, scope)
 	if err != nil {
 		return err
 	}
@@ -49,18 +44,29 @@ func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *
 			return err
 		}
 		members := make([]api.CodeScan, 0, len(rows))
+		damagedAssessment := false
 		for _, row := range rows {
 			member, err := scanMetadata(row)
+			if db.IsDamaged(err) {
+				damagedAssessment = true
+				break
+			}
 			if err != nil {
 				return err
 			}
 			members = append(members, member)
+		}
+		if damagedAssessment {
+			continue
 		}
 		var required []string
 		if err := json.Unmarshal([]byte(assessment.RequiredScannersJson), &required); err != nil {
 			return err
 		}
 		isComplete, _, err := assessmentEstablishesAuthority(ctx, q, series, assessment.ID, required, members)
+		if db.IsDamaged(err) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -76,14 +82,14 @@ func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *
 			if previous.CanonicalPath != current.CanonicalPath || previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
 				continue
 			}
-			if _, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID}); err == nil {
-				continue
-			} else if !db.IsNoRows(err) {
+			_, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID})
+			if db.IsNoRows(err) {
+				_, err = comparisonProjection(ctx, q, &previous, &current)
+			}
+			if err != nil {
 				return err
 			}
-			if _, err := comparisonProjection(ctx, q, &previous, &current); err != nil {
-				return err
-			}
+			break
 		}
 	}
 	return nil

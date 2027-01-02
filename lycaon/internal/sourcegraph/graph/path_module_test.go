@@ -42,7 +42,7 @@ func newLangFixture(entries map[string]struct{ lang, src string }) *langFixture 
 
 func (f *langFixture) Identity() Identity { return f.id }
 
-func (f *langFixture) Files(context.Context) ([]File, error) {
+func (f *langFixture) Files(context.Context, Reads) ([]File, error) {
 	if !f.allowFiles {
 		return nil, fmt.Errorf("unexpected full Files call")
 	}
@@ -68,15 +68,28 @@ func (f *langFixture) PythonPackageMarker(_ context.Context, dir string) (Packag
 	return PackageMarkerAbsent, nil
 }
 
-func (f *langFixture) FilesAt(_ context.Context, target string) ([]File, error) {
-	f.opened = append(f.opened, target)
-	if f.partialAt[target] {
-		return nil, ErrInventoryPartial
+func (f *langFixture) FilesAt(_ context.Context, _ Reads, targets ...string) ([]File, error) {
+	var out []File
+	var partial bool
+	for _, target := range targets {
+		f.opened = append(f.opened, target)
+		if f.partialAt[target] {
+			partial = true
+			continue
+		}
+		if file, ok := f.files[target]; ok {
+			out = append(out, file)
+		}
 	}
-	if file, ok := f.files[target]; ok {
-		return []File{file}, nil
+	if partial {
+		return out, ErrInventoryPartial
 	}
-	return nil, nil
+	return out, nil
+}
+
+func (f *langFixture) Lists(path string) bool {
+	_, ok := f.files[path]
+	return ok
 }
 
 func (f *langFixture) Read(_ context.Context, file File) ([]byte, error) {
@@ -577,37 +590,6 @@ func TestUnknownPackageMarkerExcludedAcrossAllLoadPathsAndThreshold(t *testing.T
 				if defs := definitionsForPath(wideSnap.Tables["definitions"], p); len(defs) == 0 {
 					t.Fatalf("wide Load dropped unaffected file %s", p)
 				}
-			}
-
-			// 4. LoadCallee
-			calleeSrc := NewSourceWithBudget(c, newView(), callDeclParser{}, c.memory.external)
-			defer calleeSrc.Close()
-			for _, guessed := range []string{"src.pkg.core.f", "pkg.core.f"} {
-				calleeSnap, err := calleeSrc.LoadCallee(t.Context(), []string{"calls"}, guessed)
-				if err != nil {
-					t.Fatalf("LoadCallee(%q): %v", guessed, err)
-				}
-				for _, row := range calleeSnap.Tables["calls"] {
-					if row[2] == "src/pkg/core.py" {
-						t.Fatalf("LoadCallee(%q) emitted call for unknown-package file: %v", guessed, row)
-					}
-				}
-				if !hasPartialDiag(calleeSnap.Tables["diagnostics"], "calls", "src/pkg/core.py") {
-					t.Fatalf("LoadCallee(%q) diagnostics = %v, want inventory_partial for src/pkg/core.py", guessed, calleeSnap.Tables["diagnostics"])
-				}
-			}
-			okCalleeSnap, err := calleeSrc.LoadCallee(t.Context(), []string{"calls"}, "unaffected.m00.f")
-			if err != nil {
-				t.Fatalf("LoadCallee(unaffected.m00.f): %v", err)
-			}
-			foundUnaffectedCall := false
-			for _, row := range okCalleeSnap.Tables["calls"] {
-				if row[2] == "unaffected/m00.py" && row[callCallee] == "unaffected.m00.f" {
-					foundUnaffectedCall = true
-				}
-			}
-			if !foundUnaffectedCall {
-				t.Fatalf("LoadCallee(unaffected.m00.f) calls = %v, want call from unaffected/m00.py", okCalleeSnap.Tables["calls"])
 			}
 		})
 	}

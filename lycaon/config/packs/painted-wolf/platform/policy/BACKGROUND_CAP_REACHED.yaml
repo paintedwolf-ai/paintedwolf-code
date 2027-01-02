@@ -21,6 +21,5 @@ x-paintedwolf-scenarios:
     vars:
       background_limit: 4
       live_command_handles: [running-command]
-      can_command_stop: true
       profile: implement
       tool: command

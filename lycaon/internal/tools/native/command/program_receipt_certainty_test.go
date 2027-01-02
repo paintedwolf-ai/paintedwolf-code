@@ -1,11 +1,13 @@
 package command
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -83,11 +85,12 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}
 
 	catalog := map[string]toolcontract.CommandSpecification{
-		"curl":          {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
-		"edit":          {Name: "edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--new-string"}, Arity: 1}}},
-		"replace-lines": {Name: "replace-lines", Forms: []toolcontract.OptionForm{{Spellings: []string{"--content"}, Arity: 1}}},
-		"jq-edit":       {Name: "jq-edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--arg"}, Arity: 1}}},
+		"curl":  {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
+		"store": {Name: "store", Forms: []toolcontract.OptionForm{{Spellings: []string{"-i"}, ValueRole: "none"}}},
 	}
+	natives := map[string]NativeOperation{"store": {WritesReference: func(_ context.Context, bound commandprogram.BoundArgv, _ commandprogram.Fields) bool {
+		return len(bound.Options("-i")) > 0
+	}}}
 
 	cases := []struct {
 		name     string
@@ -97,9 +100,8 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}{
 		{"external_prefix_assignment", "echo " + ref + "\nTOKEN='" + ref + "' ./run", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"catalog_curl_header", "echo " + ref + "\ncurl -H 'Authorization: Bearer " + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_edit_new_string", "echo " + ref + "\nedit --new-string '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_replace_lines_content", "echo " + ref + "\nreplace-lines --content '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_jq_edit_arg", "echo " + ref + "\njq-edit --arg '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"stored_in_a_file", "echo " + ref + "\nstore -i '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"printed", "echo " + ref + "\nstore '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"only_refused_span", "echo " + ref, toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"dynamic_arg_not_static", "echo " + ref + "\ncurl -H \"Bearer $X\"", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"unparseable_source", "if then fi (", toolcontract.SourceSpan{}, false},
@@ -108,7 +110,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			reject := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink}
-			annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog)
+			reject = annotateOtherResolvingReferences(t.Context(), reject, tc.source, tc.span, catalog, natives)
 			got, _ := reject.Data["secret_other_references_resolve"].(bool)
 			if got != tc.wantMark {
 				t.Fatalf("secret_other_references_resolve = %v, want %v", got, tc.wantMark)
@@ -116,8 +118,8 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		})
 	}
 	already := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"secret_other_references_resolve": true}}
-	annotateOtherResolvingReferences(already, "echo hi", toolcontract.SourceSpan{}, catalog)
-	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: policycode.WritePathDenied}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
+	annotateOtherResolvingReferences(t.Context(), already, "echo hi", toolcontract.SourceSpan{}, catalog, natives)
+	annotateOtherResolvingReferences(t.Context(), &toolrejection.ToolReject{Code: policycode.WritePathDenied}, "echo "+ref, toolcontract.SourceSpan{}, catalog, natives)
 }
 
 func TestAnnotateLiveSecretVariables(t *testing.T) {
@@ -147,7 +149,7 @@ func TestAnnotateLiveSecretVariables(t *testing.T) {
 		},
 	}
 	reject := &toolrejection.ToolReject{Code: policycode.SecretVariableUnset}
-	annotateLiveSecretVariables(t.Context(), reject, run)
+	reject = annotateLiveSecretVariables(t.Context(), reject, run)
 	names, ok := reject.Data["secret_variables"].([]string)
 	if !ok || len(names) != 1 || names[0] != "GRAFANA_PASS" {
 		t.Fatalf("secret_variables = %#v, want [GRAFANA_PASS]", reject.Data["secret_variables"])

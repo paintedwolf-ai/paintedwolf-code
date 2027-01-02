@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // BypassApprovalGate asks nothing. The same switch drops confinement
@@ -20,12 +21,20 @@ func (BypassApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.
 	return &hitl.ApprovalResult{}, nil
 }
 
-func (BypassApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+// RulesForPath returns nothing under bypass.
+func (BypassApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
 }
 
-func (BypassApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+// ReadHolds holds nothing.
+func (BypassApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
+
+func (BypassApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
+}
+
+func (BypassApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (BypassApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
@@ -42,6 +51,14 @@ func (BypassApprovalGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
 
 // PathGrants returns nothing under bypass.
 func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return nil }
+
+// PathRules is empty: the switch turns the person's rules off with the gate.
+func (BypassApprovalGate) PathRules(context.Context, hitl.ActionScope) []pathrule.Rule { return nil }
+
+// ClosedPersonalPlaces is empty: nothing asks.
+func (BypassApprovalGate) ClosedPersonalPlaces(context.Context, hitl.ActionScope) []string {
+	return nil
+}
 
 // PortGrants returns nothing under bypass.
 func (BypassApprovalGate) PortGrants(string, string) []hitl.LocalPort { return nil }
@@ -85,8 +102,6 @@ func (BypassApprovalGate) HasOnceGrant(string) bool { return false }
 func (BypassApprovalGate) ConsumeOnceGrant(string, func(hitl.ApprovalGrant) error) (hitl.ApprovalGrant, bool, error) {
 	return hitl.ApprovalGrant{}, false, nil
 }
-
-func (BypassApprovalGate) RevokeOnceGrantByKey(string) bool { return false }
 
 func (BypassApprovalGate) ControlPlanePermit(confine.ControlPlaneInvocation, confine.ControlPlaneAccessBinding, string) *confine.ControlPlanePermit {
 	return nil

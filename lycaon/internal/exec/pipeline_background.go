@@ -2,7 +2,6 @@ package exec
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os/exec"
 	"sync"
@@ -60,20 +59,10 @@ func StartPipelineAsync(
 		return nil, err
 	}
 
-	redirect, err := openRedirectFiles(opts.Redirect)
-	if err != nil {
-		cancel()
-		if closeStdin != nil {
-			closeStdin()
-		}
-		return nil, err
-	}
-
 	// The first group starts before the handle is returned, so a launch failure
 	// reaches the caller as an error instead of an immediate completion.
-	run := newSequenceRun(stages, opts, newCallStreams(opts, stdout, stderr, redirect), stdinReader, PipelineWaitDelay)
+	run := newSequenceRun(stages, opts, newCallStreams(opts, stdout, stderr), stdinReader, PipelineWaitDelay)
 	if err := run.start(runCtx); err != nil {
-		redirect.close()
 		if closeStdin != nil {
 			closeStdin()
 		}
@@ -90,14 +79,13 @@ func StartPipelineAsync(
 		opts.Started(async.ServedPID())
 	}
 	owned = false
-	go func() { defer lease.Release(); async.wait(runCtx, opts, closeStdin, redirect) }()
+	go func() { defer lease.Release(); async.wait(runCtx, opts, closeStdin) }()
 	return async, nil
 }
 
-func (a *AsyncPipeline) wait(runCtx context.Context, opts ExecOpts, closeStdin func(), redirect redirectFiles) {
+func (a *AsyncPipeline) wait(runCtx context.Context, opts ExecOpts, closeStdin func()) {
 	defer a.complete()
 	defer a.cancel()
-	defer redirect.close()
 	if closeStdin != nil {
 		defer closeStdin()
 	}
@@ -108,10 +96,6 @@ func (a *AsyncPipeline) wait(runCtx context.Context, opts ExecOpts, closeStdin f
 	}
 	a.run.drive(runCtx)
 	a.result, a.err = a.run.finalize(nil, false, maxOut)
-	// The commit outlives the run deadline so output written before it still lands.
-	if err := redirect.commit(context.WithoutCancel(runCtx)); err != nil {
-		a.err = fmt.Errorf("%w: %w", ErrRedirectCommit, err)
-	}
 }
 
 // Kill terminates the running tree, SIGKILL after TerminateGrace, and stops

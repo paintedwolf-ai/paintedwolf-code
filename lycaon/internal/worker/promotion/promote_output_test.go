@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -20,10 +21,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,15 +37,14 @@ func TestPreviewForSessionHunksOmitsFullBodies(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary-changed\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-hunks",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-hunks",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -83,16 +83,15 @@ func TestPreviewForSessionIncludesOverlayIntent(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-intent",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "base\n"}}),
-		Status:                api.WorkerStatusComplete,
-		Result:                &api.WorkerResult{Summary: "Add who/uname builtins"},
+		ID:              "job-intent",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "base\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
+		Result:          &api.WorkerResult{Summary: "Add who/uname builtins"},
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -118,15 +117,14 @@ func TestPreviewForSessionFullIncludesBodies(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary-changed\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-full",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-full",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -145,13 +143,17 @@ func TestPreviewForSessionFullIncludesBodies(t *testing.T) {
 }
 
 type rejectReleaseFixture struct {
-	database *db.Store
-	store    *worker.SQLStore
-	records  *workerrecords.Store
-	closure  *progressclosure.Service
-	merge    *worker.MergeService
-	coord    workerrecords.Actor
-	workerID string
+	database     *db.Store
+	store        *worker.SQLStore
+	records      *workerrecords.Store
+	closure      *progressclosure.Service
+	merge        *worker.MergeService
+	coord        workerrecords.Actor
+	workerID     string
+	cpStore      *checkpoint.Store
+	cpStoreDir   string
+	lastByWorker map[string]string
+	cpByJob      map[string]string
 }
 
 func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
@@ -160,32 +162,36 @@ func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
 	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertWorkflowRun(t, database, "run-coord", "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", t.TempDir())
-	progStore := progress.NewSQLStore(database, sessionstore.NewSQL(database))
-	_, err := progStore.Apply(t.Context(), "coord", progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Deliver"}},
-	}, progress.ApplyOptions{})
+	progStore := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
+	_, err := progStore.Apply(t.Context(), "coord", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Deliver"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "seed progress row", err)
 
 	services := worker.NewSQLServices(database, 1)
 	records := workerrecords.New(database)
 	closure := progressclosure.New(records)
-	closure.SetProgress(progStore)
-	closure.SetNames(records)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	cpStoreDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(testbaseline.DataDir(t, database)), "checkpoints")
+	cpStore, err := checkpoint.NewStore(cpStoreDir)
+	testutil.FailErr(t, "open checkpoint store", err)
 	f := &rejectReleaseFixture{
 		database: database,
 		store:    worker.NewSQLStore(database),
 		records:  records,
 		closure:  closure,
 		merge: &worker.MergeService{
-			Queue:     services.Tasks,
-			Branches:  services.Queue.Branches,
-			Store:     services.Promotions,
-			Sessions:  services.Tasks,
-			DataDir:   t.TempDir(),
-			Accounted: closure.Release,
+			Queue:    services.Tasks,
+			Branches: services.Queue.Branches,
+			Store:    services.Promotions,
+			Sessions: services.Tasks,
+			DataDir:  t.TempDir(),
 		},
-		coord: coord,
+		coord:        coord,
+		cpStore:      cpStore,
+		cpStoreDir:   cpStoreDir,
+		lastByWorker: map[string]string{},
+		cpByJob:      map[string]string{},
 	}
 	f.workerID = f.createWorker(t, "surveyor", "child", workerrecords.ScopeWrite)
 	return f
@@ -205,7 +211,7 @@ func (f *rejectReleaseFixture) createWorker(t *testing.T, name, childSession, sc
 	return w.WorkerID
 }
 
-func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession, jobID, checkpoint, baseOverlayID string) {
+func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession, jobID, cpID, baseOverlayID string) {
 	t.Helper()
 	var scope *api.TaskScope
 	if baseOverlayID != "" {
@@ -225,6 +231,27 @@ func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession
 	if err != nil || !bound {
 		t.Fatalf("bind workspace %s: bound=%v err=%v", jobID, bound, err)
 	}
+	if cpID != "" {
+		var parents []string
+		if prev := f.lastByWorker[workerID]; prev != "" {
+			parents = append(parents, prev)
+		} else if baseOverlayID != "" {
+			if baseCP := f.cpByJob[baseOverlayID]; baseCP != "" {
+				parents = append(parents, baseCP)
+			}
+		}
+		testutil.FailErr(t, "publish checkpoint "+cpID, f.cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
+			FormatVersion: checkpoint.FormatVersion, CheckpointID: cpID, WorkerID: workerID,
+			ParentCheckpoints: parents,
+		}, nil))
+		testutil.FailErr(t, "write job meta "+jobID, workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
+			Roots:                     []workspace.JobMetaRoot{{ID: "root", Path: t.TempDir(), Label: "root", IsPrimary: true}},
+			CheckpointStoreDir:        f.cpStoreDir,
+			LastPublishedCheckpointID: cpID,
+		}))
+		f.lastByWorker[workerID] = cpID
+		f.cpByJob[jobID] = cpID
+	}
 	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 	now := timelayout.Format(time.Now().UTC())
 	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'pending', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
@@ -232,21 +259,20 @@ func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession
 	_, err = f.database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result "+jobID, err)
 	n, err := db.New(f.database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(now), CheckpointID: checkpoint, JobID: jobID,
+		SettledAt: db.NullString(now), CheckpointID: cpID, JobID: jobID,
 	})
 	if err != nil || n != 1 {
 		t.Fatalf("settle round %s: n=%d err=%v", jobID, n, err)
 	}
+	owedtest.Owe(t, f.database, jobID)
 }
 
-func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
+func TestRejectingAResultEndsTheWaitForLaterRounds(t *testing.T) {
 	t.Run("two_rounds_on_one_worker", func(t *testing.T) {
 		f := newRejectReleaseFixture(t)
 		f.deliverRound(t, f.workerID, "child", "job-1", "checkpoint-1", "")
 		f.deliverRound(t, f.workerID, "child", "job-2", "checkpoint-2", "")
-		f.closure.Arm(t.Context(), "coord", "job-1")
-		f.closure.Arm(t.Context(), "coord", "job-2")
-		if got := f.closure.UnaccountedResults("coord"); len(got) != 2 {
+		if got := owedtest.Waiting(t, f.closure, "coord"); len(got) != 2 {
 			t.Fatalf("unaccounted results before reject = %+v, want 2", got)
 		}
 
@@ -255,61 +281,26 @@ func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
 		if len(out.Later) != 1 || out.Later[0] != "job-2" {
 			t.Fatalf("later rounds rejected = %v, want [job-2]", out.Later)
 		}
-		if got := f.closure.UnaccountedResults("coord"); len(got) != 0 {
+		if got := owedtest.Waiting(t, f.closure, "coord"); len(got) != 0 {
 			t.Fatalf("unaccounted results after reject = %+v, want empty", got)
-		}
-		baseline, armed := f.closure.Baseline("coord")
-		if armed {
-			t.Fatalf("closure remained armed after rejecting both rounds: %+v", baseline)
-		}
-
-		pipeline := oartest.NewCoordinatorGuardPipeline(t)
-		if pipeline == nil {
-			t.Fatal("stock progress guard rules failed to load")
-		}
-		facts := oar.NewGuardContext()
-		guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "coord"}, 1, "instruct_worker", baseline, armed, facts)
-		res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
-		testutil.FailErr(t, "evaluate guard after reject", err)
-		if res != nil && res.Decision != nil {
-			t.Fatalf("guard blocked start after rejecting both rounds: %s", res.Decision.Code)
 		}
 	})
 
-	t.Run("orphaned_child_stays_latched", func(t *testing.T) {
+	t.Run("orphaned_child_is_still_waited_for", func(t *testing.T) {
 		f := newRejectReleaseFixture(t)
 		f.deliverRound(t, f.workerID, "child", "job-1", "checkpoint-1", "")
 		f.deliverRound(t, f.workerID, "child", "job-2", "checkpoint-2", "")
 		stackedID := f.createWorker(t, "stacked", "child-stacked", workerrecords.ScopeWrite)
 		f.deliverRound(t, stackedID, "child-stacked", "job-child", "checkpoint-child", "job-1")
 
-		f.closure.Arm(t.Context(), "coord", "job-1")
-		f.closure.Arm(t.Context(), "coord", "job-2")
-		f.closure.Arm(t.Context(), "coord", "job-child")
-
 		out, err := f.merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
 		testutil.FailErr(t, "reject with stacked child", err)
 		if len(out.Later) != 1 || out.Later[0] != "job-2" || len(out.Orphaned) != 1 || out.Orphaned[0] != "job-child" {
 			t.Fatalf("reject outcome = %+v, want later=[job-2] orphaned=[job-child]", out)
 		}
-		got := f.closure.UnaccountedResults("coord")
+		got := owedtest.Waiting(t, f.closure, "coord")
 		if len(got) != 1 || got[0].Handle != "result-job-child" {
 			t.Fatalf("unaccounted results after reject = %+v, want only result-job-child", got)
-		}
-		baseline, armed := f.closure.Baseline("coord")
-		if !armed {
-			t.Fatal("orphaned child was released despite having no durable accounting")
-		}
-		pipeline := oartest.NewCoordinatorGuardPipeline(t)
-		if pipeline == nil {
-			t.Fatal("stock progress guard rules failed to load")
-		}
-		facts := oar.NewGuardContext()
-		guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "coord"}, 1, "instruct_worker", baseline, armed, facts)
-		res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
-		testutil.FailErr(t, "evaluate guard with orphaned child", err)
-		if res == nil || res.Decision == nil || res.Decision.Code != policycode.ProgressReconciliationRequired {
-			t.Fatalf("guard decision with orphaned child = %+v, want %s", res, policycode.ProgressReconciliationRequired)
 		}
 	})
 }

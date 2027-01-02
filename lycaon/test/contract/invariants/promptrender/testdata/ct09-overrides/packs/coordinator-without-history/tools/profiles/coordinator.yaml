@@ -1,0 +1,13 @@
+id: coordinator
+description: Coordinator tools without a way to query the records
+command_effects: [read_only]
+record_write_operations:
+  - workers.insert
+  - plan.insert
+  - plan.update
+  - plan.remove
+  - plan_checks.insert
+  - result_acknowledgements.insert
+tools:
+  web_search: sticky
+  fetch_url: sticky

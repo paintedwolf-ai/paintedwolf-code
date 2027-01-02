@@ -21,10 +21,14 @@ type findingDelta struct {
 	Introduced     []api.SecurityFinding
 	Fixed          []api.SecurityFinding
 	Persisted      int
+	// Unread are the files for which the scan leaves open whether a base
+	// finding is still there. Such a finding is in none of the above.
+	Unread []string
 }
 
-// compareWithBase keeps historical availability separate from current coverage.
-func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, result *scanoutput.Result) *findingDelta {
+// compareWithBase counts a base finding as fixed only where the scan proves it
+// gone, as the ledger does.
+func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, result *scanoutput.Result, absence scanbase.Absence) *findingDelta {
 	if job == nil || result == nil || job.TargetKind != api.ScanTargetPaths || r.Snapshots == nil || !explicitTargets(contract) {
 		return nil
 	}
@@ -32,7 +36,7 @@ func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contrac
 	if err != nil || baseID == "" {
 		return nil
 	}
-	if len(result.Warnings) > 0 {
+	if absence.Empty() {
 		r.recordUnavailableDelta(ctx, job, baseID, "current_scan_incomplete", nil)
 		return nil
 	}
@@ -47,7 +51,7 @@ func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contrac
 	}
 	var baseFindings []api.SecurityFinding
 	if err == nil {
-		baseFindings, err = r.baseFindings(ctx, job, targets)
+		baseFindings, err = r.baseFindings(ctx, job, contract, targets)
 	}
 	if err != nil {
 		var unavailable *baseComparisonUnavailable
@@ -59,11 +63,12 @@ func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contrac
 		}
 		return nil
 	}
-	delta := diffFindings(baseFindings, result.Findings)
+	delta := diffFindings(baseFindings, result.Findings, absence)
 	delta.BaseSnapshotID = baseID
 	r.recordDelta(ctx, job, api.ScanDelta{
 		BaseSnapshotID: baseID, Status: "complete",
-		Counts: &api.ScanDeltaCounts{Introduced: len(delta.Introduced), Fixed: len(delta.Fixed), Persisted: delta.Persisted},
+		Counts:           &api.ScanDeltaCounts{Introduced: len(delta.Introduced), Fixed: len(delta.Fixed), Persisted: delta.Persisted},
+		UnavailablePaths: delta.Unread,
 	})
 	return delta
 }
@@ -106,15 +111,16 @@ func baseTargets(ctx context.Context, store *sourcesnapshot.Store, base sourcesn
 
 // cacheCurrentFindings retains results while their verified source versions exist.
 func (r *Runner) cacheCurrentFindings(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, result *scanoutput.Result) {
-	if r.Snapshots == nil || !explicitTargets(contract) || job.ExecutionFingerprint == "" || job.SourceCaptureQuality != string(sourcesnapshot.CaptureExact) {
+	fingerprint := fileCacheKey(job, contract)
+	if r.Snapshots == nil || !explicitTargets(contract) || fingerprint == "" || job.SourceCaptureQuality != string(sourcesnapshot.CaptureExact) {
 		return
 	}
-	if err := r.cacheSnapshotFindings(ctx, job, fileFindingCache(result)); err != nil {
+	if err := r.cacheSnapshotFindings(ctx, job, fingerprint, fileFindingCache(result)); err != nil {
 		slog.WarnContext(ctx, "cache current scan findings", "scan_id", job.ID, "error", err)
 	}
 }
 
-func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, cached map[string][]api.SecurityFinding) error {
+func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, fingerprint string, cached map[string][]api.SecurityFinding) error {
 	if len(cached) == 0 {
 		return nil
 	}
@@ -123,7 +129,7 @@ func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, c
 		return err
 	}
 	root := snapshotRoot(snapshot, job.CanonicalPath)
-	writer := fileFindingCacheWriter{runner: r, fingerprint: job.ExecutionFingerprint, cached: cached}
+	writer := fileFindingCacheWriter{runner: r, fingerprint: fingerprint, cached: cached}
 	// A one-file delta reads one manifest entry, even in a repository with millions.
 	for rel := range cached {
 		entry, found, err := r.Snapshots.Lookup(ctx, job.SourceSnapshotID, root, rel)
@@ -140,18 +146,9 @@ func (r *Runner) cacheSnapshotFindings(ctx context.Context, job *api.CodeScan, c
 }
 
 func cacheableResultPaths(result *scanoutput.Result) map[string]bool {
-	eligible := make(map[string]bool)
-	if result == nil {
-		return eligible
-	}
-	for _, rel := range result.ScannedPaths {
-		eligible[rel] = true
-	}
-	for _, warning := range result.Warnings {
-		if warning.File == "" {
-			return nil
-		}
-		delete(eligible, warning.File)
+	eligible := result.ReadFiles()
+	if len(eligible) == 0 {
+		return nil
 	}
 	for _, finding := range result.Findings {
 		if _, single := singleFile(finding); single {
@@ -241,7 +238,7 @@ func singleFile(finding api.SecurityFinding) (string, bool) {
 }
 
 // diffFindings matches identity first, then rule, file, and message to absorb line movement.
-func diffFindings(base, current []api.SecurityFinding) *findingDelta {
+func diffFindings(base, current []api.SecurityFinding, absence scanbase.Absence) *findingDelta {
 	out := &findingDelta{}
 	baseByID := make(map[string]int, len(base))
 	for i, finding := range base {
@@ -275,10 +272,15 @@ func diffFindings(base, current []api.SecurityFinding) *findingDelta {
 		out.Introduced = append(out.Introduced, finding)
 	}
 	for i, finding := range base {
-		if !matchedBase[i] {
+		switch {
+		case matchedBase[i]:
+		case absence.Proves(finding):
 			out.Fixed = append(out.Fixed, finding)
+		default:
+			out.Unread = append(out.Unread, absence.Unread(finding)...)
 		}
 	}
+	out.Unread = scanbase.UniqueSortedStrings(out.Unread)
 	return out
 }
 
@@ -288,23 +290,26 @@ func findingShape(finding api.SecurityFinding) string {
 	return strings.Join([]string{strings.TrimSpace(finding.RuleID), file, strings.TrimSpace(finding.Message)}, "\x00")
 }
 
-func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, baseDelta *findingDelta) {
-	if job == nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" {
+// recordFindingHistoryWithBase records ledger transitions for completed scans. A
+// worker's own copy has no history.
+func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, result *scanoutput.Result, worker *scanbase.WorkerSource, baseDelta *findingDelta) {
+	if job == nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" || worker != nil {
 		return
 	}
 	if err := r.ignores.InvalidateIgnoreDigest(ctx, job.CanonicalPath); err != nil {
 		slog.WarnContext(ctx, "invalidate scan decisions", "scan_id", job.ID, "error", err)
 	}
-	introduced, fixed, ok := r.findingHistoryDelta(ctx, job)
-	if !ok {
+	history, err := r.findingHistory(ctx, job, scanbase.AbsenceOf(job, job.CoverageStatus, filesReadInFull(job, result)))
+	if err != nil {
+		slog.WarnContext(ctx, "compare finding history", "scan_id", job.ID, "error", err)
 		return
 	}
-	if err := r.findings.RecordFindingEvents(ctx, job, introduced, fixed, time.Now().UTC()); err != nil {
+	if err := r.findings.RecordFindingHistory(ctx, job, history, time.Now().UTC()); err != nil {
 		slog.WarnContext(ctx, "record finding history", "scan_id", job.ID, "error", err)
 		return
 	}
-	if r.OnDelta != nil && (len(introduced) > 0 || len(fixed) > 0) {
-		r.OnDelta(ctx, *job, partitionDeltaAttribution(introduced, fixed, baseDelta))
+	if r.OnDelta != nil && (len(history.Introduced) > 0 || len(history.Fixed) > 0) {
+		r.OnDelta(ctx, *job, partitionDeltaAttribution(history.Introduced, history.Fixed, baseDelta))
 	}
 }
 
@@ -338,27 +343,69 @@ func partitionDeltaAttribution(introduced, fixed []api.SecurityFinding, baseDelt
 	return out
 }
 
-// Ledger presence determines transitions independently of snapshot reuse.
-func (r *Runner) findingHistoryDelta(ctx context.Context, job *api.CodeScan) (introduced, fixed []api.SecurityFinding, ok bool) {
+// filesReadInFull includes deleted files, which hold nothing any more. A
+// capture that is not exact cannot say which bytes were read.
+func filesReadInFull(job *api.CodeScan, result *scanoutput.Result) map[string]bool {
+	if job.SourceCaptureQuality != string(sourcesnapshot.CaptureExact) {
+		return nil
+	}
+	files := result.ReadFiles()
+	if files == nil {
+		files = make(map[string]bool, len(job.DeletedPaths))
+	}
+	for _, path := range job.DeletedPaths {
+		files[path] = true
+	}
+	return files
+}
+
+// findingHistory sorts one scan's findings against the ledger. Ledger presence
+// determines transitions independently of snapshot reuse.
+func (r *Runner) findingHistory(ctx context.Context, job *api.CodeScan, absence scanbase.Absence) (scanbase.FindingHistory, error) {
+	var history scanbase.FindingHistory
 	open, err := r.findings.OpenFindings(ctx, job.CanonicalPath, job.ScannerID)
 	if err != nil {
-		slog.WarnContext(ctx, "read open findings", "scan_id", job.ID, "error", err)
-		return nil, nil, false
+		return history, err
+	}
+	absent, err := r.findings.AbsentFindings(ctx, job.CanonicalPath, job.ScannerID)
+	if err != nil {
+		return history, err
 	}
 	scope := findingHistoryScope(job)
-	introduced, fixed = diffAgainstOpen(open, job.Findings, scope)
+	appeared, missing := diffAgainstOpen(open, job.Findings, scope)
+	for _, finding := range appeared {
+		if before, ok := absent[scanbase.FindingIdentity(finding)]; ok && !before.Proven {
+			history.Returned = append(history.Returned, finding)
+		} else {
+			history.Introduced = append(history.Introduced, finding)
+		}
+	}
 	if job.TargetKind != api.ScanTargetFull && len(scope) == 0 {
-		return introduced, nil, true
+		return history, nil
 	}
-	unconfirmed, err := r.findings.FindingsNeedingConfirmation(ctx, job)
-	if err != nil {
-		slog.WarnContext(ctx, "read unconfirmed findings", "scan_id", job.ID, "error", err)
-		return nil, nil, false
+	for _, finding := range missing {
+		if absence.Proves(finding) {
+			history.Fixed = append(history.Fixed, finding)
+		} else {
+			history.Unseen = append(history.Unseen, finding)
+		}
 	}
-	_, confirmed := diffAgainstOpen(unconfirmed, job.Findings, scope)
-	fixed = append(fixed, confirmed...)
-	scanbase.SortFindingsByIdentity(fixed)
-	return introduced, fixed, true
+	unsettled := make(map[string]api.SecurityFinding)
+	for id, before := range absent {
+		if before.Unsettled(job) && absence.Proves(before.Finding) {
+			unsettled[id] = before.Finding
+		}
+	}
+	_, settled := diffAgainstOpen(unsettled, job.Findings, scope)
+	for _, finding := range settled {
+		if absent[scanbase.FindingIdentity(finding)].Proven {
+			history.Confirmed = append(history.Confirmed, finding)
+		} else {
+			history.Fixed = append(history.Fixed, finding)
+		}
+	}
+	scanbase.SortFindingsByIdentity(history.Fixed)
+	return history, nil
 }
 
 // findingHistoryScope limits absence confirmation to scanned and deleted paths.
@@ -369,8 +416,8 @@ func findingHistoryScope(job *api.CodeScan) []string {
 	return scanbase.NormalizeScanPaths(append(append([]string(nil), job.TargetPaths...), job.DeletedPaths...))
 }
 
-// diffAgainstOpen marks missing findings fixed only within the scanned scope.
-func diffAgainstOpen(open map[string]api.SecurityFinding, current []api.SecurityFinding, scope []string) (introduced, fixed []api.SecurityFinding) {
+// diffAgainstOpen names missing findings only within the scanned scope.
+func diffAgainstOpen(open map[string]api.SecurityFinding, current []api.SecurityFinding, scope []string) (introduced, missing []api.SecurityFinding) {
 	seen := make(map[string]bool, len(current))
 	introduced = make([]api.SecurityFinding, 0, len(current))
 	for _, finding := range current {
@@ -380,7 +427,7 @@ func diffAgainstOpen(open map[string]api.SecurityFinding, current []api.Security
 			introduced = append(introduced, finding)
 		}
 	}
-	fixed = make([]api.SecurityFinding, 0)
+	missing = make([]api.SecurityFinding, 0)
 	for id, finding := range open {
 		if seen[id] {
 			continue
@@ -388,8 +435,8 @@ func diffAgainstOpen(open map[string]api.SecurityFinding, current []api.Security
 		if len(scope) > 0 && !scanbase.FindingTouchesPaths(finding, scope) {
 			continue
 		}
-		fixed = append(fixed, finding)
+		missing = append(missing, finding)
 	}
-	scanbase.SortFindingsByIdentity(fixed)
-	return introduced, fixed
+	scanbase.SortFindingsByIdentity(missing)
+	return introduced, missing
 }

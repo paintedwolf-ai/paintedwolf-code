@@ -28,6 +28,9 @@ type Catalog struct {
 	// operations are native operations command reaches. A profile deny governs them,
 	// but no remedy or selector may name one as a tool.
 	operations map[string]bool
+	// retiredOperations are operations nothing can run any more. Only a saved
+	// deny may still name one.
+	retiredOperations map[string]bool
 	// evidence says which kinds each tool mints, so copy can name only handles
 	// its reader can hold.
 	evidence *evidence.Binding
@@ -58,16 +61,20 @@ func NewCatalog(
 		return nil, fmt.Errorf("native tool manifest: %w", err)
 	}
 	c := &Catalog{
-		registered:      map[string]bool{},
-		runtimePrefixes: cfg.RuntimeRegisteredPrefixes,
-		profiles:        make(map[string]sandbox.ToolProfile, len(profiles)),
-		provenance:      prov,
-		operations:      map[string]bool{},
-		schemas:         schemas,
-		textAnalysis:    scopedstore.New[skillTextAnalysis](scopedstore.DefaultEntries),
+		registered:        map[string]bool{},
+		runtimePrefixes:   cfg.RuntimeRegisteredPrefixes,
+		profiles:          make(map[string]sandbox.ToolProfile, len(profiles)),
+		provenance:        prov,
+		operations:        map[string]bool{},
+		retiredOperations: map[string]bool{},
+		schemas:           schemas,
+		textAnalysis:      scopedstore.New[skillTextAnalysis](scopedstore.DefaultEntries),
 	}
 	for _, name := range cfg.AllOperations() {
 		c.operations[strings.TrimSpace(name)] = true
+	}
+	for name := range cfg.CommandActivity.Retired.Operations {
+		c.retiredOperations[name] = true
 	}
 	if c.evidence, err = evidence.LoadBinding(); err != nil {
 		return nil, fmt.Errorf("evidence kinds: %w", err)
@@ -182,13 +189,13 @@ func ValidateProfiles(c *Catalog, profiles []sandbox.ToolProfile) error {
 	var problems []string
 	for _, p := range profiles {
 		for _, name := range sortedKeys(p.Tools) {
-			if !c.KnownPattern(name) && !c.knownOperationPattern(name) {
+			if !c.KnownPattern(name) && !namesOperation(c.operations, name) {
 				problems = append(problems, fmt.Sprintf(
 					"profile %q grants %q, which resolves to no registered tool", p.ID, name))
 			}
 		}
 		for _, pattern := range p.DenyTools {
-			if !c.KnownPattern(pattern) && !c.knownOperationPattern(pattern) {
+			if !c.KnownPattern(pattern) && !namesOperation(c.operations, pattern) && !namesOperation(c.retiredOperations, pattern) && !standsForRecords(pattern) {
 				problems = append(problems, fmt.Sprintf(
 					"profile %q denies %q, which matches no registered tool or operation — a deny that matches nothing grants",
 					p.ID, pattern))
@@ -198,14 +205,15 @@ func ValidateProfiles(c *Catalog, profiles []sandbox.ToolProfile) error {
 	return joinProblems(problems)
 }
 
-// knownOperationPattern reports whether a deny entry governs a native operation.
-func (c *Catalog) knownOperationPattern(pattern string) bool {
+// namesOperation reports whether a name or trailing-wildcard pattern reaches
+// one of operations.
+func namesOperation(operations map[string]bool, pattern string) bool {
 	pattern = strings.TrimSpace(pattern)
 	prefix, wildcard := strings.CutSuffix(pattern, "*")
 	if !wildcard {
-		return c.operations[pattern]
+		return operations[pattern]
 	}
-	for name := range c.operations {
+	for name := range operations {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}

@@ -54,7 +54,8 @@ func TestTrunkBranchDeleteAndPruneDoesNotBreakWorkerCheckpointOrImport(t *testin
 	_, err = exec.Run(t.Context(), ".", "fsck", "--full")
 	testutil.FailErr(t, "worker git fsck after trunk prune", err)
 
-	testutil.FailErr(t, "write worker_child.txt", os.WriteFile(filepath.Join(copiedWorktree(mgr, "view-prune"), "worker_child.txt"), []byte("built-on-pruned-base\n"), 0o644))
+	err = os.WriteFile(workerFile(t, mgr, "view-prune", "worker_child.txt"), []byte("built-on-pruned-base\n"), 0o644)
+	testutil.FailErr(t, "write worker_child.txt", err)
 	_, err = exec.Run(t.Context(), ".", "add", "worker_child.txt")
 	testutil.FailErr(t, "git add worker_child.txt", err)
 	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker commit on top of pruned trunk branch")
@@ -103,7 +104,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	mgr := newTestManager(t, fix.tmpDir)
 
 	// Worker 1 initializes and creates a private commit.
-	core1 := newMountedViewWithManager(t, mgr, "view-w1", fix.trunkDir)
+	newMountedViewWithManager(t, mgr, "view-w1", fix.trunkDir)
 	exec1 := NewGitExecutor(mgr, "view-w1")
 	_, err := exec1.Run(t.Context(), ".", "status")
 	testutil.FailErr(t, "w1 status", err)
@@ -125,7 +126,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	// Worker 1 and Worker 2 keep independent HEAD, refs, index, and private objects.
 	_, err = exec1.Run(t.Context(), ".", "switch", "-c", "only-in-w1")
 	testutil.FailErr(t, "w1 switch -c only-in-w1", err)
-	_, err = core1.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "w1.txt"}, []byte("w1-only\n"), 0o644)
+	err = os.WriteFile(workerFile(t, mgr, "view-w1", "w1.txt"), []byte("w1-only\n"), 0o644)
 	testutil.FailErr(t, "w1 write w1.txt", err)
 	_, _ = exec1.Run(t.Context(), ".", "add", "w1.txt")
 	_, err = exec1.Run(t.Context(), ".", "commit", "-m", "w1 private commit")
@@ -140,8 +141,8 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 		t.Fatalf("w2 must not see w1's private file, got %v", err)
 	}
 
-	// Failed import leaves retryable ErrGitPending state, never a partially usable repo; concurrent
-	// lookups succeed on retry.
+	// Failed import leaves ErrGitPending, never a partially usable repo, until an operation of the host
+	// tries again.
 	var failOnce atomic.Bool
 	failOnce.Store(true)
 	mgr.cfg.FailObjectImportHook = func(vID, _ string) error {
@@ -154,6 +155,8 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	if _, err := coreRetry.Stat(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"}); !errors.Is(err, layeredfs.ErrGitPending) {
 		t.Fatalf("expected ErrGitPending on injected import failure, got %v", err)
 	}
+	_, err = mgr.InitRepo(t.Context(), "view-retry", ".")
+	testutil.FailErr(t, "the host tries again", err)
 	var wg sync.WaitGroup
 	for i := 0; i < 6; i++ {
 		wg.Add(1)
@@ -197,7 +200,8 @@ func TestInjectedCaptureAndObjectRetentionFailuresPreserveRecovery(t *testing.T)
 	}
 	testutil.FailErr(t, "finish after repair", finish())
 
-	testutil.FailErr(t, "write recover_me.txt", os.WriteFile(filepath.Join(copiedWorktree(mgr, "view-fail-recover"), "recover_me.txt"), []byte("precious-worker-work\n"), 0o644))
+	err = os.WriteFile(workerFile(t, mgr, "view-fail-recover", "recover_me.txt"), []byte("precious-worker-work\n"), 0o644)
+	testutil.FailErr(t, "write recover_me.txt", err)
 	injectedRetainErr := errors.New("injected retention failure")
 	mgr.cfg.FailObjectRetentionHook = func(vID, _ string) error {
 		if vID == "view-fail-recover" {

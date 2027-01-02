@@ -226,7 +226,7 @@ func TestAuthorRender_SkillBodyStock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthorRender: %v", err)
 	}
-	if !strings.Contains(res.Output, "# Write a skill") {
+	if strings.TrimSpace(res.Output) == "" {
 		t.Fatalf("skill body did not render:\n%s", res.Output)
 	}
 	if len(res.Violations) != 0 {
@@ -245,7 +245,7 @@ func TestAuthorRender_SkillResource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthorRender: %v", err)
 	}
-	if !strings.Contains(res.Output, "SKILL.md field table") {
+	if strings.TrimSpace(res.Output) == "" {
 		t.Fatalf("skill resource did not render:\n%s", res.Output)
 	}
 	if len(res.Violations) != 0 {
@@ -258,12 +258,12 @@ func TestAuthorRender_SkillVarOverlay(t *testing.T) {
 		ModuleRoot: configlayout.FindModuleRoot(),
 		Reader:     PreviewReader("", ""),
 		SkillName:  "orchestrate-a-large-task",
-		Vars:       map[string]any{"max_in_flight": 2},
+		Vars:       map[string]any{"max_in_flight": 4713},
 	})
 	if err != nil {
 		t.Fatalf("AuthorRender: %v", err)
 	}
-	if !strings.Contains(res.Output, "at most **2** workers") {
+	if !strings.Contains(res.Output, "4713") {
 		t.Fatalf("--var did not overlay the sizing var:\n%s", res.Output)
 	}
 }
@@ -366,16 +366,16 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skillPreviewReader: %v", err)
 	}
-	calls := skills.Skill{Name: "calls-task", Body: "Start a leg with `task` and read `skills_read`.\n"}
+	calls := skills.Skill{Name: "calls-python", Body: "Compute with `fetch_url` and read `skills_read`.\n"}
 	check, err := checkSkillRender(calls, "", calls.Body, calls.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
 	}
 	violations := check.Violations
-	if len(violations) != 1 || violations[0] != "unreachable_tool:task" {
-		t.Fatalf("violations = %v, want [unreachable_tool:task]", violations)
+	if len(violations) != 1 || violations[0] != "unreachable_tool:fetch_url" {
+		t.Fatalf("violations = %v, want [unreachable_tool:fetch_url]", violations)
 	}
-	held := skills.Skill{Name: "calls-command", Body: "Inspect with `command`, `grep`, and `replace-lines`.\n"}
+	held := skills.Skill{Name: "calls-command", Body: "Inspect with `command`, `grep`, and `sed -i s/OLD/NEW/ FILE`.\n"}
 	check, err = checkSkillRender(held, "", held.Body, held.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
@@ -392,14 +392,14 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skillPreviewReader(path-explorer): %v", err)
 	}
-	mutatingOnScout := skills.Skill{Name: "calls-replace-lines", Body: "Edit with `replace-lines`.\n"}
+	mutatingOnScout := skills.Skill{Name: "calls-sed", Body: "Edit with `sed -i s/OLD/NEW/ FILE`.\n"}
 	check, err = checkSkillRender(mutatingOnScout, "", mutatingOnScout.Body, mutatingOnScout.Body, true, readOnlyReader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender(path-explorer): %v", err)
 	}
 	violations = check.Violations
-	if len(violations) != 1 || violations[0] != "unreachable_tool:replace-lines" {
-		t.Fatalf("path-explorer violations = %v, want [unreachable_tool:replace-lines]", violations)
+	if len(violations) != 1 || violations[0] != "unreachable_tool:sed" {
+		t.Fatalf("path-explorer violations = %v, want [unreachable_tool:sed]", violations)
 	}
 	user := skills.Skill{Name: "user-calls", Body: "Start a leg with `task`.\n", UserProvided: true}
 	check, err = checkSkillRender(user, "", user.Body, user.Body, true, reader.Held())

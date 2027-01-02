@@ -218,6 +218,33 @@ func TestFallbackToolUseExportsWithoutSyntheticRequests(t *testing.T) {
 	}
 }
 
+func TestACommandThatChangesAFileIsAChange(t *testing.T) {
+	calls, err := json.Marshal([]api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ a.go"}}})
+	testutil.FailErr(t, "encode calls", err)
+	for want, changed := range map[string]bool{turnload.KindRun: false, turnload.KindChange: true} {
+		result, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FilesChanged: &changed})
+		testutil.FailErr(t, "encode result", err)
+		labels, found := observedLabels([]db.ListSessionMessagesRow{
+			{ID: "u", Role: "user"},
+			{ID: "a", Role: "assistant", ToolCallsJson: sql.NullString{String: string(calls), Valid: true}},
+			{ID: "r", Role: "tool", ToolResultJson: sql.NullString{String: string(result), Valid: true}},
+		}, "u", []string{"command"})
+		if !found || labels.Kind == nil || *labels.Kind != want {
+			t.Errorf("with files changed %t: labels = %+v, want kind %s", changed, labels, want)
+		}
+	}
+	lost, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FilesChangedUnknown: true})
+	testutil.FailErr(t, "encode the lost result", err)
+	labels, found := observedLabels([]db.ListSessionMessagesRow{
+		{ID: "u", Role: "user"},
+		{ID: "a", Role: "assistant", ToolCallsJson: sql.NullString{String: string(calls), Valid: true}},
+		{ID: "r", Role: "tool", ToolResultJson: sql.NullString{String: string(lost), Valid: true}},
+	}, "u", []string{"command"})
+	if !found || labels.Kind != nil {
+		t.Errorf("with the record of the changes lost: labels = %+v, want no kind", labels)
+	}
+}
+
 func assertExitCode(t *testing.T, err error, want int) {
 	t.Helper()
 	if err == nil {

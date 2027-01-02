@@ -42,7 +42,7 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 		After:          []byte("v0\n"),
 	}))
 
-	testdbseed.InsertSession(t, store.db, "worker-child-sw11", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, store.db, "worker-child-sw11", "session-1")
 	_, err := store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-sw11', ?, 'session-1', 'worker-child-sw11', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
@@ -50,14 +50,10 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 	testutil.FailErr(t, "seed worker job", err)
 
 	decStore := sessiondecisions.NewSQL(store.db)
-	decStore.SetWatchHooks(
-		func(ctx context.Context, dec api.WorkerDecisionRequest) {
-			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "scout", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "scout", "job-sw11", "closed")
-		},
-	)
+	nameWorker(t, store, "scout", "job-sw11")
+	decStore.SetOnChanged(func(ctx context.Context, childSessionID string) {
+		testutil.FailErr(t, "tell the watches of the decision", store.RecordWorkerDecisions(ctx, childSessionID))
+	})
 	trunkAuth := Authority{
 		ProjectDir: trunkDir,
 		Roots:      []WatchRootGrant{{Label: "app", RootID: rootID, Path: trunkDir}},
@@ -103,17 +99,19 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	// External bundler write on trunk + independent worker decision.
 	testutil.FailErr(t, "write trunk v1", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("bundle-v1\n"), 0o644))
 	testutil.FailErr(t, "notify trunk v1", store.NotifyWorkspaceChange(t.Context(), testdbseed.DefaultProjectID, trunkDir))
-	testutil.FailErr(t, "open worker decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decStore.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "worker-child-sw11",
 		WorkerID:       "job-sw11",
 		Question:       "Approve schema v2?",
 		Options:        []string{"yes", "no"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "open worker decision", putErr)
+	}
 
 	// Selecting the returned file condition delivers immediately while worker decision receipt remains independent.
-	selFile, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selFile, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
-		Handles:   []string{fileWatch.WaitCondition.Handles[0]},
+		Handles:   []string{fileWatch.Handle},
 		AllowPark: false,
 	})
 	testutil.FailErr(t, "select file watch", err)
@@ -134,7 +132,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	testutil.FailErr(t, "commit decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batchDec.DeliveryID))
 
 	// Park on fileWatch, write externally, then simulate host restart before admission.
-	parkOut, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkOut, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{fileWatch.Handle},
 		AllowPark: true,
@@ -215,7 +213,7 @@ func TestSW11StalledTurnRecoverySessionReplay(t *testing.T) {
 	testutil.FailErr(t, "register cmd-5 quiet watch", err)
 
 	clock.Set(time.Date(2026, 11, 23, 16, 27, 25, 0, time.UTC))
-	parkCmd5, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkCmd5, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{cmd5Watch.Handle},
 		AllowPark: true,
@@ -247,7 +245,7 @@ func TestSW11StalledTurnRecoverySessionReplay(t *testing.T) {
 	if cmd5Wakes.Load() != 1 || !strings.Contains(cmd5Winner.Report, "128") {
 		t.Fatalf("cmd-5 lease wakes = %d winner = %+v", cmd5Wakes.Load(), cmd5Winner)
 	}
-	resCmd5, err := store.SelectOrPark(t.Context(), SelectRequest{
+	resCmd5, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{cmd5Watch.Handle},
 		AllowPark: false,
@@ -277,7 +275,7 @@ func TestSW11StalledTurnRecoverySessionReplay(t *testing.T) {
 	testutil.FailErr(t, "record cmd-6 exit 128", err)
 
 	clock.Set(time.Date(2026, 11, 23, 16, 29, 15, 0, time.UTC))
-	resCmd6, err := store.SelectOrPark(t.Context(), SelectRequest{
+	resCmd6, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{cmd6Watch.Handle},
 		AllowPark: true,

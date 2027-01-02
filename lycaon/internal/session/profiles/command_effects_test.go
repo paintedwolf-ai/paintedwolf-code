@@ -87,7 +87,7 @@ func TestShippedReadOnlyProfilesDeclareOnlyNativeReads(t *testing.T) {
 		for _, profile := range profiles {
 			if profile.ID == id {
 				found = true
-				if profile.CommandEffects != read {
+				if profile.CommandEffects&toolcontract.AllCommandEffects() != read {
 					t.Fatalf("%s permits %v", id, profile.CommandEffects.Classes())
 				}
 				if !profile.ToolAllowed("command") || !profile.StickyTools["command"] {
@@ -132,26 +132,25 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 
 		service := New(commandSessionFixture{posture: parentPosture}, nil, nil)
 		service.SetPostureRegistry(registry)
-		narrowed := service.ForSession(t.Context(), &api.Session{ID: "session", Posture: parentPosture})
-		if len(service.ForSession(t.Context(), nil)) == 0 {
-			t.Fatal("expected fallback profiles for nil session")
-		}
+		shipped, err := sandbox.LoadToolProfiles()
+		testutil.FailErr(t, "load shipped profiles", err)
+		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", shipped)
 
 		readOnlyPosture := parentPosture == api.SessionPostureSpec || parentPosture == api.SessionPostureVet
-		if got := profileEffects(narrowed, "plan_write_only"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
+		if got := profileEffects(narrowed, "plan_write_only") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
 			t.Fatalf("plan_write_only under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "editor_file"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
+		if got := profileEffects(narrowed, "editor_file") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
 			t.Fatalf("editor_file under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "web_research"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readEgress) {
+		if got := profileEffects(narrowed, "web_research") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readEgress) {
 			t.Fatalf("web_research under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "implement"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != all) {
+		if got := profileEffects(narrowed, "implement") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != all) {
 			t.Fatalf("implement under %s = %v", parentPosture, got.Classes())
 		}
 		for _, roID := range []string{"worker_readonly", "explore_readonly", "plan_review_readonly"} {
-			if got := profileEffects(narrowed, roID); got != read {
+			if got := profileEffects(narrowed, roID) & toolcontract.AllCommandEffects(); got != read {
 				t.Fatalf("%s under %s = %v, want [read_only]", roID, parentPosture, got.Classes())
 			}
 		}
@@ -181,7 +180,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 		service.SetPostureRegistry(registry)
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", input)
 		for i, p := range narrowed {
-			want := input[i].CommandEffects & read
+			want := input[i].CommandEffects.RestrictClasses(read)
 			if p.CommandEffects != want {
 				t.Fatalf("posture %q profile %s effects = %v, want %v", posture, p.ID, p.CommandEffects.Classes(), want.Classes())
 			}
@@ -247,7 +246,7 @@ func TestConstrainCommandProfilesChildOfAskRootAndResolutionFailure(t *testing.T
 	// Without a round binding, a child of an Ask root narrows via ResolveEffectiveMode.
 	narrowed := service.ConstrainCommandProfiles(t.Context(), child.ID, shipped)
 	for i, p := range narrowed {
-		want := shipped[i].CommandEffects & read
+		want := shipped[i].CommandEffects.RestrictClasses(read)
 		if p.CommandEffects != want {
 			t.Fatalf("child profile %s under Ask root = %v, want %v", p.ID, p.CommandEffects.Classes(), want.Classes())
 		}
@@ -288,7 +287,7 @@ func TestUncreatedWorkerProfilesMatchTheCreatedWorker(t *testing.T) {
 	}
 	var allowed, readOnly, closed []toolcontract.CommandEffects
 	for _, p := range shipped {
-		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects&read), append(closed, 0)
+		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects.RestrictClasses(read)), append(closed, 0)
 	}
 	for _, tc := range []struct {
 		mode    api.SessionMode
@@ -398,7 +397,6 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 		"snapshot_capture",
 		"socks_proxy",
 		"terminal_capture",
-		"verification",
 	} {
 		if _, present := props[pruned]; present {
 			t.Fatalf("Ask projected command schema still includes %q", pruned)

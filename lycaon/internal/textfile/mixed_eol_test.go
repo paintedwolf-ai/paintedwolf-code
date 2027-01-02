@@ -1,7 +1,6 @@
 package textfile
 
 import (
-	"errors"
 	"fmt"
 	"math/rand"
 	"strings"
@@ -15,7 +14,6 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 		draftLF   string
 		fallback  string
 		want      string
-		wantMixed bool
 	}{
 		{
 			name:      "middle_line_edit_preserves_outside_crlf_and_lf",
@@ -23,7 +21,6 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 			draftLF:   "L1_crlf\nEDITED\nL3_lf\n",
 			fallback:  "lf",
 			want:      "L1_crlf\r\nEDITED\nL3_lf\n",
-			wantMixed: true,
 		},
 		{
 			name:      "multi_hunk_preserves_untouched_interior_crlf",
@@ -31,7 +28,6 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 			draftLF:   "A\nB_new\nC\nD_new\nE\n",
 			fallback:  "lf",
 			want:      "A\r\nB_new\nC\r\nD_new\nE\r\n",
-			wantMixed: true,
 		},
 		{
 			// Regression for greedy-skip bug: inserting a repeated line ("sep") in hunk 1
@@ -41,7 +37,6 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 			draftLF:   "hdr\nsep\nanchor_mid\nkeep_crlf\nsep\nkeep_lf\nsep\nhunk2_new\nfoot\n",
 			fallback:  "lf",
 			want:      "hdr\r\nsep\nanchor_mid\r\nkeep_crlf\r\nsep\nkeep_lf\nsep\r\nhunk2_new\nfoot\r\n",
-			wantMixed: true,
 		},
 		{
 			name:      "inserted_line_uses_fallback_crlf",
@@ -49,7 +44,6 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 			draftLF:   "L1\nINSERTED\nL2\nL3\n",
 			fallback:  "crlf",
 			want:      "L1\r\nINSERTED\r\nL2\nL3\r\n",
-			wantMixed: true,
 		},
 		{
 			name:      "uniform_before_uses_fallback",
@@ -57,7 +51,6 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 			draftLF:   "L1\nEDITED\nL3\n",
 			fallback:  "crlf",
 			want:      "L1\r\nEDITED\r\nL3\r\n",
-			wantMixed: false,
 		},
 		{
 			name:      "preserves_no_trailing_newline",
@@ -65,17 +58,12 @@ func TestSerializePreservingMixedEOL(t *testing.T) {
 			draftLF:   "L1_crlf\nEDITED\nL3_eof",
 			fallback:  "lf",
 			want:      "L1_crlf\r\nEDITED\nL3_eof",
-			wantMixed: true,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, mixed, err := SerializePreservingMixedEOL(tc.beforeRaw, tc.draftLF, tc.fallback)
-			if err != nil {
-				t.Fatalf("SerializePreservingMixedEOL() unexpected error: %v", err)
-			}
-			if got != tc.want || mixed != tc.wantMixed {
-				t.Fatalf("SerializePreservingMixedEOL() = (%q, %v), want (%q, %v)", got, mixed, tc.want, tc.wantMixed)
+			if got := SerializePreservingMixedEOL(tc.beforeRaw, tc.draftLF, tc.fallback); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -97,15 +85,9 @@ func TestSerializePreservingMixedEOLBoundedWorkOnLargeRewrittenInterior(t *testi
 	before.WriteString("suffix_crlf\r\n")
 	draft.WriteString("suffix_crlf\n")
 
-	got, mixed, steps, err := serializePreservingMixedEOLWithStats(before.String(), draft.String(), "lf")
-	if err != nil {
-		t.Fatalf("unexpected error on all-rewritten interior: %v", err)
-	}
+	got, steps := serializePreservingMixedEOLWithStats(before.String(), draft.String(), "lf")
 	if !strings.HasPrefix(got, "prefix_crlf\r\n") || !strings.HasSuffix(got, "suffix_crlf\r\n") {
 		t.Fatalf("untouched prefix/suffix CRLF not preserved on large rewrite")
-	}
-	if !mixed {
-		t.Fatalf("expected mixed=true with preserved CRLF prefix/suffix and LF rewritten interior")
 	}
 	// Deterministic O(N + maxD^2) work invariant including failed Myers steps:
 	// must stay far below quadratic (4000*4000 = 16,000,000).
@@ -115,38 +97,34 @@ func TestSerializePreservingMixedEOLBoundedWorkOnLargeRewrittenInterior(t *testi
 	}
 }
 
-func TestSerializePreservingMixedEOLUnresolvedSurvivingInteriorFailsClosed(t *testing.T) {
+func TestSerializePreservingMixedEOLTakesTheCommonestEndingWhereAlignmentEnds(t *testing.T) {
 	// 150 replaced lines before + 260 identical alternating interior lines + 150
 	// replaced lines after: total edit distance (600) exceeds maxGapDifferences
 	// AND gap cell count (560*560 = 313,600) exceeds maxTableCells, while
-	// 260 original lines survive. Must fail closed instead of silently normalizing.
+	// 260 original lines survive.
 	const replacedBlock = 150
 	const repeatedLines = 260
-	var before, draft strings.Builder
-	before.WriteString("outer_prefix_crlf\r\n")
-	draft.WriteString("outer_prefix_crlf\n")
-	for i := 0; i < replacedBlock; i++ {
-		fmt.Fprintf(&before, "top_old_%03d\r\n", i)
-		fmt.Fprintf(&draft, "top_new_%03d\n", i)
+	var before, draft, want strings.Builder
+	line := func(old, new, wanted string) {
+		before.WriteString(old)
+		draft.WriteString(new + "\n")
+		want.WriteString(new + wanted)
 	}
-	for i := 0; i < repeatedLines; i++ {
-		if i%2 == 0 {
-			before.WriteString("repeated_body\r\n")
-		} else {
-			before.WriteString("repeated_body\n")
-		}
-		draft.WriteString("repeated_body\n")
+	line("outer_prefix_lf\n", "outer_prefix_lf", "\n")
+	for i := range replacedBlock {
+		line(fmt.Sprintf("top_old_%03d\r\n", i), fmt.Sprintf("top_new_%03d", i), "\n")
 	}
-	for i := 0; i < replacedBlock; i++ {
-		fmt.Fprintf(&before, "bot_old_%03d\n", i)
-		fmt.Fprintf(&draft, "bot_new_%03d\n", i)
+	for i := range repeatedLines {
+		line("repeated_body"+[]string{"\r\n", "\n"}[i%2], "repeated_body", "\r\n")
 	}
-	before.WriteString("outer_suffix_lf\n")
-	draft.WriteString("outer_suffix_lf\n")
+	for i := range replacedBlock {
+		line(fmt.Sprintf("bot_old_%03d\r\n", i), fmt.Sprintf("bot_new_%03d", i), "\n")
+	}
+	line("outer_suffix_lf\n", "outer_suffix_lf", "\n")
 
-	_, _, steps, err := serializePreservingMixedEOLWithStats(before.String(), draft.String(), "lf")
-	if !errors.Is(err, ErrMixedEOLAlignmentUnresolved) {
-		t.Fatalf("expected ErrMixedEOLAlignmentUnresolved, got %v", err)
+	got, steps := serializePreservingMixedEOLWithStats(before.String(), draft.String(), "lf")
+	if got != want.String() {
+		t.Fatalf("serialized %d CRLF lines, want the %d surviving ones", strings.Count(got, "\r\n"), repeatedLines)
 	}
 	maxAllowedSteps := 12*(2*replacedBlock+repeatedLines+2) + (maxGapDifferences+1)*(maxGapDifferences+2)
 	if steps > maxAllowedSteps {
@@ -189,13 +167,7 @@ func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *te
 	draft.WriteString("outer_suffix_lf\n")
 	want.WriteString("outer_suffix_lf\n")
 
-	got, mixed, err := SerializePreservingMixedEOL(before.String(), draft.String(), "lf")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !mixed {
-		t.Fatalf("expected mixed=true with preserved alternating interior terminators")
-	}
+	got := SerializePreservingMixedEOL(before.String(), draft.String(), "lf")
 	if got != want.String() {
 		gotLines := splitRawLines(got)
 		wantLines := splitRawLines(want.String())
@@ -237,10 +209,7 @@ func TestSerializePreservingMixedEOLKeepsTheEndingOfEveryLineHeldOnce(t *testing
 				draft += held + "\n"
 			}
 		}
-		got, _, err := SerializePreservingMixedEOL(before, draft, "lf")
-		if err != nil {
-			t.Fatalf("before %q draft %q: %v", before, draft, err)
-		}
+		got := SerializePreservingMixedEOL(before, draft, "lf")
 		for _, line := range endings {
 			if !strings.Contains(got, "\n"+line) {
 				t.Fatalf("%q lost its ending: before %q draft %q", line, before, draft)
@@ -263,8 +232,7 @@ func TestSerializePreservingMixedEOLDividesARewrittenPartAtItsOwnLines(t *testin
 		return "head" + eol + block(first, "\n") + "between" + eol + strings.Repeat("kept"+eol, 5) + block(second, "\n") + "between" + eol
 	}
 	want := file("new", "later", "\r\n")
-	got, mixed, err := SerializePreservingMixedEOL(file("old", "former", "\r\n"), file("new", "later", "\n"), "lf")
-	if err != nil || !mixed || got != want {
-		t.Fatalf("mixed %v, error %v, endings kept %v", mixed, err, got == want)
+	if got := SerializePreservingMixedEOL(file("old", "former", "\r\n"), file("new", "later", "\n"), "lf"); got != want {
+		t.Fatal("a line that can be placed lost its ending")
 	}
 }

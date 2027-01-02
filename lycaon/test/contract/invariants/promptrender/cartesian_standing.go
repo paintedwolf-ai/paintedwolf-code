@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,6 +44,7 @@ func runCoordinatorPromptAndProcedureMatrix(
 	}
 	checkedToolDescAuth := map[string]bool{}
 	runStateAuthChecked := map[string]bool{}
+	driftChecked := map[string]bool{}
 	bundles := map[string]overlayEngineBundle{}
 	pairs, err := cachedCoordinatorPairs()
 	if err != nil {
@@ -58,8 +58,8 @@ func runCoordinatorPromptAndProcedureMatrix(
 			checkPythonFloor("coordinator:"+st.ID, auth, sum)
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] || auth.Reader.Held()["command"] {
-				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"], auth.Reader.Held()["command"]))
+			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["command"] {
+				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["command"]))
 			} else {
 				sum.FolderlessParkVerified = true
 			}
@@ -92,6 +92,17 @@ func runCoordinatorPromptAndProcedureMatrix(
 		if err := renderAndCheckCoordinatorStandingPrompt(ctx, s, bundle.engine, bundle.unitCat, st, auth, stSkills, idx, resolveNamed, cache, sum); err != nil {
 			return err
 		}
+		if driftKey := auth.Digest + "|" + st.TurnProfile.SurfaceID + "|" + bKey; !driftChecked[driftKey] {
+			driftChecked[driftKey] = true
+			drift, dErr := standingDrift(st, func(v hoststate.CoordinatorState) (string, error) {
+				text, _, _, rErr := renderCoordinatorStanding(ctx, s, bundle.engine, bundle.unitCat, v, auth, stSkills, idx, cache)
+				return text, rErr
+			})
+			if dErr != nil {
+				return dErr
+			}
+			sum.Violations = append(sum.Violations, drift...)
+		}
 		if err := renderRunStateVariants(ctx, s, bundle, st, auth, stSkills, idx, resolveNamed, cache, runStateAuthChecked, sum); err != nil {
 			return err
 		}
@@ -113,7 +124,7 @@ func engineForOverlay(s *Stock, overlay hoststate.PackOverlay) *prompts.FileTemp
 	if overlay.Catalog != nil {
 		cat = overlay.Catalog
 	}
-	return s.engineFor(cat)
+	return templateEngine(s.Site, cat)
 }
 
 func renderAndCheckCoordinatorStandingPrompt(
@@ -129,9 +140,40 @@ func renderAndCheckCoordinatorStandingPrompt(
 	cache *hoststate.RenderCache,
 	sum *CartesianSummary,
 ) error {
-	vars, err := buildCoordinatorStandingVars(st, auth.Reader, skillsList, prompts.ExecutionModePromptTransition{}, variantIdx%2 == 0)
+	promptText, rKey, vars, err := renderCoordinatorStanding(ctx, s, engine, unitCat, st, auth, skillsList, variantIdx, cache)
 	if err != nil {
 		return err
+	}
+	sum.CoordinatorPromptCount++
+	label := fmt.Sprintf("coordinator standing %s (%s)", st.TurnProfile.SurfaceID, st.ID)
+	if msg := checkDirectWorkReturnsInput(st.DirectWorkReturns, label, vars); msg != "" {
+		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
+	}
+	sum.Violations = append(sum.Violations, checkEditGrant(label, st.TurnProfile.SurfaceID, st.CommandEffects, auth.Offered, vars)...)
+	checkClaimsCached(cache, rKey, coordinatingROAuthKey(auth.Digest, st.CoordinatingReadOnly()), func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
+		viols := checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+		if roViols := checkCoordinatingReadOnlyRender(label, promptText, st, auth, viols); len(roViols) > 0 {
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, roViols...)
+		}
+		return viols
+	})
+	return nil
+}
+
+func renderCoordinatorStanding(
+	ctx context.Context,
+	s *Stock,
+	engine *prompts.FileTemplateEngine,
+	unitCat promptunit.Catalog,
+	st hoststate.CoordinatorState,
+	auth hoststate.TurnAuthority,
+	skillsList []skills.Skill,
+	variantIdx int,
+	cache *hoststate.RenderCache,
+) (text, key string, vars map[string]any, err error) {
+	vars, err = buildCoordinatorStandingVars(st, auth.Reader, skillsList, prompts.ExecutionModePromptTransition{}, variantIdx%2 == 0)
+	if err != nil {
+		return "", "", nil, err
 	}
 	unitIDs := selectedUnitIDs(unitCat, auth.Reader.Selection())
 	templates := append([]string{st.TurnProfile.SurfaceTemplate}, st.TurnProfile.ModeRefs...)
@@ -144,26 +186,41 @@ func renderAndCheckCoordinatorStandingPrompt(
 		keyVars = inputs.project(vars, refs...)
 		renderer = reusingRenderer{engine: engine, inputs: inputs, cache: cache, revision: engineRev(s, st.Overlay)}
 	}
-	rKey := renderCacheKeyForVars("standing:"+strings.Join(templates, ",")+":"+s.Site, engineRev(s, st.Overlay), unitIDs, keyVars)
-	promptText, _, err := cache.RenderOrReuse(rKey, func() (string, error) {
+	key = renderCacheKeyForVars("standing:"+strings.Join(templates, ",")+":"+s.Site, engineRev(s, st.Overlay), unitIDs, keyVars)
+	text, _, err = cache.RenderOrReuse(key, func() (string, error) {
 		return renderStandingFromVars(ctx, renderer, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
 	})
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
-	sum.CoordinatorPromptCount++
-	label := fmt.Sprintf("coordinator standing %s (%s)", st.TurnProfile.SurfaceID, st.ID)
-	if msg := checkDirectWorkReturnsInput(st.DirectWorkReturns, label, vars); msg != "" {
-		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
+	return text, key, vars, nil
+}
+
+// standingDrift reports each progress of the workers that alone changes the
+// standing prompt of st. The provider caches that prompt as the front of every
+// request, so such a change makes it read the whole chat again. The law does not
+// see a change of surface, which selects another prompt on purpose, nor a fact
+// that only the host's own caller puts into the prompt.
+func standingDrift(st hoststate.CoordinatorState, render func(hoststate.CoordinatorState) (string, error)) ([]string, error) {
+	variants, err := hoststate.WorkerProgressVariants(st)
+	if err != nil {
+		return nil, err
 	}
-	checkClaimsCached(cache, rKey, coordinatingROAuthKey(auth.Digest, st.CoordinatingReadOnly()), func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
-		viols := checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
-		if roViols := checkCoordinatingReadOnlyRender(label, promptText, st, auth, viols); len(roViols) > 0 {
-			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, roViols...)
+	want, err := render(st)
+	if err != nil {
+		return nil, err
+	}
+	var drift []string
+	for _, v := range variants {
+		got, err := render(v)
+		if err != nil {
+			return nil, err
 		}
-		return viols
-	})
-	return nil
+		if got != want {
+			drift = append(drift, v.ID+": the standing prompt changes with the progress of the workers")
+		}
+	}
+	return drift, nil
 }
 
 // renderRunStateVariants renders st's standing prompt under each active run
@@ -241,7 +298,6 @@ func buildCoordinatorStandingVars(
 		}
 	}
 	transition.DirectWorkReturns = st.DirectWorkReturns
-	transition.SiblingsInFlight = st.ImplementState.WorkersInFlight
 	if err := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, transition, verifyCmd, occ); err != nil {
 		return nil, err
 	}
@@ -455,7 +511,7 @@ func checkSkillRenderClaims(
 			sum.Violations = append(sum.Violations, v)
 			sum.SkillClaims.Violations = append(sum.SkillClaims.Violations, v)
 		}, func() []string {
-			return checkClaimsOnce(s, label, joined, sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+			return checkClaimsOnce(s, label, joined, *sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 		})
 	}
 }
@@ -484,7 +540,7 @@ func runCoordinatorStandingBoundaryVariants(
 			if err != nil {
 				return err
 			}
-			if !slices.Contains(candidate.Offered, "task") || !slices.Contains(candidate.Offered, "instruct_worker") {
+			if !writesRow(candidate.Reader, "workers_insert") {
 				continue
 			}
 			sample = st
@@ -493,7 +549,7 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 	}
 	if !auth.Reader.Valid() {
-		return fmt.Errorf("standing boundary variants need a stock investigate coordinator with task and worker messaging")
+		return fmt.Errorf("standing boundary variants need a stock investigate coordinator that starts workers")
 	}
 	engine := s.Engine()
 	unitCat, err := prompts.UnitCatalogForEngine(engine)
@@ -554,19 +610,14 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 	}
 
-	sum.markCase("investigate delegation with read-only roster and without worker messaging")
-	offered := slices.DeleteFunc(slices.Clone(auth.Offered), func(name string) bool { return name == "instruct_worker" })
-	reader, err := auth.Reader.Restricted(offered)
-	if err != nil {
-		return err
-	}
+	sum.markCase("investigate delegation with read-only roster")
 	sample.SpawnAllowlist = prompts.ReadOnlyAgents(sample.SpawnAllowlist)
-	vars, err := buildCoordinatorStandingVars(sample, reader, skillsList, prompts.ExecutionModePromptTransition{}, true)
+	vars, err := buildCoordinatorStandingVars(sample, auth.Reader, skillsList, prompts.ExecutionModePromptTransition{}, true)
 	if err != nil {
 		return err
 	}
 	vars["session_scratch_dir"] = ""
-	text, err := renderStandingFromVars(ctx, engine, unitCat, sample.TurnProfile, reader.Selection(), vars)
+	text, err := renderStandingFromVars(ctx, engine, unitCat, sample.TurnProfile, auth.Reader.Selection(), vars)
 	if err != nil {
 		return err
 	}
@@ -577,19 +628,14 @@ func runCoordinatorStandingBoundaryVariants(
 	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
 		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
 	}
-	if !slices.ContainsFunc(unitCat.Rendered(reader.Selection())[promptunit.SlotExecution], func(u promptunit.Unit) bool {
-		return slices.Contains(u.Attaches, "task")
+	if !slices.ContainsFunc(unitCat.Rendered(auth.Reader.Selection())[promptunit.SlotExecution], func(u promptunit.Unit) bool {
+		return slices.Contains(u.Attaches, "workers.insert")
 	}) {
-		sum.Violations = append(sum.Violations, "investigate delegation selected no execution unit that attaches to task")
+		sum.Violations = append(sum.Violations, "investigate delegation selected no execution unit that attaches to starting a worker")
 	}
-	restricted := auth
-	restricted.Reader = reader
-	restricted.Offered = offered
-	restricted.Metas = slices.DeleteFunc(slices.Clone(auth.Metas), func(meta tools.ToolMeta) bool { return !slices.Contains(offered, meta.Name) })
-	restricted.PostLoadSchemas = nil
-	sum.Violations = append(sum.Violations, checkClaimsOnce(s, "standing-boundary/without worker messaging", text, restricted,
+	sum.Violations = append(sum.Violations, checkClaimsOnce(s, "standing-boundary/read-only roster", text, auth,
 		sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)...)
-	return nil
+	return renderCoordinatorEditGrants(ctx, s, sum)
 }
 
 // A schema override can independently withhold each local-service grant.
@@ -599,7 +645,7 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	if !ok {
 		return fmt.Errorf("missing command schema for worker capability projections")
 	}
-	host := prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, HasGit: true}
+	host := prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, HasGit: true, WorkerLeg: true}
 	for _, removed := range [][]string{
 		nil,
 		{"capability_request.local_listen"},
@@ -622,6 +668,25 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	return nil
 }
 
+func renderUnreadableRecords(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
+		RecordsUnreadable: true,
+	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
+	if err != nil {
+		return err
+	}
+	vars, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
+		return err
+	}
+	sum.markCase("unreadable session database")
+	return nil
+}
+
 func runWorkerPersonaAndInjectMatrix(
 	ctx context.Context,
 	s *Stock,
@@ -629,6 +694,9 @@ func runWorkerPersonaAndInjectMatrix(
 	sum *CartesianSummary,
 ) error {
 	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
+		return err
+	}
+	if err := renderUnreadableRecords(ctx, s, sum); err != nil {
 		return err
 	}
 	engine := s.Engine()
@@ -666,10 +734,10 @@ func runWorkerPersonaAndInjectMatrix(
 				withResources["agent_host_resources"] = []map[string]any{
 					{"category": "Runtime", "resources": []map[string]any{{"id": "python3", "access": "allow"}}},
 				}
-				withResources["finish_note"] = "Return evidence handles in complete_leg."
+				withResources["finish_note"] = "Name the evidence handles in your result."
 				variants = append(variants, withResources)
 			}
-			if readerFact(auth.Reader, "can_request_command_verify") || (readerFact(auth.Reader, "profile_has_verify") && !readerFact(auth.Reader, "can_command_verify")) {
+			if readerFact(auth.Reader, "can_request_command_verify") {
 				withVerify := maps.Clone(plain)
 				withVerify["verify_command"] = "go test ./..."
 				variants = append(variants, withVerify)

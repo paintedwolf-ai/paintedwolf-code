@@ -60,13 +60,16 @@ func (t *SQLTracker) ProjectReport(ctx context.Context, projectID string, query 
 		}
 		cursor = c
 	}
-	tx, owned, err := db.PinReadSnapshot(ctx, t.db)
-	if err != nil {
-		return api.ProjectCostReport{}, err
-	}
-	if owned {
-		defer func() { _ = tx.Rollback() }()
-	}
+	var report api.ProjectCostReport
+	err := db.InReadSnapshot(ctx, t.db, func(tx *sql.Tx) error {
+		var err error
+		report, err = readProjectReport(ctx, tx, projectID, query, expression, cursor, scope)
+		return err
+	})
+	return report, err
+}
+
+func readProjectReport(ctx context.Context, tx *sql.Tx, projectID string, query ReportQuery, expression string, cursor reportCursor, scope string) (api.ProjectCostReport, error) {
 	report, err := readReportPage(ctx, tx, projectID, query, expression, cursor, scope)
 	if err != nil {
 		return api.ProjectCostReport{}, err

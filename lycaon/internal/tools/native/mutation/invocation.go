@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -30,10 +31,12 @@ type invocation struct {
 	request commandprogram.OperationRequest
 	spec    toolcontract.CommandSpecification
 	argv    commandprogram.BoundArgv
-	input   io.Reader
-	stdout  io.Writer
-	stderr  io.Writer
-	status  int
+	// redirects saves a text with secrets as the shell's own > would.
+	redirects commandprogram.OutputPublication
+	input     io.Reader
+	stdout    io.Writer
+	stderr    io.Writer
+	status    int
 	// effects counts mutations that committed, so a later stop reports them.
 	effects   int
 	uncertain bool
@@ -42,7 +45,7 @@ type invocation struct {
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
-	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv,
+	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv, redirects: p.program.Redirects,
 		input: streams.Input, stdout: streams.Output, stderr: streams.Error}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
@@ -71,21 +74,6 @@ func (inv *invocation) value(key string) (string, bool) {
 	return option.Values[0].Value, true
 }
 
-// secretSink is a declared sink's admitted value: the host's resolved copy when
-// the option carried managed-secret references, otherwise the bound word.
-func (inv *invocation) secretSink(key string) (string, bool) {
-	value, ok := inv.value(key)
-	if !ok {
-		return "", false
-	}
-	if resolution := inv.tc.Effects.Secrets; resolution != nil {
-		if resolved, ok := resolution.Arguments[secretSinkOptions[inv.name()][key]].(string); ok {
-			return resolved, true
-		}
-	}
-	return value, true
-}
-
 func (inv *invocation) operands() []string { return inv.argv.Operands().Values() }
 
 // fail reports one operand's ordinary failure as the utility would and keeps
@@ -93,6 +81,15 @@ func (inv *invocation) operands() []string { return inv.argv.Operands().Values()
 func (inv *invocation) fail(operand, reason string) {
 	_, _ = fmt.Fprintf(inv.stderr, "%s: %s: %s\n", inv.name(), operand, reason)
 	inv.status = max(inv.status, 1)
+}
+
+// copied ends a copy that lacks files with the status the utility gives when it
+// cannot read one, so the next step does not take the copy for complete.
+func (inv *invocation) copied(err error, lacksStatus int) error {
+	if files := sandbox.LeftOutFilesFrom(inv.ctx); err == nil && files != nil && files.CopyLacks() {
+		inv.status = max(inv.status, lacksStatus)
+	}
+	return err
 }
 
 func (inv *invocation) usage(word, reason string) error {
@@ -106,12 +103,48 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
 }
 
+// resolve binds one operand. A place outside the attached folders that the
+// command's words did not name asks here when it is read, and at its change
+// when it is written.
+func (inv *invocation) resolve(operand string, write bool) (projectpaths.BoundPath, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	if err == nil {
+		return bound, nil
+	}
+	var paths *projectpaths.ProgramPaths
+	if write {
+		paths, err = inv.paths.PreparedForChange(inv.ctx, operand, err)
+	} else {
+		paths, err = inv.paths.Reviewed(inv.ctx, operand, err, inv.owners.ReviewRead)
+	}
+	if err != nil {
+		return projectpaths.BoundPath{}, err
+	}
+	inv.paths = paths
+	inv.tc.Files.ApprovedFileAccess = paths.ToolContext().Files.ApprovedFileAccess
+	inv.tc.Files.PreparedFileAccess = paths.ToolContext().Files.PreparedFileAccess
+	return inv.paths.Bind(inv.ctx, operand, write)
+}
+
 // bindStructured resolves a write path without saving any draft until the
 // command has selected its final target and checked its prerequisites.
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	bound, err := inv.resolve(operand, true)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
+	}
+	if bound.Null {
+		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
+	}
+	return bound, nil
+}
+
+// bindWritePath resolves one write operand without saving open editor drafts to
+// disk, so operations that review before writing/removing can ask first.
+func bindWritePath(inv *invocation, operand string) (projectpaths.BoundPath, error) {
+	bound, err := inv.resolve(operand, true)
+	if err != nil {
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
@@ -122,9 +155,9 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 // bind resolves one operand through the invocation cwd under mutation or
 // read scope and returns the absolute address the owner re-resolves.
 func (inv *invocation) bind(operand string, write bool) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	bound, err := inv.resolve(operand, write)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
@@ -144,6 +177,11 @@ func (inv *invocation) bindInput(operand string) (projectpaths.BoundPath, error)
 	bound, err := inv.bind(operand, false)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
+	}
+	// Binding for reading accepts an address below an ordinary file, and the
+	// copy would report it as a protected path.
+	if _, err := os.Lstat(bound.Resolved.Abs); errors.Is(err, syscall.ENOTDIR) {
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if err := native.SaveResolvedDrafts(inv.ctx, inv.tc, bound.Resolved, true); err != nil {
 		return projectpaths.BoundPath{}, err
@@ -270,6 +308,13 @@ type transferDestination struct {
 	directory    bool
 }
 
+func (d transferDestination) entry(source string) string {
+	if d.directory {
+		return filepath.Join(d.abs, filepath.Base(source))
+	}
+	return d.abs
+}
+
 // Capture the directory decision once, before saving any source drafts.
 func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, error) {
 	operands := inv.operands()
@@ -279,11 +324,16 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 	dest := operands[len(operands)-1]
 	bound, err := inv.bindStructured(dest)
 	if err != nil {
-		return nil, transferDestination{}, selectionError(dest, err)
+		return nil, transferDestination{}, err
 	}
 	info, found, err := bound.Lookup(true)
 	if err != nil {
 		return nil, transferDestination{}, selectionError(dest, err)
+	}
+	if !found {
+		if err := missingFolder(bound.Resolved.Abs, dest); err != nil {
+			return nil, transferDestination{}, err
+		}
 	}
 	directory := found && info.Mode.IsDir()
 	if !directory && strings.HasSuffix(dest, "/") {
@@ -296,10 +346,7 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 }
 
 func (inv *invocation) destinationEntry(dest transferDestination, source string) (string, error) {
-	target := dest.abs
-	if dest.directory {
-		target = filepath.Join(target, filepath.Base(source))
-	}
+	target := dest.entry(source)
 	if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target, dest.directory); err != nil {
 		return "", err
 	}

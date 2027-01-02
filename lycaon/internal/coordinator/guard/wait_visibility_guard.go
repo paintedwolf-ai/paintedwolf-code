@@ -1,23 +1,41 @@
 package guard
 
 import (
+	"context"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
+// waitHandleSampleSize bounds the handles a refused wait names.
+const waitHandleSampleSize = 6
 
-	// waitToolName parks a coordinator turn until its conditions change.
-	waitToolName = "wait"
-	// waitHandleSampleSize bounds the handles a refused wait names.
-	waitHandleSampleSize = 6
-)
+// ParksOnHostCondition reports whether a call waits for something of the host,
+// which leaves the user with what was last published.
+func ParksOnHostCondition(ctx context.Context, tool string, args map[string]any) bool {
+	return parks(tool, args, func(program string) bool { return commandmode.ParksOnHostCondition(ctx, program) })
+}
+
+// MayParkOnHostCondition counts also a wait whose form only the run decides.
+func MayParkOnHostCondition(ctx context.Context, tool string, args map[string]any) bool {
+	return parks(tool, args, func(program string) bool { return commandmode.MayParkOnHostCondition(ctx, program) })
+}
+
+func parks(tool string, args map[string]any, program func(string) bool) bool {
+	if tool != toolcontract.ToolCommand {
+		return false
+	}
+	text, _ := args["command"].(string)
+	return program(text)
+}
 
 // WaitVisibility is the publication debt durable history holds in the current
 // intent window. Any later note settles earlier unpublished text: it is a new
@@ -47,8 +65,9 @@ func (v WaitVisibility) Pending() bool { return v.Unpublished && !v.Exhausted() 
 
 // DeriveWaitVisibility reads carrier and note rows. A crash between the two
 // leaves the text unpublished, which is true: the user did not receive it.
-func DeriveWaitVisibility(history []api.Message) WaitVisibility {
+func DeriveWaitVisibility(ctx context.Context, history []api.Message) WaitVisibility {
 	var out WaitVisibility
+	calls := map[string]api.ToolCall{}
 	for _, msg := range history[api.UserIntentBoundary(history):] {
 		switch {
 		case api.IsAgentNoteMessage(msg):
@@ -57,16 +76,19 @@ func DeriveWaitVisibility(history []api.Message) WaitVisibility {
 			if len(msg.ToolCalls) == 0 || !api.IsPromptHistoryMessage(msg) {
 				continue
 			}
+			for _, call := range msg.ToolCalls {
+				calls[call.ID] = call
+			}
 			text := hostmarker.StripParrotedTransportMarkers(msg.Content)
 			if guidance.MidTurnTextHasSpeech(text) {
 				out.Unpublished = true
 				out.CitationAttempted = guidance.MidTurnTextAttemptsCitation(text)
 				out.FallbackSettled = false
 			}
-		case msg.Role == api.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == waitToolName:
-			if refusedForVisibility(msg) {
+		case msg.Role == api.MessageRoleTool && msg.ToolResult != nil:
+			if RefusedForVisibility(msg) {
 				out.RefusedWaits++
-			} else if out.Exhausted() {
+			} else if out.NeedsFallback() && MayParkOnHostCondition(ctx, msg.ToolResult.Tool, calls[msg.ToolResult.ToolCallID].Args) {
 				out.FallbackSettled = true
 			}
 		}
@@ -74,7 +96,11 @@ func DeriveWaitVisibility(history []api.Message) WaitVisibility {
 	return out
 }
 
-func refusedForVisibility(msg api.Message) bool {
+// RefusedForVisibility reports a wait refused over an unpublished update.
+func RefusedForVisibility(msg api.Message) bool {
+	if msg.ToolResult == nil {
+		return false
+	}
 	for _, code := range msg.ToolResult.Codes {
 		if code == policycode.WaitHiddenText.String() {
 			return true
@@ -85,21 +111,41 @@ func refusedForVisibility(msg api.Message) bool {
 
 // ObserveWaitVisibility publishes the facts WAIT_HIDDEN_TEXT reads. The current
 // response's note commits before any tool runs, so it already counts here.
-func ObserveWaitVisibility(sess *api.Session, history []api.Message, tool string, publishes bool, gc *oar.GuardContext) {
-	if gc == nil || sess == nil || sess.IsWorkerChild() || tool != waitToolName {
+func ObserveWaitVisibility(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any, publishes bool, gc *oar.GuardContext) {
+	if gc == nil || sess == nil || sess.IsWorkerChild() || !publishes {
 		return
 	}
+	visibility := DeriveWaitVisibility(ctx, history)
+	if visibility.Pending() && ParksOnHostCondition(ctx, tool, args) {
+		holdWait(gc, visibility, history, tool)
+	}
+}
+
+// HoldsReachedWait reports whether a wait that a running command comes to, whose
+// form its text did not show, has to stay back. A command whose call has returned
+// keeps nobody waiting, so it goes on.
+func HoldsReachedWait(ctx context.Context, history []api.Message, callID string) bool {
+	returned := slices.ContainsFunc(history, func(msg api.Message) bool {
+		return msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID
+	})
+	return !returned && DeriveWaitVisibility(ctx, history).Pending()
+}
+
+// ObserveReachedWait publishes the facts WAIT_HIDDEN_TEXT reads for such a wait.
+func ObserveReachedWait(ctx context.Context, history []api.Message, gc *oar.GuardContext) {
+	gc.Session.WaitReached = true
+	holdWait(gc, DeriveWaitVisibility(ctx, history), history, toolcontract.ToolCommand)
+}
+
+func holdWait(gc *oar.GuardContext, visibility WaitVisibility, history []api.Message, tool string) {
 	gc.Invocation.Tool = tool
-	if !publishes {
-		return
-	}
-	visibility := DeriveWaitVisibility(history)
-	gc.Session.UnpublishedToolTextPending = visibility.Pending()
+	gc.Session.UnpublishedToolTextPending = true
+	gc.Session.ParksOnHostCondition = true
 	gc.Session.MidTurnCitationAttempted = visibility.CitationAttempted
-	gc.Session.MidTurnCitationsRequired = visibility.Pending() && !visibility.CitationAttempted
-	if visibility.Pending() {
-		gc.PutRejectData(policycode.WaitHiddenText.String(), map[string]any{
-			"observed_handles_sample": strings.Join(guidance.IntentWindowHandles(history, waitHandleSampleSize), ", "),
-		})
-	}
+	gc.Session.MidTurnCitationsRequired = !visibility.CitationAttempted
+	handles := guidance.IntentWindowHandles(history, waitHandleSampleSize)
+	gc.Session.MidTurnDispatchObserved = guidance.WorkersWithoutResult(history)
+	gc.PutRejectData(policycode.WaitHiddenText.String(), map[string]any{
+		"observed_handles_sample": strings.Join(handles, ", "),
+	})
 }

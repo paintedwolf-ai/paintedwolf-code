@@ -1,24 +1,57 @@
 package graph
 
 import (
-	"path"
+	"cmp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-type imported struct {
-	node         int
-	invalid      bool
-	complete     bool
-	module, name string
-	relativeBase string
-	packageOnly  bool
-	origins      []binding
+// moduleBindings holds the names a file brings into scope or exposes to
+// other modules. Unnamed Go imports bind only after reading the package.
+type moduleBindings struct {
+	imports   map[symbol]imported
+	masks     map[symbol][]int
+	reexports map[symbol]imported
+	stars     []filefacts.Star
+	bound     []boundImport
+	goImports []implicitGoImport
 }
 
-func (d *document) loadImport(i int) {
-	if d.languageImport(i) {
+type implicitGoImport struct {
+	path string
+	node int
+}
+
+func newModuleBindings() moduleBindings {
+	return moduleBindings{imports: map[symbol]imported{}, masks: map[symbol][]int{}}
+}
+
+type imported struct {
+	reach          string
+	node, nameNode int
+	invalid        bool
+	module         string
+	name           string
+	origins        []decl
+	// arity is the number of arguments the import lists with the name.
+	arity   int
+	counted bool
+}
+
+// boundImport is one import as its file writes it, or a form of import that
+// is not read.
+type boundImport struct {
+	node           int
+	module         string
+	name, alias    string
+	invalid, local bool
+	problem        string
+}
+
+func loadImport(d *document, i int) {
+	if loadLanguageImport(d, i) {
 		return
 	}
 	switch d.unit.nodes[i].Kind {
@@ -28,59 +61,42 @@ func (d *document) loadImport(i int) {
 			d.gap(i, "imports", "unsupported_import")
 			return
 		}
-		rawModule := d.unit.name(module)
-		relativeBase, packageOnly, resolvedModule := resolveRelativePythonImport(d.unit.file.Path, d.module, rawModule)
-		var paths []string
-		if relativeBase != "" {
-			paths = pythonModulePaths(relativeBase, packageOnly)
-		}
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			if j == module {
 				continue
 			}
-			name, alias := d.importName(j)
-			d.bindWithPaths(j, resolvedModule, paths, relativeBase, packageOnly, name, alias)
+			name, alias := importName(d, j)
+			bindNamed(d, j, -1, d.unit.name(module), name, alias)
 		}
 	case "export_statement":
-		if has("javascript typescript", d.unit.file.Lang) {
-			d.webImport(i)
+		if has(webLanguages, d.unit.file.Lang) {
+			webImport(d, i)
 		}
 	case "import_statement":
 		if d.unit.file.Lang == "python" {
 			for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-				name, alias := d.importName(j)
-				d.bind(j, name, "", alias)
+				name, alias := importName(d, j)
+				bindNamed(d, j, -1, name, "", alias)
 			}
-		} else if has("javascript typescript", d.unit.file.Lang) {
-			d.webImport(i)
+		} else if has(webLanguages, d.unit.file.Lang) {
+			webImport(d, i)
+		}
+	case "call_expression", "variable_declarator":
+		if has(webLanguages, d.unit.file.Lang) {
+			webLoad(d, i)
+		}
+	case "assignment_expression":
+		if has(webLanguages, d.unit.file.Lang) {
+			commonExports(d, i)
 		}
 	case "import_spec":
-		m := d.unit.name(d.unit.field(i, "path"))
-		alias := d.unit.name(d.unit.field(i, "name"))
-		if alias == "" {
-			alias = path.Base(m)
-		}
-		goDir := ""
-		if m != "" {
-			goDir = path.Clean(m)
-		}
-		d.bindWithPaths(i, strings.ReplaceAll(m, "/", "."), []string{goDir}, "", false, "", alias)
+		goImport(d, i)
 	case "use_declaration":
-		j := d.unit.field(i, "argument")
-		if j < 0 {
-			d.gap(i, "imports", "unsupported_import")
+		if !has(crateLanguages, d.unit.file.Lang) {
 			return
 		}
-		name, alias := d.importName(j)
-		if d.unit.nodes[j].Kind == "scoped_identifier" {
-			name = d.unit.name(j)
-			alias = name
-		}
-		if k := strings.LastIndex(name, "::"); k >= 0 {
-			if alias == name {
-				alias = name[k+2:]
-			}
-			d.bind(i, strings.ReplaceAll(name[:k], "::", "."), name[k+2:], alias)
+		if j := d.unit.field(i, "argument"); j >= 0 && d.unit.nodes[i].Damage == 0 {
+			useCrateTree(d, i, j, "")
 		} else {
 			d.gap(i, "imports", "unsupported_import")
 		}
@@ -105,91 +121,11 @@ func (d *document) loadImport(i int) {
 		if len(parts) > 3 && parts[len(parts)-2] == "as" {
 			alias = parts[len(parts)-1]
 		}
-		d.bind(i, name[:k], name[k+1:], alias)
+		bindNamed(d, i, lastNamedLeaf(d.unit, i, name[k+1:]), name[:k], name[k+1:], alias)
 	}
 }
 
-// resolveWebImportPaths resolves a JavaScript/TypeScript import specifier.
-// Relative specifiers resolve strictly by path from filePath's directory using
-// the web file extensions; folder specifiers (., ./, .., trailing /, /., /..)
-// check only that folder's index.* files so they never match a sibling file;
-// bare specifiers return an empty non-nil candidate list so they stay
-// unresolved with a gap instead of matching local files.
-func resolveWebImportPaths(filePath, specifier string) (candidates []string, displayModule string) {
-	if specifier == "" {
-		return []string{}, ""
-	}
-	isRelative := specifier == "." || specifier == ".." || strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../")
-	if !isRelative {
-		return []string{}, strings.ReplaceAll(specifier, "/", ".")
-	}
-	isFolder := specifier == "." || specifier == ".." || strings.HasSuffix(specifier, "/") || strings.HasSuffix(specifier, "/.") || strings.HasSuffix(specifier, "/..")
-	cleaned := path.Clean(path.Join(path.Dir(filePath), specifier))
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return []string{}, ""
-	}
-	if isFolder {
-		base := path.Join(cleaned, "index")
-		displayModule = "index"
-		if cleaned != "." {
-			displayModule = strings.ReplaceAll(cleaned, "/", ".")
-		}
-		return []string{base + ".js", base + ".jsx", base + ".ts", base + ".tsx"}, displayModule
-	}
-	if cleaned == "." {
-		return []string{}, ""
-	}
-	base := cleaned
-	if ext := path.Ext(base); has(".js .ts .tsx .jsx", ext) {
-		base = strings.TrimSuffix(base, ext)
-	}
-	candidates = []string{base + ".js", base + ".jsx", base + ".ts", base + ".tsx"}
-	return candidates, strings.ReplaceAll(base, "/", ".")
-}
-
-func (d *document) webImport(i int) {
-	source := d.unit.field(i, "source")
-	if source < 0 {
-		return
-	}
-	candidates, name := resolveWebImportPaths(d.unit.file.Path, d.unit.name(source))
-	typeOnly := strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ")
-	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
-		var symbol, alias string
-		switch d.unit.nodes[j].Kind {
-		case "import_specifier", "export_specifier":
-			symbol, alias = d.importName(j)
-		case "namespace_import":
-			// The module itself is bound; a member call resolves through
-			// the module's own exports.
-			alias = d.namespaceAlias(j)
-		case "identifier":
-			parent := d.unit.nodes[j].Parent
-			if parent < 0 || d.unit.nodes[parent].Kind != "import_clause" {
-				continue
-			}
-			symbol, alias = "default", d.unit.name(j)
-		default:
-			continue
-		}
-		if typeOnly || strings.HasPrefix(d.unit.raw(j), "type ") {
-			d.mask(j, alias)
-			continue
-		}
-		d.bindWithPaths(j, name, candidates, "", false, symbol, alias)
-	}
-}
-
-func (d *document) namespaceAlias(j int) string {
-	for k := d.unit.first[j]; k != 0; k = d.unit.next[k] {
-		if d.unit.nodes[k].Kind == "identifier" {
-			return d.unit.name(k)
-		}
-	}
-	return ""
-}
-
-func (d *document) importName(j int) (string, string) {
+func importName(d *document, j int) (string, string) {
 	alias := d.unit.name(d.unit.field(j, "alias"))
 	name := d.unit.name(d.unit.field(j, "name", "path"))
 	if name == "" {
@@ -201,125 +137,113 @@ func (d *document) importName(j int) (string, string) {
 	return name, alias
 }
 
-func (d *document) bind(i int, module, name, alias string) {
-	d.bindWithPaths(i, module, nil, "", false, name, alias)
-}
-
-func (d *document) bindWithPaths(i int, module string, paths []string, relativeBase string, packageOnly bool, name, alias string) {
-	matched, complete := d.importOrigins(module, paths)
-	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
+func bindNamed(d *document, i, nameNode int, module, name, alias string) {
+	matched := importRow(d, i, module, name, alias)
+	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
-		complete = false
 	}
-	key := symbol{d.enclosing[i], alias}
-	table := d.imports
-	if d.unit.nodes[i].Kind == "export_specifier" {
-		if d.reexports == nil {
-			d.reexports = map[symbol]imported{}
-		}
-		table = d.reexports
+	imp := imported{node: i, nameNode: nameNode, invalid: invalid, module: module, name: name, origins: matched}
+	if has("export_specifier namespace_export", d.unit.nodes[i].Kind) {
+		d.links.forward(d.owner[i], alias, imp)
+		return
 	}
-	if _, ok := table[key]; ok {
-		invalid = true
-		matched = nil
-		complete = false
+	if d.usesModulePaths() && d.unit.useReach(i) != "" {
+		imp.reach = d.unit.useReach(i)
+		d.links.forward(d.owner[i], alias, imp)
+	}
+	key := symbol{d.scope[i], alias}
+	if _, ok := d.links.imports[key]; ok {
+		imp.invalid, imp.origins = true, nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, invalid, complete, module, name, relativeBase, packageOnly, matched}
-	var target any
-	resolution := "unresolved"
-	switch {
-	case len(matched) == 1 && complete:
-		resolution = "resolved"
-		target = matched[0].doc.unit.file.Path
-		d.analysis.emit("edges", d.ids[i], matched[0].id(), relation.EdgeImports, "proven", d.ids[i])
-	case len(matched) > 1 || (len(matched) == 1 && !complete):
-		resolution = "ambiguous"
-		d.gap(i, "imports", "ambiguous_import")
-	default:
-		d.gap(i, "imports", "unresolved_import")
-	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
+	d.links.imports[key] = imp
 }
 
-func (d *document) mask(i int, name string) {
+// importRow reports an import of a module, or of the member name in it, and
+// returns the module's origins.
+func importRow(d *document, i int, module, name, alias string) []decl {
+	matched, cert, to := importOrigins(d, module)
+	if d.analysis.alone {
+		d.links.bound = append(d.links.bound, boundImport{node: i, module: module, name: name, alias: alias, local: len(matched) > 0})
+		return matched
+	}
+	row := importedModule(module, name, alias, matched, cert, to)
+	if row.target != "" {
+		d.analysis.emit("edges", d.ids[i], matched[0].id, relation.EdgeImports, "proven", d.ids[i])
+	}
+	row.emit(d.analysis, d.unit.file, d.ids[i], d.unit.nodes[i], func(reason string) { d.gap(i, "imports", reason) })
+	return matched
+}
+
+type importResult struct {
+	module, name, alias string
+	target, requirement string
+	gap                 string
+}
+
+func importedModule(module, name, alias string, matched []decl, cert certainty, to importTarget) importResult {
+	r := importResult{module: cmp.Or(to.module, module), name: name, alias: alias, requirement: to.requirement}
+	switch {
+	case cert == certain && len(matched) == 1:
+		r.target = matched[0].file
+	case cert == uncertainAmbiguous || len(matched) > 1:
+		r.gap = "ambiguous_import"
+	default:
+		r.gap = "unresolved_import"
+	}
+	return r
+}
+
+func (r importResult) emit(a *analysis, f File, id string, n Node, gap func(string)) {
+	resolution := "resolved"
+	if r.gap != "" {
+		gap(r.gap)
+		resolution = "unresolved"
+		if r.gap == "ambiguous_import" {
+			resolution = "ambiguous"
+		}
+	}
+	a.emit("imports", id, f.Path, int64(n.Line), r.module, r.name, nullable(r.alias), nullable(r.target), nullable(r.requirement), resolution)
+}
+
+func (m *moduleBindings) star(module, reach string) {
+	m.stars = append(m.stars, filefacts.Star{Module: module, Reach: reach})
+}
+
+func (m *moduleBindings) forward(owner int, alias string, to imported) {
+	if to.reach == "" {
+		to.reach = publicReach
+	}
+	if m.reexports == nil {
+		m.reexports = map[symbol]imported{}
+	}
+	key := symbol{owner, alias}
+	_, taken := m.reexports[key]
+	to.invalid = to.invalid || taken
+	m.reexports[key] = to
+}
+
+func (m *moduleBindings) mask(scope, node int, name string) {
 	if name == "" {
 		return
 	}
-	key := symbol{d.enclosing[i], name}
-	d.masks[key] = append(d.masks[key], i)
+	key := symbol{scope, name}
+	m.masks[key] = append(m.masks[key], node)
 }
 
-// Follow only explicit one-to-one value reexports. Never choose an origin
-// through a cycle, an unresolved module, an omitted file that could define
-// the same module, or a competing local declaration.
-func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
-	for range MaxCandidates {
-		if len(imp.origins) != 1 || !imp.complete {
-			return nil, "ambiguous_module"
-		}
-		origin := imp.origins[0]
-		if name == "default" {
-			return defaultExports(origin.doc.unit, origin.doc.definitions), "import_binding"
-		}
-		key := symbol{origin.index, name}
-		direct := origin.doc.symbols[key]
-		forwarding, ok := origin.doc.reexports[key]
-		if !ok {
-			var visible []binding
-			for _, b := range direct {
-				if b.exported() {
-					visible = append(visible, b)
-					if len(visible) > MaxCandidates {
-						break
-					}
-				}
-			}
-			return visible, "import_binding"
-		}
-		if len(direct) > 0 {
-			return nil, "conflicting_export"
-		}
-		imp, name = forwarding, forwarding.name
+func lastNamedLeaf(u *unit, root int, want string) int {
+	if want == "" {
+		return -1
 	}
-	return nil, "reexport_limit"
-}
-
-// webExportStatement inspects a JS/TS export_statement node from its parsed
-// syntax tree, returning its exported declaration or value node (or 0) and
-// whether the statement carries a direct `default` keyword token.
-func (u *unit) webExportStatement(i int) (decl int, isDefault bool) {
-	if i <= 0 || u.nodes[i].Kind != "export_statement" {
-		return 0, false
+	if u.first[root] == 0 && u.raw(root) == want {
+		return root
 	}
-	decl = u.field(i, "declaration", "value")
-	if decl <= 0 {
-		return 0, false
+	found := -1
+	for j := root + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[root].End; j++ {
+		if u.first[j] == 0 && u.raw(j) == want {
+			found = j
+		}
 	}
-	return decl, u.nodes[i].DefaultExport
-}
-
-// defaultExports returns the named function or class declarations directly
-// exported by top-level `export default` statements in u. Any non-declaration
-// default export (such as an anonymous function or expression) yields nil so
-// callers stay unresolved with a gap.
-func defaultExports(u *unit, defs map[int]binding) []binding {
-	var out []binding
-	for i := u.first[0]; i != 0; i = u.next[i] {
-		decl, isDefault := u.webExportStatement(i)
-		if !isDefault {
-			continue
-		}
-		declKind := u.nodes[decl].Kind
-		if (declKind != "function_declaration" && declKind != "class_declaration") || u.field(decl, "name") <= 0 {
-			return nil
-		}
-		b, ok := defs[decl]
-		if !ok || b.name == "" || (b.kind != "function" && b.kind != "class") {
-			return nil
-		}
-		out = append(out, b)
-	}
-	return out
+	return found
 }

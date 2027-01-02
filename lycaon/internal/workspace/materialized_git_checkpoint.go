@@ -81,7 +81,7 @@ func checkMaterializedRepositories(root string, view *branchLayeredView) error {
 	if err != nil {
 		return err
 	}
-	checkRoot := func(id string) error {
+	checkRoot := func(id, repo string) error {
 		runtimeID, rel := view.viewID, "."
 		if len(meta.Roots) > 1 {
 			var err error
@@ -95,20 +95,27 @@ func checkMaterializedRepositories(root string, view *branchLayeredView) error {
 				if !r.IsPrimary {
 					runtimeID = privategit.SecondaryViewID(view.viewID, id)
 				}
-				return check(runtimeID, root, rel, ".")
+				return check(runtimeID, root, rel, repo)
 			}
 		}
 		return fmt.Errorf("%w: missing checkpoint root %s", recovery.ErrIncompleteCheckpoint, id)
 	}
-	for id := range m.PrivateGit.Roots {
-		if err := checkRoot(id); err != nil {
+	for key, saved := range m.PrivateGit.Roots {
+		if saved.Made {
+			continue
+		}
+		id, repo, err := checkpoint.SplitRepositoryKey(key)
+		if err != nil {
+			return err
+		}
+		if err := checkRoot(id, repo); err != nil {
 			return err
 		}
 	}
 	if m.PrivateGit.HeadRef != "" || len(m.PrivateGit.Refs) != 0 {
 		for _, r := range m.SelectedRoots {
 			if r.IsPrimary || len(m.SelectedRoots) == 1 {
-				return checkRoot(r.ID)
+				return checkRoot(r.ID, ".")
 			}
 		}
 		return fmt.Errorf("%w: checkpoint has no primary root", recovery.ErrIncompleteCheckpoint)

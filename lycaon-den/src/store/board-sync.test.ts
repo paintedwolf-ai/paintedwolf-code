@@ -54,6 +54,39 @@ describe("createBoardCoalescer", () => {
     expect(appStore.state.board?.pack_content_hash).toBe("v2");
   });
 
+  it.each(["read", "event"])("keeps newer workflow waits and recoveries across an older board %s", async (source) => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    const coalescer = createStoreBoardCoalescer(store.actions, store.state);
+    const running = {
+      id: "run", session_id: "sess-1", revision: 3, status: "running",
+      ui: { current_phase_label: "Build" },
+    } as NonNullable<BoardView["active_workflow_run"]>;
+    store.actions.setWorkflowState("sess-1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: running, workflowRuns: [running], workflowCatalog: [], blueprints: [],
+    });
+    for (const waiting of [true, false]) {
+      const older = {
+        ...snapshot(waiting ? 1 : 2),
+        session_id: "sess-1",
+        active_workflow_run: store.state.activeWorkflowRun,
+      };
+      const client = stubClient({ getBoard: async () => older });
+      const read = source === "read"
+        ? refreshBoardSnapshot(store, client, "/project", [], "sess-1")
+        : coalescer.schedule({ snapshot: older } as never);
+      store.actions.applyWorkflowRunEvent(waiting
+        ? { workflow_run_id: running.id, run_unread: true }
+        : { run: running });
+      coalescer.flush();
+      await read;
+      expect(store.state.board?.pack_content_hash).toBe(older.pack_content_hash);
+      for (const run of [store.state.activeWorkflowRun, store.state.workflowRuns[0]]) {
+        expect(run?.ui?.waits_for_unread).toBe(waiting ? "run" : undefined);
+      }
+    }
+  });
+
   it("cancel clears pending snapshot", () => {
     const applied: BoardView[] = [];
     const coalescer = createBoardCoalescer((s) => applied.push(s));
@@ -339,6 +372,14 @@ describe("createBoardCoalescer", () => {
       expect(appStore.state.activeWorkflowRun?.id).toBe("run-b");
       expect(appStore.state.board?.pack_content_hash).toBe("waited");
       expect(appStore.state.board?.active_workflow_run?.id).toBe("run-b");
+    });
+
+    it("selects the run a board names although that run reported while the board waited", () => {
+      const { appStore, coalescer } = setup();
+      coalescer.schedule(board(run("run-c")));
+      appStore.actions.applyWorkflowRunEvent({ run: run("run-c", 2) } as never);
+      vi.advanceTimersByTime(BOARD_COALESCE_MS);
+      expect(appStore.state.activeWorkflowRun).toMatchObject({ id: "run-c", revision: 2 });
     });
 
     it("still takes a run that the refetch did not know yet", () => {

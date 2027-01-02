@@ -15,6 +15,7 @@ import (
 
 // TurnTools is the tool projection of one model request.
 type TurnTools struct {
+	workerHost  *prompts.HostFacts
 	selection   modelcall.ToolSelection
 	loadedTools map[string]bool
 	ProfileID   string
@@ -99,15 +100,20 @@ func (l *promptContext) requestReader(ctx context.Context, sess *api.Session, tu
 	if l == nil || l.Deps.HostFacts == nil {
 		return prompts.Reader{}, fmt.Errorf("session host facts not configured")
 	}
-	host, err := l.Deps.HostFacts(ctx, sess)
-	if err != nil {
-		return prompts.Reader{}, fmt.Errorf("session host facts: %w", err)
-	}
 	if !turn.Plan.Compiled() && l.Deps.Policy == nil {
 		// A loop without a tool policy compiles no plan; its requests carry no tools.
 		turn.Plan = toolsurface.Compile(nil, nil)
 	}
-	return prompts.NewReader(host, turn.Projection(callable))
+	projection := turn.Projection(callable)
+	host := turn.workerHost
+	if host == nil {
+		facts, err := l.Deps.HostFacts(ctx, sess, projection.ProfileID)
+		if err != nil {
+			return prompts.Reader{}, fmt.Errorf("session host facts: %w", err)
+		}
+		host = &facts
+	}
+	return prompts.NewReader(*host, projection)
 }
 
 // ProjectPreparation compiles callable schemas and their standing procedures without opening a turn.

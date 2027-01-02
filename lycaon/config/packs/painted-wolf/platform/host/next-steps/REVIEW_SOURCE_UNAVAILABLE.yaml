@@ -1,7 +1,6 @@
 steps:
-  - tool: "preview_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+  - record: "result_changes"
+    where: {overlay_id: "{{ paintedwolf.overlay_id }}"}
     complete: true
-    say: "If changes await a decision, try to preview them with {% if load %}{{ load }}, then {% endif %}{{ call }} before deciding whether to land them."
+    say: "If changes await a decision, look at them with {% if load %}{{ load }}, then {% endif %}{{ call }} before deciding whether to land them."
     otherwise: "For a fresh review, give the worker another round if available or assign the work to a new worker."

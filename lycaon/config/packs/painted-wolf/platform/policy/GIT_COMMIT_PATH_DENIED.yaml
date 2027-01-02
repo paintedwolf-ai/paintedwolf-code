@@ -8,8 +8,8 @@ when: paintedwolf.rejection_code == "GIT_COMMIT_PATH_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: git_commit path denied
-what: '{{ tool }} refused path {{ paintedwolf.path }}.'
+message: Git change to a path refused
+what: The Git change to {{ paintedwolf.path }} was refused.
 cause: The reviewed Git path is outside the operation’s permitted scope or crosses a host policy boundary.
 why: Repository operations must preserve the same path authority as their file changes.
 fix: Inspect the intended path and operation. Correct an erroneous path only within existing authority; do not switch Git operations or widen scope to bypass a protected target.

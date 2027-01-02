@@ -30,6 +30,18 @@ const (
 	AnchorContentToolResult = "content.tool_result"
 )
 
+// ObserveFileHistory publishes the query for a file's recorded changes, or for a
+// whole folder's without a path. Both facts are empty when this reader cannot run it.
+func (gc *GuardContext) ObserveFileHistory(rootID, path string) {
+	if gc == nil {
+		return
+	}
+	if gc.ObservationData == nil {
+		gc.ObservationData = map[string]any{}
+	}
+	gc.ObservationData["file_history_database"], gc.ObservationData["file_history_query"] = gc.Reach.FileHistory(rootID, path)
+}
+
 // PutRejectData stores Decision.Data for code without adding to arg_validation_errors.
 func (gc *GuardContext) PutRejectData(code string, data map[string]any) {
 	if gc == nil || code == "" {
@@ -135,6 +147,96 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	if gc.Anchor == CoreAnchorToolPreInvoke && gc.Invocation.Tool != "" && (res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock) {
 		p.AdmitTool(gc.Session.SessionID, gc.Invocation.Tool)
 	}
+	return res, nil
+}
+
+// EvaluateAdditionalWarn evaluates only rules matching code on anchor for an
+// additional observation from the same tool invocation, without recording a
+// second occurrence in counters or re-admitting the tool.
+func (p *GuardPipeline) EvaluateAdditionalWarn(ctx context.Context, anchor string, gc *GuardContext, code string) (*PipelineResult, error) {
+	res := &PipelineResult{}
+	if p == nil {
+		return res, nil
+	}
+	anchor = strings.TrimSpace(anchor)
+	code = strings.TrimSpace(code)
+	if anchor == "" || code == "" {
+		return res, nil
+	}
+	res.Enforced = p.AnchorEnforced(anchor)
+	if !res.Enforced {
+		return res, nil
+	}
+	if gc == nil {
+		gc = NewGuardContext()
+	}
+	rules := p.effectiveRules(ctx, gc.Session.SessionID)
+	if rules == nil {
+		return res, nil
+	}
+	p.registerFactProviders(gc)
+	p.observeActivity(gc)
+	gc.DeriveToolClassFacts()
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, anchor, decl)
+	p.counters.applyRunCounts(gc, anchor)
+
+	matched, selectionErrors := p.selectRulesForAnchor(holder, rules, anchor, gc)
+	var filtered []*Rule
+	for _, r := range matched {
+		if r.ID == code {
+			filtered = append(filtered, r)
+		}
+	}
+	if len(filtered) == 0 {
+		return res, nil
+	}
+	if err := p.evaluateMatched(ctx, holder, gc, filtered, selectionErrors, StageFromAnchor(anchor), res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// RenderObservedRule renders a declared block rule matching gc.ObservedRejectCode
+// when that rule is bound to a different anchor than anchor (for example, a
+// pre-invoke rule such as SESSION_ASK_MODE_ACTIVE raised as a ToolReject during
+// execution). Rules bound to anchor itself are not bypassed: if they did not
+// match EvaluateBlock, their own selector or condition declined them.
+func (p *GuardPipeline) RenderObservedRule(ctx context.Context, anchor string, gc *GuardContext) (*PipelineResult, error) {
+	res := &PipelineResult{}
+	if p == nil || gc == nil || gc.ObservedRejectCode.IsZero() {
+		return res, nil
+	}
+	anchor = strings.TrimSpace(anchor)
+	if anchor == "" {
+		return res, fmt.Errorf("oar: empty block anchor")
+	}
+	res.Enforced = p.AnchorEnforced(anchor)
+	if !res.Enforced {
+		return res, nil
+	}
+	rules := p.effectiveRules(ctx, gc.Session.SessionID)
+	if rules == nil {
+		return res, nil
+	}
+	r, ok := rules.Get(gc.ObservedRejectCode.String())
+	if !ok || r == nil || r.Effect != oarcore.EffectBlock || r.Anchor == anchor || enforcementOff(r) {
+		return res, nil
+	}
+	p.registerFactProviders(gc)
+	p.observeActivity(gc)
+	gc.DeriveToolClassFacts()
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, anchor, decl)
+	p.counters.applyRunCounts(gc, anchor)
+
+	d, err := decisionFromRule(ctx, holder, r, gc, nil)
+	if err != nil {
+		return res, err
+	}
+	res.Decision = &d
 	return res, nil
 }
 

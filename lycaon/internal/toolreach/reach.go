@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -44,9 +46,6 @@ const LoaderTool = "request_tools"
 // ProgramTool runs native programs.
 const ProgramTool = "command"
 
-// ReadTool reads a file the host can reach.
-const ReadTool = "read"
-
 // Status classifies how a tool can enter the reader's next call.
 type Status uint8
 
@@ -65,7 +64,11 @@ type Request struct {
 	programs            Programs
 	programModes        ProgramModes
 	recordRelations     RecordRelations
+	databaseCommands    DatabaseCommands
 	redirectPublication bool
+	recordsDatabase     string
+	recordWrites        map[string]bool
+	rootDatabases       map[string]string
 	schemas             map[string]map[string]any
 	known               bool
 }
@@ -80,6 +83,10 @@ type ProgramModes func(name, mode string) bool
 // admits reading relation against rootID (empty for session-scoped records).
 type RecordRelations func(relation, rootID string) bool
 
+// DatabaseCommands reports whether sqlite3 words prepare against the reader's
+// schema and read only relations the reader may read.
+type DatabaseCommands func(ctx context.Context, words []string) bool
+
 // Freeze captures the tool names offered on a request and its availability plan.
 func Freeze(offered []string, plan toolsurface.Plan) Request {
 	return Request{offered: slices.Clone(offered), plan: plan, known: true}
@@ -87,6 +94,16 @@ func Freeze(offered []string, plan toolsurface.Plan) Request {
 
 // Offered freezes a request that defers nothing.
 func Offered(names []string) Request { return Freeze(names, toolsurface.Plan{}) }
+
+// Offering returns r for a request that carries exactly these tools, keeping
+// what r knows of its deferred tools and programs.
+func (r Request) Offering(names []string, schemas map[string]map[string]any) Request {
+	merged := make(map[string]map[string]any, len(r.schemas)+len(schemas))
+	maps.Copy(merged, r.schemas)
+	maps.Copy(merged, schemas)
+	r.offered, r.schemas, r.known = slices.Clone(names), merged, true
+	return r
+}
 
 // WithPrograms attaches a frozen program predicate to the request.
 func (r Request) WithPrograms(programs Programs) Request {
@@ -100,13 +117,21 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.programs = nil
 		r.programModes = nil
 		r.recordRelations = nil
+		r.databaseCommands = nil
 		r.redirectPublication = false
+		r.recordsDatabase = ""
+		r.recordWrites = nil
+		r.rootDatabases = nil
 		return r
 	}
 	r.programs = table.Program
 	r.programModes = table.Mode
 	r.recordRelations = table.RecordRelations()
+	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
+	r.recordsDatabase = table.recordsDatabase
+	r.recordWrites = table.recordWrites
+	r.rootDatabases = table.rootDatabases
 	return r
 }
 
@@ -154,14 +179,23 @@ func (r Request) AcceptsEnumValue(tool, dottedPath, value string) bool {
 	return ok && toolschema.SchemaAcceptsEnumValue(schema, dottedPath, value)
 }
 
-// AskUserAcceptsSecret reports whether ask_user is reachable and its projected
-// schema can request a secret response.
-func (r Request) AskUserAcceptsSecret() bool {
-	if r.Status("ask_user") == Absent {
-		return false
+// EnumValues lists the values tool's projected schema offers for a top-level
+// field, or nil when the tool is not offered or the field is free.
+func (r Request) EnumValues(tool, field string) []string {
+	if r.Status(tool) != Callable {
+		return nil
 	}
-	schema, ok := r.ToolSchema("ask_user")
-	return ok && toolschema.AskUserAcceptsSecret(schema)
+	schema, _ := r.ToolSchema(tool)
+	properties, _ := schema["properties"].(map[string]any)
+	property, _ := properties[field].(map[string]any)
+	enum, _ := property["enum"].([]any)
+	var values []string
+	for _, value := range enum {
+		if text, ok := value.(string); ok {
+			values = append(values, text)
+		}
+	}
+	return values
 }
 
 // Program reports whether a native program can enter the reader's next call.
@@ -263,6 +297,94 @@ func ProgramCallWithOperands(words []string, operands []int) (Call, bool) {
 	}
 	call.Args = map[string]any{ProgramTool: strings.Join(quoted, " ")}
 	return call, true
+}
+
+// RecordsDatabase is the command word under which this request can query the
+// relation now, or empty when it cannot.
+func (r Request) RecordsDatabase(relation recordrelations.Name) string {
+	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), "", nil) {
+		return ""
+	}
+	return r.recordsDatabase
+}
+
+// WritesRecord reports whether this request can run the record operation now.
+func (r Request) WritesRecord(operation string) bool {
+	return r.Status(ProgramTool) == Callable && r.recordsDatabase != "" && r.recordWrites[operation]
+}
+
+// RootDatabase is the command word under which this request can query the
+// relation of one folder now, or empty when it cannot.
+func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
+	operand := r.rootDatabases[rootID]
+	if operand == "" || r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, map[string]bool{rootID: true}) {
+		return ""
+	}
+	return operand
+}
+
+// FileHistory is the query for the recorded changes of a file, or of a whole
+// folder without a path, with the command word of its database. Both are empty
+// when this request cannot run it.
+func (r Request) FileHistory(rootID, path string) (database, query string) {
+	relation, args := recordrelations.SourceFiles, map[string]any{}
+	if path != "" {
+		relation, args["path"] = recordrelations.SourceChanges, path
+	}
+	place := func(string) (string, string, bool) {
+		operand := r.RootDatabase(relation, rootID)
+		return operand, path, operand != ""
+	}
+	call, ok := recordrelations.StatementForCall(releasedHistoryTool, args, place)
+	if !ok {
+		return "", ""
+	}
+	return call.Database, call.SQL
+}
+
+// FolderDatabase is the command word for the database of the turn's one folder.
+// It is empty without a folder, and with several, since none of them is meant.
+func (r Request) FolderDatabase() string {
+	if len(r.rootDatabases) != 1 {
+		return ""
+	}
+	for _, operand := range r.rootDatabases {
+		return operand
+	}
+	return ""
+}
+
+// releasedHistoryTool is the released tool whose declared reads state which
+// columns tell a file's history.
+const releasedHistoryTool = "source_history"
+
+// ReadsHistory reports whether the reader can get back what its session said and
+// saw from the session records.
+func (r Request) ReadsHistory() bool {
+	return r.RecordsDatabase(recordrelations.Messages) != ""
+}
+
+// RecordCall runs one statement on the session records, addressed as this turn
+// addresses them. It reports false when the turn has no such database.
+func (r Request) RecordCall(statement string) (Call, bool) {
+	if statement == "" || r.recordsDatabase == "" {
+		return Call{}, false
+	}
+	return ProgramCallWithOperands([]string{"sqlite3", "-readonly", r.recordsDatabase, statement}, []int{2})
+}
+
+// RecordWrite is the call that runs one write of the session records, from a
+// quoted heredoc so that text in it stays as written. It reports false when the
+// turn does not grant the operation.
+func (r Request) RecordWrite(operation, statement string) (Call, bool) {
+	if statement == "" || !r.WritesRecord(operation) {
+		return Call{}, false
+	}
+	call, ok := ProgramCallWithOperands([]string{"sqlite3", r.recordsDatabase, statement}, []int{1})
+	if ok {
+		call.Args = map[string]any{ProgramTool: recordrelations.SQLiteCommand(r.recordsDatabase, statement)}
+	}
+	return call, ok
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
@@ -442,6 +564,10 @@ func matchFolderVar(abs string, folders map[string]string) (name, suffix string,
 func quoteWord(word string) string {
 	if plainWord.MatchString(word) && !strings.HasPrefix(word, "@") {
 		return word
+	}
+	// A quoted value inside the word stays readable between double quotes.
+	if strings.Contains(word, "'") && !strings.ContainsAny(word, "\\\"$`") && !strings.HasPrefix(word, "@") {
+		return `"` + word + `"`
 	}
 	return singleQuoteWord(word)
 }

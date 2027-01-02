@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +25,6 @@ type Parser struct {
 	reparseFactory      TokenSourceFactory
 	recoveryParser      *Parser
 	skipRecoveryReparse bool
-	// recoveryInitialOnly suppresses all full-parse retry work for one nested
-	// recovery probe. The caller accepts the initial tree or runs the legacy
-	// recovery parse.
-	recoveryInitialOnly bool
 	// forceCleanRetryPass forces a single parseInternal call to behave as a
 	// non-retry ("clean") pass even when the caller widened the GLR stack
 	// budget via maxStacksOverride. A widened retry would normally also enable
@@ -414,6 +411,7 @@ type Parser struct {
 	// to match this file's existing arena != nil && arena.budgetExhausted()
 	// convention at the same call site (parser_result.go).
 	budgetScratch *parserScratch
+	work          parseWork
 	// goCompatFrames points at the active parser scratch's reusable result-tree
 	// traversal stack. It is nil outside parseInternal.
 	goCompatFrames                     *[]goCompatSubtreeFrame
@@ -1615,6 +1613,7 @@ type parseReuseState struct {
 func NewParser(lang *Language) *Parser {
 	p := &Parser{language: lang}
 	p.activeParseStopCheckFn = p.activeParseStopReason
+	p.work.parser = p
 	if lang != nil {
 		p.forceRawSpanAll = lang.Name == "yaml"
 		p.leafInternByLang = languageWantsLeafInterning(lang.Name)
@@ -1744,7 +1743,6 @@ func resetSnippetParser(parser *Parser) {
 	parser.reparseFactory = nil
 	parser.recoveryParser = nil
 	parser.skipRecoveryReparse = false
-	parser.recoveryInitialOnly = false
 	parser.releaseCompatibilityBorrowedArenas()
 	parser.fullArenaHint = 0
 	parser.pendingFullArenaHint = 0
@@ -2961,7 +2959,14 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
 		return nil, false
 	}
 
+	// Each prefix is cut from the last one, not from the whole stack.
+	s.ensureGSS(gssScratch)
+	shorter := *s
+	shorter.entries = nil
 	for firstDrop := len(entries) - 1; firstDrop >= 0; firstDrop-- {
+		if p.work.stopped() {
+			return nil, false
+		}
 		node := stackEntryNode(entries[firstDrop])
 		if node == nil || node.isExtra() {
 			continue
@@ -2970,10 +2975,11 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
 			continue
 		}
 		for _, cut := range trailingEOFSuffixCuts(entries, firstDrop, node) {
-			prefix := s.cloneWithScratch(gssScratch)
+			prefix := shorter.cloneWithScratch(gssScratch)
 			if workCountInstrumentationEnabled {
 				workCountTopologyRecordVersionCopy(s, &prefix)
 			}
+			p.work.add(prefix.depth() - cut + 1)
 			if !prefix.truncate(cut) {
 				if workCountInstrumentationEnabled {
 					workCountTopologyRetireVersionIfActive(&prefix)
@@ -3003,6 +3009,10 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
 			if recovered || insertedMissing || cut > firstDrop {
 				return nodes, true
 			}
+		}
+		// No cut further down keeps more than this.
+		if !shorter.truncate(firstDrop) {
+			return nil, false
 		}
 	}
 	return nil, false
@@ -4572,6 +4582,10 @@ func compactPackedGSSActionCellRequiresTransaction(actions []ParseAction) bool {
 			(actions[0].Type == ParseActionShift && actions[0].Repetition))
 }
 
+func actionCellReduces(actions []ParseAction) bool {
+	return slices.ContainsFunc(actions, func(a ParseAction) bool { return a.Type == ParseActionReduce })
+}
+
 func compactPackedGSSDispatchVersionCount(certified bool, roundVersionCount, currentVersionCount int) int {
 	if certified {
 		return currentVersionCount
@@ -4582,7 +4596,6 @@ func compactPackedGSSDispatchVersionCount(certified bool, roundVersionCount, cur
 func (p *Parser) compactPackedGSSVersionOrderEnabled() bool {
 	return p != nil &&
 		p.language != nil &&
-		p.language.CompactPackedGSSVersionOrderCertified &&
 		p.mergeScratch != nil &&
 		p.mergeScratch.packedGSSVersionOrderActive
 }
@@ -4593,9 +4606,13 @@ func (p *Parser) stampCompactPackedGSSZeroChildReceipt(ref *rawShapeRef) {
 	}
 }
 
+// compactPackedGSSVersionOrderActiveForParse reports whether the versions keep
+// the order of the C runtime. Tables from our own generator rank conflicts by
+// rules of their own. An incremental parse keeps the older order, so where that
+// order decides, its tree can differ from that of a fresh parse.
 func compactPackedGSSVersionOrderActiveForParse(language *Language, reuse *reuseCursor, oldTree *Tree, noTreeBenchmarkOnly bool) bool {
 	return language != nil &&
-		language.CompactPackedGSSVersionOrderCertified &&
+		!language.GeneratedByGrammargen &&
 		reuse == nil && oldTree == nil &&
 		!noTreeBenchmarkOnly
 }
@@ -5512,6 +5529,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			for si := range stacks {
 				stacks[si].shifted = false
 			}
+			p.recordLexedInStates(stacks, tok)
 			missingShift.resetForToken()
 		}
 
@@ -5931,21 +5949,17 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 				}
 			}
 		}
-		// stackRelexRestoreTok holds the shared lookahead while one stack
+		// stackTok holds the shared lookahead while one stack
 		// dispatches on its own re-lexed tokenization of the same bytes (see
 		// relexTokenForStackLexState). The re-lex is scoped to that stack: the
 		// shared token is restored before the next stack dispatches, and again
 		// after the loop, so a sibling that does accept the original symbol is
 		// never handed a token it cannot use.
-		stackRelexRestoreTok := Token{}
-		stackRelexActive := false
+		stackTok := stackToken{}
 		packedVersionOrder := p.compactPackedGSSVersionOrderEnabled()
 		for si := 0; si < numStacks || (packedVersionOrder && si < len(stacks)); si++ {
 			s := &stacks[si]
-			if stackRelexActive {
-				tok = stackRelexRestoreTok
-				stackRelexActive = false
-			}
+			stackTok.restore(&tok)
 			// reduceActionConflict is scoped to a single stack's dispatch; a
 			// fresh iteration must not inherit the previous stack's conflict
 			// context (see the "if len(actions) > 1" block below, which is
@@ -5973,6 +5987,11 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			// in the C error state dispatches through ts_parser__recover
 			// instead of the parse table, except for shiftable tokens.
 			if s.cRec != nil && p.errorCostCompetitionEnabled() {
+				if packedVersionOrder && p.errorVersionCannotRead(s, tok, ts) {
+					s.cPaused = true
+					p.markCRecoveryCostCompetitionRelevant()
+					continue
+				}
 				outcome, redispatch, reason := p.cRecoverDispatchInError(&stacks, si, source, tok, &nodeCount, arena, &scratch.entries, &scratch.gss, trackChildErrors)
 				if resultMaterializationShouldStop(reason) {
 					return finalize(stacks, reason)
@@ -5992,6 +6011,13 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			currentState := s.top().state
 			noteStopDiagnosticStack(s)
 			packedVersionReductionSteps := 0
+			if own, ok := p.ownReadingOfSharedToken(s, tok, ts); ok {
+				if p.glrTrace {
+					fmt.Printf("  stack[%d] OWN-READING: sym=%d -> sym=%d [%d-%d] lexed in state=%d\n",
+						si, tok.Symbol, own.Symbol, own.StartByte, own.EndByte, s.lexedInState-1)
+				}
+				stackTok.give(&tok, own)
+			}
 		retryAction:
 			if packedVersionOrder {
 				// A transaction can append reduction versions and then remove its
@@ -6090,9 +6116,8 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 					needToken = false
 					goto retryAction
 				}
-				if tok.NoLookahead {
-					// C halts a nonterminal-extra version whose fixed reduction
-					// produced no surviving physical version.
+				if tok.NoLookahead || actionCellReduces(actions) {
+					// Every reduction joined another version, so this one ends.
 					s.dead = true
 					continue
 				}
@@ -6339,9 +6364,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 							fmt.Printf("  stack[%d] C-STACK-RELEX: sym=%d -> sym=%d [%d-%d] in state=%d\n",
 								si, tok.Symbol, reTok.Symbol, reTok.StartByte, reTok.EndByte, currentState)
 						}
-						stackRelexRestoreTok = tok
-						stackRelexActive = true
-						tok = reTok
+						stackTok.give(&tok, reTok)
 						if actionTiming != nil {
 							ns := recordNoActionTiming()
 							actionTiming.actionNoActionRelexNanos += ns
@@ -6363,7 +6386,9 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 					}
 					continue
 				}
-				if _, _, hasRecoverAction := p.findRecoverActionOnStack(s, tok.Symbol, timing); !hasRecoverAction &&
+				// A version that fails beside others ends. Repairing it here would
+				// hide the fault and let it win against a clean version.
+				if _, _, hasRecoverAction := p.findRecoverActionOnStack(s, tok.Symbol, timing); len(stacks) == 1 && !hasRecoverAction &&
 					p.tryRecoverPreviousShiftAsError(s, tok, &nodeCount, arena, &scratch.entries, trackChildErrors) {
 					anyReduced = true
 					needToken = false
@@ -6397,9 +6422,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 							fmt.Printf("  stack[%d] STACK-RELEX: sym=%d -> sym=%d [%d-%d] in state=%d\n",
 								si, tok.Symbol, reTok.Symbol, reTok.StartByte, reTok.EndByte, currentState)
 						}
-						stackRelexRestoreTok = tok
-						stackRelexActive = true
-						tok = reTok
+						stackTok.give(&tok, reTok)
 						if actionTiming != nil {
 							ns := recordNoActionTiming()
 							actionTiming.actionNoActionRelexNanos += ns
@@ -6823,10 +6846,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 		// The last stack in the loop may have dispatched on its own re-lexed
 		// tokenization; restore the shared lookahead before anything after the
 		// dispatch loop reads it.
-		if stackRelexActive {
-			tok = stackRelexRestoreTok
-			stackRelexActive = false
-		}
+		stackTok.restore(&tok)
 		if phaseTiming {
 			actionDispatchNanos += time.Since(dispatchStart).Nanoseconds()
 		}
@@ -7605,7 +7625,10 @@ func (p *Parser) prepareParseStacksForIteration(stacks []glrStack, scratch *pars
 		p.traceCRecoverPrepareStacks("post-cull", result.stacks)
 	}
 	if len(result.stacks) > 1 {
-		p.promotePrimaryStack(result.stacks)
+		// The order of the versions decides which reading wins a tie.
+		if !scratch.merge.packedGSSVersionOrderActive {
+			p.promotePrimaryStack(result.stacks)
+		}
 	} else {
 		p.tryDemoteSingleLinearGSS(result.stacks, scratch)
 	}
@@ -8193,12 +8216,15 @@ func (p *Parser) tryRelexSingleParserState(tok Token, state StateID, ts TokenSou
 		next, ok = relexer.RelexFromTokenStart(tok)
 	}
 	actionIndex := p.lookupActionIndex(state, next.Symbol)
-	if !ok || !next.ExternalScannerToken || next.StartByte != tok.StartByte || next.EndByte != next.StartByte || (next.Symbol == tok.Symbol && next.StartByte == tok.StartByte && next.EndByte == tok.EndByte) || actionIndex == 0 || int(actionIndex) >= len(p.language.ParseActions) {
+	if !ok || !next.ExternalScannerToken || next.StartByte != tok.StartByte || (next.EndByte != next.StartByte && next.EndByte != tok.EndByte) || (next.Symbol == tok.Symbol && next.StartByte == tok.StartByte && next.EndByte == tok.EndByte) || actionIndex == 0 || int(actionIndex) >= len(p.language.ParseActions) {
 		restoreRejectedProbe()
 		return Token{}, false
 	}
 	actions := p.language.ParseActions[actionIndex].Actions
-	if len(actions) != 1 || actions[0].Type != ParseActionShift || actions[0].Extra || actions[0].State == 0 || actions[0].State == state {
+	// A token over the same bytes stays current through a reduction. A zero-width
+	// one has to be shifted here.
+	sameBytesReduce := len(actions) == 1 && actions[0].Type == ParseActionReduce && next.EndByte > next.StartByte
+	if !sameBytesReduce && (len(actions) != 1 || actions[0].Type != ParseActionShift || actions[0].Extra || actions[0].State == 0 || actions[0].State == state) {
 		restoreRejectedProbe()
 		return Token{}, false
 	}
@@ -8527,75 +8553,6 @@ func kotlinObjectLiteralConflictChoice(lang *Language, actions []ParseAction) (P
 	return ParseAction{}, false
 }
 
-func swiftBraceTypeExpressionConflictChoice(lang *Language, tok Token, state StateID, actions []ParseAction) (ParseAction, bool) {
-	if lang == nil {
-		return ParseAction{}, false
-	}
-	if state == 72 && symbolHasName(lang, tok.Symbol, ".") {
-		return singleReduceAgainstShiftConflictChoice(lang, actions, "_navigable_type_expression")
-	}
-	if state != 2815 || !symbolHasName(lang, tok.Symbol, "{") {
-		return ParseAction{}, false
-	}
-	var simpleType ParseAction
-	haveSimpleType := false
-	haveExpression := false
-	for _, act := range actions {
-		if act.Type != ParseActionReduce || act.ChildCount != 1 {
-			return ParseAction{}, false
-		}
-		switch {
-		case symbolHasName(lang, act.Symbol, "_simple_user_type"):
-			if haveSimpleType {
-				return ParseAction{}, false
-			}
-			simpleType = act
-			haveSimpleType = true
-		case symbolHasName(lang, act.Symbol, "_expression"):
-			if haveExpression {
-				return ParseAction{}, false
-			}
-			haveExpression = true
-		default:
-			return ParseAction{}, false
-		}
-	}
-	if !haveSimpleType || !haveExpression {
-		return ParseAction{}, false
-	}
-	return simpleType, true
-}
-
-func singleReduceAgainstShiftConflictChoice(lang *Language, actions []ParseAction, reduceSymbol string) (ParseAction, bool) {
-	if len(actions) < 2 {
-		return ParseAction{}, false
-	}
-	var reduce ParseAction
-	haveReduce := false
-	haveShift := false
-	for _, act := range actions {
-		switch act.Type {
-		case ParseActionReduce:
-			if haveReduce || !symbolHasName(lang, act.Symbol, reduceSymbol) {
-				return ParseAction{}, false
-			}
-			reduce = act
-			haveReduce = true
-		case ParseActionShift:
-			if haveShift {
-				return ParseAction{}, false
-			}
-			haveShift = true
-		default:
-			return ParseAction{}, false
-		}
-	}
-	if !haveReduce || !haveShift {
-		return ParseAction{}, false
-	}
-	return reduce, true
-}
-
 func singleReduceAgainstRepetitionShiftConflictChoice(actions []ParseAction) (ParseAction, bool) {
 	if len(actions) < 2 {
 		return ParseAction{}, false
@@ -8759,23 +8716,23 @@ func csharpCanShiftDeclarationListRepetitionToken(lang *Language, tok Token) boo
 	}
 }
 
+// compactAcceptedStacks returns the accepted stacks in a list of their own: the
+// caller goes on with the live ones when no accepted tree is usable yet.
 func compactAcceptedStacks(stacks []glrStack) []glrStack {
 	var topologyBefore []glrStack
 	if workCountInstrumentationEnabled {
 		topologyBefore = append(topologyBefore, stacks...)
 	}
-	acceptedCount := 0
+	var accepted []glrStack
 	for i := range stacks {
 		if stacks[i].accepted {
-			stacks[acceptedCount] = stacks[i]
-			acceptedCount++
+			accepted = append(accepted, stacks[i])
 		}
 	}
-	stacks = stacks[:acceptedCount]
 	if workCountInstrumentationEnabled {
-		workCountTopologyRetireMissingVersions(topologyBefore, stacks)
+		workCountTopologyRetireMissingVersions(topologyBefore, accepted)
 	}
-	return stacks
+	return accepted
 }
 
 func stackCullLanguageForArena(lang *Language, class arenaClass) *Language {

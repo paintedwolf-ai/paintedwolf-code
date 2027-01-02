@@ -19,9 +19,15 @@ type ReadFilter func(relSlash string, isDir bool) bool
 // its effective policy for caches that must not mix differently scoped views.
 // Restricted reports whether the profile declares read rules that limit paths.
 type CompiledReadScope struct {
+	// Filter is what a search or listing asks. It leaves out what Held holds
+	// and records it for the call's result.
 	Filter     ReadFilter
 	Key        string
 	Restricted bool
+	// Profile is the profile's own scope, and Held the files the call leaves
+	// out; a stored listing keeps the two apart.
+	Profile ReadFilter
+	Held    func(relSlash string) bool
 }
 
 func (b *Boundary) resolveReadScope(ctx context.Context, profileID string) (resolvedScope, bool) {
@@ -52,7 +58,7 @@ func (b *Boundary) CompileReadFilter(ctx context.Context, projectDir, profileID 
 // identity from the pinned effective profile and boundary configuration.
 func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID string) (CompiledReadScope, error) {
 	if b == nil {
-		return CompiledReadScope{Key: "unrestricted", Restricted: false}, nil
+		return CompiledReadScope{Key: "unrestricted", Restricted: false}.leaveOut(ctx, projectDir), nil
 	}
 	if strings.TrimSpace(projectDir) == "" && b.cfg.ProjectRootRequired {
 		return CompiledReadScope{}, fmt.Errorf("project root is required")
@@ -63,7 +69,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 	}
 	scope, ok := b.resolveReadScope(ctx, profileID)
 	if !ok {
-		return CompiledReadScope{}, fmt.Errorf("unknown tool profile %q", profileID)
+		return CompiledReadScope{}, &UnknownProfileError{Profile: profileID}
 	}
 	filter := func(relSlash string, isDir bool) bool {
 		if strings.ContainsRune(relSlash, 0) {
@@ -78,13 +84,14 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 		if scope.allows(relSlash) {
 			return true
 		}
-		return isDir && directoryMayContainReadMatch(scope.patterns, relSlash)
+		return isDir && directoryMayContainReadMatch(scope.patterns, scope.folders.within(relSlash))
 	}
 	return CompiledReadScope{
 		Filter:     filter,
+		Profile:    filter,
 		Key:        scope.readKey(profileID, b.cfg),
 		Restricted: scope.configured,
-	}, nil
+	}.leaveOut(ctx, projectDir), nil
 }
 
 func (s resolvedScope) readKey(profileID string, cfg Config) string {
@@ -100,7 +107,7 @@ func (s resolvedScope) readKey(profileID string, cfg Config) string {
 }
 
 func inventoryPathWithinRoot(root, relSlash string) bool {
-	clean := filepath.Clean(filepath.FromSlash(strings.TrimSpace(relSlash)))
+	clean := filepath.Clean(filepath.FromSlash(relSlash))
 	if filepath.IsAbs(clean) {
 		return false
 	}
@@ -111,12 +118,12 @@ func inventoryPathWithinRoot(root, relSlash string) bool {
 }
 
 func directoryMayContainReadMatch(patterns []string, relSlash string) bool {
-	dir := strings.Trim(strings.TrimSpace(filepath.ToSlash(relSlash)), "/")
+	dir := strings.Trim(filepath.ToSlash(relSlash), "/")
 	if dir == "." {
 		dir = ""
 	}
 	for _, pattern := range patterns {
-		pattern = strings.Trim(strings.TrimSpace(filepath.ToSlash(pattern)), "/")
+		pattern = strings.Trim(filepath.ToSlash(pattern), "/")
 		// An escaped character ends the literal prefix as a wildcard does.
 		wildcard := strings.IndexAny(pattern, "*?[\\")
 		if wildcard < 0 {

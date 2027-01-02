@@ -193,7 +193,8 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 		return resolvedLayerEntry{}, err
 	}
 	qpath.Rel = rel
-	qpath, err = checkGitAccess(c, qpath, writeIntent)
+	looksOnly := !followFinal && !writeIntent && !wantXattrs
+	qpath, err = gitAccessFor(c, qpath, writeIntent, looksOnly)
 	if err != nil {
 		return resolvedLayerEntry{}, err
 	}
@@ -230,7 +231,7 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 		if c.roots.hidden(spelled) {
 			return resolvedLayerEntry{}, fs.ErrNotExist
 		}
-		candPath, err := checkGitAccess(c, spelled, writeIntent && len(parts) == 0)
+		candPath, err := gitAccessFor(c, spelled, writeIntent && len(parts) == 0, looksOnly && len(parts) == 0)
 		if err != nil {
 			return resolvedLayerEntry{}, err
 		}
@@ -239,11 +240,11 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 		if errors.Is(lErr, fs.ErrNotExist) && spelled.Rel == candidateRel {
 			// A folding root folds even in a lower directory that does not: the lower entry under
 			// its own spelling is this name.
-			if lower, ok := c.lowerSpellingOf(spelled); ok {
-				if candPath, err = checkGitAccess(c, lower, writeIntent && isFinal); err != nil {
+			if lower, ok := c.namesOf(spelled.RootID).lower(spelled.Rel); ok {
+				spelled.Rel = lower
+				if candPath, err = gitAccessFor(c, spelled, writeIntent && isFinal, looksOnly && isFinal); err != nil {
 					return resolvedLayerEntry{}, err
 				}
-				spelled = lower
 				entry, lErr = lookupComponent(c, candPath, walk, isFinal && wantXattrs)
 			}
 		}
@@ -271,7 +272,7 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 		if isFinal {
 			if writeIntent && entry.privNode == nil {
 				// A copy-up records the source's own spelling.
-				entry.qpath = c.canonicalSpelling(entry.qpath)
+				entry.qpath.Rel = c.namesOf(entry.qpath.RootID).canonical(entry.qpath.Rel)
 			}
 			return entry, nil
 		}
@@ -343,8 +344,8 @@ func resolveParentDir(c *Core, qpath QualifiedPath, writeIntent bool) (Qualified
 		return parentRes.qpath, name, nil
 	}
 	// A mutation records the one spelling the view and its source already use for this name.
-	spelled := c.canonicalSpelling(QualifiedPath{RootID: parentRes.qpath.RootID, Rel: joinRel(parentRes.qpath.Rel, name)})
-	return QualifiedPath{RootID: spelled.RootID, Rel: path.Dir(spelled.Rel)}, path.Base(spelled.Rel), nil
+	spelled := c.namesOf(parentRes.qpath.RootID).canonical(joinRel(parentRes.qpath.Rel, name))
+	return QualifiedPath{RootID: parentRes.qpath.RootID, Rel: path.Dir(spelled)}, path.Base(spelled), nil
 }
 
 func newLowerWalk(c *Core, rootID string) *osLowerWalk {

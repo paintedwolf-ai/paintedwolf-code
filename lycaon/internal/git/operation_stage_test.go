@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -146,7 +147,7 @@ func TestStageRefusesInvalidRequests(t *testing.T) {
 		Entries: []IndexEntry{{Path: "a.txt", Mode: "100644", Content: []byte("unguarded\n")}},
 	})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "expected_index_required" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedIndexEntryInvalid {
 		t.Fatalf("missing ExpectedEntries: err = %v, want OperationError(expected_index_required)", err)
 	}
 	if got := gittest.Run(t, dir, "show", ":a.txt"); got != "base\n" {
@@ -231,7 +232,7 @@ func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
 		},
 	})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "index_changed" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedRepositoryChanged {
 		t.Fatalf("Operate with stale ExpectedEntries err = %v, want OperationError(index_changed)", err)
 	}
 	if reviewed {
@@ -252,12 +253,12 @@ func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
 	testutil.FailErr(t, "write newer a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("newer-external\n"), 0o644))
 	gittest.Run(t, dir, "add", "--", "a.txt")
 
-	_, code, runErr := plan.runStage(t.Context(), dir)
+	_, code, runErr := plan.runStage(gitstate.Rehearse(t.Context()), dir)
 	if runErr == nil || code == 0 {
 		t.Fatalf("runStage succeeded over concurrently staged a.txt: code=%d err=%v", code, runErr)
 	}
 	refusal = nil
-	if !errors.As(runErr, &refusal) || refusal.Reason != "index_changed" {
+	if !errors.As(runErr, &refusal) || refusal.Reason != RefusedRepositoryChanged {
 		t.Fatalf("runStage err = %v, want OperationError(index_changed)", runErr)
 	}
 	if got := gittest.Run(t, dir, "show", ":a.txt"); got != "newer-external\n" {
@@ -275,7 +276,7 @@ func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
 	testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("unrelated-newer\n"), 0o644))
 	gittest.Run(t, dir, "add", "--", "other.txt")
 
-	_, code, runErr = planFresh.runStage(t.Context(), dir)
+	_, code, runErr = planFresh.runStage(gitstate.Rehearse(t.Context()), dir)
 	testutil.FailErr(t, "runStage with unrelated concurrent change", runErr)
 	if code != 0 {
 		t.Fatalf("runStage code = %d, want 0", code)
@@ -327,7 +328,7 @@ func TestStageRefusesConcurrentFileAtParentPath(t *testing.T) {
 		ExpectedEntries: expectedBefore,
 	})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "index_changed" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedRepositoryChanged {
 		t.Fatalf("Operate over concurrently staged parent file err = %v, want OperationError(index_changed)", err)
 	}
 	if got := gittest.Run(t, dir, "show", ":dir"); got != "parent-file\n" {

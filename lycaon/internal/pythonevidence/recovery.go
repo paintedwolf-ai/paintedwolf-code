@@ -33,7 +33,6 @@ type ReachableSurface struct {
 	ProjectRunnerCommand   string   `json:"project_runner_command,omitempty"`
 	RequestToolsAvailable  bool     `json:"request_tools_available"`
 	RequestableTools       []string `json:"requestable_tools,omitempty"`
-	NativeReadOffered      bool     `json:"native_read_offered"`
 	ReadOnly               bool     `json:"read_only"`
 }
 
@@ -44,7 +43,6 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 		DirectPythonOffered:   req.Status("python") == toolreach.Callable,
 		CommandOffered:        req.Status(toolreach.ProgramTool) == toolreach.Callable,
 		RequestToolsAvailable: req.Status(toolreach.LoaderTool) == toolreach.Callable,
-		NativeReadOffered:     req.Status(toolreach.ReadTool) == toolreach.Callable,
 		ReadOnly:              readOnly,
 	}
 	if req.Status("python") == toolreach.Loadable {
@@ -57,21 +55,20 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 	return surface
 }
 
-// RecoveryStopContext captures the initiating tool, stopped stage/child facts,
-// and prior effects needed to populate pack-owned OAR recovery facts.
+// RecoveryStopContext captures the initiating tool, and the
+// stopped stage and child that pack-owned OAR recovery facts need.
 type RecoveryStopContext struct {
-	PolicyCode            policycode.Code                 `json:"policy_code"`
-	InitiatingTool        string                          `json:"initiating_tool,omitempty"`
-	StageName             string                          `json:"stage_name,omitempty"`
-	ChildOperation        string                          `json:"child_operation,omitempty"`
-	RuntimeKind           string                          `json:"runtime_kind,omitempty"`
-	StoppedOperationID    string                          `json:"stopped_operation_id"`
-	StoppedOperation      string                          `json:"stopped_operation,omitempty"`
-	PriorCompletedEffects int                             `json:"prior_completed_effects,omitempty"`
-	ExitCode              int                             `json:"exit_code,omitempty"`
-	HeldOperationID       string                          `json:"held_operation_id,omitempty"`
-	Target                string                          `json:"target,omitempty"`
-	Conflict              *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
+	PolicyCode         policycode.Code                 `json:"policy_code"`
+	InitiatingTool     string                          `json:"initiating_tool,omitempty"`
+	StageName          string                          `json:"stage_name,omitempty"`
+	ChildOperation     string                          `json:"child_operation,omitempty"`
+	RuntimeKind        string                          `json:"runtime_kind,omitempty"`
+	StoppedOperationID string                          `json:"stopped_operation_id"`
+	StoppedOperation   string                          `json:"stopped_operation,omitempty"`
+	ExitCode           int                             `json:"exit_code,omitempty"`
+	HeldOperationID    string                          `json:"held_operation_id,omitempty"`
+	Target             string                          `json:"target,omitempty"`
+	Conflict           *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
 }
 
 // DirectPythonCallForm declares the exact projected schema arguments for the
@@ -99,14 +96,6 @@ type AdmittedExternalRunnerForm struct {
 	CallableForm string `json:"callable_form"`
 }
 
-// NativeReadCallForm declares a bounded native `read` tool call for refreshing
-// a conflicted or ungrounded document revision.
-type NativeReadCallForm struct {
-	Tool         string `json:"tool"`
-	Path         string `json:"path"`
-	CallableForm string `json:"callable_form"`
-}
-
 // OARRecoveryFacts supplies structured, reachability-filtered facts consumed by
 // pack-owned OAR policy templates and model-visible recovery reporting.
 // InitiatingTool (`Invocation.Tool`) and stage/runtime facts are preserved
@@ -119,14 +108,12 @@ type OARRecoveryFacts struct {
 	RuntimeKind            string                          `json:"runtime_kind,omitempty"`
 	StoppedOperationID     string                          `json:"stopped_operation_id"`
 	StoppedOperation       string                          `json:"stopped_operation,omitempty"`
-	PriorEffects           int                             `json:"prior_effects"`
 	ExitCode               int                             `json:"exit_code,omitempty"`
 	DiagnosticPreserved    bool                            `json:"diagnostic_preserved,omitempty"`
 	PendingHeldOperationID string                          `json:"pending_held_operation_id,omitempty"`
 	ReachableDirectPython  *DirectPythonCallForm           `json:"reachable_direct_python,omitempty"`
 	RequestableNeed        *RequestToolsCallForm           `json:"requestable_need,omitempty"`
 	AdmittedExternalRunner *AdmittedExternalRunnerForm     `json:"admitted_external_runner,omitempty"`
-	ReachableNativeRead    *NativeReadCallForm             `json:"reachable_native_read,omitempty"`
 	Conflict               *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
 	NoRecoveryRoute        bool                            `json:"no_recovery_route"`
 }
@@ -143,7 +130,6 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 		RuntimeKind:            strings.TrimSpace(ctx.RuntimeKind),
 		StoppedOperationID:     ctx.StoppedOperationID,
 		StoppedOperation:       ctx.StoppedOperation,
-		PriorEffects:           ctx.PriorCompletedEffects,
 		ExitCode:               ctx.ExitCode,
 		PendingHeldOperationID: strings.TrimSpace(ctx.HeldOperationID),
 		Conflict:               ctx.Conflict,
@@ -159,9 +145,9 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	case ctx.PolicyCode == policycode.HttpRequestHostDenied || ctx.PolicyCode == policycode.WritePathDenied:
 		// Switching languages cannot grant permission; preserve denial and any held op.
 	case ctx.PolicyCode == policycode.CommandRevisionConflict:
-		populateRevisionConflict(surface, ctx, &facts)
+		populateRevisionConflict(surface, &facts)
 	case ctx.PolicyCode == policycode.CommandEffectNotAllowed:
-		populateEffectNotAllowed(surface, ctx, &facts)
+		// No other tool runs what the reader may not run.
 	default:
 		if !surface.ReadOnly && surface.DirectPythonOffered && facts.PendingHeldOperationID == "" {
 			facts.ReachableDirectPython = directPythonForm()
@@ -171,8 +157,7 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	facts.NoRecoveryRoute = facts.PendingHeldOperationID == "" &&
 		facts.ReachableDirectPython == nil &&
 		facts.RequestableNeed == nil &&
-		facts.AdmittedExternalRunner == nil &&
-		facts.ReachableNativeRead == nil
+		facts.AdmittedExternalRunner == nil
 	return facts
 }
 
@@ -271,33 +256,9 @@ func populateProjectRunnerFailure(surface ReachableSurface, facts *OARRecoveryFa
 	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
 }
 
-func populateRevisionConflict(surface ReachableSurface, ctx RecoveryStopContext, facts *OARRecoveryFacts) {
-	target := ctx.Target
-	if target == "" && ctx.Conflict != nil {
-		target = ctx.Conflict.Target.RelPath
-	}
-	if surface.NativeReadOffered {
-		facts.ReachableNativeRead = &NativeReadCallForm{
-			Tool:         "read",
-			Path:         target,
-			CallableForm: fmt.Sprintf(`read(path=%q)`, target),
-		}
-	}
+func populateRevisionConflict(surface ReachableSurface, facts *OARRecoveryFacts) {
 	if !surface.ReadOnly && surface.DirectPythonOffered {
 		facts.ReachableDirectPython = directPythonForm()
-	}
-}
-
-func populateEffectNotAllowed(surface ReachableSurface, ctx RecoveryStopContext, facts *OARRecoveryFacts) {
-	if facts.PendingHeldOperationID != "" {
-		return
-	}
-	if surface.ReadOnly && surface.NativeReadOffered {
-		facts.ReachableNativeRead = &NativeReadCallForm{
-			Tool:         "read",
-			Path:         ctx.Target,
-			CallableForm: fmt.Sprintf(`read(path=%q)`, ctx.Target),
-		}
 	}
 }
 

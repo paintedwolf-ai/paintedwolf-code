@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
@@ -21,6 +22,8 @@ type SandboxWriteRootAsk struct {
 	ToolCallID      string
 	ExecutionID     string
 	ProjectDir      string
+	// Folders are the project folders of the call.
+	Folders []pathrule.Folder
 	// ToolName is the argv-running tool.
 	ToolName          string
 	Command           string
@@ -76,6 +79,8 @@ type SandboxReadPathAsk struct {
 	ToolCallID      string
 	ExecutionID     string
 	ProjectDir      string
+	// Folders are the project folders of the call.
+	Folders []pathrule.Folder
 	// ToolName is the argv-running tool.
 	ToolName           string
 	Command            string
@@ -84,7 +89,9 @@ type SandboxReadPathAsk struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
-	ReadDenyPaths     []string
+	ReadDenyPaths []string
+	// PersonalPlaces are the person's own folders closed to this action.
+	PersonalPlaces    []string
 	ControlPlaneScope confine.ControlPlaneAccessScope
 }
 

@@ -67,8 +67,8 @@ func startGatedRun(ctx context.Context, t *testing.T, spec orchestration.Topolog
 
 func newDispatchRun(t *testing.T, workers orchestration.TopologyWorkers, spec orchestration.TopologySpec) (*orchestration.OrchestratorImpl, orchestration.RunRequest) {
 	t.Helper()
-	_, _, sessions, store := newPackTestOrchestrator(t, nil)
-	sess, err := sessions.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	_, _, _, store := newPackTestOrchestrator(t, nil)
+	sess, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	return orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{Workers: workers, Agents: orchestrationtest.Registry(t)}),
 		orchestration.RunRequest{
@@ -107,7 +107,7 @@ func TestWorkersCanceledDuringDispatchEndTheOrchestration(t *testing.T) {
 			testutil.FailErr(t, "list units", err)
 			for _, unit := range units {
 				unit.Status = api.LegStatusCanceled
-				testutil.FailErr(t, "cancel worker", run.workers.UpdateUnit(t.Context(), run.batchID, unit))
+				testutil.FailErr(t, "cancel worker", run.workers.UpdateUnit(t.Context(), "cancel:"+unit.ID, run.batchID, unit))
 			}
 			close(run.workers.releaseDispatch)
 			if err := <-run.finished; err == nil {
@@ -163,7 +163,7 @@ func (w *cancelSingleProbeWorkers) DispatchUnit(ctx context.Context, batchID, un
 	}
 	if u.WorkID == w.cancelWorkID {
 		u.Status = api.LegStatusCanceled
-		if err := w.UpdateUnit(ctx, batchID, *u); err != nil {
+		if err := w.UpdateUnit(ctx, "cancel:"+u.ID, batchID, *u); err != nil {
 			return nil, err
 		}
 		return u, nil

@@ -69,7 +69,7 @@ func TestInstalledPythonOnlyProfileLoopbackReview(t *testing.T) {
 		}
 		return nil
 	}, approvalstate.PortDirectionConnect)
-	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Loopback: ports}).LoopbackGate())
+	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Store: testutil.StandaloneChats{}, Loopback: ports}).LoopbackGate())
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	rt.Host.Commands.PortablePython().SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)
 	args := map[string]any{"code": "import requests, sys; print(requests.get(sys.argv[1]).status_code)", "args": []any{srv.URL}}
@@ -92,7 +92,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 	owner := h.OwnerCtx(t, ctx)
 	checkpoints := h.Sessions.Checkpoints.(*hitl.Checkpoints)
 	ports := h.Sessions.SandboxLoopback
-	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Checkpoints: checkpoints, Loopback: ports, Posture: func(string) gate.Posture { return gate.PostureStrict }}).LoopbackGate())
+	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: checkpoints, Loopback: ports, Posture: func(string) gate.Posture { return gate.PostureStrict }}).LoopbackGate())
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	var hits [2]atomic.Int32
 	var targets [2]*httptest.Server
@@ -144,7 +144,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 		if !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "complete" || !slices.Equal(reviewed, expected) {
 			t.Fatalf("call %d completed=%t reviewed=%v want=%v", i+1, out.CleanCompletion, reviewed, expected)
 		}
-		if granted, _ := ports.SessionPorts(tc.Identity.SessionID); granted {
+		if granted, _ := ports.SessionPortsForProject(tc.Identity.SessionID, ""); granted {
 			t.Fatal("once approval became a chat grant")
 		}
 	}

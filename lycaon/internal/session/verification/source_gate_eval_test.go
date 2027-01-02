@@ -149,11 +149,12 @@ func TestEvaluateSourceGate_CurrentFailureStaleSupersededAndUnavailable(t *testi
 		if eval.Passed || eval.CurrentFailed || !eval.ExecutionUnavailable || !eval.HasSourceBlocker() {
 			t.Fatalf("unavailable execution eval=%+v, want ExecutionUnavailable without CurrentFailed", eval)
 		}
-		loadableCtx := toolreach.WithRequest(t.Context(), toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"verify"})))
+		loadableCtx := toolreach.WithRequest(t.Context(), toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"command"})).
+			WithPrograms(func(name string) bool { return name == "verify" }))
 		evalLoad, err := m.EvaluateSourceGate(loadableCtx, sess, history)
 		testutil.FailErr(t, "EvaluateSourceGate loadable", err)
 		if evalLoad.ExecutionUnavailable || evalLoad.HasSourceBlocker() {
-			t.Fatalf("loadable verify must not count as unavailable: eval=%+v", evalLoad)
+			t.Fatalf("a loadable check must not count as unavailable: eval=%+v", evalLoad)
 		}
 	})
 

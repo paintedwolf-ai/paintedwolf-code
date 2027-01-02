@@ -422,7 +422,7 @@ func (p *Parser) parseForestExperimental(source []byte) (*Tree, bool) {
 // maybeReplaceRecoveredTreeWithForest replaces a recovered DFA result only
 // when the forest produces a complete tree without ERROR or MISSING nodes.
 func (p *Parser) maybeReplaceRecoveredTreeWithForest(source []byte, tree *Tree) (*Tree, bool) {
-	if p == nil || tree == nil || tree.rawParseStoppedEarly() || tree.UsedForestFastPath() || p.recoveryInitialOnly {
+	if p == nil || tree == nil || tree.rawParseStoppedEarly() || tree.UsedForestFastPath() {
 		return tree, false
 	}
 	if p.language == nil || p.language.ExternalScanner != nil || len(p.language.ExternalSymbols) != 0 || len(p.included) != 0 {

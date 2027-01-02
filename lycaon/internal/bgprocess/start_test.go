@@ -3,7 +3,6 @@ package bgprocess
 import (
 	"context"
 	"errors"
-	"io"
 	"runtime"
 	"testing"
 
@@ -41,14 +40,10 @@ func TestCommandJobAdmissionPrecedesPreparation(t *testing.T) {
 			cfg.MaxAwaited, cfg.MaxBackground = 1, 1
 			r := newTestRegistry(t, cfg, Hooks{})
 			dir, runner := t.TempDir(), hostcmd.NewRunner()
-			input, writer := io.Pipe()
-			defer func() { _ = input.Close() }()
-			defer func() { _ = writer.Close() }()
-			req := hostcmd.Request{ProjectDir: dir, Stages: []exec.Stage{{Name: "/bin/cat"}}, Launch: exec.HostLaunch("fixture")}
-			req.Stdin = &exec.StdinSpec{Reader: input}
+			// The registry stops it when the test ends.
+			req := hostcmd.Request{ProjectDir: dir, Stages: []exec.Stage{{Name: "/bin/sleep", Args: []string{"600"}}}, Launch: exec.HostLaunch("fixture")}
 			_, err := r.StartPipeline(t.Context(), PipelineSpec{SessionID: "session", Request: req, Runner: runner, Mode: door.mode})
 			testutil.FailErr(t, "occupy capacity", err)
-			req.Stdin = nil
 			req.Stages = []exec.Stage{{Name: "/bin/true"}}
 			var preparations int
 			req.BeforeStart = func(context.Context) (hostcmd.SourceIdentity, error) {

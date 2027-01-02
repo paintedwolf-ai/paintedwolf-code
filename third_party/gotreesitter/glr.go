@@ -54,15 +54,20 @@ type glrStack struct {
 	// Once a stack is promoted to GSS (shared-prefix), entries becomes an
 	// optional cached materialization for indexed reduce/recover access.
 	entries []stackEntry
-	// cacheEntries keeps a materialized entries cache on this stack when true.
-	// We generally keep this enabled only for the primary stack.
-	cacheEntries bool
 	// byteOffset tracks the end byte of the latest non-nil node on stack.
 	// It avoids rescanning entries in merge/retention hot paths.
 	byteOffset uint32
+	// lexedInState is one more than this version's state when the current token
+	// was read, set only while the live versions read it in different lex modes.
+	// The version is dispatched with what that mode reads; see
+	// ownReadingOfSharedToken. Zero is not set: state 0 is the error state.
+	lexedInState StateID
 	// score tracks dynamic precedence accumulated through reduce actions.
 	// It is used for tie-breaking when choosing a final parse.
 	score int
+	// cacheEntries keeps a materialized entries cache on this stack when true.
+	// We generally keep this enabled only for the primary stack.
+	cacheEntries bool
 	// dead marks a stack version that encountered an error and should be
 	// removed at the next merge point.
 	dead bool
@@ -672,6 +677,7 @@ func (s *glrStack) clone() glrStack {
 			cEntryAggCost:              s.cEntryAggCost,
 			cEntryAggVis:               s.cEntryAggVis,
 			cRecoveryUnvalidatedMarker: s.cRecoveryUnvalidatedMarker,
+			lexedInState:               s.lexedInState,
 			cEverErrored:               s.cEverErrored,
 		}
 	}
@@ -692,6 +698,7 @@ func (s *glrStack) clone() glrStack {
 		cEntryAggCost:              s.cEntryAggCost,
 		cEntryAggVis:               s.cEntryAggVis,
 		cRecoveryUnvalidatedMarker: s.cRecoveryUnvalidatedMarker,
+		lexedInState:               s.lexedInState,
 		cEverErrored:               s.cEverErrored,
 	}
 }
@@ -715,6 +722,7 @@ func (s *glrStack) cloneWithScratch(scratch *gssScratch) glrStack {
 		cEntryAggCost:              s.cEntryAggCost,
 		cEntryAggVis:               s.cEntryAggVis,
 		cRecoveryUnvalidatedMarker: s.cRecoveryUnvalidatedMarker,
+		lexedInState:               s.lexedInState,
 		cEverErrored:               s.cEverErrored,
 	}
 }
@@ -3554,14 +3562,13 @@ func gssMainCanMergeWithScratch(scratch *glrMergeScratch, a, b *glrStack) bool {
 	if a.dead || b.dead || a.accepted != b.accepted {
 		return false
 	}
-	if a.score != b.score || a.shifted != b.shifted {
+	if a.shifted != b.shifted || (a.score != b.score && !compactPackedGSSVersionOrderEnabledForMerge(scratch)) {
 		return false
 	}
 	if a.top().state != b.top().state || a.byteOffset != b.byteOffset {
 		return false
 	}
-	return gssNodeCleanZeroErrorAllLinksWithScratch(scratch, a.gss.head) &&
-		gssNodeCleanZeroErrorAllLinksWithScratch(scratch, b.gss.head)
+	return gssNodesHaveJoinableErrors(scratch, a.gss.head, b.gss.head)
 }
 
 // gssStackCleanZeroErrorAllLinksWithScratch applies the GSS clean-zero gate
@@ -3595,7 +3602,7 @@ func gssMainCanMergeWithScratchPhase(scratch *glrMergeScratch, a, b *glrStack, p
 		workCountRecordGSSReject(workCountParserFromMergeScratch(scratch), phase, workCountConvergenceReasonStatus, "GSS merge status differs", a, b)
 		return false
 	}
-	if a.score != b.score || a.shifted != b.shifted {
+	if a.shifted != b.shifted || (a.score != b.score && !compactPackedGSSVersionOrderEnabledForMerge(scratch)) {
 		workCountRecordGSSScoreShiftReject(workCountParserFromMergeScratch(scratch), phase, a, b)
 		return false
 	}
@@ -3603,8 +3610,7 @@ func gssMainCanMergeWithScratchPhase(scratch *glrMergeScratch, a, b *glrStack, p
 		workCountRecordGSSReject(workCountParserFromMergeScratch(scratch), phase, workCountConvergenceReasonStatus, "GSS merge state or byte differs", a, b)
 		return false
 	}
-	clean := gssNodeCleanZeroErrorAllLinksWithScratch(scratch, a.gss.head) &&
-		gssNodeCleanZeroErrorAllLinksWithScratch(scratch, b.gss.head)
+	clean := gssNodesHaveJoinableErrors(scratch, a.gss.head, b.gss.head)
 	workCountRecordGSSCleanReject(workCountParserFromMergeScratch(scratch), phase, a, b, clean)
 	return clean
 }
@@ -3635,8 +3641,7 @@ func gssNodesCanMergeWithScratch(scratch *glrMergeScratch, a, b *gssNode) bool {
 	if a.entry.state != b.entry.state {
 		return false
 	}
-	if !gssNodeCleanZeroErrorAllLinksWithScratch(scratch, a) ||
-		!gssNodeCleanZeroErrorAllLinksWithScratch(scratch, b) {
+	if !gssNodesHaveJoinableErrors(scratch, a, b) {
 		return false
 	}
 	aOffset, aOK := gssNodeUniformByteOffset(a, make(map[*gssNode]bool))
@@ -3754,6 +3759,19 @@ func gssLinkByteOffset(prev *gssNode, entry stackEntry, seen map[*gssNode]bool) 
 		return stackEntryNodeEndByte(entry), true
 	}
 	return gssNodeUniformByteOffset(prev, seen)
+}
+
+// gssNodesHaveJoinableErrors reports whether the errors below a and b let them
+// join. In C's version order they need the same cost, else there may be none.
+// The paths of one version in the error state stay separate stacks of a
+// cRecGroup, so they do not join here.
+func gssNodesHaveJoinableErrors(scratch *glrMergeScratch, a, b *gssNode) bool {
+	if compactPackedGSSVersionOrderEnabledForMerge(scratch) && !scratch.provesNoChildErrors() &&
+		a.entry.state != cErrorState && b.entry.state != cErrorState {
+		return cStackPrefixCostForMerge(scratch, scratch.language, a) == cStackPrefixCostForMerge(scratch, scratch.language, b)
+	}
+	return gssNodeCleanZeroErrorAllLinksWithScratch(scratch, a) &&
+		gssNodeCleanZeroErrorAllLinksWithScratch(scratch, b)
 }
 
 func gssNodeCleanZeroErrorAllLinksWithScratch(scratch *glrMergeScratch, n *gssNode) bool {
@@ -3875,7 +3893,6 @@ func stackEntryPayloadsEquivalentIgnoringDynamicWithScratch(scratch *glrMergeScr
 func compactPackedGSSVersionOrderEnabledForMerge(scratch *glrMergeScratch) bool {
 	return scratch != nil &&
 		scratch.language != nil &&
-		scratch.language.CompactPackedGSSVersionOrderCertified &&
 		scratch.packedGSSVersionOrderActive
 }
 
@@ -3889,9 +3906,10 @@ func cStackLinkPayloadsEquivalentAtOffsets(scratch *glrMergeScratch, a, b stackE
 	if !stackEntryHasNode(a) || !stackEntryHasNode(b) {
 		return !stackEntryHasNode(a) && !stackEntryHasNode(b)
 	}
-	// The enclosing GSS merge proves that every link is clean. Do not use
-	// rawStackEntryErrorCost for C's positive-error shortcut: that Go walk uses
-	// flattened arity and does not price a raw error leaf as C does.
+	if stackEntryNodeSymbol(a) == stackEntryNodeSymbol(b) && !scratch.provesNoChildErrors() &&
+		mergeEntryErrorCost(scratch, a) > 0 && mergeEntryErrorCost(scratch, b) > 0 {
+		return true
+	}
 	aHeader, aHeaderOK := cStackLinkPayloadHeader(scratch, a)
 	bHeader, bHeaderOK := cStackLinkPayloadHeader(scratch, b)
 	if !aHeaderOK || !bHeaderOK {
@@ -3918,6 +3936,14 @@ func cStackLinkPayloadsEquivalentAtOffsets(scratch *glrMergeScratch, a, b stackE
 		aHeader.childCount == bHeader.childCount &&
 		stackEntryNodeIsExtra(a) == stackEntryNodeIsExtra(b) &&
 		cStackEntryExternalScannerStatesEqual(scratch, a, aHeader.childCount, b, bHeader.childCount)
+}
+
+func mergeEntryErrorCost(scratch *glrMergeScratch, entry stackEntry) uint32 {
+	n := stackEntryNode(entry)
+	if n == nil {
+		return 0
+	}
+	return cNodeErrorCostLangWithScratch(scratch, scratch.language, n)
 }
 
 type cStackLinkHeader struct {
@@ -4671,7 +4697,11 @@ func (p *gssMainPreflight) nodesCanMerge(a, b *gssNode) bool {
 	if a.entry.state != b.entry.state {
 		return false
 	}
-	if !p.cleanZeroErrorAllLinks(a) || !p.cleanZeroErrorAllLinks(b) {
+	if compactPackedGSSVersionOrderEnabledForMerge(p.scratch) {
+		if !gssNodesHaveJoinableErrors(p.scratch, a, b) {
+			return false
+		}
+	} else if !p.cleanZeroErrorAllLinks(a) || !p.cleanZeroErrorAllLinks(b) {
 		return false
 	}
 	aOffset, aOK := p.uniformByteOffset(a, p.acquireOffsetSeen())
@@ -4776,6 +4806,8 @@ func gssMainAddLinkSeen(n *gssNode, prev *gssNode, entry stackEntry, seen map[gs
 	return gssMainAddLinkSeenMutate(nil, n, prev, entry, seen)
 }
 
+// gssMainAddLinkSeenMutate adds a link to n and keeps n.score as C's
+// stack_node_add_link keeps dynamic_precedence.
 func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNode, entry stackEntry, seen map[gssMergePair]bool) bool {
 	if n == nil {
 		return false
@@ -4805,6 +4837,7 @@ func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNod
 		if existingPrev == prev {
 			if stackEntryDynamicPrecedence(entry) > stackEntryDynamicPrecedence(existingEntry) {
 				setGSSMainLink(n, i, prev, entry)
+				n.score = gssLinkScore(prev, entry)
 			}
 			n.hash = 0
 			return true
@@ -4813,6 +4846,9 @@ func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNod
 			merged := gssMainMergeNodesSeenMutate(scratch, existingPrev, prev, seen)
 			if merged && stackEntryDynamicPrecedence(entry) > stackEntryDynamicPrecedence(existingEntry) {
 				setGSSMainLink(n, i, existingPrev, entry)
+			}
+			if merged {
+				n.score = max(n.score, gssLinkScore(prev, entry))
 			}
 			n.hash = 0
 			return merged
@@ -4839,8 +4875,23 @@ func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNod
 		gssMainLinkLimitForScratch(scratch),
 		owner,
 	)
+	n.score = max(n.score, gssLinkScore(prev, entry))
 	n.hash = 0
 	return true
+}
+
+// takeHeadScore gives s the score of its top node. Versions whose scores differ
+// can join there, so the score counted along s itself can be too low.
+func (s *glrStack) takeHeadScore() {
+	if s.gss.head != nil {
+		s.score = int(s.gss.head.score)
+	}
+}
+
+func (p *Parser) settleVersionScore(s *glrStack) {
+	if p.compactPackedGSSVersionOrderEnabled() {
+		s.takeHeadScore()
+	}
 }
 
 func gssMainCanReplaceWorstEquivalentLinkIfBetter(n *gssNode, prev *gssNode, entry stackEntry, seen map[gssMergePair]bool) bool {
@@ -4908,9 +4959,9 @@ func gssMainReplaceWorstEquivalentLinkIfBetterMutate(scratch *glrMergeScratch, n
 		if !gssMainMergeNodesSeenMutate(scratch, worstPrev, prev, seen) {
 			return false
 		}
-		prev = worstPrev
 	}
-	setGSSMainLink(n, worst, prev, entry)
+	setGSSMainLink(n, worst, worstPrev, entry)
+	n.score = max(n.score, gssLinkScore(prev, entry))
 	return true
 }
 
@@ -5002,7 +5053,11 @@ func gssMainMergeWithScratch(scratch *glrMergeScratch, a, b *glrStack) bool {
 	if !pf.canMergeNodes(ah, bh) {
 		return false
 	}
-	return gssMainMergeNodesSeenMutate(scratch, ah, bh, acquireMergeSeenForScratch(scratch))
+	merged := gssMainMergeNodesSeenMutate(scratch, ah, bh, acquireMergeSeenForScratch(scratch))
+	if compactPackedGSSVersionOrderEnabledForMerge(scratch) {
+		a.takeHeadScore()
+	}
+	return merged
 }
 
 func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int, stack *glrStack) (merged bool, attempted bool) {
@@ -5024,13 +5079,13 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 	if workCountInstrumentationEnabled {
 		workCountRecordPairCandidate(workCountParserFromMergeScratch(scratch), workCountConvergencePhaseBoundaryGSS, "boundary merge entered eligibility preflight", &result[idx], stack)
 	}
-	// Score is an unconditional GSS merge identity component (see
+	// With several stacks per state, score is part of the merge identity (see
 	// gssMainCanMergeWithScratch). Reject it before recovery-cost attribution
 	// and deeper graph/equivalence work: on ambiguity-heavy parses most
 	// same-state, same-offset candidates carry distinct cumulative dynamic
 	// precedence, so walking recovery state for those pairs can never affect the
 	// outcome. Diagnostic builds still retain the candidate and score rejection.
-	if result[idx].score != stack.score {
+	if result[idx].score != stack.score && !compactPackedGSSVersionOrderEnabledForMerge(scratch) {
 		if workCountInstrumentationEnabled {
 			workCountRecordGSSScoreShiftReject(workCountParserFromMergeScratch(scratch), workCountConvergencePhaseBoundaryGSS, &result[idx], stack)
 		}
@@ -5066,8 +5121,9 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 	var promoted glrStack
 	mixedRepresentation := false
 	candidateGSSReceiver := false
+	// With one stack per state the pair must join, or its second reading is lost.
 	mixedMergeCertified := scratch != nil && scratch.gssOwner != nil &&
-		(scratch.language == nil || scratch.language.CompactMixedGSSMergeCertified)
+		(scratch.language == nil || scratch.language.CompactMixedGSSMergeCertified || compactPackedGSSVersionOrderEnabledForMerge(scratch))
 	if mixedMergeCertified &&
 		((left.gss.head == nil) != (right.gss.head == nil)) {
 		mixedRepresentation = true
@@ -5104,8 +5160,10 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 			}
 			return false, false
 		}
-		clean := gssStackCleanZeroErrorAllLinksWithScratch(scratch, left) &&
-			gssStackCleanZeroErrorAllLinksWithScratch(scratch, right)
+		// The version order compares the costs once both sides have a graph.
+		clean := compactPackedGSSVersionOrderEnabledForMerge(scratch) ||
+			gssStackCleanZeroErrorAllLinksWithScratch(scratch, left) &&
+				gssStackCleanZeroErrorAllLinksWithScratch(scratch, right)
 		if workCountInstrumentationEnabled {
 			workCountRecordGSSCleanReject(workCountParserFromMergeScratch(scratch), workCountConvergencePhaseBoundaryGSS, left, right, clean)
 		}

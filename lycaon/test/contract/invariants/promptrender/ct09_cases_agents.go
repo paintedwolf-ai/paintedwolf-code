@@ -26,33 +26,14 @@ type projectAgentPairing struct {
 }
 
 var projectAgentPairings = []projectAgentPairing{
-	// path-explorer's `elif profile_has_inspect_source` is false only without
-	// command and inspect_source.
+	// path-explorer's other arm of `command_runs_programs` needs a profile whose
+	// commands only reach the records.
 	{agent: "web-path-explorer", template: "agents/path-explorer.md", profile: "web_research"},
-	// security_scan_survey's else arm needs no scan tools and no request_tools.
+	// security_scan_survey's other arm needs commands that only reach the records.
 	{agent: "web-security-reviewer", template: "agents/security-reviewer.md", profile: "web_research"},
-	// validation-execution reaches a worker without complete_leg on the
+	// validation-execution reaches a worker that delivers no result on the
 	// implement_shell include path only through a write profile without it.
 	{agent: "editor-implementer", template: "agents/implementer.md", profile: "editor_file"},
-}
-
-// agentLoadedCase loads named deferred tools for a stock agent, as
-// request_tools loads each schema it is asked for by name.
-type agentLoadedCase struct {
-	agent  string
-	loaded []string
-}
-
-var agentLoadedCases = []agentLoadedCase{
-	// security_scan_survey and security-scan-targeted-context guard on the
-	// three scan tools together and scan_compare alone.
-	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query", "scan_summary"}},
-	{agent: "security-reviewer", loaded: []string{"scan_query", "scan_summary"}},
-	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_summary"}},
-	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query"}},
-	// tool-turn-batch guards on web_search or fetch_url.
-	{agent: "implementer", loaded: []string{"fetch_url"}},
-	{agent: "implementer", loaded: []string{"web_search"}},
 }
 
 const projectAgentsProjectID = "ct09-project"
@@ -61,8 +42,7 @@ func projectAgentPackRoot() string {
 	return filepath.Join(configlayout.FindModuleRoot(), "test", "contract", "invariants", "promptrender", "testdata", "ct09-project-agents")
 }
 
-// projectAgentWorkerStates are the worker states of the project pack's agents
-// and of the stock agents' loaded-tool cases.
+// projectAgentWorkerStates are the worker states of the project pack's agents.
 var projectAgentWorkerStates = sync.OnceValues(func() ([]hoststate.WorkerState, error) {
 	ctx := context.Background()
 	co, err := hoststate.ProjectAgentOverlay(ctx, "project-agents", projectAgentPackRoot(), projectAgentsProjectID)
@@ -81,26 +61,6 @@ var projectAgentWorkerStates = sync.OnceValues(func() ([]hoststate.WorkerState, 
 			}
 			out = append(out, ws)
 		}
-	}
-	overlays, err := hoststate.DiscoverPackOverlays(ctx)
-	if err != nil {
-		return nil, err
-	}
-	stock := overlays[0]
-	for _, c := range agentLoadedCases {
-		i := slices.IndexFunc(stock.WorkerAgents, func(a hoststate.WorkerAgent) bool { return a.ID == c.agent })
-		if i < 0 {
-			return nil, fmt.Errorf("loaded case: stock agent %s not found", c.agent)
-		}
-		ws, err := hoststate.BuildWorkerState(ctx, stock, stock.WorkerAgents[i], projectAgentSeeds()[0])
-		if err != nil {
-			return nil, err
-		}
-		ws, err = loadDeferredTools(ctx, ws, c.loaded)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ws)
 	}
 	return out, nil
 })

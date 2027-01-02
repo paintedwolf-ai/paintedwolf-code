@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,30 +15,37 @@ import (
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
 type Source struct {
+	// MaxFiles overrides the default MaxFiles cap when positive.
+	MaxFiles                    int
 	attach                      func(context.Context, Identity) (context.Context, error)
-	requirements                GoRequirements
-	moduleRead                  bool
 	inventoryDigest, baseDigest string
-	compact                     *moduleView
-	paths                       map[string]*Source
-	mu                          sync.Mutex
-	cache                       *Cache
-	transient                   relation.Budget
-	view                        View
-	parser                      Parser
-	id                          Identity
-	version                     string
-	releases                    []func()
-	inventory                   []File
-	packages                    pythonPackages
-	modules                     moduleIndex
-	partial                     bool
-	loaded                      bool
-	closed                      bool
-	live                        *analysis
-	liveMark                    int
-	comparison                  rows
-	base                        View
+	// bind leads out of the listed files when they are a part of a project.
+	bind *Stored
+	// named is the layout of a subset, taken from the whole inventory.
+	named             *sourceLayout
+	subset            *Source
+	subsetKey         string
+	mu                sync.Mutex
+	cache             *Cache
+	transient         relation.Budget
+	view              View
+	parser            Parser
+	id                Identity
+	version           string
+	releases          []func()
+	liveReleases      []func()
+	inventoryReleases []func()
+	historyReleases   []func()
+	// listed is the whole listing, and inventory its files with a grammar.
+	markers           map[string]PackageMarker
+	listed, inventory []File
+	partial           bool
+	loaded            bool
+	closed            bool
+	live              *analysis
+	answer            storedAnswer
+	comparison        rows
+	base              View
 }
 
 var _ relation.LimitedSource = (*Source)(nil)
@@ -105,32 +111,43 @@ func (s *Source) Close() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	s.attach = nil
-	s.paths = nil
-	s.live = nil
-	s.compact = nil
-	s.comparison = nil
-	s.base = nil
-	s.inventory = nil
-	s.packages = nil
-	s.requirements = GoRequirements{}
+	s.dropSubset()
+	s.dropLive()
+	s.dropInventory()
 	s.rollback(0)
 	return nil
 }
 
 func (s *Source) rollback(mark int) {
-	for i := len(s.releases) - 1; i >= mark; i-- {
-		s.releases[i]()
-		s.releases[i] = nil
+	rollbackSlice(&s.releases, mark)
+}
+
+func rollbackSlice(dst *[]func(), mark int) {
+	releases := *dst
+	for i := len(releases) - 1; i >= mark; i-- {
+		releases[i]()
+		releases[i] = nil
 	}
-	s.releases = s.releases[:mark]
+	*dst = releases[:mark]
 }
 
 func (s *Source) charge(ctx context.Context, n int64) error {
+	return s.chargeTo(ctx, &s.releases, n)
+}
+
+func (s *Source) chargeTo(ctx context.Context, dst *[]func(), n int64) error {
+	if room := relation.Room(ctx); room > 0 && s.transient != nil {
+		probe, err := s.transient.Reserve(ctx, s.id.RootID, room)
+		if err != nil {
+			return err
+		}
+		defer probe()
+	}
 	free, err := s.cache.reserveTransient(ctx, s.id.RootID, n, s.transient)
 	if err != nil {
 		return err
 	}
-	s.releases = append(s.releases, free)
+	*dst = append(*dst, free)
 	return nil
 }
 
@@ -146,7 +163,7 @@ func (s *Source) valid(ctx context.Context) error {
 	}
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
-	if s.cache.closed || s.cache.retired[s.id.RootID] {
+	if s.cache.closed {
 		return ErrRevoked
 	}
 	return nil
@@ -155,25 +172,40 @@ func (s *Source) valid(ctx context.Context) error {
 func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.load(ctx, tables, "")
+	return s.load(ctx, tables)
 }
 
 var _ relation.PrefixSource = (*Source)(nil)
 
-// LoadPrefix analyzes only the files a path prefix can match. Relations
-// that need the whole inventory or history are answered unscoped.
-func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, r := range tables {
-		if !relation.PrefixLocal(r) {
-			prefix = ""
-		}
+// Everything a source keeps between queries is there to be reused, and stands
+// in the same account as the next query's work. A query first drops what it
+// would not have made itself, so an earlier one never leaves it less room. The
+// view pins the listing, bytes and history, which makes all of it repeatable.
+
+// dropSubset releases the source kept for one path or prefix.
+func (s *Source) dropSubset() {
+	if s.subset != nil {
+		_ = s.subset.Close()
 	}
-	return s.load(ctx, tables, prefix)
+	s.subset, s.subsetKey = nil, ""
 }
 
-func (s *Source) load(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
+// dropLive releases the kept analysis and the comparison made beside it.
+func (s *Source) dropLive() {
+	s.live, s.answer = nil, storedAnswer{}
+	rollbackSlice(&s.liveReleases, 0)
+	s.comparison, s.base, s.baseDigest = nil, nil, ""
+	rollbackSlice(&s.historyReleases, 0)
+}
+
+// dropInventory releases the listing.
+func (s *Source) dropInventory() {
+	s.markers = nil
+	s.listed, s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, nil, "", false, false
+	rollbackSlice(&s.inventoryReleases, 0)
+}
+
+func (s *Source) load(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	ctx, err := s.acquisition(ctx)
 	if err != nil {
 		return relation.Snapshot{}, err
@@ -204,23 +236,13 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 			if !body {
 				return nil
 			}
-			return s.prepareParsers(prepCtx, tables, want, prefix)
+			return s.prepareParsers(prepCtx, tables, want, "")
 		}); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
-	if want[packageRelation] && !s.moduleRead {
-		if m, ok := s.view.(GoModuleView); ok {
-			req, err := m.GoRequirements(ctx)
-			if err != nil {
-				return relation.Snapshot{}, err
-			}
-			s.requirements = req
-		}
-		s.moduleRead = true
-	}
-	if body && prefix == "" && s.canProject(tables) {
-		return s.project(ctx, tables, "")
+	if body {
+		s.dropSubset()
 	}
 	rows := make(rows)
 	rows.add("snapshot", s.snapshotRow(ctx)...)
@@ -234,7 +256,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		}
 	}
 	if body {
-		if err := s.analyze(ctx, want, prefix); err != nil {
+		if err := s.analyze(ctx, want); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for k, v := range s.live.rows {
@@ -279,7 +301,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	} else {
 		a := newAnalysis(rows, want)
 		if inventory {
-			a.files(s.inventory, s.partial, s.modules)
+			a.files(s.inventory, s.partial)
 		}
 		a.finish()
 	}
@@ -289,21 +311,18 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	return s.snapshot(rows, inventory || body, history), nil
 }
 
-// Trim drops the analysis retained for later statements. Only plain
-// analysis may hold charges after liveMark; other retained state keeps it.
+// Trim drops everything retained for later statements.
 func (s *Source) Trim() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.live == nil || !s.trimmable() {
+	if s.closed {
 		return false
 	}
-	s.live = nil
-	s.rollback(s.liveMark)
-	return true
-}
-
-func (s *Source) trimmable() bool {
-	return s.compact == nil && s.comparison == nil && len(s.paths) == 0
+	kept := s.loaded || s.live != nil || s.subset != nil || s.answer.tables != ""
+	s.dropSubset()
+	s.dropLive()
+	s.dropInventory()
+	return kept
 }
 
 func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {
@@ -328,7 +347,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
-	a.files(s.inventory, s.partial, s.modules)
+	a.files(s.inventory, s.partial)
 	for _, rel := range semantic {
 		if want[rel] {
 			rows[rel] = nil
@@ -338,9 +357,12 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		reason := "resource_limit"
 		if _, ok := providers[f.Lang]; !ok {
 			reason = "missing_grammar"
+		} else if f.Size > MaxFileBytes {
+			reason = "oversized"
 		}
 		a.omit(f, reason)
 	}
+	a.gap(File{}, "packages", "resource_limit", "parse", nil, nil, nil)
 	a.finish()
 	if err := s.valid(ctx); err != nil {
 		return relation.Snapshot{}, err
@@ -348,18 +370,62 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	return s.snapshot(rows, true, false), nil
 }
 
+func (s *Source) fileCap() int {
+	if s.MaxFiles > 0 {
+		return s.MaxFiles
+	}
+	return MaxFiles
+}
+
+// sources leaves out the manifests that are in no supported language. Only a
+// query that names one gets an answer about it.
+func sources(files []File) []File {
+	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && IsManifest(f.Path) })
+}
+
 func (s *Source) list(ctx context.Context) error {
 	if s.loaded {
 		return nil
 	}
-	files, err := s.view.Files(ctx)
+	s.dropSubset()
+	s.dropLive()
+	files, err := s.view.Files(ctx, ReadsPath)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return err
 	}
 	s.partial = err != nil
-	if len(files) > MaxFiles {
+	if len(files) > s.fileCap() {
 		return ErrLimit
 	}
+	if err := s.chargeListing(ctx, &s.inventoryReleases, files); err != nil {
+		return err
+	}
+	defer func() {
+		if !s.loaded {
+			s.dropInventory()
+		}
+	}()
+	s.listed = slices.Clone(files)
+	slices.SortFunc(s.listed, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
+	for i, f := range s.listed {
+		if i > 0 && f.Path == s.listed[i-1].Path {
+			return ErrRevoked
+		}
+	}
+	s.inventory = s.listed
+	if s.named == nil {
+		s.inventory = sources(s.listed)
+	}
+	digest, err := digestOf(ctx, s.listed, s.partial)
+	if err != nil {
+		return err
+	}
+	s.inventoryDigest = digest
+	s.loaded = true
+	return nil
+}
+
+func (s *Source) chargeListing(ctx context.Context, dst *[]func(), files []File) error {
 	n := int64(0)
 	for _, f := range files {
 		if !fs.ValidPath(f.Path) || f.Path == "." || strings.ContainsAny(f.Path, "\\\x00") || f.Size < 0 {
@@ -367,35 +433,7 @@ func (s *Source) list(ctx context.Context) error {
 		}
 		n += 512 + int64(len(f.Path)+len(f.Lang)+len(f.Digest))
 	}
-	if err := s.charge(ctx, n); err != nil {
-		return err
-	}
-	s.inventory = slices.Clone(files)
-	slices.SortFunc(s.inventory, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
-	for i, f := range s.inventory {
-		if i > 0 && f.Path == s.inventory[i-1].Path {
-			return ErrRevoked
-		}
-	}
-	if s.packages == nil {
-		pk, err := s.resolvePythonPackages(ctx, s.inventory)
-		if err != nil {
-			return err
-		}
-		s.packages = pk
-	}
-	s.modules = partitionModules(s.inventory, s.packages)
-	digest, err := s.digest(ctx)
-	if err != nil {
-		return err
-	}
-	s.inventoryDigest = digest
-	// A wider scan can supply files or package markers that an incomplete path lookup missed.
-	maps.DeleteFunc(s.paths, func(_ string, subset *Source) bool {
-		return subset.partial || len(subset.modules.uncertain) > 0
-	})
-	s.loaded = true
-	return nil
+	return s.chargeTo(ctx, dst, n)
 }
 
 type rows map[string][][]any

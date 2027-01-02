@@ -1,6 +1,7 @@
 package runstate
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -8,7 +9,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// PendingPromptFromVars returns the question of the workflow itself that waits.
+// The card of a question that the coordinator asked is posted after its tool row.
 func PendingPromptFromVars(vars map[string]any) (phaseID string, fb *workflowdef.UserFeedbackPrompt, ok bool) {
+	vars = withoutCoordinatorAsk(vars)
 	if id, found := PendingFeedbackPhase(vars); found {
 		prompt, _ := FeedbackPrompt(vars, id)
 		if strings.TrimSpace(prompt) == "" {
@@ -25,6 +29,22 @@ func PendingPromptFromVars(vars map[string]any) (phaseID string, fb *workflowdef
 		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      DecisionOptionsFromVars(vars, id),
 	}, true
+}
+
+func withoutCoordinatorAsk(vars map[string]any) map[string]any {
+	ask, ok := CoordinatorAskPendingFromVars(vars)
+	if !ok {
+		return vars
+	}
+	vars = maps.Clone(vars)
+	for _, name := range []string{"user_feedback", "user_decision"} {
+		if bucket, ok := vars[name].(map[string]any); ok {
+			bucket = maps.Clone(bucket)
+			delete(bucket, ask.ID)
+			vars[name] = bucket
+		}
+	}
+	return vars
 }
 
 func FeedbackPrompt(vars map[string]any, phaseID string) (string, bool) {
@@ -242,6 +262,9 @@ func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	}
 	vars = CloneVars(vars)
 	vars[marker] = true
+	if messageID != "" {
+		vars[announcementMessageIDVar(phaseID)] = messageID
+	}
 	vars["feedback_message_id:"+phaseID] = msg.ID
 	return vars, &msg
 }
@@ -277,6 +300,10 @@ func PhaseEntryStatus(vars map[string]any) PhaseEntryGate {
 // PhaseEntryAllowedForVars reports whether a run may begin or run phase work.
 func PhaseEntryAllowedForVars(vars map[string]any) bool {
 	return PhaseEntryStatus(vars) == PhaseEntryAllowed
+}
+
+func announcementMessageIDVar(phaseID string) string {
+	return "feedback_announced_message_id:" + phaseID
 }
 
 func RequestPhaseActive(vars map[string]any) bool {

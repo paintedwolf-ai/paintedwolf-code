@@ -51,7 +51,6 @@ type Composition struct {
 // Store persists ephemeral session-tier workflow manifests.
 type Store interface {
 	Upsert(ctx context.Context, sessionID string, manifestYAML []byte, createdBy Actor, composition *Composition) error
-	Delete(ctx context.Context, sessionID, workflowID, version string) error
 	DeletePublished(ctx context.Context, draft Record) error
 	ListBySession(ctx context.Context, sessionID string) ([]Record, error)
 	Get(ctx context.Context, sessionID, workflowID, version string) (*Record, error)
@@ -102,25 +101,6 @@ func (s *SQL) Upsert(ctx context.Context, sessionID string, manifestYAML []byte,
 		CreatedBy:            string(createdBy),
 		CreatedByPersonID:    db.NullString(personID),
 	})
-}
-
-// Delete removes one session manifest row.
-func (s *SQL) Delete(ctx context.Context, sessionID, workflowID, version string) error {
-	if s == nil || s.queries == nil {
-		return fmt.Errorf("session workflow store not configured")
-	}
-	n, err := s.queries.DeleteSessionWorkflow(ctx, db.DeleteSessionWorkflowParams{
-		SessionID:  strings.TrimSpace(sessionID),
-		WorkflowID: strings.TrimSpace(workflowID),
-		Version:    strings.TrimSpace(version),
-	})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 // ListBySession returns session manifests ordered by workflow id then version descending.

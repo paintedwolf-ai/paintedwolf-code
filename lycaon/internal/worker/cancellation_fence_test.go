@@ -8,11 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,7 +79,7 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 	q.SetRunningCancel(callback)
 	result := &api.WorkerResult{Status: "canceled", Summary: "Stopped by the user"}
 	testutil.FailErr(t, "cancel worker", q.Cancel(t.Context(), id, result))
-	testutil.FailErr(t, "repeat cancellation settlement", q.FinishCanceled(t.Context(), id, "", &api.WorkerResult{Status: "canceled", Summary: "Duplicate settlement"}))
+	testutil.FailErr(t, "repeat cancellation settlement", q.FinishCanceled(t.Context(), id, &api.WorkerResult{Status: "canceled", Summary: "Duplicate settlement"}))
 	got, _ := q.reads.Get(id)
 	if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 || got.Error != "" || got.Failure != nil || got.Result.Summary != result.Summary {
 		t.Fatalf("canceled worker: %+v", got)
@@ -141,7 +145,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	q := cancellationQueue(t)
 	id := enqueueCancellationWorker(t, q)
 	setter := q
-	setter.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
+	setter.SetSessionAdmission(func(context.Context, string) (func(), error) { return nil, lifecycle.ErrStopping })
 	if _, err := q.ClaimNext(t.Context(), ClaimRequest{}); !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("claim during stop: %v", err)
 	}
@@ -151,7 +155,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	}
 	setter.SetSessionAdmission(nil)
 	task := claimCancellationWorker(t, q)
-	setter.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
+	setter.SetSessionAdmission(func(context.Context, string) (func(), error) { return nil, lifecycle.ErrStopping })
 	actions := []func() (bool, error){
 		func() (bool, error) { return q.Retry(t.Context(), task, errors.New("provider")) },
 		func() (bool, error) { return q.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}) },
@@ -166,7 +170,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	}
 	won, err := q.RequestClaimCancellation(t.Context(), task)
 	testutil.FailErr(t, "settle stopped worker", err)
-	testutil.FailErr(t, "finish stopped worker", q.FinishCanceled(t.Context(), task.ID, "", nil))
+	testutil.FailErr(t, "finish stopped worker", q.FinishCanceled(t.Context(), task.ID, nil))
 	if !won {
 		t.Fatal("stop blocked cancellation")
 	}
@@ -190,7 +194,7 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 					testutil.FailErr(t, "park worker", err)
 				}
 			}
-			_, err := q.RequestCancellation(t.Context(), id)
+			_, err := q.RequestCancellation(t.Context(), id, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 			testutil.FailErr(t, "persist stop intent", err)
 			if state == "running" {
 				expireCancellationClaim(t, q, id)
@@ -227,7 +231,7 @@ func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
 				task = claimCancellationWorker(t, q)
 			}
 			expireCancellationClaim(t, q, id)
-			q.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
+			q.SetSessionAdmission(func(context.Context, string) (func(), error) { return nil, lifecycle.ErrStopping })
 			recovered, err := q.RecoverExpiredClaims(t.Context())
 			testutil.FailErr(t, "recover lease during stop", err)
 			got, _ := q.reads.Get(id)
@@ -433,4 +437,92 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 	if !isWorkerReleaseTimeout(expired, errWorkerReleaseTimeout) {
 		t.Fatal("physical release timeout lost deferred settlement")
 	}
+}
+
+// resumeRun lets the workers of the paused run go, as going on does.
+func resumeRun(t *testing.T, database db.Handle) error {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'running' WHERE id = 'run'`)
+	return err
+}
+
+func pauseHold(status api.WorkerStatus) string {
+	if status == api.WorkerStatusHeld {
+		return string(workerstate.HeldByPause)
+	}
+	return ""
+}
+
+func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T) {
+	for _, scope := range []string{"all", "running"} {
+		t.Run(scope, func(t *testing.T) {
+			database := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertWorkflowRun(t, database, "run", "parent", testdbseed.DefaultProjectID)
+			q := NewSQLServices(database, 4).Queue
+			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
+			ids := make([]string, 4)
+			for i := range ids {
+				status := api.WorkerStatusPending
+				if i == 2 {
+					status = api.WorkerStatusHeld
+				}
+				id, err := q.Enqueue(t.Context(), api.WorkerTask{
+					Status: status, HoldReason: pauseHold(status),
+					ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkflowRunID: "run",
+					AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+				})
+				testutil.FailErr(t, "enqueue workflow worker", err)
+				ids[i] = id
+			}
+			running := claimCancellationWorker(t, q)
+			waiting := claimCancellationWorker(t, q)
+			_, err := q.Park(t.Context(), waiting)
+			testutil.FailErr(t, "park workflow worker", err)
+			queries := db.New(database)
+			if scope == "all" {
+				err = queries.RequestWorkflowWorkerCancellation(t.Context(), db.RequestWorkflowWorkerCancellationParams{
+					WorkflowRunID: db.NullString("run"), RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+				})
+			} else {
+				err = queries.RequestRunningWorkflowWorkerCancellation(t.Context(), db.RequestRunningWorkflowWorkerCancellationParams{
+					WorkflowRunID: db.NullString("run"), RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+				})
+			}
+			testutil.FailErr(t, "commit workflow stop intent", err)
+			got, _ := q.reads.Get(running.ID)
+			if got.Status != api.WorkerStatusRunning || got.ClaimToken != running.ClaimToken || got.Result != nil {
+				t.Fatalf("workflow prematurely settled running claim: %+v", got)
+			}
+			won, err := q.Retry(t.Context(), running, errors.New("late provider response"))
+			testutil.FailErr(t, "reject retry after workflow stop", err)
+			if won {
+				t.Fatal("workflow stop allowed retry")
+			}
+			testutil.FailErr(t, "resume held workflow workers", resumeRun(t, database))
+			if scope == "running" {
+				// A resumed worker is outside the earlier pause's cancellation set.
+				claimCancellationWorker(t, q)
+			}
+			testutil.FailErr(t, "settle workflow cancellation", (&RunStopService{Queue: q, Tasks: q.reads}).SettleWorkerCancellationsByRunID(t.Context(), "run", "workflow stopped"))
+			for i, id := range ids {
+				got, _ := q.reads.Get(id)
+				wantCanceled := scope == "all" || i < 2
+				if (got.Status == api.WorkerStatusCanceled) != wantCanceled {
+					t.Fatalf("worker %d scope=%s task=%+v", i, scope, got)
+				}
+			}
+			var attemptStatus string
+			testutil.FailErr(t, "inspect canceled attempt", database.QueryRowContext(t.Context(), "SELECT status FROM worker_attempts WHERE claim_token = ?", running.ClaimToken).Scan(&attemptStatus))
+			if attemptStatus != "canceled" {
+				t.Fatalf("workflow left attempt %q", attemptStatus)
+			}
+		})
+	}
+}
+
+func stopRequested(t *testing.T, queue *SQLQueue, jobID string) bool {
+	t.Helper()
+	state, err := readJobStopState(t.Context(), queue, queue.reads, jobID)
+	testutil.FailErr(t, "read stop state", err)
+	return state.fenced
 }

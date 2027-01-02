@@ -1,7 +1,9 @@
 package guidance
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,8 +20,11 @@ type CloseoutEvidence struct {
 	// WatchObservations marks citable watch_match receipts delivered in the
 	// current intent window.
 	WatchObservations bool
-	// currentHandles contains host-minted tool observations since the triggering user message.
-	currentHandles map[string]bool
+	// currentHandles gives each handle observed since the triggering user message
+	// its place in the order the session received them.
+	currentHandles map[string]int
+	// legHandles lists each worker session's handles in this ledger, oldest first.
+	legHandles map[string][]string
 	// handleToolCalls maps each session-local handle listed on a tool result in
 	// history to that tool result's ToolCallID.
 	handleToolCalls map[string]string
@@ -30,6 +35,9 @@ type CloseoutEvidence struct {
 type EvidenceLeg struct {
 	ChildSessionID string
 	LegID          string
+	// Undated marks a leg whose dispatch date cannot be read. It may be cited,
+	// but does not count as an observation of the current intent.
+	Undated bool
 }
 
 // Namespace is the prefix the leg's handles carry in a merged ledger.
@@ -66,32 +74,39 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
-	out, err = UnionLegEvidence(ctx, reader, legs)
+	undated := func(l EvidenceLeg) bool { return l.Undated }
+	out, err = UnionLegEvidence(ctx, reader, slices.DeleteFunc(slices.Clone(legs), undated))
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
 	out.LegObservations = CloseoutLedgerHasCitableEvidence(out)
-	out.currentHandles = make(map[string]bool, len(out.Handles))
-	for handle := range out.Handles {
-		out.currentHandles[handle] = true
-	}
-	for _, message := range history[api.UserIntentBoundary(history):] {
-		if message.Role == api.MessageRoleTool {
-			for _, handle := range message.EvidenceHandles {
-				out.currentHandles[handle] = true
-			}
+	out.currentHandles = make(map[string]int, len(out.Handles))
+	window := intentWindow(history)
+	reported := map[string]bool{}
+	for _, message := range window {
+		if message.WorkerSummary != nil {
+			reported[strings.TrimSpace(message.WorkerSummary.ChildSessionID)] = true
 		}
+	}
+	for _, leg := range legs {
+		if child := strings.TrimSpace(leg.ChildSessionID); !reported[child] {
+			out.receive(out.legHandles[child]...)
+		}
+	}
+	out.receiveRows(window)
+	if slices.ContainsFunc(legs, undated) {
+		all, err := UnionLegEvidence(ctx, reader, legs)
+		if err != nil {
+			return CloseoutEvidence{}, err
+		}
+		out.Ledger = all.Ledger
 	}
 	out.handleToolCalls = handleToolCallMap(history)
 	watchMatches, err := reader.WatchMatches(ctx, parentSessionID, intentTime)
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
-	for _, handle := range watchMatches {
-		if h := strings.TrimSpace(handle); h != "" {
-			out.currentHandles[h] = true
-		}
-	}
+	out.receive(watchMatches...)
 	coordEv, err := reader.LoadLedger(ctx, parentSessionID)
 	if err != nil {
 		return CloseoutEvidence{}, err
@@ -110,6 +125,28 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 	return out, nil
 }
 
+// receive appends handles to the current ones in the order given.
+func (e *CloseoutEvidence) receive(handles ...string) {
+	for _, handle := range handles {
+		handle = strings.TrimSpace(handle)
+		if _, known := e.currentHandles[handle]; !known && handle != "" {
+			e.currentHandles[handle] = len(e.currentHandles)
+		}
+	}
+}
+
+// receiveRows appends what tool results and worker results in rows delivered.
+func (e *CloseoutEvidence) receiveRows(rows []api.Message) {
+	for _, message := range rows {
+		if message.Role == api.MessageRoleTool {
+			e.receive(message.EvidenceHandles...)
+		}
+		if message.WorkerSummary != nil {
+			e.receive(e.legHandles[strings.TrimSpace(message.WorkerSummary.ChildSessionID)]...)
+		}
+	}
+}
+
 // CurrentTurnLedger returns a ledger containing only handles observed in the
 // current user intent window.
 func (e CloseoutEvidence) CurrentTurnLedger() evidence.Ledger {
@@ -121,7 +158,7 @@ func (e CloseoutEvidence) CurrentTurnLedger() evidence.Ledger {
 	}
 	for path, handles := range e.ByPath {
 		for _, handle := range handles {
-			if e.currentHandles[handle] {
+			if _, current := e.currentHandles[handle]; current {
 				out.ByPath[path] = append(out.ByPath[path], handle)
 			}
 		}
@@ -168,7 +205,14 @@ func UnionLegEvidence(ctx context.Context, reader EvidenceLedgerReader, legs []E
 		if len(childEv.Handles) == 0 {
 			continue
 		}
-		evidence.MergeLedger(&out.Ledger, evidence.NamespaceLedger(childEv, leg.Namespace()))
+		legLedger := evidence.NamespaceLedger(childEv, leg.Namespace())
+		if out.legHandles == nil {
+			out.legHandles = map[string][]string{}
+		}
+		handles := evidence.HandlesNewestFirst(legLedger)
+		slices.Reverse(handles)
+		out.legHandles[childID] = handles
+		evidence.MergeLedger(&out.Ledger, legLedger)
 	}
 	return out, nil
 }
@@ -179,18 +223,31 @@ func (ev CloseoutEvidence) ledgerForReport(cited map[string]bool) evidence.Ledge
 	if ev.currentHandles == nil {
 		return ev.Ledger
 	}
-	var rows []evidence.Record
-	unavailable := map[string]struct{}{}
+	order := make([]string, 0, len(ev.currentHandles)+len(cited))
 	for _, handle := range evidence.HandlesSorted(ev.Ledger) {
-		if !ev.currentHandles[handle] && !cited[handle] {
-			continue
+		if _, current := ev.currentHandles[handle]; current || cited[handle] {
+			order = append(order, handle)
 		}
+	}
+	// A cited earlier observation precedes everything current.
+	arrival := func(handle string) int {
+		if place, current := ev.currentHandles[handle]; current {
+			return place
+		}
+		return -1
+	}
+	slices.SortStableFunc(order, func(a, b string) int { return cmp.Compare(arrival(a), arrival(b)) })
+	rows := make([]evidence.Record, 0, len(order))
+	unavailable := map[string]struct{}{}
+	for _, handle := range order {
 		rows = append(rows, ev.Handles[handle])
 		if ev.BodyUnavailable(handle) {
 			unavailable[handle] = struct{}{}
 		}
 	}
-	return evidence.AssembleLedgerWithUnavailable(rows, unavailable)
+	out := evidence.AssembleLedgerWithUnavailable(rows, unavailable)
+	out.SetObservationOrder(order)
+	return out
 }
 
 func (ev CloseoutEvidence) BindCurrentSample(report CoordinatorCompletionReport, roots evidence.CitationRoots) (CoordinatorCompletionReport, *api.CitationGrounding) {

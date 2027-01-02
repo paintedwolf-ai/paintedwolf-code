@@ -3,14 +3,18 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/visual"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
@@ -170,7 +174,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	if prompt == "" {
 		prompt = "REST or GraphQL?"
 	}
-	// An omitted type lets the host choose it from the purpose and artifacts, as for ask_user.
+	// An omitted type lets the host choose it from the purpose and artifacts.
 	rt := wire.FeedbackResponseType(strings.TrimSpace(req.ResponseType))
 	artifacts := make([]string, 0, len(req.Artifacts))
 	for _, a := range req.Artifacts {
@@ -182,17 +186,20 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	assistantID := "harness-a-" + uuid.NewString()
 	toolMsgID := "harness-tr-" + uuid.NewString()
 	pendingBody := `{"status":"pending","phase_id":""}`
+	args, err := harnessQuestionArgs(prompt, req, artifacts)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	written := harnessToolResultMessage(toolMsgID, assistantID, toolCallID, toolcontract.ToolCommand, pendingBody)
+	written.ToolResult.TurnEffect = &wire.TurnEffect{Kind: wire.TurnEffectKindParks, Operation: "user_questions.insert"}
 	msgs := []wire.Message{
 		{
-			ID:   assistantID,
-			Role: wire.MessageRoleAssistant,
-			ToolCalls: []wire.ToolCall{{
-				ID:   toolCallID,
-				Name: "ask_user",
-				Args: harnessAskUserArgs(prompt, req, artifacts),
-			}},
+			ID:        assistantID,
+			Role:      wire.MessageRoleAssistant,
+			ToolCalls: []wire.ToolCall{{ID: toolCallID, Name: toolcontract.ToolCommand, Args: args}},
 		},
-		harnessToolResultMessage(toolMsgID, assistantID, toolCallID, "ask_user", pendingBody),
+		written,
 	}
 	if err := s.sessions.Runner.Transcript.AppendPlain(r.Context(), sessionID, s.stampActiveRun(r, sessionID, msgs)...); err != nil {
 		s.responses.InternalError(w, r, err)
@@ -241,20 +248,38 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 		"tool_call_id":  toolCallID,
 		"prompt":        handle.Prompt,
 		"response_type": string(handle.ResponseType),
-		"note":          "pending ask_user WorkflowFeedbackCard",
+		"note":          "pending WorkflowFeedbackCard of the agent's question",
 	})
 }
 
-func harnessAskUserArgs(prompt string, req harnessAskUserReq, artifacts []string) map[string]any {
-	args := map[string]any{"prompt": prompt, "artifacts": artifacts}
-	if strings.TrimSpace(req.ResponseType) == string(wire.FeedbackResponseSecret) {
-		args["response_type"] = string(wire.FeedbackResponseSecret)
-		args["secret"] = req.Secret
+// harnessQuestionArgs is the command that writes the seeded question as its row.
+func harnessQuestionArgs(question string, req harnessAskUserReq, artifacts []string) (map[string]any, error) {
+	row := map[string]any{"question": question}
+	if responseType := strings.TrimSpace(req.ResponseType); responseType != "" {
+		row["response_type"] = responseType
 	}
 	if purpose := strings.TrimSpace(req.Purpose); purpose != "" {
-		args["purpose"] = purpose
+		row["purpose"] = purpose
 	}
-	return args
+	for column, values := range map[string][]string{"options": req.Options, "artifacts": artifacts} {
+		if len(values) > 0 {
+			list := make([]any, 0, len(values))
+			for _, value := range values {
+				list = append(list, value)
+			}
+			row[column] = list
+		}
+	}
+	if req.Secret != nil {
+		row["secret"] = map[string]any{
+			"name": req.Secret.Name, "variable": req.Secret.Variable, "purpose": req.Secret.Purpose, "scope": req.Secret.Scope,
+		}
+	}
+	statement, _, ok := recordrelations.RowStatement(recordrelations.UserQuestions, row, nil)
+	if !ok {
+		return nil, fmt.Errorf("no statement writes this question")
+	}
+	return map[string]any{"command": "sqlite3 \"$db/records.db\" <<'SQL'\n" + statement + "\nSQL"}, nil
 }
 
 // harnessToolResultMessage keeps synthetic tool receipts attached to their durable call row.
@@ -317,7 +342,7 @@ func (s *HarnessControl) handleHarnessReviewLoopVerdict(w http.ResponseWriter, r
 	})
 }
 
-// handleHarnessAskUserLastResponse peeks the answered ask_user tool row.
+// handleHarnessAskUserLastResponse distinguishes waiting answers from recorded decisions.
 func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	if sessionID == "" {
@@ -329,22 +354,32 @@ func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter,
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	recorded := len(msgs)
+	if s.Workflow != nil && s.Workflow.Asks != nil {
+		waiting, err := s.Workflow.Asks.UndeliveredAnswers(r.Context(), sessionID)
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
+		msgs = append(msgs, waiting...)
+	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
-		if msg.Role != wire.MessageRoleTool || msg.ToolResult == nil {
-			continue
-		}
-		if strings.TrimSpace(msg.ToolResult.Tool) != "ask_user" {
+		if msg.Kind != wire.MessageKindPersonDecision {
 			continue
 		}
 		var body workflowinputs.AskUserAnswerBody
-		if err := json.Unmarshal([]byte(msg.ToolResult.Content), &body); err != nil || body.Status != "answered" {
+		if err := json.Unmarshal([]byte(msg.Content), &body); err != nil || body.Status != "answered" {
 			continue
+		}
+		source := "person_decision"
+		if i >= recorded {
+			source = "waiting"
 		}
 		httpio.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"present":       true,
-			"source":        "tool_result",
+			"source":        source,
 			"phase_id":      body.PhaseID,
 			"response":      body.Response,
 			"choices":       body.Choices,
@@ -374,7 +409,11 @@ func (s *HarnessControl) handleHarnessVisualFixture(w http.ResponseWriter, r *ht
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "session_id is required")
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(r.Context(), s.sessionStore, sessionID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	caption := strings.TrimSpace(req.Caption)
 	if caption == "" {
 		caption = "harness fixture"

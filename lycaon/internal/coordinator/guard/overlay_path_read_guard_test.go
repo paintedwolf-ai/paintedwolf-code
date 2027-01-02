@@ -51,19 +51,6 @@ func TestObserveCoordinatorWorkerBranchPathBlocksCommandCwd(t *testing.T) {
 	}
 }
 
-func TestObserveCoordinatorWorkerBranchPathBlocksReplaceLines(t *testing.T) {
-	sess := &api.Session{ID: "parent-1", AgentType: "coordinator"}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorWorkerBranchPath(
-		sess,
-		"replace_lines",
-		map[string]any{"path": testSandboxReadPath},
-		gc)
-	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
-		t.Fatalf("want %s for replace_lines", policycode.CoordinatorOverlayPathReadForbidden)
-	}
-}
-
 func TestObserveCoordinatorWorkerBranchPathAllowsPrimaryPath(t *testing.T) {
 	sess := &api.Session{ID: "parent-1", AgentType: "coordinator"}
 	gc := oar.NewGuardContext()

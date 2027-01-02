@@ -80,7 +80,6 @@ class _FakeApp:
                 CREATE TABLE watch_deliveries (delivery_id TEXT PRIMARY KEY, session_id TEXT, state TEXT);
                 CREATE TABLE watch_wait_selections (lease_id TEXT, watch_id TEXT);
                 CREATE TABLE watch_session_state (session_id TEXT PRIMARY KEY, next_seq INTEGER);
-                CREATE TABLE watch_presentation_claims (claim_id TEXT PRIMARY KEY, session_id TEXT, state TEXT);
                 CREATE TABLE watch_runs (run_id TEXT PRIMARY KEY, session_id TEXT, status TEXT);
                 CREATE TABLE prompt_submissions (id TEXT PRIMARY KEY, session_id TEXT, status TEXT, error_code TEXT, admission_seq INTEGER);
                 CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, ord INTEGER, role TEXT, tool_result_call_id TEXT, tool_result_json TEXT);
@@ -141,14 +140,18 @@ class _FakeApp:
                 f'recorded_at={rec_ts} failed=false\n'
             )
         if self._parked:
-            report = f"handle={self._handle} termination=exited exit_code={proc.returncode}\n{out}"
+            report = "Wait ended: program_done (completed)\n\n" + self._ended(proc.returncode)
             self._pending = {
                 "pending": True,
                 "id": "req-resumed",
                 "session_id": "sess-fake",
-                "tools": ["command", "wait", "watch", "watch_control"],
+                "tools": ["command"],
                 "messages": [{"role": "user", "content": report}],
             }
+
+    @staticmethod
+    def _ended(status: int) -> str:
+        return json.dumps({"program_id": "wait-1", "state": "completed", "status": status})
 
     def request(self, path: str, body=None, missing: bool = False, method=None):
         if path == "/v1/projects":
@@ -164,7 +167,7 @@ class _FakeApp:
                 "pending": True,
                 "id": "req-1",
                 "session_id": "sess-fake",
-                "tools": ["command", "wait", "watch", "watch_control"],
+                "tools": ["command"],
                 "messages": [{"role": "user", "content": body["text"]}],
             }
             return {"operation_id": body["operation_id"]}
@@ -176,19 +179,17 @@ class _FakeApp:
                 self._pending = None
                 return {"ok": True}
             call = calls[0]
-            cid, name, args = call["id"], call["name"], call.get("args") or {}
-            if name == "command":
-                if "progress_update" in args:
-                    patch = args["progress_update"]
-                    if set(patch) != {"replace"} or len(patch["replace"]) != 1 or not patch["replace"][0].get("label"):
-                        raise AssertionError("expected a native command progress replacement with one open step")
+            cid, args = call["id"], call["args"]
+            waits = "timeout" in args["command"]
+            if not waits:
+                program = args["command"].rpartition("\nSQL\n")[2]
                 with sqlite3.connect(self._db_path) as db:
                     db.execute(
                         "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'command', 'running')",
                         ("rcpt-1", cid),
                     )
                 self._child_thread = threading.Thread(
-                    target=self._run_child, args=(args["command"], "rcpt-1"), daemon=True
+                    target=self._run_child, args=(program, "rcpt-1"), daemon=True
                 )
                 self._child_thread.start()
                 self._record_tool_result(
@@ -205,32 +206,29 @@ class _FakeApp:
                     "pending": True,
                     "id": "req-2",
                     "session_id": "sess-fake",
-                    "tools": ["command", "wait", "watch", "watch_control"],
+                    "tools": ["command"],
                     "messages": [{"role": "tool", "content": f"started {self._handle}"}],
                 }
-            elif name == "wait":
+            else:
                 with sqlite3.connect(self._db_path) as db:
                     db.execute(
-                        "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'wait', 'completed')",
+                        "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'command', 'completed')",
                         ("rcpt-wait-1", cid),
                     )
                 if self._exit_code is not None:
-                    report = f"handle={self._handle} termination=exited exit_code={self._exit_code}\n{self._stdout}"
+                    report = self._ended(self._exit_code)
                     self._record_tool_result(
                         cid,
                         {
                             "outcome": "completed",
-                            "content": json.dumps({
-                                "status": "process_done",
-                                "conditions": [{"kind": "process_done", "handles": [self._handle], "outcome": "satisfied", "report": report}],
-                            }),
+                            "content": report,
                         },
                     )
                     self._pending = {
                         "pending": True,
                         "id": "req-3",
                         "session_id": "sess-fake",
-                        "tools": ["command", "wait", "watch", "watch_control"],
+                        "tools": ["command"],
                         "messages": [{"role": "tool", "content": report}],
                     }
                 else:
@@ -239,7 +237,7 @@ class _FakeApp:
                         db.execute("INSERT INTO wait_leases(id, session_id, tool_call_id, status) VALUES ('lease-1', 'sess-fake', ?, 'armed')", (cid,))
                     self._record_tool_result(
                         cid,
-                        {"outcome": "completed", "content": json.dumps({"status": "parked"})},
+                        {"outcome": "completed", "content": json.dumps({"state": "parked", "program_id": "wait-1"})},
                     )
                     self._pending = None
             return {"ok": True}

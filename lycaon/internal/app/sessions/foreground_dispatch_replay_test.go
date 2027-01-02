@@ -92,9 +92,7 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 			commandCtx, stopCommand := context.WithCancel(t.Context())
 			defer stopCommand()
 			handle := promoteReplayCommand(t, commandCtx, h, root, sibling, gate)
-			_ = h.runAgentToolTurn(t.Context(), api.ToolCall{ID: "replay-wait", Name: "wait", Args: map[string]any{
-				"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle}}},
-			}})
+			h.takeUp(t.Context(), "replay-wait", handle)
 			leases, err := h.waitStore.Active(t.Context())
 			testutil.FailErr(t, "read parked command lease", err)
 			if len(leases) != 1 {
@@ -122,11 +120,7 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 
 			publish := func() {
 				releaseCommand()
-				completion := testutil.Receive(t, "promoted command completion", h.completions)
-				if completion.Handle != handle {
-					t.Fatalf("completed handle = %q, want %q", completion.Handle, handle)
-				}
-				h.procCtrl.HandleCommandCompletion(t.Context(), completion)
+				h.procCtrl.HandleCommandCompletion(t.Context(), h.completionOf(handle))
 				delivery := testutil.Receive(t, "deliver parked wait", h.resumeDone)
 				h.loop.Turns.WaitForAsyncTurns(t.Context())
 				if delivery.Outcome != "satisfied" || !strings.Contains(delivery.Report, "ProbeToken") {
@@ -221,7 +215,7 @@ func promoteReplayCommand(t *testing.T, ctx context.Context, h *terminalWaitHarn
 	}
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	tc.Effects.ReportProgress = func(api.ToolProgress) { gate.hold(ctx) }
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, recorder, h.sess.ProjectID, h.sess.ID, "", "replay-command", "command", parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = scratch, t.TempDir()
 	type callResult struct {
 		raw string

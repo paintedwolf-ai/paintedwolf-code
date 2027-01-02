@@ -9,15 +9,28 @@ version: 1
 #   name_only      the operand names the package; a version comes from a flag.
 wrappers:
   - executable: env
-    mode: command_after_options_and_assignments
-    value_flags: [-u, --unset, -C, --chdir]
+    mode: command_after_options
+    assignments: true
+    value_flags: [-u, --unset, -C, --chdir, -P, -a, --argv0]
+    words_flags: [-S, --split-string]
+  - executable: sudo
+    mode: command_after_options
+    assignments: true
+    value_flags: [-C, --close-from, -D, --chdir, -g, --group, -h, --host, -p, --prompt, -R, --chroot, -r, --role, -T, --command-timeout, -t, --type, -U, --other-user, -u, --user]
+    no_command_flags: [-e, --edit, -l, --list, -v, --validate]
   - executable: command
     mode: command_after_options
+    no_command_flags: [-v, -V]
   - executable: exec
     mode: command_after_options
     value_flags: [-a]
   - executable: nohup
     mode: command_after_options
+  - executable: setsid
+    mode: command_after_options
+  - executable: stdbuf
+    mode: command_after_options
+    value_flags: [-i, --input, -o, --output, -e, --error]
   - executable: nice
     mode: command_after_options
     value_flags: [-n, --adjustment]
@@ -28,36 +41,61 @@ wrappers:
     mode: command_after_options
     value_flags: [-k, --kill-after, -s, --signal]
     operands: 1
+  # --eof, --max-lines and --replace take a value only behind "=".
   - executable: xargs
     mode: command_after_options
-    value_flags: [-a, -d, -E, -I, -J, -L, -n, -P, -R, -S, -s]
+    value_flags: [-a, --arg-file, -d, --delimiter, -E, -I, -J, -L, -n, --max-args, -P, --max-procs, --process-slot-var, -R, -S, -s, --max-chars]
+  - executable: find
+    mode: command_in_expression
+    command_flags: [-exec, -execdir, -ok, -okdir]
   - executable: sh
     mode: posix_shell_command
     command_flags: [-c]
+    value_flags: [-o]
   - executable: bash
     mode: posix_shell_command
     command_flags: [-c]
+    value_flags: [-o, -O, --rcfile, --init-file]
   - executable: zsh
     mode: posix_shell_command
     command_flags: [-c]
+    value_flags: [-o]
   - executable: dash
     mode: posix_shell_command
     command_flags: [-c]
+    value_flags: [-o]
   - executable: python
     mode: module_command
     command_flags: [-m]
+    value_flags: [-W, -X]
+    no_command_flags: [-c]
   - executable: python3
     mode: module_command
     command_flags: [-m]
+    value_flags: [-W, -X]
+    no_command_flags: [-c]
   - executable: py
     mode: module_command
     command_flags: [-m]
+    value_flags: [-W, -X]
+    no_command_flags: [-c]
+  # PowerShell takes its options in any case and shortened: "[" begins what may be left out.
   - executable: pwsh
     mode: shell_command
-    command_flags: [-Command, -c]
+    command_flags: ["-c[ommand]", -commandwithargs, -cwa]
+    encoded_flags: ["-e[ncodedcommand]", -ec]
+    value_flags: ["-ex[ecutionpolicy]", -ep, "-inp[utformat]", -if, "-o[utputformat]", -of, "-w[indowstyle]", "-wo[rkingdirectory]", -wd, "-config[urationname]", -configurationfile, "-cus[tompipename]", "-settings[file]"]
+    no_command_flags: ["-f[ile]", "-h[elp]", "-?", "-v[ersion]"]
+    switches: ["-i[nteractive]", "-l[ogin]", -mta, "-noe[xit]", "-nol[ogo]", "-noni[nteractive]", "-nop[rofile]", -noprofileloadtime, "-sshs[ervermode]", -sta]
   - executable: powershell
     mode: shell_command
-    command_flags: [-Command, -c]
+    command_flags: ["-c[ommand]", -commandwithargs, -cwa]
+    encoded_flags: ["-e[ncodedcommand]", -ec]
+    value_flags: ["-ex[ecutionpolicy]", -ep, "-inp[utformat]", -if, "-o[utputformat]", -of, "-w[indowstyle]", "-wo[rkingdirectory]", -wd, "-config[urationname]", -configurationfile, "-cus[tompipename]", "-settings[file]", "-v[ersion]"]
+    no_command_flags: ["-f[ile]", "-h[elp]", "-?"]
+    switches: ["-i[nteractive]", "-l[ogin]", -mta, "-noe[xit]", "-nol[ogo]", "-noni[nteractive]", "-nop[rofile]", -noprofileloadtime, "-sshs[ervermode]", -sta]
+  - executable: eval
+    mode: written_command
 
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package

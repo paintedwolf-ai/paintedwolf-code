@@ -2,16 +2,21 @@ package wiring
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,6 +28,28 @@ func deliverAutoCompletedWorkerOutcomes(t *testing.T, h *Harness, ctx context.Co
 		testutil.FailErr(t, "mark auto-completed worker outcome delivered", h.Workers.Queue.MarkOutcomeDelivered(ctx, tasks[i].ID))
 		h.Sessions.Manager.Coordinator.Workers.Terminal(ctx, sessionID, tasks[i].ID)
 	}
+}
+
+// requireOneTurnForPhaseAndResults checks that one turn showed the coordinator
+// the phase it entered and every finished worker. Each of them asks for a turn;
+// an ask that finds nothing left to show starts none.
+func requireOneTurnForPhaseAndResults(t *testing.T, h *Harness, ctx context.Context, sessionID string) actionoutcome.WakeRecord {
+	t.Helper()
+	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sessionID).Wakes.Snapshot()
+	var turnID string
+	testutil.FailErr(t, "read the session's only turn", h.Store.DB().QueryRowContext(ctx,
+		`SELECT CASE count(*) WHEN 1 THEN max(id) ELSE '' END FROM turns WHERE session_id = ?`, sessionID).Scan(&turnID))
+	if turnID == "" {
+		t.Fatalf("the session did not have exactly one turn: %+v", wakes)
+	}
+	if owed, err := owedresults.Open(ctx, h.Store.DB(), sessionID); err != nil || len(owed) != 0 {
+		t.Fatalf("results still owed after the turn: %+v, %v", owed, err)
+	}
+	entered := slices.DeleteFunc(wakes, func(wake actionoutcome.WakeRecord) bool { return wake.Anchor != string(anchor.PhaseAdvanced) })
+	if len(entered) != 1 || entered[0].TurnID != turnID {
+		t.Fatalf("phase entry wakes = %+v, want one shown in turn %s", entered, turnID)
+	}
+	return entered[0]
 }
 
 type enabledLoopLimits struct{ enabled atomic.Bool }
@@ -64,12 +91,9 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
-	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
-	if len(wakes) != 1 {
-		t.Fatalf("bugbash expand wakes = %d (%+v), want 1", len(wakes), wakes)
-	}
-	if wakes[0].Anchor != string(anchor.PhaseAdvanced) || wakes[0].State != api.WakeStateDelivered || !req.Debug.HostTurn {
-		t.Fatalf("bugbash expand wake = %+v (hostTurn=%v), want delivered phase_advanced host turn", wakes[0], req.Debug.HostTurn)
+	requireOneTurnForPhaseAndResults(t, h, ctx, sess.ID)
+	if !req.Debug.HostTurn {
+		t.Fatal("the turn at expand was not started by the host")
 	}
 	gotRun, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload bugbash run", err)
@@ -107,12 +131,9 @@ func TestOptionsHumanStartWakesCoordinatorAtJudge(t *testing.T) {
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
-	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
-	if len(wakes) != 1 {
-		t.Fatalf("options judge wakes = %d (%+v), want 1", len(wakes), wakes)
-	}
-	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "judge" {
-		t.Fatalf("options judge wake PhaseEntryPrompt = %+v, want run=%s phase=judge", wakes[0].PhaseEntryPrompt, run.ID)
+	entry := requireOneTurnForPhaseAndResults(t, h, ctx, sess.ID)
+	if entry.PhaseEntryPrompt == nil || entry.PhaseEntryPrompt.RunID != run.ID || entry.PhaseEntryPrompt.PhaseID != "judge" {
+		t.Fatalf("options judge wake PhaseEntryPrompt = %+v, want run=%s phase=judge", entry.PhaseEntryPrompt, run.ID)
 	}
 }
 
@@ -172,7 +193,7 @@ func TestTopologyStartedInsideReconcileStartsPhaseChild(t *testing.T) {
 		CurrentPhase:    "gate",
 		Status:          api.WorkflowRunStatusPaused,
 	}
-	testutil.FailErr(t, "seed paused run", h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{
+	testutil.FailErr(t, "seed paused run", runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{
 		"workflow_request": map[string]any{"status": "resolved", "text": "test child spawn"},
 	}))
 
@@ -258,7 +279,7 @@ func TestTopologyStartedInsideReconcileCompletesChildAndResumesParent(t *testing
 		CurrentPhase:    "wait_child",
 		Status:          api.WorkflowRunStatusPausedOnChild,
 	}
-	testutil.FailErr(t, "seed parent", h.Workflows.Manager.Store.State.CreateState(ctx, parent, dir, map[string]any{
+	testutil.FailErr(t, "seed parent", runstatetest.Start(ctx, h.Workflows.Manager.Store, parent, dir, map[string]any{
 		"child_run": map[string]any{"id": childID},
 	}))
 	child := &api.WorkflowRun{
@@ -271,7 +292,7 @@ func TestTopologyStartedInsideReconcileCompletesChildAndResumesParent(t *testing
 		CurrentPhase:    "gate",
 		Status:          api.WorkflowRunStatusPaused,
 	}
-	testutil.FailErr(t, "seed paused child", h.Workflows.Manager.Store.State.CreateState(ctx, child, dir, map[string]any{
+	testutil.FailErr(t, "seed paused child", runstatetest.Start(ctx, h.Workflows.Manager.Store, child, dir, map[string]any{
 		"workflow_request": map[string]any{"status": "resolved", "text": "test parent resume"},
 	}))
 
@@ -281,8 +302,8 @@ func TestTopologyStartedInsideReconcileCompletesChildAndResumesParent(t *testing
 
 	waitTopologyStageComplete(t, h.Workflows.Manager, child.ID, orchestration.TopologyBindStageFanOut)
 
-	testutil.WaitFor(t, "parent settles and completes after child topology finishes", func() bool {
-		got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, parent.ID)
-		return getErr == nil && got != nil && got.CurrentPhase == "done" && got.Status == api.WorkflowRunStatusComplete
-	})
+	// The parent settles once its child's workers are done.
+	if got := waitForRunEnd(ctx, t, h, parent.ID, api.WorkflowRunStatusComplete); got.CurrentPhase != "done" {
+		t.Fatalf("parent completed in phase %s, want done", got.CurrentPhase)
+	}
 }

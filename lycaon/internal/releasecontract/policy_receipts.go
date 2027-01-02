@@ -2,7 +2,9 @@ package releasecontract
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,23 +27,23 @@ func checkPolicyReceipts(ctx context.Context, release, current releaseSource, be
 	if err != nil {
 		return fmt.Errorf("candidate policy receipts: %w", err)
 	}
-	for id, prior := range old {
+	var differences []error
+	for _, id := range slices.Sorted(maps.Keys(old)) {
+		prior := old[id]
 		got, ok := next[id]
-		if !ok {
-			return fmt.Errorf("released policy code %s no longer resolves in persisted receipts", id)
-		}
-		if prior.retired && !got.retired {
-			return fmt.Errorf("retired policy code %s became live", id)
-		}
-		if !got.retired && prior.approval != got.approval {
-			return fmt.Errorf("released policy code %s changed approval identity", id)
-		}
+		switch {
+		case !ok:
+			differences = append(differences, fmt.Errorf("released policy code %s no longer resolves in persisted receipts", id))
+		case prior.retired && !got.retired:
+			differences = append(differences, fmt.Errorf("retired policy code %s became live", id))
+		case !got.retired && prior.approval != got.approval:
+			differences = append(differences, fmt.Errorf("released policy code %s changed approval identity", id))
 		// Early approval catalogs had no declared UI visibility.
-		if prior.visibility != "" && got.visibility != prior.visibility {
-			return fmt.Errorf("released policy code %s changed visibility from %q to %q", id, prior.visibility, got.visibility)
+		case prior.visibility != "" && got.visibility != prior.visibility:
+			differences = append(differences, fmt.Errorf("released policy code %s changed visibility from %q to %q", id, prior.visibility, got.visibility))
 		}
 	}
-	return nil
+	return errors.Join(differences...)
 }
 
 type receiptCode struct {
@@ -88,7 +90,7 @@ func receiptCodes(ctx context.Context, source releaseSource, live map[string]cod
 		if vocabulary == nil {
 			visibility = preCatalogVisibility(row)
 		} else {
-			visibility, err = vocabulary.Visibility(policycode.Metadata{Category: row.Category, Severity: row.Severity, Emit: row.Emit})
+			visibility, err = vocabulary.Visibility(row.metadata())
 			if err != nil {
 				return nil, fmt.Errorf("policy code %s: %w", id, err)
 			}

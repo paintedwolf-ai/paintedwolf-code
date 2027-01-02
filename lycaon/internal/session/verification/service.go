@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,7 +28,7 @@ type Transcript interface {
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 }
 type Workers interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Workflow interface {
 	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) (bool, error)
@@ -41,7 +43,6 @@ type WorkspaceTrackerProvider interface {
 
 // ObservationBindings manages session- and workspace-scoped observation trackers and check bindings.
 type ObservationBindings struct {
-	svc               *Service
 	workspaceTrackers WorkspaceTrackerProvider
 	obsMu             sync.RWMutex
 	obsBindings       map[string]observation.VerificationBinding
@@ -61,6 +62,7 @@ type Service struct {
 	progressStore      progress.Store
 	settlements        SettlementReader
 	verifyConfig       VerifyConfigResolver
+	deliveries         workerdeliveries.Reader
 	sourceObservations *sourceledger.Inventory
 	verificationSource func(context.Context, string) (string, string)
 	onSourceRun        func(ctx context.Context, sess *api.Session, producer string, run tools.SourceRunCapture)
@@ -68,15 +70,16 @@ type Service struct {
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, transcript *transcript.Service) *Service {
-	s := &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, transcript: transcript}
-	s.svc = s
-	return s
+	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, transcript: transcript}
 }
 func (m *Service) SetDataDir(dir string)                       { m.dataDir = strings.TrimSpace(dir) }
 func (m *Service) SetProgressStore(store progress.Store)       { m.progressStore = store }
 func (m *Service) SetSettlementReader(reader SettlementReader) { m.settlements = reader }
-func (m *Service) SetWorkers(workers Workers)                  { m.workerQueue = workers }
-func (m *Service) SetWorkflow(workflow Workflow)               { m.workflows = workflow }
+
+// SetDeliveries binds the reader of what worker jobs delivered.
+func (m *Service) SetDeliveries(reader workerdeliveries.Reader) { m.deliveries = reader }
+func (m *Service) SetWorkers(workers Workers)                   { m.workerQueue = workers }
+func (m *Service) SetWorkflow(workflow Workflow)                { m.workflows = workflow }
 func (m *Service) SetSourceObservations(source *sourceledger.Inventory) {
 	m.sourceObservations = source
 }
@@ -87,11 +90,17 @@ func (m *Service) SetWorkspaceTrackers(p WorkspaceTrackerProvider) { m.workspace
 func (m *Service) SetSourceRunObserver(fn func(ctx context.Context, sess *api.Session, producer string, run tools.SourceRunCapture)) {
 	m.onSourceRun = fn
 }
+
+var errChatUnknown = errors.New("verification session has no chat")
+
 func (m *Service) ReadSourceRecords(ctx context.Context, sess *api.Session) ([]evidence.Record, error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return nil, nil
 	}
-	runID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+	runID := sessiontree.Root(sess)
+	if runID == "" {
+		return nil, errChatUnknown
+	}
 	return m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 }
 func (m *Service) RequiresPhaseVerify(ctx context.Context, sessionID string) (bool, error) {

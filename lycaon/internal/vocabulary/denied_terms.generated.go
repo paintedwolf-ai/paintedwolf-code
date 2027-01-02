@@ -25,6 +25,7 @@ var deniedTerms = map[string]deniedTerm{
 	"security_gate_missing":         {Hint: "evidence_missing:security"},
 	"security_gate_passed":          {Hint: "evidence_passed:security"},
 	"test_evidence_passed":          {Hint: "evidence_passed:test"},
+	"tool_is_handoff":               {Hint: "tool_is_delegation"},
 	"verify_evidence_missing":       {Hint: "evidence_missing:verify"},
 	"verify_evidence_passed":        {Hint: "evidence_passed:verify"},
 	"worker_jobs_pending":           {Hint: "delegation_closeout_complete"},

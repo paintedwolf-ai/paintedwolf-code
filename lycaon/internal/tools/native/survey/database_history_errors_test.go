@@ -63,8 +63,8 @@ func scopedSourceWithOptions(
 	m, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "budget", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
-	t.Cleanup(closeReads)
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
 	v := &DatabaseView{
 		Root:          tc.Source.Roots[0],
 		Tools:         tc,
@@ -72,7 +72,7 @@ func scopedSourceWithOptions(
 		IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key},
 		Boundary:      boundary,
 		Memory:        m,
-		Capture:       capture,
+		Capture:       reads.Capture,
 	}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: m})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: m})
@@ -152,7 +152,7 @@ func TestDatabaseHistoryClassifiesNoHistoryWithheldLimitReadFailureAndCancel(t *
 			RejectSymlinkEscape: true,
 		}, []sandbox.ToolProfile{{
 			ID:        toolprofiles.DefaultToolProfileID,
-			Tools:     map[string]bool{"read": true, "survey_repo": true},
+			Tools:     map[string]bool{"read": true},
 			ReadGlobs: []string{"*.py"},
 		}})
 		_, src := scopedSourceWithOptions(t, root, tc, boundary, defaultLimits)
@@ -219,7 +219,7 @@ func TestDatabaseHistoryClassifiesNoHistoryWithheldLimitReadFailureAndCancel(t *
 		// Cancel context when Base is invoked.
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := v.Base(ctx); !errors.Is(err, context.Canceled) {
+		if _, err := v.Base(ctx, nil); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled Base error = %v, want context.Canceled", err)
 		}
 		if _, err := src.Load(ctx, []string{"changes"}); !errors.Is(err, context.Canceled) {

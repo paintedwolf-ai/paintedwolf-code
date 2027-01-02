@@ -50,7 +50,7 @@ func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 	own := before.Confinement.Refusals().Refusals
 	ownBefore := append([]confine.SandboxRefusal(nil), own...)
 
-	tasks, err := r.Output.Confinements(t.Context(), "session")
+	tasks, err := r.Output.Confinements(t.Context(), "session", nil)
 	testutil.FailErr(t, "read confinement", err)
 	if len(tasks) != 1 || tasks[0].TaskID != handle {
 		t.Fatalf("tasks = %+v", tasks)
@@ -131,17 +131,17 @@ func TestConfinementReadsCountConnectionsOfEveryStage(t *testing.T) {
 	}
 	var history ProgramHistory
 	before := stage("before.example")
-	history.Settle(appliedStage(before), confine.SandboxRefusals{}, before.hosts)
+	history.Settle(appliedStage(before), StageEnd{Network: before.hosts})
 	handle, _ := runningProgram(t, r, history)
 	running := stage("running.example")
-	settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(running))
+	settle := r.AttachProgramStage("session", handle, appliedStage(running))
 	read := func() TaskConfinement {
-		tasks, err := r.Output.Confinements(t.Context(), "session")
+		tasks, err := r.Output.Confinements(t.Context(), "session", nil)
 		testutil.FailErr(t, "read confinement", err)
 		return tasks[0]
 	}
 	live := read()
-	settle(confine.SandboxRefusals{}, running.hosts)
+	settle(StageEnd{Network: running.hosts})
 	if len(live.Network) != 2 || live.NetworkOmitted != 4 {
 		t.Fatalf("network = %+v and %d omitted, want two destinations and four connections", live.Network, live.NetworkOmitted)
 	}
@@ -164,14 +164,14 @@ func TestADestinationShowsTheReplyToItsLatestAttempt(t *testing.T) {
 			{Host: "a.example", Port: 80, Allowed: true, Attempts: 1},
 		} {
 			lease := &recordingLease{hosts: []confine.EgressHost{host}}
-			settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
-			ends = append(ends, func() { settle(confine.SandboxRefusals{}, lease.hosts) })
+			settle := r.AttachProgramStage("session", handle, appliedStage(lease))
+			ends = append(ends, func() { settle(StageEnd{Network: lease.hosts}) })
 		}
 		if latestEndsFirst {
 			ends[0], ends[1] = ends[1], ends[0]
 		}
 		for ended := range len(ends) + 1 {
-			tasks, err := r.Output.Confinements(t.Context(), "session")
+			tasks, err := r.Output.Confinements(t.Context(), "session", nil)
 			testutil.FailErr(t, "read confinement", err)
 			got := tasks[0].Network
 			if len(got) != 1 || got[0].Attempts != 4 || got[0].ResponseStatus != 0 || got[0].Outcome != "connect_failed" || got[0].DialError != "timeout" {

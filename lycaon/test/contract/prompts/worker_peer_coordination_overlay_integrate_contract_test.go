@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -41,12 +42,11 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		ID:              "job-shift",
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}}),
-		Status:                api.WorkerStatusComplete,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}})),
+		MergeStatus:   api.WorkerMergeStatusPending,
+		AgentType:     "implementer",
+		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
+		Status:        api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
 	svc := &worker.MergeService{
@@ -93,6 +93,10 @@ func (q contractMergeQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	}
 	cp := *q.task
 	return &cp, true
+}
+
+func (q contractMergeQueue) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	return resultlineage.New([]resultlineage.Result{{JobID: q.task.ID, Status: q.task.MergeStatus}}, nil), nil
 }
 
 func (q contractMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {

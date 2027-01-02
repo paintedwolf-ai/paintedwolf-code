@@ -1,0 +1,22 @@
+spec_version: "1.0"
+id: ASK_USER_DURING_CITATION_REPAIR
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "ASK_USER_DURING_CITATION_REPAIR"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
+message: The question was not asked because only citations of the finished answer are being corrected
+what: The question was not shown to the user
+cause: The host keeps your finished answer and waits only for corrected citations
+why: A question would stop here and leave that answer unpublished
+fix: Send the citation repair the host asked for. If you need the right reference first, use a tool that only reads; the answer stays kept.
+instead: Do not repeat the question during this repair
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: command

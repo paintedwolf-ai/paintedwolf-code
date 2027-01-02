@@ -78,9 +78,12 @@ type gssNode struct {
 	// lossless condense merge. Keeping only a pointer and compact length/capacity
 	// on the overwhelmingly single-link node avoids paying a slice header on
 	// every GSS record. The inline (prev, entry) pair remains link 0.
-	extraLinks     *gssMainLink
-	aggCost        uint32
-	aggVis         int32
+	extraLinks *gssMainLink
+	aggCost    uint32
+	aggVis     int32
+	// score is C's StackNode.dynamic_precedence: the best dynamic precedence of
+	// a path to this node when its last link was added.
+	score          int32
 	depth          uint32
 	extraLinkCount uint8
 	extraLinkCap   uint8
@@ -921,6 +924,15 @@ func (s gssStack) materialize(dst []stackEntry) []stackEntry {
 	return dst
 }
 
+// gssLinkScore is the score of a node whose link leads to prev through entry.
+func gssLinkScore(prev *gssNode, entry stackEntry) int32 {
+	score := stackEntryDynamicPrecedence(entry)
+	if prev != nil {
+		score += prev.score
+	}
+	return score
+}
+
 func (s *gssScratch) allocNode(entry stackEntry, prev *gssNode, depth uint32) *gssNode {
 	hash := uint64(0)
 	if s == nil || !s.singleStackMode {
@@ -935,7 +947,7 @@ func (s *gssScratch) allocNode(entry stackEntry, prev *gssNode, depth uint32) *g
 	}
 
 	if s == nil {
-		return &gssNode{entry: entry, prev: prev, depth: depth, hash: hash}
+		return &gssNode{entry: entry, prev: prev, depth: depth, hash: hash, score: gssLinkScore(prev, entry)}
 	}
 
 	// Fast path: current slab has space. Kept small for inlining.
@@ -956,6 +968,7 @@ func (s *gssScratch) allocNode(entry stackEntry, prev *gssNode, depth uint32) *g
 			n := &slab.data[idx]
 			n.entry = entry
 			n.prev = prev
+			n.score = gssLinkScore(prev, entry)
 			n.depth = depth
 			n.hash = hash
 			n.extraLinks = nil
@@ -1012,6 +1025,7 @@ func (s *gssScratch) allocNodeSlow(entry stackEntry, prev *gssNode, depth uint32
 		n := &slab.data[idx]
 		n.entry = entry
 		n.prev = prev
+		n.score = gssLinkScore(prev, entry)
 		n.depth = depth
 		n.hash = hash
 		n.extraLinks = nil

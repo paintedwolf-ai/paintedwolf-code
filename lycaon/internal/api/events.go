@@ -14,14 +14,11 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// maxEventClientID bounds the client identity a stream may name.
-const maxEventClientID = 100
-
 func (s *Activity) handleEvents(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	projectID := strings.TrimSpace(query.Get("project_id"))
 	after := strings.TrimSpace(query.Get("after"))
-	clientID := strings.TrimSpace(query.Get("client_id"))
+	clientID := query.Get("client_id")
 	if query.Has("project_id") && projectID == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "project_id must be omitted for a device-wide stream")
 		return
@@ -31,8 +28,8 @@ func (s *Activity) handleEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if query.Has("client_id") && (clientID == "" || len(clientID) > maxEventClientID) {
-		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "client_id must name the client this stream belongs to")
+	if query.Has("client_id") && !requestscope.ValidClientID(clientID) {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, requestscope.InvalidClientID)
 		return
 	}
 

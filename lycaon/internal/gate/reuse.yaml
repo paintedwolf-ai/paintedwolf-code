@@ -30,6 +30,8 @@ gates:
   outside_roots_write: {shape: predicate, scope: device, quiet: reason}
   outside_roots_read: {shape: predicate, scope: device, quiet: reason}
   user_rule: {shape: predicate, scope: device, quiet: reason}
+  # An answer about words that name no command holds for those words alone.
+  unread_command: {shape: exact_action, scope: project, quiet: reason}
   explicit_approval_request:
     # Explicit requests reuse only the enumerated action set.
     {shape: exact_action, scope: project, quiet: exact_action}

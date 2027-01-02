@@ -423,6 +423,9 @@ def exercise(root, exe, *, installed=False, previous=None):
             root_id = project["roots"][0]["id"]
             session = client.request("/v1/sessions", dict(project_id=project["id"], posture="build", mode="ask"))["id"]
             client.wait_session_ready(session)
+            databases = "/v1/sessions/" + session + "/databases"
+            row, = client.request(databases)["entries"]
+            require(row["root_id"] == root_id and row["name"] == "Draft.db" and row["generation"] == 0, "draft metadata")
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT 'zero='||count(*) FROM definitions;" """, "zero=0")
             require("$db/Draft.db" in script.operands, "missing draft context")
             script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE denied(x);" """, None)
@@ -433,13 +436,10 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
     print("empty=" + str(db.execute("SELECT count(*) FROM definitions").fetchone()[0]))
     try:
         db.execute("CREATE TABLE forbidden(x)")
-    except sqlite3.HostRefusalError as exc:
-        if exc.host_code != "COMMAND_DATABASE_STOPPED":
-            raise
+    except sqlite3.ReadOnlyError:
+        pass
     else:
         raise AssertionError("writable guest")
-    if db.execute("SELECT count(*) FROM sqlite_master WHERE name='forbidden'").fetchone()[0] != 0:
-        raise AssertionError("refused write changed database")
 """, "empty=0", tool="python")
             require(not images(home), "fresh Ask initialized storage")
             session_url = "/v1/sessions/" + session
@@ -461,7 +461,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             conflict.mkdir()
             guard = conflict / "owned.txt"
             guard.write_bytes(b"retained")
-            saved = images(home)
+            saved, = client.request(databases)["entries"]
             try:
                 client.request(url + "/promotion", {"root_path": str(conflict)})
             except HTTPError as exc:
@@ -469,12 +469,12 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             else:
                 raise AssertionError("promoted into a nonempty destination")
             require(guard.read_bytes() == b"retained" and client.request(url)["is_draft"]
-                    and images(home) == saved, "failed promotion changed source or notes")
+                    and client.request(databases)["entries"] == [saved], "failed promotion changed source or notes")
             moved = root / "Promoted"
             moved.mkdir()
-            promotion = promoted_under_write(script, client, den, session, url, root_id, moved, draft)
+            promotion = promoted_under_write(script, client, den, session, url, databases, root_id, moved, draft)
         with serve(root, exe, home, installed=installed) as client:
-            recovered(script, client, session, url, root_id, moved, draft, promotion)
+            recovered(script, client, session, url, databases, root_id, moved, draft, promotion)
             edit(initial, initial.replace("Before", "After"))
         if previous is not None:
             saved_images = images(home)
@@ -505,13 +505,17 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             require(saved_images and images(home) == saved_images, "rollback altered saved investigations")
             print("verified previous sidecar rollback", flush=True)
         with serve(root, exe, home, installed=installed) as client:
+            row, = client.request(databases)["entries"]
+            require(row["name"] == "Promoted.db" and row["root_id"] == root_id, "rebound draft")
             fresh = client.request("/v1/sessions", dict(project_id=project["id"], posture="build", mode="ask"))["id"]
             client.wait_session_ready(fresh)
+            blank, = client.request("/v1/sessions/" + fresh + "/databases")["entries"]
+            require(blank["generation"] == 0 and blank["bytes"] == 0 and not blank["plans"],
+                    "fresh session inherited a saved image")
             # Started Agent chats cannot be downgraded. Use a new Ask chat for
             # implicit read-only and explicit read-only in the owning chat.
             persisted = images(home)
             script.command(client, fresh, """sqlite3 "$db/Promoted.db" "SELECT 'fresh='||name FROM definitions WHERE kind='function';" """, "fresh=After")
-            script.command(client, fresh, """sqlite3 "$db/Promoted.db" "SELECT 'inherited='||count(*) FROM sqlite_schema WHERE name IN ('notes','live','review_queue');" """, "inherited=0")
             script.command(client, fresh, """sqlite3 "$db/Promoted.db" "CREATE TABLE forbidden(x);" """, None)
             require(images(home) == persisted, "fresh Ask changed existing images")
             require(persisted, "private storage absent")
@@ -538,30 +542,121 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
             require(images(home) == persisted, "saved images changed under read-only operations")
             require((moved / "origin.go").read_text() == initial.replace("Before", "After"), "promoted text changed")
             require(not list(moved.rglob("*.db")), "private store leaked into promoted folder")
-            peers(script, client, session, url, root)
+            review(script, client, session, databases, root_id, moved / "origin.go")
+            peers(script, client, session, databases, url, root)
         print("verified provider receipts", len(events))
 
 
-def peers(script, client, session, url, root):
+def review(script, client, session, databases, root_id, path, *, peer=False):
+    # Combine the editor-owned declaration with a separate disk-owned caller.
+    operand = "Peer.db" if peer else "Promoted.db"
+    symbol = "Distinct" if peer else "After"
+    use = path.with_name("usage.go")
+    if not peer:
+        use.write_bytes(b"package example\nfunc Caller() { After() }\n")
+    files = (path,) if peer else (path, use)
+    def contents():
+        return {p.name: p.read_bytes() for p in files}
+    before = contents()
+    after = {name: raw.replace(symbol.encode(), b"Reviewed") for name, raw in before.items()}
+    query = ("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) "
+             "SELECT s.snapshot_id,d.id,'Reviewed' FROM definitions d CROSS JOIN snapshot s "
+             f"WHERE d.name='{symbol}'; SELECT 'submitted='||changes()")
+    opening = script.command(client, session, f'sqlite3 "$db/{operand}" "{query}"', "submitted=1")
+    later = script.command(client, session, f"""sqlite3 "$db/{operand}" "SELECT 'waiting:'||name FROM definitions WHERE kind='function';" """, "waiting:" + symbol)
+    row, = [r for r in client.request(databases)["entries"] if r["root_id"]==root_id]
+    plan, = [plan for plan in row["plans"] if plan["state"] == "ready"]
+    require(plan["state"] == "ready" and plan["files"] == len(before), f"missing ready plan {plan['state']} {plan.get('reason')}")
+    item = dict(root_id=root_id, proposal_id=plan["proposal_id"], digest=plan["digest"])
+    changes = client.request(databases + "/review", dict(**item, action="inspect"))["changes"]
+    require(len(changes)==len(before)==len({c["path"] for c in changes}), "partial review")
+    for change in changes:
+        target = Path(change["path"]).name
+        require(change["root_id"] == root_id
+                and change["before_sha256"] == sha256(before[target]).hexdigest()
+                and change["after_sha256"] == sha256(after[target]).hexdigest()
+                and contents() == before, "inspection diverged or published")
+    try:
+        client.request(databases + "/review", dict(item, action="apply", digest="0"*64))
+    except HTTPError as exc:
+        require(exc.code == 404 and contents() == before, "digest conflict published")
+    else:
+        raise AssertionError("mismatched approval accepted")
+    applied = client.request(databases + "/review", dict(**item, action="apply"))
+    require(applied["plan"]["state"] == "applied" and contents() == after, "publication failed")
+    require(client.request(databases + "/review", dict(**item, action="apply")) == applied
+            and contents() == after, "repeated publication")
+    def observed(value):
+        if peer:
+            script.command(client, session, """sqlite3 -readonly "$db/Peer.db" "SELECT 'seen:'||name FROM definitions WHERE kind='function';" """, "seen:" + value)
+        else:
+            script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT note||':'||name FROM notes, live;" """, "kept:" + value)
+    observed("Reviewed")
+
+    rewind = "/v1/sessions/" + session + "/rewind"
+    unrelated = client.request(rewind + "/preview", dict(message_id=later))
+    require(not unrelated["files"] and not unrelated["issues"], "late approval assigned to a newer turn")
+    inverse = client.request(rewind + "/preview", dict(message_id=opening))
+    require(len(inverse["files"])==len(before) and
+            {(f["root_id"],f["path"]) for f in inverse["files"]} == {(root_id,name) for name in before}
+            and not inverse["issues"] and contents() == after, "incorrect inverse preview")
+    request = dict(message_id=opening, operation_id=str(uuid4()), plan_digest=inverse["plan_digest"])
+    if peer:
+        changed = after[path.name] + b"// intervening local work\n"
+        path.write_bytes(changed)
+        try:
+            client.request(rewind, dict(request, operation_id=str(uuid4())))
+        except HTTPError as exc:
+            require(json.loads(exc.read())["code"] in ("rewind_blocked", "rewind_plan_changed")
+                    and path.read_bytes() == changed, "stale inverse lost local work")
+        else:
+            raise AssertionError("stale inverse authorized")
+        path.write_bytes(after[path.name])
+    undone = client.request(rewind, request)
+    require(len(undone["restored_paths"]) == len(before) and contents() == before, "reviewed rewind failed")
+    observed(symbol)
+
+
+def peers(script, client, session, databases, url, root):
     location = root / "Peer"
     location.mkdir()
     (location / "origin.go").write_text("package peer\nfunc Distinct() {}\n")
     roots = url + "/roots"
     entry = dict(path=str(location), label="Peer")
     client.request(roots, entry)
-    peer, = [r for r in client.request(url)["roots"] if r["label"] == "Peer"]
+    peer, = [r for r in client.request(databases)["entries"] if r["name"] == "Peer.db"]
+    primary = root / "Promoted" / "origin.go"
+    original = primary.read_bytes()
+    secondary = location / "origin.go"
+    initial = secondary.read_bytes()
+    review(script, client, session, databases, peer["root_id"], secondary, peer=True)
+    require(primary.read_bytes() == original and secondary.read_bytes() == initial, "rewind touched wrong root")
+    # A second proposal remains pending across the detach/rebind.
+    proposal = ("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) "
+                "SELECT s.snapshot_id,d.id,'Stale' FROM definitions d CROSS JOIN snapshot s "
+                "WHERE d.name='Distinct'; SELECT 'submitted='||changes()")
+    script.command(client, session, f'sqlite3 "$db/Peer.db" "{proposal}"', "submitted=1")
+    pending, = [p for r in client.request(databases)["entries"] if r["root_id"]==peer["root_id"]
+                for p in r["plans"] if p["state"]=="ready"]
     query = ("ATTACH DATABASE '$db/Peer.db' AS peer; "
              "CREATE TABLE from_peer AS SELECT name FROM peer.definitions WHERE kind='function'; "
              "SELECT 'peer:'||name FROM from_peer")
     script.command(client, session, f'sqlite3 "$db/Promoted.db" "{query}"', "peer:Distinct")
-    client.request(roots + "/" + peer["id"], method="DELETE")
+    client.request(roots + "/" + peer["root_id"], method="DELETE")
     client.request(roots, entry)
-    other, = [r for r in client.request(url)["roots"] if r["label"] == peer["label"]]
-    require(other["id"] != peer["id"], "retargeted root")
-    script.command(client, session, """sqlite3 "$db/Peer.db" "SELECT name FROM definitions;" """, None)
-    require("$db/Peer.db" not in script.operands, "retargeted operand")
+    other, = [r for r in client.request(databases)["entries"] if r["label"] == peer["label"]]
+    require(other["root_id"] != peer["root_id"] and other["name"] != peer["name"], "retargeted operand")
     script.command(client, session, """sqlite3 "$db/Promoted.db" "SELECT name FROM from_peer;" """, None)
     require("Distinct" not in script.content, "stale saved data disclosed")
+    for root_id in (peer["root_id"], other["root_id"]):
+        try:
+            client.request(databases + "/review", dict(root_id=root_id, action="apply",
+                           proposal_id=pending["proposal_id"], digest=pending["digest"]))
+        except HTTPError as exc:
+            require(exc.code==404 and primary.read_bytes()==original and secondary.read_bytes()==initial,
+                    "stale peer proposal changed source")
+        else:
+            raise AssertionError("reattachment revived proposal")
 
 
 def terminate(_signum, _frame):

@@ -3,6 +3,7 @@
 package linuxsandbox
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -17,11 +18,15 @@ const maxCachedTargets = 256
 
 // processHandles retains one process's pidfd and address space across notified
 // calls. The pidfd binds process identity; exec empties the retained address space,
-// so an empty memory read reopens it.
+// so an empty memory read reopens it. A child that has not started a program yet
+// can share its parent's address space, which exec leaves alive and readable, so
+// its handles end with its first exec.
 type processHandles struct {
 	pidfd int
-	mu    sync.Mutex
-	mem   *os.File
+	// unstarted reports that the process had run no program of its own.
+	unstarted bool
+	mu        sync.Mutex
+	mem       *os.File
 	// users counts calls holding the handles; an evicted entry closes when
 	// the last one ends.
 	users   int
@@ -44,7 +49,7 @@ func (c *targetHandles) acquire(tgid int) (*processHandles, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if h, ok := c.byGroup[tgid]; ok {
-		if unix.PidfdSendSignal(h.pidfd, 0, nil, 0) == nil {
+		if unix.PidfdSendSignal(h.pidfd, 0, nil, 0) == nil && (!h.unstarted || unstarted(tgid)) {
 			h.users++
 			return h, nil
 		}
@@ -57,14 +62,35 @@ func (c *targetHandles) acquire(tgid int) (*processHandles, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An exec between these two reads leaves the handles marked, which costs one
+	// more look at the next call.
+	before := unstarted(tgid)
 	mem, err := os.Open("/proc/" + strconv.Itoa(tgid) + "/mem")
 	if err != nil {
 		_ = unix.Close(pidfd)
 		return nil, err
 	}
-	h := &processHandles{pidfd: pidfd, mem: mem, users: 1}
+	h := &processHandles{pidfd: pidfd, mem: mem, unstarted: before, users: 1}
 	c.byGroup[tgid] = h
 	return h, nil
+}
+
+// forkedWithoutExec is the kernel's PF_FORKNOEXEC process flag.
+const forkedWithoutExec = 0x40
+
+// unstarted reports whether tgid was forked and has run no program since.
+func unstarted(tgid int) bool {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(tgid) + "/stat")
+	if err != nil {
+		return false
+	}
+	// The program's name, in parentheses, can hold any character.
+	fields := bytes.Fields(raw[bytes.LastIndexByte(raw, ')')+1:])
+	if len(fields) < 7 {
+		return false
+	}
+	flags, err := strconv.ParseUint(string(fields[6]), 10, 64)
+	return err == nil && flags&forkedWithoutExec != 0
 }
 
 // release ends one call's use of h.

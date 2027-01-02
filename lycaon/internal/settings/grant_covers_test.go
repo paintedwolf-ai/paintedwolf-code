@@ -81,7 +81,8 @@ func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 			Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy, Roots: []string{"/tmp/a"}},
 		},
 	}
-	offers := approvalGate.GrantOffers(first, &hitl.ApprovalResult{Decision: askDecision(api.GateOutsideRootsWrite)})
+	offers, offerErr := approvalGate.GrantOffers(first, &hitl.ApprovalResult{Decision: askDecision(api.GateOutsideRootsWrite)})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var device *hitl.ApprovalGrantOffer
 	for _, offer := range offers {
 		if offer.Grant.Predicate.Category == hitl.ApprovalGrantCategoryPath &&

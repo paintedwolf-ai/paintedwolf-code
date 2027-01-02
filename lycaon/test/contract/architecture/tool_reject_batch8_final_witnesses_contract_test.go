@@ -169,8 +169,8 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"process_control without fs jail",
 		err,
 		policycode.SandboxExecutionBoundaryUnavailable.String(),
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
+		"field github.com/lycaon/lycaon/internal/tools.InvocationExecution.ProcessControl",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewLaunch"), Target: rejectCarrier},
 	)
 
 	return witnesses

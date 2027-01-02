@@ -1,7 +1,7 @@
 //go:build !grammar_subset || grammar_subset_dart
 
 // Code generated from tree-sitter parser.c; DO NOT EDIT.
-// Source: https://github.com/UserNobody14/tree-sitter-dart 0fc19c3a57b1109802af41d2b8f60d8835c5da3a src/parser.c
+// Source: https://github.com/UserNobody14/tree-sitter-dart 0038280b774b65c1b89ba7fec50624d8baed9fe1 src/parser.c
 
 package grammars
 
@@ -10,14 +10,14 @@ var dartExternalLexStates = [][]bool{
 	/*  0 */ {false, false, false, false, false, false, false},
 	/*  1 */ {true, true, true, true, true, true, true},
 	/*  2 */ {false, false, false, false, false, true, true},
-	/*  3 */ {false, true, false, false, false, true, true},
-	/*  4 */ {true, false, false, false, false, true, true},
+	/*  3 */ {true, false, false, false, false, true, true},
+	/*  4 */ {false, true, false, false, false, true, true},
 	/*  5 */ {false, true, false, false, true, true, true},
 	/*  6 */ {false, false, true, false, false, true, true},
 	/*  7 */ {false, false, false, true, false, true, true},
 	/*  8 */ {true, false, false, false, true, true, true},
-	/*  9 */ {false, false, false, true, true, true, true},
-	/* 10 */ {false, false, true, false, true, true, true},
+	/*  9 */ {false, false, true, false, true, true, true},
+	/* 10 */ {false, false, false, true, true, true, true},
 }
 
 func init() {

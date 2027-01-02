@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -292,26 +293,20 @@ func TestProgramSupervisorDisposeSessionKeepsOutputNumbersUntilChatDeleted(t *te
 	_, _, err = registry.Lifecycle.Wait(t.Context(), sessionID, handle)
 	testutil.FailErr(t, "wait job", err)
 
-	last := registry.Output.LastNumber(sessionID)
+	last := registry.Output.Window(sessionID, nil, 0).Placed[handle]
 	if last == 0 {
-		t.Fatalf("LastNumber(%q) = 0, want > 0", sessionID)
+		t.Fatal("job wrote no numbered output")
 	}
 
 	testutil.FailErr(t, "supervisor dispose session", supervisor.DisposeSession(t.Context(), sessionID))
-	if got := registry.Output.LastNumber(sessionID); got != last {
-		t.Fatalf("LastNumber(%q) after ProgramSupervisor.DisposeSession = %d, want %d", sessionID, got, last)
-	}
-	if forgotten := registry.Output.Forgotten(sessionID); forgotten[handle] != last {
-		t.Fatalf("Forgotten(%q)[%q] after ProgramSupervisor.DisposeSession = %d, want %d", sessionID, handle, forgotten[handle], last)
+	if got := registry.Output.Window(sessionID, nil, 0).Placed[handle]; got != last {
+		t.Fatalf("output ends at %d after ProgramSupervisor.DisposeSession, want %d", got, last)
 	}
 
 	// Only actual chat deletion releases the sequence and forgotten-job history.
 	testutil.FailErr(t, "registry dispose deleted chat", registry.Lifecycle.DisposeSession(t.Context(), sessionID, bgprocess.TerminationChatDeleted))
-	if got := registry.Output.LastNumber(sessionID); got != 0 {
-		t.Fatalf("LastNumber(%q) after chat deletion = %d, want 0", sessionID, got)
-	}
-	if forgotten := registry.Output.Forgotten(sessionID); len(forgotten) != 0 {
-		t.Fatalf("Forgotten(%q) after chat deletion = %v, want empty", sessionID, forgotten)
+	if placed := registry.Output.Window(sessionID, nil, 0).Placed; len(placed) != 0 {
+		t.Fatalf("output after chat deletion = %v, want none", placed)
 	}
 }
 
@@ -638,5 +633,36 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	testutil.FailErr(t, "read stopped job output", err)
 	if snap.Unstarted.Count == 0 || snap.Unstarted.First != "sleep 1" {
 		t.Fatalf("unstarted statements = %+v, want First=%q Count>=1", snap.Unstarted, "sleep 1")
+	}
+}
+
+func TestAwaitedCommandCleanupPreservesKnownAndUnknownRequesters(t *testing.T) {
+	for _, cause := range []bgprocess.TerminationReason{"", bgprocess.TerminationStoppedByUser, bgprocess.TerminationStoppedByAgent, bgprocess.TerminationChatDeleted} {
+		t.Run(string(cause), func(t *testing.T) {
+			finished := make(chan bgprocess.Completion, 1)
+			registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+				Complete: func(_ context.Context, c bgprocess.Completion) { finished <- c },
+			})
+			t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+			handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: "session", CommandLine: "job",
+				Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+					<-ctx.Done()
+					return bgprocess.ProgramJobResult{ExitCode: 23}, ctx.Err()
+				},
+			})
+			testutil.FailErr(t, "start job", err)
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(bgprocess.WithCauseReason(context.Canceled, cause))
+			testutil.FailErr(t, "release awaited command", stopAwaitedCommand(ctx, registry, "session", handle))
+			got := testutil.Receive(t, "completion after cleanup", finished)
+			want := cause
+			if want == "" {
+				want = bgprocess.TerminationStopped
+			}
+			if got.TerminationReason != want || !got.TerminationReason.IsStopped() || got.ExitCode != 23 {
+				t.Fatalf("cleanup recorded %q and exit %d, want %q and exit 23", got.TerminationReason, got.ExitCode, want)
+			}
+		})
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
-
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -152,7 +152,7 @@ func observeLoopbackEndpointFallback(tctx tools.ToolContext, peer netip.AddrPort
 		return nil
 	}
 	callerSession := strings.TrimSpace(tctx.Identity.SessionID)
-	callerRoot := strings.TrimSpace(tctx.ChatSessionID())
+	callerRoot := strings.TrimSpace(tctx.Identity.RootSessionID)
 	holders := make([]api.LoopbackListenerHolder, 0, len(matched))
 	for _, l := range matched {
 		var addrStr string
@@ -171,12 +171,7 @@ func observeLoopbackEndpointFallback(tctx tools.ToolContext, peer netip.AddrPort
 			sessionID := line.Session()
 			lineageID := string(line.ID())
 			owner := line.Owner()
-			same := (callerSession != "" && sessionID == callerSession) ||
-				(callerRoot != "" && sessionID == callerRoot)
-			kind := api.LoopbackHolderKindOtherSession
-			if same {
-				kind = api.LoopbackHolderKindThisSession
-			}
+			kind, target := sessiontree.ListenerChat(callerSession, callerRoot, sessionID, "")
 			var cmdStr string
 			if cmd, ok := confine.CommandForLineage(lineageID); ok {
 				cmdStr = strings.TrimSpace(cmd.CommandLine)
@@ -192,7 +187,7 @@ func observeLoopbackEndpointFallback(tctx tools.ToolContext, peer netip.AddrPort
 				Address:     addrStr,
 				PID:         l.PID,
 				ProcessName: procName,
-				SessionID:   sessionID,
+				SessionID:   target,
 				Command:     cmdStr,
 				Background:  owner == "bg_process",
 			})

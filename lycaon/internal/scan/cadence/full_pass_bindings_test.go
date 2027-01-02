@@ -3,21 +3,17 @@
 package cadence
 
 import (
-	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,6 +63,19 @@ func TestFullPassScansTakeTheBindingsOfEveryRequester(t *testing.T) {
 	if third.ID != first.ID || len(late) != 3 {
 		t.Fatalf("late requester joined %s holding %d scans, want %s with three", third.ID, len(late), first.ID)
 	}
+
+	// Whoever joins after a member ended is owed that end; no other end follows.
+	ended, err := store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim a member", err)
+	_, err = store.Runs.MarkComplete(t.Context(), ended, &scanoutput.Result{})
+	testutil.FailErr(t, "complete a member", err)
+	testdbseed.InsertSession(t, sqlDB, "session-d", testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "join after the end", store.FullPasses.BindFullPassRequester(t.Context(), first.ID, scanbase.FullScanContext{SessionID: "session-d"}))
+	owed, err := owedresults.Open(t.Context(), sqlDB, "session-d")
+	testutil.FailErr(t, "read what the last requester is owed", err)
+	if len(owed) != 1 || owed[0].SourceID != ended.ID {
+		t.Fatalf("the last requester is owed %+v, want the end of %s", owed, ended.ID)
+	}
 }
 
 func TestFullPassRequestNeedsARunnableScanner(t *testing.T) {
@@ -74,48 +83,6 @@ func TestFullPassRequestNeedsARunnableScanner(t *testing.T) {
 	cadence.Registry.(*scantest.MockRegistry).Scanners = nil
 	if _, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{}); !errors.Is(err, scanbase.ErrNoScannerAvailable) {
 		t.Fatalf("request with no scanner = %v, want ErrNoScannerAvailable", err)
-	}
-}
-
-func TestFullPassReceiptReadsMembersThatHaveNotStarted(t *testing.T) {
-	cadence, store, dir, canonical := attachedCadence(t)
-	views := scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
-	occupyScanner(t, store, canonical, "lycaon-sast")
-	pass, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerScanPack, scanbase.FullScanContext{})
-	testutil.FailErr(t, "request full", err)
-
-	for _, read := range []func() (string, error){
-		func() (string, error) {
-			return views.FullPassReceipt(t.Context(), pass, scantoolapi.ReceiptOptions{})
-		},
-		func() (string, error) {
-			return views.SummarizeFullPass(t.Context(), pass.ID, "summary", nil)
-		},
-	} {
-		out, err := read()
-		testutil.FailErr(t, "read pass receipt", err)
-		var receipt scantoolapi.ScanPackToolResult
-		testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(out), &receipt))
-		if receipt.PassID != pass.ID || receipt.Status != api.CodeScanStatusPending || len(receipt.ScanIDs) != 0 {
-			t.Fatalf("waiting receipt = %s", out)
-		}
-		if len(receipt.PerScan) != 3 {
-			t.Fatalf("per_scan = %+v, want every member", receipt.PerScan)
-		}
-		for _, row := range receipt.PerScan {
-			if row.PassPhase == "" || row.ScanID != "" {
-				t.Fatalf("waiting member row = %+v", row)
-			}
-		}
-		if !strings.Contains(receipt.Message, "scan_summary with this pass_id") {
-			t.Fatalf("message = %q, want the pass_id follow-up", receipt.Message)
-		}
-	}
-
-	_, err = views.SummarizeFullPass(t.Context(), "missing-pass", "summary", nil)
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.ScanPassNotFound || reject.Data["pass_id"] != "missing-pass" {
-		t.Fatalf("unknown pass = %v, want %s", err, policycode.ScanPassNotFound)
 	}
 }
 
@@ -276,5 +243,52 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 	testutil.FailErr(t, "entry 1 passes after reentry", err)
 	if len(entry1After) != 1 || entry1After[0].ID != passes[0].ID {
 		t.Fatalf("entry 1 passes after reentry = %+v, want only %s", entry1After, passes[0].ID)
+	}
+}
+
+func TestEnqueueBindsFullPassRequestersAtomically(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "atomic-pass-bind.db")
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run-atomic", "sess-atomic", testdbseed.DefaultProjectID)
+	store := scanbase.NewSQLStore(sqlDB)
+	canonical := t.TempDir()
+	now := newTestClock().Now()
+	const passID = "pass-atomic-1"
+	testutil.FailErr(t, "insert pass", store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+		ID: passID, CanonicalPath: canonical, Scanners: []string{"lycaon-sast"},
+		Trigger: api.ScanTriggerManual, RequestedAt: now,
+	}))
+	testutil.FailErr(t, "bind pass requester", store.FullPasses.BindFullPassRequester(t.Context(), passID, scanbase.FullScanContext{
+		SessionID: "sess-atomic", WorkflowRunID: "run-atomic",
+	}))
+
+	rec := api.CodeScan{
+		ID: "scan-atomic-1", CanonicalPath: canonical, ScannerID: "lycaon-sast",
+		Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status:     api.CodeScanStatusPending, CreatedAt: now, AssessmentID: passID,
+	}
+	_, err := sqlDB.ExecContext(t.Context(), `CREATE TRIGGER reject_binding BEFORE INSERT ON workflow_scan_bindings
+		BEGIN SELECT RAISE(ABORT, 'binding unavailable'); END`)
+	testutil.FailErr(t, "interrupt workflow binding", err)
+	if err := store.Runs.Insert(t.Context(), rec, nil, ""); err == nil {
+		t.Fatal("insert succeeded without the workflow binding")
+	}
+	partial, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
+	testutil.FailErr(t, "read session after rollback", err)
+	if len(partial) != 0 {
+		t.Fatalf("partially visible scan after failed binding: %+v", partial)
+	}
+	_, err = sqlDB.ExecContext(t.Context(), "DROP TRIGGER reject_binding")
+	testutil.FailErr(t, "restore workflow binding", err)
+	testutil.FailErr(t, "insert same scan after recovery", store.Runs.Insert(t.Context(), rec, nil, ""))
+
+	bySession, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
+	testutil.FailErr(t, "ListBySessionID", err)
+	if len(bySession) != 1 || bySession[0].ID != "scan-atomic-1" {
+		t.Fatalf("session scans = %+v, want [scan-atomic-1] bound atomically on insert", bySession)
+	}
+	byWorkflow, err := store.Reads.ListByWorkflowRunID(t.Context(), "run-atomic")
+	testutil.FailErr(t, "ListByWorkflowRunID", err)
+	if len(byWorkflow) != 1 || byWorkflow[0].ID != "scan-atomic-1" {
+		t.Fatalf("workflow scans = %+v, want [scan-atomic-1] bound atomically on insert", byWorkflow)
 	}
 }

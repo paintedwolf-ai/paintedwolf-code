@@ -2,7 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
@@ -30,15 +29,12 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 		return
 	}
 	defer finish()
-	if _, err := l.Subscriptions.interruptParkedProgram(ctx, sessionID, false); err != nil {
-		slog.WarnContext(ctx, "parked program interrupt failed during session release", "session_id", sessionID, "error", err)
-		l.Subscriptions.parkedPrograms.Delete(sessionID)
-	}
+	l.Subscriptions.interruptParkedProgram(ctx, sessionID, false)
 	cause := "session deletion"
 	if stopped {
 		cause = "session stop"
 	}
-	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "canceled", cause)
+	l.Subscriptions.retireWaits(ctx, sessionID, "canceled", cause)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
 	l.Turns.cancelAndDrainAsyncTurns(sessionID)
 	l.Waits.ForgetSession(ctx, sessionID)
@@ -47,27 +43,39 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	l.Admission.ForgetSession(sessionID)
 	l.Observations.ForgetSession(sessionID)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
-	l.Deliveries.TakeEndedWaits(ctx, sessionID)
+	l.Deliveries.forgetEndedWaits(sessionID)
+	l.Deliveries.forgetTellings(sessionID)
 	if stopped {
 		l.Outcomes.Stop(sessionID)
 	} else {
 		l.Outcomes.Forget(sessionID)
 	}
 }
-func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
-	l.interruptUnownedLeases(ctx, sessionID, "canceled", "session closed")
+
+// closeWinner drops the result that no turn of the session has had, and returns it.
+func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) *waitWinner {
+	value, ok := l.waitWinners.LoadAndDelete(strings.TrimSpace(sessionID))
+	if !ok {
+		return nil
+	}
+	winner := value.(*waitWinner)
+	winner.handoff.Resolve(actionoutcome.WakeResult(reason))
+	l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)
+	return winner
 }
-func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
-	trimmed := strings.TrimSpace(sessionID)
-	l.deliveryMu.Lock()
-	retiredEntry, retiredWakes := l.retireBatchResumeLocked(trimmed)
-	value, ok := l.waitWinners.LoadAndDelete(trimmed)
-	l.deliveryMu.Unlock()
-	routeBatchWakes(retiredEntry, retiredWakes)
-	if ok {
-		winner := value.(*waitWinner)
-		winner.handoff.Resolve(actionoutcome.WakeResult(reason))
-		l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)
+
+// stopWinner closes a result for a stop. What a command ended with stays for the
+// session's next turn: a held call or a program has no other record of it.
+func (l *WaitDeliveries) stopWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
+	winner := l.closeWinner(ctx, sessionID, reason)
+	if winner == nil {
+		return
+	}
+	switch WaitTrigger(winner.Condition.Kind) {
+	case WaitTriggerProcessDone, WaitTriggerProgramDone:
+		l.rememberEndedWait(sessionID, EndedWait{MessageID: winner.LeaseID, Condition: winner.Condition})
+	default:
+		l.WaitTold(winner.LeaseID)
 	}
 }
 func (l *HostTurns) ForgetSession(sessionID string) { l.promptActive.Delete(sessionID) }

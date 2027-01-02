@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.handles_text, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.handles_text, paintedwolf.live_command_handles, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_IN_FLIGHT"
 effect: block
 x-paintedwolf-category: recoverable
@@ -19,7 +19,6 @@ instead: Inspect or stop the live awaited command before launching another
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      handles:
-        - command-1
-      handles_text: command-1
-      can_command_output: true
+      live_command_handles:
+        - 3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603
+      handles_text: 3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603

@@ -20,6 +20,7 @@ from .cf04_common import (
     primary_root,
     CF04SidecarClient,
     finalize_family_evidence,
+    root_detached,
     start_sidecar,
     wait_root_watch_state,
 )
@@ -105,6 +106,8 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
                 for r in att.json_body.get("roots") or []:
                     if isinstance(r, dict) and str(Path(str(r.get("path") or "")).resolve()) == str(root1.resolve()):
                         rid1 = str(r["id"])
+            if not rid1:
+                raise RuntimeError(f"attached folder is missing from the answer: {att.json_body}")
             wait_root_watch_state(client, pid, rid1, {"live", "partial"}, max_wait_s=10.0)
             wait_catalog_settled(client.driver, pid, rid1, max_wait_s=10.0, poll_interval_s=0.05)
             time.sleep(0.5)
@@ -134,7 +137,7 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
             surviving_kept = ino_root0 in final_inos
             all_watched_before = {ino_root0, ino_root1, ino_root1_sub} <= attached_inos
             passed = (
-                att.status in (200, 201) and det.status in (200, 204) and bool(rid1)
+                att.status in (200, 201) and root_detached(det) and bool(rid1)
                 and all_watched_before and surviving_kept and not detached_leaked
             )
 

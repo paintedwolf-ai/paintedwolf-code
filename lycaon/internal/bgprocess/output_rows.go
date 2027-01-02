@@ -15,10 +15,13 @@ import (
 
 // outputSequence numbers the chunks of one session across all its jobs.
 type outputSequence struct {
-	mu   sync.Mutex
-	last uint64
-	// forgotten has the last number of each job the table let go.
-	forgotten map[string]uint64
+	mu        sync.Mutex
+	last      uint64
+	forgotten map[string]outputRange
+}
+
+type outputRange struct {
+	first, last uint64
 }
 
 func (s *outputSequence) current() uint64 {
@@ -40,46 +43,14 @@ func (r *processTable) sessionSequence(sessionID string) *outputSequence {
 	return sequence
 }
 
-func (r *processTable) peekSequence(sessionID string) *outputSequence {
-	sessionID = strings.TrimSpace(sessionID)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sequences[sessionID]
-}
-
-// Forgotten reports the number of the last chunk of each job this run of the
-// app no longer holds, or zero for one that wrote nothing.
-func (r *Output) Forgotten(sessionID string) map[string]uint64 {
-	_, forgotten := r.Position(sessionID)
-	return forgotten
-}
-
-// Position captures the output number and the jobs already forgotten at it.
-func (r *Output) Position(sessionID string) (uint64, map[string]uint64) {
-	sequence := r.jobs.peekSequence(sessionID)
-	if sequence == nil {
-		return 0, nil
-	}
-	sequence.mu.Lock()
-	defer sequence.mu.Unlock()
-	return sequence.last, maps.Clone(sequence.forgotten)
-}
-
 // forget notes, for a job the table lets go, where its output ended.
 func (b *RingBuffer) forget(handle string) {
 	b.sequence.mu.Lock()
 	defer b.sequence.mu.Unlock()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.forgottenHandle = handle
-	last := b.evicted
-	if len(b.chunks) > 0 {
-		last = b.chunks[len(b.chunks)-1].Seq
-	}
 	if b.sequence.forgotten == nil {
-		b.sequence.forgotten = map[string]uint64{}
+		b.sequence.forgotten = map[string]outputRange{}
 	}
-	b.sequence.forgotten[handle] = last
+	b.sequence.forgotten[handle] = b.numbers
 }
 
 func (r *Output) newBuffer(sessionID string) *RingBuffer {
@@ -95,8 +66,8 @@ type OutputRow struct {
 	Text              string
 }
 
-// OutputTask bounds one job's rows. Bytes before Head are no longer retained,
-// the last of them in chunk Evicted. Bytes from Held to End are written but
+// OutputTask bounds one job's rows. Bytes before Head are no longer retained or
+// were never screened, the last of them in chunk Evicted. Bytes from Held to End are written but
 // kept back, the first of them in chunk HeldSeq.
 type OutputTask struct {
 	ID               string
@@ -139,31 +110,70 @@ func (o OutputRows) ByNumber() OutputRows {
 	return out
 }
 
-// LastNumber is the number of the last chunk the session's jobs have written.
-func (r *Output) LastNumber(sessionID string) uint64 {
-	sequence := r.jobs.peekSequence(sessionID)
-	if sequence == nil {
-		return 0
+// lastOutput is, by session, the number of the last chunk its jobs have written.
+func (r *processTable) lastOutput() map[string]uint64 {
+	r.mu.Lock()
+	sequences := maps.Clone(r.sequences)
+	r.mu.Unlock()
+	last := make(map[string]uint64, len(sequences))
+	for sessionID, sequence := range sequences {
+		last[sessionID] = sequence.current()
 	}
-	return sequence.current()
+	return last
+}
+
+// OutputWindow limits projection to the jobs and numbers a statement can see.
+type OutputWindow struct {
+	// Running holds every job the statement knows and whether it ran then. Nil
+	// admits every current job as its writers are now.
+	Running map[string]bool
+	Last    uint64
+	// Placed holds the last number of every visible job this host has held,
+	// including jobs in drain or already dropped. Zero means no output.
+	Placed map[string]uint64
+}
+
+// Window stops before the first write of any job outside the pinned database
+// snapshot. A reader resuming by sequence must never skip an intervening job,
+// even when that job has already lost its buffer.
+func (r *Output) Window(sessionID string, running map[string]bool, last uint64) OutputWindow {
+	window := OutputWindow{Running: running, Last: last, Placed: make(map[string]uint64)}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	sequence := r.jobs.sequences[sessionID]
+	if sequence == nil {
+		return window
+	}
+	sequence.mu.Lock()
+	defer sequence.mu.Unlock()
+	include := func(handle string, bounds outputRange) {
+		if _, known := running[handle]; known || running == nil {
+			window.Placed[handle] = bounds.last
+		} else if bounds.first > 0 {
+			window.Last = min(window.Last, bounds.first-1)
+		}
+	}
+	for handle, proc := range r.jobs.ownedProcessesLocked(sessionID) {
+		if proc.buffer != nil && proc.buffer.sequence == sequence {
+			include(handle, proc.buffer.numbers)
+		}
+	}
+	for handle, bounds := range sequence.forgotten {
+		include(handle, bounds)
+	}
+	return window
 }
 
 // Rows reads the retained output of the session's jobs in sequence order. With
-// no handles it reads every job. What a job writes after number last belongs to
+// no handles it reads every visible job. What a job writes after the window belongs to
 // a later read, so all tasks end at the same number. A chunk ending in the start
 // of a protected value stays back, with everything after it from its job, until
 // the value is complete or the output ends, because a delivered row cannot be
 // screened again.
-func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
-	return r.RowsAt(ctx, sessionID, last, nil, handles...)
-}
-
-// RowsAt uses the statement's job membership and running state. A nil map
-// requests the current jobs and the end state of their writers.
-func (r *Output) RowsAt(ctx context.Context, sessionID string, last uint64, running map[string]bool, handles ...string) (OutputRows, error) {
-	out := OutputRows{Epoch: r.epoch, Through: last}
-	for _, job := range r.jobs.outputJobs(sessionID, running, handles) {
-		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
+func (r *Output) Rows(ctx context.Context, sessionID string, window OutputWindow, handles ...string) (OutputRows, error) {
+	out := OutputRows{Epoch: r.epoch, Through: window.Last}
+	for _, job := range r.jobs.outputJobs(sessionID, window.Running, handles) {
+		rows, err := r.jobRows(ctx, job.proc, window.Last, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
 		}
@@ -236,6 +246,11 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 			return nil, err
 		}
 		pending -= int64(begun)
+	}
+	// Chunks that begin in output no screening saw are lost like dropped ones.
+	for len(retained) > 0 && retained[0].Cursor < projection.unseen {
+		task.Head, task.Evicted = retained[0].Cursor+int64(len(retained[0].Text)), retained[0].Seq
+		retained = retained[1:]
 	}
 	screened := make(map[uint64]string, len(projection.Chunks))
 	for _, chunk := range projection.Chunks {

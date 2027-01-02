@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PatchTarget is one file a patch section reads and writes, captured before
@@ -37,7 +40,7 @@ var ErrPatchTargetMissing = errors.New("no such file")
 func (o *Owners) CapturePatchTarget(ctx context.Context, tc tools.ToolContext, executionID, oldAbs, newAbs string) (PatchTarget, error) {
 	target := PatchTarget{OldAbs: oldAbs, NewAbs: newAbs}
 	if oldAbs != "" {
-		captured, err := o.Revisions.CaptureBytes(ctx, tc, oldAbs, o.limit("stream_bytes"))
+		captured, err := o.Revisions.CaptureBytes(ctx, tc.ReadingToChange(oldAbs, newAbs), oldAbs, o.limit("stream_bytes"))
 		if err != nil {
 			if _, ok := ordinary(err); ok {
 				return target, errors.Join(ErrPatchTargetMissing, err)
@@ -61,7 +64,7 @@ func (o *Owners) CapturePatchTarget(ctx context.Context, tc tools.ToolContext, e
 		}
 	}
 	if newAbs != "" {
-		pinned, err := o.captureDestination(ctx, tc, executionID, newAbs)
+		pinned, err := o.pinDestination(ctx, tc, executionID, newAbs)
 		if err != nil {
 			return target, err
 		}
@@ -100,6 +103,66 @@ type PatchEffect struct {
 	Wrote, Removed bool
 }
 
+// PatchStep is one captured target with what becomes of it.
+type PatchStep struct {
+	Target PatchTarget
+	Change PatchResult
+}
+
+// OpenPatch opens the files of a patch for working out its result, which
+// ReviewPatch then settles.
+func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []PatchTarget) (tools.ToolContext, error) {
+	return native.OpenForReview(ctx, tc, o.Revisions.Memory, patchPaths(targets))
+}
+
+// AdmitPatchTrial refuses a patch that is only tried out when a path rule denies
+// one of its files. Whether the patch fits says what the file holds.
+func AdmitPatchTrial(tc tools.ToolContext, targets []PatchTarget) error {
+	return native.RefuseDenied(tc, patchPaths(targets))
+}
+
+func patchPaths(targets []PatchTarget) []string {
+	var paths []string
+	for _, target := range targets {
+		for _, path := range []string{target.OldAbs, target.NewAbs} {
+			if path != "" {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths
+}
+
+// ReviewPatch settles the path rules for a whole patch before its first file
+// changes. A file that the patch leaves as it is counts too: what did not apply
+// says what the file holds. The returned context has the approved places open.
+func (o *Owners) ReviewPatch(ctx context.Context, tc tools.ToolContext, steps []PatchStep) (tools.ToolContext, error) {
+	changes := make([]native.RuledChange, 0, len(steps))
+	for _, step := range steps {
+		from, to := step.Target.OldAbs, step.Target.NewAbs
+		change := native.RuledChange{Before: step.Target.Before, After: step.Change.After}
+		switch {
+		case step.Change.Write && step.Change.RemoveOld:
+			change.Op, change.From.Abs, change.To = api.SourceChangeOpRename, from, to
+		case step.Change.Write:
+			change.Op, change.From.Abs = api.SourceChangeOpWrite, to
+		case step.Change.RemoveOld && step.Target.Exists:
+			change.Op, change.From.Abs, change.After = api.SourceChangeOpDelete, from, nil
+		default:
+			continue
+		}
+		changes = append(changes, change)
+	}
+	for _, step := range steps {
+		for _, path := range []string{step.Target.OldAbs, step.Target.NewAbs} {
+			if path != "" {
+				changes = append(changes, native.RuledChange{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: path}})
+			}
+		}
+	}
+	return native.ReviewRuledChanges(ctx, tc, o.Revisions.Memory, changes)
+}
+
 // PublishPatchTarget lands one section's result through the pinned write
 // door and the delete owner. Removal first rechecks the captured input. A
 // file changed since capture is COMMAND_REVISION_CONFLICT and nothing lands
@@ -107,12 +170,14 @@ type PatchEffect struct {
 func (o *Owners) PublishPatchTarget(ctx context.Context, tc tools.ToolContext, target PatchTarget, change PatchResult) (PatchEffect, error) {
 	var effect PatchEffect
 	if change.Write {
+		origin := evidence.FileChange{Kind: evidence.FileWritten, Program: true}
 		var sources []toolcontract.ExecutionRevision
 		if target.Exists {
 			sources = []toolcontract.ExecutionRevision{target.source}
+			origin.From = []string{target.OldAbs}
 		}
-		result, err := o.Operations.Write.Apply(ctx, native.WriteInput{Path: target.NewAbs, Exact: true, Bytes: change.After, Memory: o.Revisions.Memory,
-			Admission: native.WriteExecutionPinned, Destination: target.destination, Sources: sources}, tc)
+		result, err := o.applyWrite(ctx, tc, native.WriteInput{Path: target.NewAbs, Exact: true, Bytes: change.After, Memory: o.Revisions.Memory,
+			Admission: native.WriteExecutionPinned, Destination: target.destination, Sources: sources}, &origin)
 		if err != nil {
 			return effect, err
 		}
@@ -127,7 +192,7 @@ func (o *Owners) PublishPatchTarget(ctx context.Context, tc tools.ToolContext, t
 		if err := o.Revisions.Verify(ctx, tc, target.source); err != nil {
 			return effect, err
 		}
-		deleted, err := o.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: o.Revisions.Memory, Paths: []string{target.OldAbs}, FilesOnly: true}, tc)
+		deleted, err := o.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: o.Revisions.Memory, Paths: []string{target.OldAbs}, FilesOnly: true, Matched: true}, tc)
 		if err != nil {
 			return effect, err
 		}

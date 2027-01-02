@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,11 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func initWorktreeRepo(t *testing.T) (mgr *Manager, dir string) {
 	t.Helper()
-	mgr = NewManager()
+	mgr = NewManagerAt(t.TempDir())
 	dir = CloneFixtureRepo(t, "worktree-base", func(seed string) {
 		ctx := context.Background()
 		testutil.FailErr(t, "init", mgr.Init(ctx, seed))
@@ -85,7 +87,7 @@ func TestAddListRemoveWorktreeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRepoConfigFingerprintUnchangedAcrossVerbs(t *testing.T) {
+func TestWorktreeChangesLeaveRepositoryConfigAlone(t *testing.T) {
 	t.Parallel()
 	runFrom := func(t *testing.T, useLinked bool) {
 		t.Helper()
@@ -101,19 +103,17 @@ func TestRepoConfigFingerprintUnchangedAcrossVerbs(t *testing.T) {
 			checkout = linked
 		}
 
-		before, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint before", err)
+		before := gittest.Run(t, checkout, "config", "--local", "--list")
 		if before == "" {
-			t.Fatal("empty fingerprint")
+			t.Fatal("read no configuration")
 		}
 
 		wt := filepath.Join(worktreeParent(t), "sess-fp")
 		branch := "session/fp-topic"
 		testutil.FailErr(t, "add", mgr.AddWorktree(ctx, dir, wt, branch, base))
-		afterAdd, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint after add", err)
+		afterAdd := gittest.Run(t, checkout, "config", "--local", "--list")
 		if afterAdd != before {
-			t.Fatalf("fingerprint changed after add: %q vs %q", before, afterAdd)
+			t.Fatalf("configuration changed after add: %q vs %q", before, afterAdd)
 		}
 
 		testutil.FailErr(t, "write on branch", os.WriteFile(filepath.Join(wt, "b.txt"), []byte("two\n"), 0o644))
@@ -121,20 +121,18 @@ func TestRepoConfigFingerprintUnchangedAcrossVerbs(t *testing.T) {
 		testutil.FailErr(t, "commit on branch", commitErr2)
 		_, err = mgr.LandWorktree(ctx, WorktreeLandRequest{BaseDir: dir, BaseBranch: base, WorktreePath: wt, Branch: branch})
 		testutil.FailErr(t, "land", err)
-		afterMerge, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint after merge", err)
+		afterMerge := gittest.Run(t, checkout, "config", "--local", "--list")
 		if afterMerge != before {
-			t.Fatalf("fingerprint changed after merge: %q vs %q", before, afterMerge)
+			t.Fatalf("configuration changed after merge: %q vs %q", before, afterMerge)
 		}
 
 		wt2 := filepath.Join(worktreeParent(t), "sess-fp-rm")
 		branch2 := "session/fp-rm"
 		testutil.FailErr(t, "add2", mgr.AddWorktree(ctx, dir, wt2, branch2, base))
 		testutil.FailErr(t, "remove", mgr.RemoveWorktree(ctx, dir, wt2))
-		afterRemove, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint after remove", err)
+		afterRemove := gittest.Run(t, checkout, "config", "--local", "--list")
 		if afterRemove != before {
-			t.Fatalf("fingerprint changed after remove: %q vs %q", before, afterRemove)
+			t.Fatalf("configuration changed after remove: %q vs %q", before, afterRemove)
 		}
 	}
 
@@ -310,11 +308,14 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	branch := "session/conflict"
 	testutil.FailErr(t, "add", mgr.AddWorktree(ctx, dir, wt, branch, base))
 
+	const spaced = "wide\u3000name.txt"
 	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, name), []byte("base-side\n"), 0o644))
-	_, commitErr4 := mgr.Commit(ctx, dir, GitCommitOpts{Message: "base edit", Paths: []string{name}})
+	testutil.FailErr(t, "write second base file", os.WriteFile(filepath.Join(dir, spaced), []byte("base-side\n"), 0o644))
+	_, commitErr4 := mgr.Commit(ctx, dir, GitCommitOpts{Message: "base edit", Paths: []string{name, spaced}})
 	testutil.FailErr(t, "commit base", commitErr4)
 	testutil.FailErr(t, "write wt", os.WriteFile(filepath.Join(wt, name), []byte("wt-side\n"), 0o644))
-	_, commitErr5 := mgr.Commit(ctx, wt, GitCommitOpts{Message: "wt edit", Paths: []string{name}})
+	testutil.FailErr(t, "write second wt file", os.WriteFile(filepath.Join(wt, spaced), []byte("wt-side\n"), 0o644))
+	_, commitErr5 := mgr.Commit(ctx, wt, GitCommitOpts{Message: "wt edit", Paths: []string{name, spaced}})
 	testutil.FailErr(t, "commit wt", commitErr5)
 
 	_, err = mgr.LandWorktree(ctx, WorktreeLandRequest{BaseDir: dir, BaseBranch: base, WorktreePath: wt, Branch: branch})
@@ -322,8 +323,8 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	if !errors.As(err, &conflict) {
 		t.Fatalf("want MergeConflictError, got %v", err)
 	}
-	if len(conflict.Paths) != 1 || conflict.Paths[0] != name {
-		t.Fatalf("paths = %q, want %q", conflict.Paths, name)
+	if want := []string{name, spaced}; !slices.Equal(conflict.Paths, want) {
+		t.Fatalf("paths = %q, want %q", conflict.Paths, want)
 	}
 	if conflict.Code() != policycode.GitMergeConflict {
 		t.Fatalf("code = %q", conflict.Code())

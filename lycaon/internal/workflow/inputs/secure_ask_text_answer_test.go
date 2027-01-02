@@ -15,7 +15,7 @@ import (
 
 func TestSecureAskOrdinaryAnswer(t *testing.T) {
 	const answer = "Please create a new disposable password."
-	for _, path := range []string{"replay", "reload", "cancel"} {
+	for _, path := range []string{"announced", "reload", "cancel"} {
 		t.Run(path, func(t *testing.T) {
 			mgr, store, _, _ := testManagerWithRegistry(t)
 			mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"ask-user-host@1.0.0": askUserTestManifest()})
@@ -42,21 +42,17 @@ func TestSecureAskOrdinaryAnswer(t *testing.T) {
 				return
 			}
 			// Reload also repairs a question whose announcement never reached the transcript.
-			if path == "replay" {
+			if path == "announced" {
 				mgr.Asks.AnnouncePendingAsk(ctx, run.SessionID)
 			}
-			toolRow := api.Message{ID: "ask-result", Role: api.MessageRoleTool,
-				ToolResult: &api.ToolResult{Tool: "ask_user", ToolCallID: request.ToolCallID}}
+			pending, err := json.Marshal(workflowinputs.AskUserAnswerBody{Status: "pending", PhaseID: handle.PhaseID})
+			testutil.FailErr(t, "encode pending result", err)
+			toolRow := api.Message{ID: "ask-result", Role: api.MessageRoleTool, Content: string(pending),
+				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: request.ToolCallID, Content: string(pending)}}
 			testutil.FailErr(t, "append pending tool result", store.Transcript.AppendMessages(ctx, run.SessionID, toolRow))
 			current, err := mgr.Feedback.ResolveUserFeedback(runstate.WithExpectedRevision(ctx, handle.IssuedRevision), run.SessionID, run.ID, handle.PhaseID, answer)
 			testutil.FailErr(t, "answer through ordinary feedback", err)
-			if path == "replay" {
-				replayed, err := mgr.Asks.RequestUserInput(ctx, run.SessionID, request)
-				testutil.FailErr(t, "replay original tool call", err)
-				if replayed.PhaseID != handle.PhaseID || replayed.ResponseType != api.FeedbackResponseSecret || replayed.Secret == nil {
-					t.Fatal("replay lost the secure question")
-				}
-			} else {
+			if path == "reload" {
 				ui, err := mgr.Presentation.ComputeRunUI(ctx, current)
 				testutil.FailErr(t, "reload workflow presentation", err)
 				if ui.PendingFeedback != nil {
@@ -65,14 +61,18 @@ func TestSecureAskOrdinaryAnswer(t *testing.T) {
 			}
 			msgs, err := store.Transcript.GetMessages(ctx, run.SessionID)
 			testutil.FailErr(t, "read question and answer", err)
-			assertSecureQuestionTextAnswer(t, msgs, handle.PhaseID, request.ToolCallID, answer)
+			assertSecureQuestionCard(t, msgs, handle.PhaseID, answer)
+			body := takeAnswer(t, mgr, store, run.SessionID, request.ToolCallID)
+			if body.ResponseType != "text" || body.Response != answer || body.OffMenu {
+				t.Fatal("the model was not given the ordinary typed answer")
+			}
 		})
 	}
 }
 
-func assertSecureQuestionTextAnswer(t *testing.T, msgs []api.Message, phaseID, toolCallID, answer string) {
+func assertSecureQuestionCard(t *testing.T, msgs []api.Message, phaseID, answer string) {
 	t.Helper()
-	var questions, answers int
+	var questions int
 	for _, msg := range msgs {
 		if card := msg.WorkflowFeedback; card != nil && card.PhaseID == phaseID {
 			questions++
@@ -80,16 +80,8 @@ func assertSecureQuestionTextAnswer(t *testing.T, msgs []api.Message, phaseID, t
 				t.Fatal("question lost its secure specification or its ordinary answer")
 			}
 		}
-		if result := msg.ToolResult; result != nil && result.ToolCallID == toolCallID {
-			answers++
-			var body workflowinputs.AskUserAnswerBody
-			testutil.FailErr(t, "decode model-facing answer", json.Unmarshal([]byte(result.Content), &body))
-			if body.Status != "answered" || body.ResponseType != "text" || body.Response != answer || body.PhaseID != phaseID || body.OffMenu || msg.Content != result.Content {
-				t.Fatal("matching tool result did not contain the ordinary typed answer")
-			}
-		}
 	}
-	if questions != 1 || answers != 1 {
-		t.Fatalf("question cards = %d, matching tool results = %d", questions, answers)
+	if questions != 1 {
+		t.Fatalf("question cards = %d", questions)
 	}
 }

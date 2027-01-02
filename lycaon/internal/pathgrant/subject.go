@@ -75,7 +75,7 @@ type SubjectRequest struct {
 	Kind   InputKind
 	Path   string
 	Access Access
-	// Tool names the native file tool for InputFileTool (e.g. "mkdir", "list_dir").
+	// Tool names the native file tool for InputFileTool (e.g. "mkdir", "read").
 	Tool string
 	// Exists is an optional pre-probed existence fact for InputFileTool.
 	// When non-nil and false, an absent target is not probed as an existing directory.
@@ -116,8 +116,12 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 		}
 	}
 
-	raw := strings.TrimSpace(req.Path)
+	raw := req.Path
 	canonical := Canonical(raw)
+	// Darwin can refuse the original spelling before any component is resolved.
+	if canonical == "" && len(absoluteSpelling(raw)) > MaxCanonicalPathBytes {
+		return Subject{}, &SubjectError{Code: ErrCodePathTooLong, Path: raw}
+	}
 	if canonical == "" {
 		if spelled := absoluteSpelling(raw); len(spelled) > MaxCanonicalPathBytes && systemRefusesLength(spelled) {
 			return Subject{}, &SubjectError{
@@ -226,7 +230,7 @@ func InputRedirectSubject(target string) (Subject, error) {
 }
 
 // FileToolSubject builds a Subject for a native file tool read or write.
-// Folder is decided from tool identity (mkdir, list_dir) or existing directory status.
+// Folder holds for what mkdir creates and for a directory that stands there.
 func FileToolSubject(tool, path string, access Access, exists *bool) (Subject, error) {
 	return BuildSubject(SubjectRequest{
 		Kind:   InputFileTool,
@@ -316,8 +320,7 @@ func hasTrailingSeparator(raw string) bool {
 }
 
 func isFolderFileTool(tool, canonical string, exists *bool) bool {
-	switch strings.TrimSpace(tool) {
-	case "mkdir", "list_dir":
+	if strings.TrimSpace(tool) == "mkdir" {
 		return true
 	}
 	if exists != nil && !*exists {

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // disjointOmissionIntervals computes the exact contiguous omitted canonical
@@ -59,9 +60,29 @@ func snapshotCoverageNotices(rows []api.Message) []modelcall.HistoryCoverageNoti
 		from, through, _ := coverageNoticeInterval(row)
 		digest, _ := fittedMessageDigest(row)
 		out = append(out, modelcall.HistoryCoverageNoticeState{
-			SourceID: "history:" + row.ID,
+			SourceID: modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, row),
 			From:     from,
 			Through:  through,
+			Digest:   digest,
+		})
+	}
+	return out
+}
+
+func snapshotAnchored(rows []api.Message) []modelcall.HistoryAnchoredState {
+	var out []modelcall.HistoryAnchoredState
+	var after int64
+	for _, row := range rows {
+		if row.Ord > 0 {
+			after = row.Ord
+		}
+		if role := row.RequestAssembly.Role; role != requestframe.SkillProcedure && role != requestframe.SkillPointer {
+			continue
+		}
+		digest, _ := fittedMessageDigest(row)
+		out = append(out, modelcall.HistoryAnchoredState{
+			SourceID: modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, row),
+			AfterOrd: after,
 			Digest:   digest,
 		})
 	}
@@ -128,29 +149,25 @@ func attachFittedProvenance(
 	if len(messages) == 0 {
 		messages = req.Messages
 	}
-	standingEnd, historyEnd := fittedTierBounds(messages)
+	standingEnd, historyEnd := modelcall.MessageTierBounds(messages)
 	rev := fmt.Sprintf("gen:%d", facts.Generation)
 
 	rebuilt := make([]modelcall.PromptSourceEntry, 0, len(toolsOnly)+len(messages))
 	rebuilt = append(rebuilt, toolsOnly...)
 	for i, msg := range messages {
-		tier := modelcall.PromptSourceTierTail
-		if i < standingEnd {
-			tier = modelcall.PromptSourceTierStanding
-		} else if i < historyEnd {
-			tier = modelcall.PromptSourceTierHistory
-		}
+		tier := modelcall.MessageTier(i, standingEnd, historyEnd)
 		digest, n := fittedMessageDigest(msg)
 		entry := modelcall.PromptSourceEntry{
-			SourceID:        fittedSourceID(tier, i, msg),
+			SourceID:        modelcall.MessageSourceID(tier, i, msg),
 			Tier:            tier,
-			RowKind:         fittedRowKind(tier, msg),
+			RowKind:         modelcall.MessageRowKind(tier, msg),
 			OrdFrom:         msg.Ord,
 			OrdThrough:      msg.Ord,
 			ContentDigest:   digest,
 			ByteLen:         n,
 			MessageIndex:    i,
 			CacheBreakpoint: msg.PromptCacheBreakpoint,
+			Inputs:          msg.RequestAssembly.Inputs,
 		}
 		if tier == modelcall.PromptSourceTierHistory {
 			entry.Lineage = sessionID
@@ -161,85 +178,15 @@ func attachFittedProvenance(
 	prov.Sources = rebuilt
 }
 
-func fittedTierBounds(messages []api.Message) (standingEnd, historyEnd int) {
-	standingEnd = len(messages)
-	for i, m := range messages {
-		if m.Role != api.MessageRoleSystem || (m.Origin == api.MessageOriginHost && m.Visibility == api.MessageVisibilityInternal && m.Kind != "") {
-			standingEnd = i
-			break
-		}
-		if m.PromptCacheBreakpoint == api.PromptCacheTierStanding {
-			standingEnd = i + 1
-			break
-		}
-	}
-	markedStanding := false
-	for i, m := range messages {
-		switch m.PromptCacheBreakpoint {
-		case api.PromptCacheTierNone:
-		case api.PromptCacheTierStanding:
-			standingEnd = i + 1
-			markedStanding = true
-		case api.PromptCacheTierHistory:
-			historyEnd = i + 1
-		}
-	}
-	if !markedStanding && historyEnd == 0 {
-		historyEnd = len(messages)
-	}
-	if historyEnd < standingEnd {
-		historyEnd = standingEnd
-	}
-	return standingEnd, historyEnd
-}
-
-func fittedSourceID(tier modelcall.PromptSourceTier, idx int, msg api.Message) string {
-	if id := strings.TrimSpace(msg.ID); id != "" {
-		if messageview.IsCompactionSummary(msg.ContentParts) {
-			return "history:summary:" + id
-		}
-		return fmt.Sprintf("%s:%s", tier, id)
-	}
-	if kind := strings.TrimSpace(string(msg.Kind)); kind != "" {
-		return fmt.Sprintf("%s:%s:%d", tier, kind, idx)
-	}
-	if tier == modelcall.PromptSourceTierStanding && idx == 0 {
-		return "standing:system_prompt"
-	}
-	if msg.Ord > 0 {
-		return fmt.Sprintf("%s:ord:%d", tier, msg.Ord)
-	}
-	return fmt.Sprintf("%s:%s:%d", tier, msg.Role, idx)
-}
-
-func fittedRowKind(tier modelcall.PromptSourceTier, msg api.Message) string {
-	if messageview.IsCompactionSummary(msg.ContentParts) {
-		return "compaction_summary"
-	}
-	if messageview.IsHistoryCoverageNotice(msg) {
-		return "omission_notice"
-	}
-	if kind := strings.TrimSpace(string(msg.Kind)); kind != "" {
-		return kind
-	}
-	if tier == modelcall.PromptSourceTierStanding {
-		return "standing_system"
-	}
-	if tier == modelcall.PromptSourceTierTail {
-		return "tail_inject"
-	}
-	return string(msg.Role)
-}
-
 func fittedMessageDigest(m api.Message) ([sha256.Size]byte, int) {
 	payload := struct {
 		Role      api.MessageRole
 		Content   string
-		Calls     []api.ToolCall
+		Calls     []api.ToolCall `json:",omitempty"`
 		Result    *api.ToolResult
-		Artifacts []string
+		Artifacts []string `json:",omitempty"`
 		Reasoning *api.ModelReasoning
-	}{m.Role, m.Content, m.ToolCalls, m.ToolResult, m.ArtifactIDs, m.ModelReasoning}
+	}{m.Role, m.Content, m.ToolCalls, m.ToolResult.AsModelReads(), m.ArtifactIDs, m.ModelReasoning}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return [sha256.Size]byte{}, 0

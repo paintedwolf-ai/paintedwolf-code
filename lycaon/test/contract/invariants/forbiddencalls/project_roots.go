@@ -15,7 +15,7 @@ var projectRoots = []invariants.Invariant{{
 	Claim:   "Tools address files through the resolver hub, which joins every project root with a validated relative path.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/projectpaths/projectpaths.go"), invariants.Func("internal/tools", "ToolContext.ActiveRootPath")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/tools/native/gitcmd/file_entries.go:entryAbs:direct-return", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/git_commit_restore.go:GitEntryAbs:direct-return", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
@@ -35,6 +35,90 @@ var projectRoots = []invariants.Invariant{{
 				case strings.Contains(base, "ActiveRootPath"):
 					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "joins ActiveRootPath; resolve through projectpaths")
 				}
+			})
+		}
+	},
+}, {
+	Name:  "worker-reads-no-registered-project-roots",
+	Claim: "A worker's job runs in the folders recorded on it, so worker code neither reads the project's list for it nor maps worktrees again.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/worker", "TaskRootRefs"),
+		invariants.Func("internal/project", "RootRefsFrom"),
+		invariants.Func("internal/project", "ObservationRoots"),
+		invariants.Func("internal/project", "Project.SourceRoots"),
+		invariants.Func("internal/project", "SubstituteWorktreeRoots"),
+	},
+	Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/worker/workspace_roots.go:TaskRootRefs:RootRefsFrom", Reason: "a job outside a chat without recorded folders runs in those of its project"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/chat_folders.go:ChatFolders.describe:RootRefsFrom", Reason: "tells whether a refused folder is one of the project's own"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/chat_folders.go:ChatFolders.current:RootRefsFrom", Reason: "compares the recorded folders of a job outside a chat with where they are now"},
+	},
+	Check: func(r *invariants.Run) {
+		forbidden := map[string]bool{
+			"RootRefsFrom":            true,
+			"ObservationRoots":        true,
+			"SourceRoots":             true,
+			"SubstituteWorktreeRoots": true,
+		}
+		for _, f := range r.GoFiles(invariants.Production, "internal/worker") {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || !forbidden[sel.Sel.Name] {
+					return
+				}
+				id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos()) + ":" + sel.Sel.Name}
+				r.ReportAt(call.Pos(), id, "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
+			})
+		}
+	},
+}, {
+	// The rule reads literals under internal that name their type and their
+	// fields. It does not see a request that is filled after its literal, nor
+	// whether the folder is the right one.
+	Name:  "a-command-names-the-folder-it-works-in",
+	Claim: "A folder can move while a command runs in it, so whoever starts a command names the attached folder and not only the directory; the removal of the folder finds its commands by that name.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/hostcmd", "Request.RootID"),
+		invariants.Decl("internal/bgprocess", "ProgramJobSpec.Folder"),
+	},
+	Check: func(r *invariants.Run) {
+		reportFieldWithoutItsPair(r, fieldPair{
+			dir: "internal/hostcmd", typeName: "Request", with: "ProjectDir", needs: "RootID",
+			message: "starts a command without the attached folder it works in; take it from ToolContext.FolderID",
+		})
+		reportFieldWithoutItsPair(r, fieldPair{
+			dir: "internal/bgprocess", typeName: "ProgramJobSpec", with: "SessionID", needs: "Folder",
+			message: "starts a program without the attached folder it works in",
+		})
+	},
+}, {
+	Name:  "lane-base-from-worker-dependencies",
+	Claim: "The base of a worker's lane is the one in worker_dependencies; only the checks of a start request read base_overlay_id.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/workerlane", "Service.FactsFor"),
+		invariants.GoPath("internal/worker/worker_lanes.go"),
+		invariants.GoPath("internal/worker/promote_output.go"),
+	},
+	Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/worker/task_worker.go:resolveTaskBaseResultID", Reason: "Start-request reader translating caller base_overlay_id into worker_dependencies"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/task_worker.go:checkTaskBaseFolders", Reason: "Start-request check of the folders behind base_overlay_id"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/session_page.go:validatePrerequisites", Reason: "Start-request validation rejecting after_workers alongside base_overlay_id"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/task_worker.go:roundFocus", Reason: "carries the scope of the last round into the next one"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/settlement_continuation.go:buildContinuationTask", Reason: "clears the base of a first round for the next one"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/stacked_parent.go:(*BranchService).stackedParentCheckpoint", Reason: "a job outside a worker's rounds has no recorded dependency"},
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, "internal/workerlane", "internal/worker") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "BaseOverlayID" {
+					id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}
+					if r.Exempt(id) {
+						return true
+					}
+					r.ReportAt(sel.Pos(), id, "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
+				}
+				return true
 			})
 		}
 	},

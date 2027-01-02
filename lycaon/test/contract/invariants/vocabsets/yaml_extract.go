@@ -7,9 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"gopkg.in/yaml.v3"
 )
 
 func extractYAMLSets(r *invariants.Run) []LiteralSet {
@@ -31,7 +32,6 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	}
 	noticeTemplates(r, out)
 	assessmentFields(r, out)
-	conditionProfiles(r, out)
 	for i, set := range out {
 		if detectorMetadata(set) {
 			out[i].NonSet = "rule provenance or annotation"
@@ -89,8 +89,8 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 	}
 }
 
-// Only schema markers supplied by the vocabulary generator identify a
-// domain. A matching list elsewhere remains an independent candidate.
+// Only markers that the vocabulary generator reads identify a domain. A
+// matching list elsewhere remains an independent candidate.
 func yamlBinding(node *yaml.Node, key string) string {
 	if key != "enum" && key != "values" {
 		return ""

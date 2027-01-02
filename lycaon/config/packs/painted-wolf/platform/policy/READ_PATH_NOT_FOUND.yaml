@@ -27,4 +27,4 @@ x-paintedwolf-scenarios:
       profile: explore_readonly
       tool: read
       version_not_retained: true
-      version_path: "@output/versions/v-old/app/src/server.go"
+      version_path: "/path/to/output/versions/v-old/app/src/server.go"

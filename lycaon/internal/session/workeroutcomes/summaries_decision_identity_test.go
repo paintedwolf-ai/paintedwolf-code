@@ -75,17 +75,19 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		Options:        []string{"yes", "no"},
 	}}
 	cards := workerresults.NewCards(data.Transcript, repoTranscriptWriter{repo: data.Transcript}, nil, nil)
+	var limits stubSummaryLimits
 	newSummaries := func(tasks workerresults.TaskLookup) *Summaries {
 		s := NewSummaries(SummaryPorts{
 			SessionStore:    data.Sessions,
+			Deliveries:      data.Deliveries,
 			TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript},
 			EvidenceStore:   data.Evidence,
-			Limits:          stubSummaryLimits{},
+			Limits:          limits,
 			Verification:    stubSummaryVerification{},
 			Resources:       stubSummaryResources{},
 			Delivery:        stubSummaryDelivery{},
 			Cards:           cards,
-			Digests:         NewDigests(),
+			Changed:         NewChangedSummaries(),
 			Tasks:           tasks,
 			Decisions:       dec,
 			OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
@@ -105,15 +107,21 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		ReportEvaluated: true,
 	}
 
-	// A job that cannot be read leaves no summary without its facts.
+	// A job that cannot be read leaves no summary without its facts, nor one
+	// without the length its report may have.
 	unreadable := errors.New("job unreadable")
 	if _, err := newSummaries(stubTaskLookup{err: unreadable}).Append(ctx, parent.ID, input); !errors.Is(err, unreadable) {
 		t.Fatalf("append with an unreadable job = %v, want %v", err, unreadable)
 	}
+	limits.err = errors.New("limits unreadable")
+	if _, err := newSummaries(nil).Append(ctx, parent.ID, input); !errors.Is(err, limits.err) {
+		t.Fatalf("append with unreadable limits = %v, want %v", err, limits.err)
+	}
+	limits.err = nil
 	unwritten, err := data.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "get parent messages", err)
 	if slices.ContainsFunc(unwritten, api.IsWorkerCompletionRecordMessage) {
-		t.Fatal("an unreadable job left a completion row")
+		t.Fatal("an unreadable job or limit left a completion row")
 	}
 
 	// 1. Initial projection with originating attempt 2.
@@ -149,32 +157,5 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 	missingAttempt.Attempt = 0
 	if _, err := newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, Attempt: 3}}).Append(ctx, parent.ID, missingAttempt); err == nil {
 		t.Fatal("expected error when needs_decision SummaryInput omits originating Attempt")
-	}
-}
-
-func (s stubTaskLookup) Get(string) (*api.WorkerTask, bool) {
-	return s.task, s.task != nil && s.err == nil
-}
-
-func TestRoundRunningDropsNoticesOnlyForStoppedRounds(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name  string
-		tasks stubTaskLookup
-		want  bool
-	}{
-		{"running", stubTaskLookup{task: &api.WorkerTask{Status: api.WorkerStatusRunning}}, true},
-		{"finished", stubTaskLookup{task: &api.WorkerTask{Status: api.WorkerStatusComplete}}, false},
-		{"no such job", stubTaskLookup{}, false},
-		{"read failed", stubTaskLookup{err: errors.New("database is locked")}, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			results := NewResults(ResultPorts{Tasks: tc.tasks})
-			if got := results.RoundRunning(t.Context(), "job-1"); got != tc.want {
-				t.Fatalf("RoundRunning = %v, want %v", got, tc.want)
-			}
-		})
 	}
 }

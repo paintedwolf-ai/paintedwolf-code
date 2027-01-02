@@ -5,12 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// shortIDBytes bounds an id rendered inline on the board.
-const shortIDBytes = 4
 
 // PackBoardSentinel marks compact pack-board inject/tool output blocks.
 const PackBoardSentinel = "<!-- pack-board:v1 -->"
@@ -101,10 +98,13 @@ func TruncateLinesBottomUp(lines []string, max int, truncated *[]string) ([]stri
 	return lines, true
 }
 
-// FormatOverlayMergePlanLine summarizes the landing order of pending results
+// FormatOverlayMergePlanLine summarizes the shared paths of pending results
 // by worker for board orientation.
-func FormatOverlayMergePlanLine(plan *api.OverlayMergePlan) string {
-	if plan == nil || plan.PendingCount == 0 {
+func FormatOverlayMergePlanLine(plan *overlayplan.Plan) string {
+	if plan != nil && plan.Unreadable != "" {
+		return plan.Unreadable
+	}
+	if plan == nil || (plan.PendingCount == 0 && len(plan.UnreadableWorkers) == 0) {
 		return ""
 	}
 	workers := make(map[string]string, len(plan.Entries))
@@ -121,9 +121,6 @@ func FormatOverlayMergePlanLine(plan *api.OverlayMergePlan) string {
 		return out
 	}
 	line := fmt.Sprintf("Overlay plan: %d pending", plan.PendingCount)
-	if order := names(plan.PromoteSequence); len(order) > 1 {
-		line += " · land " + strings.Join(order, " → ")
-	}
 	var shared []string
 	for _, row := range plan.SharedPaths {
 		if who := names(row.OverlayIDs); len(who) > 1 {
@@ -132,6 +129,9 @@ func FormatOverlayMergePlanLine(plan *api.OverlayMergePlan) string {
 	}
 	if len(shared) > 0 {
 		line += " · shared " + strings.Join(shared, "; ")
+	}
+	if len(plan.UnreadableWorkers) > 0 {
+		line += " · could not read the changes of " + strings.Join(plan.UnreadableWorkers, ", ")
 	}
 	return line
 }
@@ -174,24 +174,23 @@ func FormatWorkLine(tasks []api.WorkerTask, now time.Time) string {
 	return line
 }
 
-// CountOverlayMerges folds a live merge claim into the pending count on both board surfaces.
-func CountOverlayMerges(tasks []api.WorkerTask) map[api.WorkerMergeStatus]int {
+// CountOverlayMerges counts open results once per worker, alongside historical outcomes.
+func CountOverlayMerges(tasks []api.WorkerTask, plan *overlayplan.Plan) map[api.WorkerMergeStatus]int {
 	counts := make(map[api.WorkerMergeStatus]int)
 	for _, task := range tasks {
-		status := task.MergeStatus
-		if status == api.WorkerMergeStatusApplying {
-			status = api.WorkerMergeStatusPending
-		}
-		if status != "" {
+		if status := task.MergeStatus; status != "" && !status.IsInFlight() {
 			counts[status]++
 		}
+	}
+	if plan != nil && plan.PendingCount > 0 {
+		counts[api.WorkerMergeStatusPending] = plan.PendingCount
 	}
 	return counts
 }
 
 // FormatBranchMergeLine counts write results by merge status for board orientation.
-func FormatBranchMergeLine(tasks []api.WorkerTask) string {
-	counts := CountOverlayMerges(tasks)
+func FormatBranchMergeLine(tasks []api.WorkerTask, plan *overlayplan.Plan) string {
+	counts := CountOverlayMerges(tasks, plan)
 	var parts []string
 	for _, status := range api.WorkerMergeStatusByBoardOrder() {
 		if n := counts[status]; n > 0 {
@@ -212,15 +211,6 @@ func inFlightWorkerTasks(tasks []api.WorkerTask) []api.WorkerTask {
 		}
 	}
 	return out
-}
-
-// WorkerJobIDPrefix returns a short job id prefix for roster lines (e.g. 8a3f…).
-func WorkerJobIDPrefix(id string) string {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "????"
-	}
-	return runeclamp.Clamp(id, shortIDBytes)
 }
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.
@@ -479,7 +469,7 @@ func quoteShellSingle(s string) string {
 }
 
 // ScanCoverageQuery returns the host-supplied sqlite3 command over scan_coverage
-// using an authorized database operand from workspace.QuotedOperand and proper
+// using an authorized database operand from recordrelations.QuotedOperand and proper
 // SQL + shell quoting. Returns empty when the operand or identifier is invalid.
 func ScanCoverageQuery(quotedRootOperand, passID string) string {
 	quotedRootOperand = strings.TrimSpace(quotedRootOperand)
@@ -549,7 +539,7 @@ const GitNoneOrientationLine = "Git: none · verify with command"
 const GitNoneEmptyRepoOrientationLine = "Git: none"
 
 // RepoEmptyOrientationLine applies only to measured empty workspaces.
-const RepoEmptyOrientationLine = "Repo: empty · no files yet · skip read scouts"
+const RepoEmptyOrientationLine = "Repo: empty · no files yet · nothing to survey"
 
 // RepoKnownEmpty requires a settled, exhaustive measurement.
 func RepoKnownEmpty(repo api.RepoBrief) bool {

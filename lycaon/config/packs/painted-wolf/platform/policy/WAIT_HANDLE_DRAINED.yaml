@@ -1,0 +1,122 @@
+spec_version: "1.0"
+id: WAIT_HANDLE_DRAINED
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.handle, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.watch_end]
+when: paintedwolf.rejection_code == "WAIT_HANDLE_DRAINED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+message: '{{ paintedwolf.handle }} has ended and has no result left'
+what: The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}.
+cause: '{{ paintedwolf.reason_cause }}'
+why: An ended subscription does not look at its query again.
+fix: '{{ paintedwolf.reason_fix }}'
+instead: Do not wait on {{ paintedwolf.handle }} again
+x-paintedwolf-reasons:
+  fact: paintedwolf.watch_end
+  values: [completed, expired, canceled, authority_lost, definition_changed, relation_removed, budget, sql_error, source_ended, session_stopped, stored_state_unreadable] # codegen:WatchQueryEnd
+  words:
+    completed:
+      cause: 'It told what it was asked for.'
+      fix: 'To wait for it again, run the same query again.'
+    expired:
+      cause: 'The time that --expires gave it is over.'
+      fix: 'If you still need it, subscribe again with a later --expires.'
+    canceled:
+      cause: 'It was stopped. A result that it had not shown by then was dropped.'
+      fix: 'If you still need it, run the query again.'
+    authority_lost:
+      cause: 'This session may no longer read what it watched. A result that it had not shown by then was dropped.'
+      fix: 'Go on without it, and say so if the work depended on it.'
+    definition_changed:
+      cause: 'A table or view that its query reads was defined anew. A result that it had not shown by then was dropped.'
+      fix: 'Check that the query still fits, and run it again.'
+    relation_removed:
+      cause: 'A table or view that its query reads no longer exists. A result that it had not shown by then was dropped.'
+      fix: 'Run a query of records that exist.'
+    budget:
+      cause: 'Looking at its query went over a limit.'
+      fix: 'Run a query that reads fewer records.'
+    sql_error:
+      cause: 'Its query fails on the records as they are.'
+      fix: 'Correct the query, and run it again.'
+    source_ended:
+      cause: 'The command that its query reads had ended, so the query could answer nothing else.'
+      fix: 'Read how the command ended in the rows that the query read.'
+    session_stopped:
+      cause: 'A person stopped this session.'
+      fix: 'If it is still needed, run the query again.'
+    stored_state_unreadable:
+      cause: 'The host could not read its saved state.'
+      fix: 'If you still need it, run the query again.'
+x-paintedwolf-scenarios:
+  - id: completed
+    vars:
+      handle: w_0b6c1f
+      watch_end: completed
+      profile: coordinator
+      tool: command
+  - id: expired
+    vars:
+      handle: w_0b6c1f
+      watch_end: expired
+      profile: coordinator
+      tool: command
+  - id: canceled
+    vars:
+      handle: w_0b6c1f
+      watch_end: canceled
+      profile: coordinator
+      tool: command
+  - id: authority_lost
+    vars:
+      handle: w_0b6c1f
+      watch_end: authority_lost
+      profile: coordinator
+      tool: command
+  - id: definition_changed
+    vars:
+      handle: w_0b6c1f
+      watch_end: definition_changed
+      profile: coordinator
+      tool: command
+  - id: relation_removed
+    vars:
+      handle: w_0b6c1f
+      watch_end: relation_removed
+      profile: coordinator
+      tool: command
+  - id: budget
+    vars:
+      handle: w_0b6c1f
+      watch_end: budget
+      profile: coordinator
+      tool: command
+  - id: sql_error
+    vars:
+      handle: w_0b6c1f
+      watch_end: sql_error
+      profile: coordinator
+      tool: command
+  - id: source_ended
+    vars:
+      handle: w_0b6c1f
+      watch_end: source_ended
+      profile: coordinator
+      tool: command
+  - id: session_stopped
+    vars:
+      handle: w_0b6c1f
+      watch_end: session_stopped
+      profile: coordinator
+      tool: command
+  - id: stored_state_unreadable
+    vars:
+      handle: w_0b6c1f
+      watch_end: stored_state_unreadable
+      profile: coordinator
+      tool: command

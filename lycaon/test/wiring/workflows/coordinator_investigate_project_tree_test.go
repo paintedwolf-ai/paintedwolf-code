@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,7 +30,7 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 			switch stage.Add(1) {
 			case 1:
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID: "r1", Name: "request_tools", Args: map[string]any{"need": "command and verify"},
+					ID: "r1", Name: "request_tools", Args: map[string]any{"need": "command"},
 				}}}
 			case 2:
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{
@@ -41,13 +40,13 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 				}}}
 			case 3:
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID: "v1", Name: "verify", Args: map[string]any{"command": "true"},
+					ID: "v1", Name: "command", Args: map[string]any{"command": "verify"},
 				}}}
 			case 4:
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{
 					ID:   "p1",
-					Name: "update_progress",
-					Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+					Name: "command",
+					Args: wiring.RowsCommand(wiring.PlanItemDone),
 				}}}
 			default:
 				return modelcall.Completion{Content: wiring.MockCoordinatorCloseoutMarkdown(
@@ -57,17 +56,6 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 		},
 	})
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock), wiring.WithDecider(decide.Absent{}))
-	testutil.FailErr(t, "register verify fixture", h.ToolRegistry.Register(
-		"verify",
-		func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-			if tctx.Effects.Out != nil {
-				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-					Command: "true", ExitCode: 0, Verdict: api.SourceVerdictPassed,
-				}
-			}
-			return `{"stages":[{"command":"true","exit_code":0}],"exit_code":0,"outcome":"passed"}`, nil
-		},
-	))
 	h.Start(t)
 
 	ctx := h.OwnerCtx(t, context.Background())
@@ -77,7 +65,7 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 	))
 	testutil.FailErr(t, "write project approvals", os.WriteFile(
 		filepath.Join(dir, settingsoverlay.DirName(), "approvals.yaml"),
-		[]byte("rules:\n  - category: tool\n    pattern: write\n    effect: allow\n  - category: tool\n    pattern: verify\n    effect: allow\n"),
+		[]byte("rules:\n  - category: tool\n    pattern: write\n    effect: allow\n"),
 		0o600,
 	))
 	testutil.FailErr(t, "write project verify command", os.WriteFile(
@@ -166,7 +154,7 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 	if len(state.PendingOverlayIDs) != 0 {
 		t.Fatalf("PendingOverlayIDs = %v want empty", state.PendingOverlayIDs)
 	}
-	if h.Sessions.Manager.Promotion.Allowed(sess.ID, "src/foo.go") {
+	if len(h.Sessions.Manager.Promotion.Conflicts(sess.ID, sess.WorkspacePath, "src/foo.go")) > 0 {
 		t.Fatal("merge reconcile must not open investigate product path without promote conflict")
 	}
 

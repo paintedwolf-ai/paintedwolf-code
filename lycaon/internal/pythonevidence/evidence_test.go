@@ -134,16 +134,10 @@ func TestProductionConstructorsFailClosed(t *testing.T) {
 	if sum.StreamRef == nil || sum.StreamRef.RetentionClaimID == "" {
 		t.Fatalf("expected durable RetainedStreamReference on production store, got %+v", sum)
 	}
-	got, err := prodStore.Get(ctx, ViewerScope{
-		Role:       RoleWorker,
-		SessionID:  "sess-1",
-		CheckoutID: "chk-1",
-		Actor:      "worker-1",
-		View:       "branch-a",
-	}, sum.ArtifactID)
-	testutil.FailErr(t, "prodStore.Get", err)
-	if string(got.Data) != "hello world" {
-		t.Fatalf("unexpected durable stream payload: %q", string(got.Data))
+	got, err := streamPort.LoadScreened(ctx, *sum.StreamRef)
+	testutil.FailErr(t, "read screened stream", err)
+	if string(got) != "hello world" {
+		t.Fatalf("unexpected durable stream payload: %q", got)
 	}
 }
 
@@ -251,10 +245,10 @@ func TestWriteOriginFlushCloseAndHostPublicationCarriedSeparately(t *testing.T) 
 			OperationID:  "op-pub-1",
 			Target:       target,
 			Operation:    "write",
-			BaseRevision: pythondocuments.DocumentRevision{DocumentID: "doc-1", DocumentRevision: "rev-1"},
+			BaseRevision: pythondocuments.DocumentRevision{DocumentID: "doc-1", Version: 1},
 			CommittedRevision: &pythondocuments.DocumentRevision{
-				DocumentID:       "doc-1",
-				DocumentRevision: "rev-2",
+				DocumentID: "doc-1",
+				Version:    2,
 			},
 			BytesWritten:     42,
 			WriteOriginFrame: &pythonruntime.DeclaredFrame{File: "helper.py", Line: 10, Function: "write_patch"},
@@ -322,7 +316,7 @@ func TestDeliveredBytesStrictWitnessRule(t *testing.T) {
 	}, nil, fixedClock())
 
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "README.md"}
-	rev := pythondocuments.DocumentRevision{DocumentID: "doc-readme", DocumentRevision: "rev-1", DiskSHA256: "sha256:111"}
+	rev := pythondocuments.DocumentRevision{DocumentID: "doc-readme", Version: 1, DiskSHA256: "sha256:111"}
 
 	testutil.FailErr(t, "open+close 0 bytes", ledger.RecordDocumentRead(pythondocuments.DocumentReadRecord{
 		ExecutionID: "exec-bytes-1", OperationID: "op-open-close", Target: target, Revision: rev, BytesDeliveredToGuest: 0,
@@ -422,22 +416,31 @@ func TestSecretScreeningBeforePersistence(t *testing.T) {
 	}
 }
 
-func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
-	ctx := context.Background()
+// A kept output that reaches its bound ends at a whole character.
+func TestRetainedArtifactEndsAtACharacter(t *testing.T) {
+	port := &stubRetainedStreamPort{}
 	store := NewTestRetainedArtifactStore(RetainedArtifactConfig{
+		StreamPort: port, MaxArtifactBytes: 8, MaxTotalBytes: 48, MaxArtifacts: 2, Now: fixedClock(),
+	})
+	kept, err := store.Put(t.Context(), PutRequest{
+		SessionID: "session", Actor: "worker", View: "folder", ExecutionID: "run", Producer: ProducerPython, Data: []byte("1234567界 and more"),
+	})
+	testutil.FailErr(t, "keep output", err)
+	if got := string(port.blobs[kept.ArtifactID]); got != "1234567" || !kept.Truncated || kept.ByteLength != int64(len(got)) {
+		t.Fatalf("kept %q as %+v", got, kept)
+	}
+}
+
+func TestRetainedArtifactStoreBoundsAndScreening(t *testing.T) {
+	ctx := t.Context()
+	port := &stubRetainedStreamPort{}
+	store := NewTestRetainedArtifactStore(RetainedArtifactConfig{
+		StreamPort:       port,
 		MaxArtifactBytes: 32,
 		MaxTotalBytes:    48,
 		MaxArtifacts:     2,
 		Now:              fixedClock(),
 	})
-
-	ownerScope := ViewerScope{
-		Role:       RoleWorker,
-		SessionID:  "sess-1",
-		CheckoutID: "chk-1",
-		Actor:      "worker-alpha",
-		View:       "worktree-alpha",
-	}
 
 	raw := []byte("token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3\n" + strings.Repeat("A", 64))
 	sum, err := store.Put(ctx, PutRequest{
@@ -456,31 +459,11 @@ func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
 		t.Fatalf("expected truncated 32-byte redacted artifact, got %+v", sum)
 	}
 
-	// Authorized owner can read.
-	got, err := store.Get(ctx, ownerScope, sum.ArtifactID)
-	testutil.FailErr(t, "Get authorized owner", err)
-	if strings.Contains(string(got.Data), "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
-		t.Fatalf("secret leaked into retained artifact data")
+	if got := port.blobs[sum.ArtifactID]; len(got) != 32 || strings.Contains(string(got), "ghp_Kg5Fii") {
+		t.Fatal("stream contents did not respect screening and truncation")
 	}
 
-	// Negative authorization controls on RetainedArtifactStore.Get:
-	// 1. Unrelated session (even coordinator or read-only).
-	if _, err := store.Get(ctx, ViewerScope{Role: RoleCoordinator, SessionID: "sess-other", CheckoutID: "chk-1", Actor: "coord", View: "main"}, sum.ArtifactID); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("expected ErrAccessDenied for unrelated session coordinator, got %v", err)
-	}
-	if _, err := store.Get(ctx, ViewerScope{Role: RoleReadOnly, SessionID: "sess-other", CheckoutID: "chk-1", Actor: "viewer", View: "worktree-alpha"}, sum.ArtifactID); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("expected ErrAccessDenied for read-only cross-session read, got %v", err)
-	}
-	// 2. Unrelated worker in same session.
-	if _, err := store.Get(ctx, ViewerScope{Role: RoleWorker, SessionID: "sess-1", CheckoutID: "chk-1", Actor: "worker-beta", View: "worktree-beta"}, sum.ArtifactID); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("expected ErrAccessDenied for unrelated worker, got %v", err)
-	}
-	// 3. Incomplete scope (empty SessionID / Actor / View).
-	if _, err := store.Get(ctx, ViewerScope{Role: RoleWorker, SessionID: "sess-1", Actor: "", View: "worktree-alpha"}, sum.ArtifactID); !errors.Is(err, ErrIncompleteScope) {
-		t.Fatalf("expected ErrIncompleteScope for empty actor, got %v", err)
-	}
-
-	// Bounds: second artifact fits, third exceeds MaxArtifacts.
+	// The third artifact displaces the first at the count limit.
 	sum2, err := store.Put(ctx, PutRequest{
 		SessionID:   "sess-1",
 		CheckoutID:  "chk-1",
@@ -493,14 +476,12 @@ func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
 	})
 	testutil.FailErr(t, "Put command artifact", err)
 
-	_, err = store.Put(ctx, PutRequest{
+	third, err := store.Put(ctx, PutRequest{
 		SessionID: "sess-1", Actor: "worker-alpha", View: "worktree-alpha",
 		ExecutionID: "exec-art-1", Producer: ProducerPython, Data: []byte("x"),
 	})
-	if !errors.Is(err, ErrArtifactStoreFull) {
-		t.Fatalf("expected ErrArtifactStoreFull, got %v", err)
-	}
-	if !store.Delete(ctx, sum.ArtifactID) || store.TotalBytes() != sum2.ByteLength {
-		t.Fatalf("expected Delete to reclaim bytes")
+	testutil.FailErr(t, "rotate retained output", err)
+	if len(port.blobs) != 2 || port.blobs[sum.ArtifactID] != nil || int64(len(port.blobs[sum2.ArtifactID])) != sum2.ByteLength || string(port.blobs[third.ArtifactID]) != "x" {
+		t.Fatal("rotation did not retain exactly the two most recent streams")
 	}
 }

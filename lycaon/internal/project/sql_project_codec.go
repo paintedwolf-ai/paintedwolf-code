@@ -51,6 +51,8 @@ func projectFromGetStatsRow(row db.GetProjectWithStatsRow, rootRows []db.Project
 	)
 }
 
+// projectFromStatsFields returns what it could read beside the error of what it
+// could not.
 func projectFromStatsFields(
 	id string,
 	name sql.NullString,
@@ -68,38 +70,32 @@ func projectFromStatsFields(
 	lastActivityRaw interface{},
 	rootRows []db.ProjectRoots,
 ) (*Project, error) {
+	var faults []error
+	check := func(field string, err error) {
+		if err != nil {
+			faults = append(faults, fmt.Errorf("stored %s: %w", field, err))
+		}
+	}
 	lastOpened, err := db.ParseTime(lastOpenedAt)
-	if err != nil {
-		return nil, err
-	}
+	check("last_opened_at", err)
 	created, err := db.ParseTime(createdAt)
-	if err != nil {
-		return nil, err
-	}
+	check("created_at", err)
 	lastActivity, err := parseOptionalActivityAt(lastActivityRaw)
-	if err != nil {
-		return nil, err
-	}
+	check("last activity", err)
 	roots, err := rootsFromRows(rootRows)
-	if err != nil {
-		return nil, err
-	}
+	check("folders", err)
 	isDraft := len(roots) == 1 && roots[0].Kind == RootKindDraft
 	trustEnabled, err := decodeTrustEnabled(trustEnabledRaw)
-	if err != nil {
-		return nil, err
-	}
+	check("trust", err)
 	trustSeen, err := decodeTrustSeen(trustSeenRaw)
-	if err != nil {
-		return nil, err
-	}
+	check("trust", err)
 	var coverAt *time.Time
 	if coverUpdatedAt.Valid && strings.TrimSpace(coverUpdatedAt.String) != "" {
-		t, perr := db.ParseTime(coverUpdatedAt.String)
-		if perr != nil {
-			return nil, perr
+		t, err := db.ParseTime(coverUpdatedAt.String)
+		check("cover_updated_at", err)
+		if err == nil {
+			coverAt = &t
 		}
-		coverAt = &t
 	}
 	return &Project{
 		ID:                 id,
@@ -118,7 +114,7 @@ func projectFromStatsFields(
 		LastActivityAt:     lastActivity,
 		LastOpenedAt:       lastOpened,
 		CreatedAt:          created,
-	}, nil
+	}, errors.Join(faults...)
 }
 
 func parseOptionalActivityAt(raw interface{}) (*time.Time, error) {
@@ -169,10 +165,7 @@ func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id s
 	if err != nil {
 		return nil, err
 	}
-	p, err := projectFromGetStatsRow(row, roots)
-	if err != nil {
-		return nil, err
-	}
+	p, unread := projectFromGetStatsRow(row, roots)
 	outsideID, err := q.GetProjectOutsideRootID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -187,24 +180,27 @@ func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id s
 	p.Outside = outsideRoot(p.ID, outsideID, p.CreatedAt)
 	if promotionRow, promotionErr := q.GetProjectPromotion(ctx, id); promotionErr == nil {
 		p.Promotion, err = promotionFromRow(promotionRow)
-		if err != nil {
-			return nil, err
-		}
+		unread = errors.Join(unread, err)
 		p.Promotion.Outcome = r.outcomes.of(p.Promotion)
 	} else if !errors.Is(promotionErr, sql.ErrNoRows) {
 		return nil, promotionErr
 	}
-	return p, ValidateLifecycle(p)
+	if err := errors.Join(unread, ValidateLifecycle(p)); err != nil {
+		if !allowPartialRemoval {
+			return nil, &UnreadableProjectError{ProjectID: id, Err: err}
+		}
+		p.Fault = err.Error()
+	}
+	return p, nil
 }
 
+// promotionFromRow returns the promotion also when it cannot read its dates.
 func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
-	createdAt, err := db.ParseTime(row.CreatedAt)
+	createdAt, createdErr := db.ParseTime(row.CreatedAt)
+	updatedAt, updatedErr := db.ParseTime(row.UpdatedAt)
+	err := errors.Join(createdErr, updatedErr)
 	if err != nil {
-		return nil, err
-	}
-	updatedAt, err := db.ParseTime(row.UpdatedAt)
-	if err != nil {
-		return nil, err
+		err = fmt.Errorf("stored promotion: %w", err)
 	}
 	return &Promotion{
 		ProjectID:           row.ProjectID,
@@ -222,7 +218,7 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		RecoveryCode:        PromotionRecoveryCode(row.RecoveryCode),
 		CreatedAt:           createdAt,
 		UpdatedAt:           updatedAt,
-	}, nil
+	}, err
 }
 
 func boolToInt64(v bool) int64 {

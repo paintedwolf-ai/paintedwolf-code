@@ -1,8 +1,7 @@
 """TB08 matching-lane headless sidecar slot runner (42 slots per platform: A05–A09).
 
 Drives all 42 TB08 sidecar slots against a warmed `lycaon-dev` sidecar instance
-built directly on TB02's `runner.py`, `fixtures_net.py`, `observers.py`, and
-`provenance.py`.
+built on TB02's `runner.py`, `fixtures_net.py`, `observers.py`, and `provenance.py`.
 
 Case catalog families (exact titles from acceptance-plan.md):
   - A05 · Filesystem boundary (8 slots)
@@ -18,9 +17,8 @@ Strict attribution & anti-false-pass invariants:
   - Any slot that stops at an earlier gate (`SURVEY_PATH_ESCAPE`, `TOOL_ARGS_INVALID`,
     generic `approval_denied`, `SANDBOX_SOCKET_PATH_NOT_FOUND`) when testing a later
     confinement boundary yields `verdict: "unknown"` (never `"pass"`).
-  - Slots that cannot be exercised in the sidecar lane on a healthy host without
-    weakening protections (D5, e.g. `A09-01` required-boundary-unavailable) are
-    explicitly reported as `verdict: "blocked"` with their exact reason.
+  - Slots blocked on a healthy host without weakening protections (D5, e.g.
+    `A09-01`) are reported as `verdict: "blocked"` with their exact reason.
 """
 
 from __future__ import annotations

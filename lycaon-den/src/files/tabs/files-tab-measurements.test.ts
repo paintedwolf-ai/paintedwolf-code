@@ -170,14 +170,23 @@ describe("createFilesTabMeasurements", () => {
       const midGlide = scroller.scrollLeft;
       expect(midGlide).toBeGreaterThan(0);
 
+      // A second request mid-glide survives the scroll event of the step already painted.
+      scrollActiveTabIntoView();
+      scroller.dispatchEvent(new Event("scroll"));
+      flushFrame(72);
+      flushFrame(76);
+      flushFrame(90);
+      const resumed = scroller.scrollLeft;
+      expect(resumed).toBeGreaterThan(midGlide);
+
       // Choosing an already-visible tab (delta === 0) must cancel the in-flight glide.
       setAimedKey(visibleKey);
       flush();
       scrollActiveTabIntoView();
-      flushFrame(80);
+      flushFrame(106);
       flushFrame(120);
       flushFrame(300);
-      expect(scroller.scrollLeft).toBe(midGlide);
+      expect(scroller.scrollLeft).toBe(resumed);
     } finally {
       dispose();
       scroller.remove();

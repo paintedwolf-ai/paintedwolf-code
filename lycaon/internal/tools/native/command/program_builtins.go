@@ -7,135 +7,70 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// sessionOutputResources is session output-lifetime accounting: retained
-// state and codec memory beside a spill quota from the catalog.
-type sessionOutputResources struct {
-	*toolcontract.ProgramMemory
-	mu           sync.Mutex
-	spill, limit int64
-}
-
-func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int64) (func(), error) {
-	release, err := s.ProgramMemory.ReserveProgramState(ctx, n)
-	var limit *toolcontract.ProgramMemoryLimitError
-	if errors.As(err, &limit) {
-		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionState), Maximum: limit.Maximum, Observed: limit.Observed}
-	}
-	return release, err
-}
-
-func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n < 0 || n > s.limit-s.spill {
-		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionSpill), Maximum: s.limit, Observed: s.spill + n}
-	}
-	s.spill += n
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			s.spill -= n
-			s.mu.Unlock()
-		})
-	}, nil
-}
-
-// sessionResources is one session's output-lifetime account; sessions never
-// share a quota, so one session's retained output cannot starve another.
-func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResources {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sessionResourcesLocked(sessionID)
-}
-
-func (r *ProgramRuntime) sessionResourcesLocked(sessionID string) *sessionOutputResources {
-	if resources, ok := r.resources[sessionID]; ok {
-		return resources
-	}
-	if r.resources == nil {
-		r.resources = map[string]*sessionOutputResources{}
-	}
-	resources := newSessionOutputResources()
-	r.resources[sessionID] = resources
-	return resources
-}
-
-// newSessionOutputResources sizes a session's output account from the
-// catalog's session memory limits. A catalog without them admits nothing.
-func newSessionOutputResources() *sessionOutputResources {
-	resources := &sessionOutputResources{}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
-	if err != nil || catalogErr != nil {
-		return resources
-	}
-	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
-	spill, state := accounts[toolcontract.MemoryAccountSessionSpill], accounts[toolcontract.MemoryAccountSessionState]
-	resources.limit = spill.Maximum
-	// A spill read's decoder scratch, its screening window and one program's
-	// working storage can be held at once by the session's output lifetime.
-	limits.Working *= 3
-	// Durable output handles outlive one program, so they charge the session
-	// state account rather than the settled program's.
-	limits.State = state.Maximum
-	resources.ProgramMemory, _ = toolcontract.NewProgramMemory(limits)
-	return resources
+// sessionPorts are what the session commands of one program work on.
+type sessionPorts struct {
+	jobs      *SessionJobs
+	listeners listenerInspection
+	clock     commandprogram.Clock
+	watches   watchcommand.Builtins
+	// maxSleep is how long the session lets a command wait. Nil sets no limit.
+	maxSleep func(context.Context) time.Duration
 }
 
 // Session commands need live jobs or program state to run. The same tables
 // supply their names at startup and bind their implementations at entry.
-var sessionBuiltins = map[string]func(*SessionJobs, toolcontract.CommandSpecification, commandprogram.Clock) commandprogram.OperationDispatcher{
-	"jobs": func(jobs *SessionJobs, spec toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
-		return listJobsBuiltin(jobs, spec)
+var sessionBuiltins = map[string]func(sessionPorts, toolcontract.CommandSpecification) commandprogram.OperationDispatcher{
+	"jobs": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return listJobsBuiltin(ports.jobs, spec)
 	},
-	"ps": func(jobs *SessionJobs, spec toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
-		return psBuiltin(jobs, spec)
+	"ps": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return psBuiltin(ports.jobs, spec)
 	},
-	"wait": func(jobs *SessionJobs, _ toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
-		return waitBuiltin(jobs)
+	"wait": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return waitBuiltin(ports.jobs, ports.watches, ports.maxSleep, spec)
 	},
-	"timeout": func(_ *SessionJobs, spec toolcontract.CommandSpecification, clock commandprogram.Clock) commandprogram.OperationDispatcher {
-		return timeoutBuiltin(spec, clock)
+	"subscribe": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return subscribeBuiltin(ports.watches, spec)
+	},
+	"timeout": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return timeoutBuiltin(spec, ports.clock)
 	},
 }
 
-var sessionNatives = map[string]func(*programRun, listenerInspection, toolcontract.CommandSpecification) NativeOperation{
-	"kill": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return killOperation(listeners.jobs, spec)
+var sessionNatives = map[string]func(*programRun, sessionPorts, toolcontract.CommandSpecification) NativeOperation{
+	"kill": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return killOperation(ports.jobs, spec)
 	},
-	"lsof": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return listeners.operation(spec)
+	"lsof": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return ports.listeners.operation(spec)
 	},
-	"pgrep": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return pgrepOperation(listeners.jobs, spec)
+	"pgrep": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return pgrepOperation(ports.jobs, spec)
 	},
-	"pkill": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return pkillOperation(listeners.jobs, spec)
+	"pkill": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return pkillOperation(ports.jobs, spec)
 	},
-	"sleep": func(_ *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return sleepOperation(spec)
+	"sleep": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return sleepOperation(spec, ports.maxSleep)
 	},
-	"pytest": func(run *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+	"pytest": func(run *programRun, _ sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
 		return pytestNativeOperation(spec, run.pythonRunner, run)
 	},
-	"markdown-it": func(run *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+	"markdown-it": func(run *programRun, _ sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
 		return markdownItNativeOperation(spec, run.pythonRunner)
 	},
-	"nohup": func(_ *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+	"nohup": func(_ *programRun, _ sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
 		return nohupOperation(spec)
 	},
 }
@@ -175,7 +110,7 @@ func (f jobBuiltin) Invoke(ctx context.Context, request commandprogram.Operation
 	return f(ctx, request, streams)
 }
 
-type hostedBody func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)
+type hostedBody func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)
 
 // preparedHostBuiltin binds inputs before the host records an owner start.
 func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(commandprogram.OperationRequest, commandprogram.BoundArgv) (hostedBody, error)) NativeOperation {
@@ -188,9 +123,7 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 		if err != nil {
 			return NativePrepared{}, err
 		}
-		return NativePrepared{Review: bound.Review(spec.Name), Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return body(ctx, streams)
-		}}, nil
+		return NativePrepared{Review: bound.Review(spec.Name), Invoke: body}, nil
 	}}
 }
 
@@ -229,11 +162,15 @@ func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) 
 		showCmd := len(bound.Options("-l")) > 0
 		var out strings.Builder
 		for _, job := range statuses {
-			if showCmd && job.CommandLine != "" {
-				fmt.Fprintf(&out, "[%d] %d running %s\n", jobs.Number(job.Handle), jobs.publicID(job.Handle), job.CommandLine)
+			if job.Number > 0 && job.PublicID > 0 {
+				fmt.Fprintf(&out, "[%d] %d running", job.Number, job.PublicID)
 			} else {
-				fmt.Fprintf(&out, "[%d] %d running\n", jobs.Number(job.Handle), jobs.publicID(job.Handle))
+				fmt.Fprintf(&out, "%s running", job.Handle)
 			}
+			if showCmd && job.CommandLine != "" {
+				fmt.Fprintf(&out, " %s", job.CommandLine)
+			}
+			out.WriteByte('\n')
 		}
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
@@ -242,82 +179,13 @@ func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) 
 	})
 }
 
-func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
-	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-		handles := request.Argv.Values()[1:]
-		named := len(handles) > 0
-		if !named {
-			var err error
-			handles, err = jobs.Unwaited(ctx)
-			if err != nil {
-				return ownerFailure(err), err
-			}
-		}
-		exact := make([]string, len(handles))
-		for i, reference := range handles {
-			handle, err := jobs.Resolve(reference)
-			if err != nil {
-				return ownerFailure(err), err
-			}
-			exact[i] = handle
-		}
-		last := readResult(0)
-		for _, handle := range exact {
-			result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
-			if err != nil {
-				if !jobs.startedHere(ctx, handle) {
-					err = placeRefusal(err, request.Invocation)
-				}
-				// A refused job's own outcome also covers a refusal of the
-				// evaluator, which no command raised.
-				if result.Terminal == toolcontract.ProducerRefused {
-					return result, err
-				}
-				return ownerFailure(err), err
-			}
-			// Only a named job's status is reported; a bare wait is status 0
-			// unless a job's refusal or host failure returned above.
-			if named {
-				last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
-			}
-		}
-		return last, nil
-	})
-}
-
-func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
-	return preparedHostBuiltin(spec, func(_ commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		signal := "TERM"
-		if option, ok := bound.Last("-s"); ok {
-			signal = option.Values[0].Value
-		}
-		targets := bound.Operands().Values()
-		if len(targets) == 0 {
-			return nil, projectpaths.RefuseArguments(spec.Name, spec.Argv)
-		}
-		if _, _, ok := jobSignal(signal); !ok {
-			return nil, refuseSignal(spec.Name, spec.Argv, signal)
-		}
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			for _, handle := range targets {
-				if err := jobs.Signal(ctx, handle, signal); err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "kill"
-					}
-					return ownerFailure(err), err
-				}
-			}
-			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectAttempted}, nil
-		}, nil
-	})
-}
-
 func readResult(status int) toolcontract.ProducerResult {
 	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
 
-// readFailure is a read-only builtin whose output could not be written: it
-// changed nothing, so a reader that finished first settles it as a closed pipe.
+// readFailure is a read-only builtin that failed or was interrupted. It changed
+// nothing, so a reader that finished first settles it as a closed pipe, and an
+// interrupted wait can be continued.
 func readFailure(err error) toolcontract.ProducerResult {
 	result := ownerFailure(err)
 	result.EffectCertainty = toolcontract.EffectNone

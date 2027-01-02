@@ -2,13 +2,16 @@ package workspace_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -33,7 +36,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	branches := t.TempDir()
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, root := createBranch(t, mgr, "job-evict")
-	if !workspace.BranchTreePresent(root) {
+	if present, readErr := workspace.BranchTreePresent(root); readErr != nil || !present {
 		t.Fatal("fresh branch must read as present")
 	}
 
@@ -41,7 +44,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, readErr := workspace.BranchTreePresent(root); readErr != nil || present {
 		t.Fatal("evicted branch must not read as present")
 	}
 	roots, err := workspace.LoadBranchRoots(root)
@@ -65,7 +68,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if !restored || len(layout.Roots) != 1 {
 		t.Fatalf("rebuild restored=%v layout=%+v", restored, layout)
 	}
-	if !workspace.BranchTreePresent(root) {
+	if present, readErr := workspace.BranchTreePresent(root); readErr != nil || !present {
 		t.Fatal("rebuilt branch must read as present")
 	}
 	if _, err := workspace.LoadBranchLayout(root); err != nil {
@@ -73,6 +76,36 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	}
 	if stamp, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(root), "LAST_USED")); err != nil || stamp.ModTime().IsZero() {
 		t.Fatal("rebuild must stamp last use")
+	}
+}
+
+// Everybody who finds a branch without its tree may rebuild it. It is rebuilt once, and
+// whoever waited gets that tree with what has been written to it since.
+func TestACallerThatWaitedForARebuildGetsItsTree(t *testing.T) {
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, root := createBranch(t, mgr, "job-once")
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), filepath.Dir(mgr.BranchBase()), root, nil))
+	const callers = 4
+	var restores atomic.Int32
+	results := make(chan error, callers)
+	rebuild := func() {
+		_, err := mgr.RebuildWorkerWorkspace(t.Context(), root, func(_ context.Context, _ workspace.SandboxLayout, branchRoot string) error {
+			restores.Add(1)
+			return os.WriteFile(filepath.Join(branchRoot, "main.go"), []byte("rebuilt\n"), 0o644)
+		})
+		if err == nil {
+			_, err = os.Stat(filepath.Join(root, "main.go"))
+		}
+		results <- err
+	}
+	for range callers {
+		go rebuild()
+	}
+	for range callers {
+		testutil.FailErr(t, "rebuild", <-results)
+	}
+	if got := restores.Load(); got != 1 {
+		t.Fatalf("the tree was rebuilt %d times", got)
 	}
 }
 
@@ -242,5 +275,32 @@ func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
 	}
 	if !errors.Is(err, workspace.ErrBranchRetained) || called || statErr != nil || !os.SameFile(before, after) {
 		t.Fatalf("replacement after restore: called=%v stat=%v err=%v", called, statErr, err)
+	}
+}
+
+func TestUnreadableTreeRecordPreservesWorkerFiles(t *testing.T) {
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, root := createBranch(t, mgr, "job-damaged-record")
+	file := filepath.Join(root, "unpublished.txt")
+	testutil.FailErr(t, "write edit", os.WriteFile(file, []byte("unsaved"), 0o600))
+	record := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRecord.Name())
+	meta, err := workspace.LoadJobMeta(filepath.Dir(record))
+	testutil.FailErr(t, "read metadata", err)
+	meta.Settled, meta.SnapshotComplete = true, true
+	raw, err := json.Marshal(meta)
+	testutil.FailErr(t, "encode contradictory metadata", err)
+	testutil.FailErr(t, "write contradictory metadata", os.WriteFile(record, raw, 0o600))
+	if present, err := workspace.BranchTreePresent(root); err == nil || present {
+		t.Fatalf("contradictory record gave present=%t, err=%v", present, err)
+	}
+	testutil.FailErr(t, "damage record", os.WriteFile(record, []byte("{"), 0o600))
+	if present, err := workspace.BranchTreePresent(root); err == nil || present {
+		t.Fatalf("damaged record gave present=%t, err=%v", present, err)
+	}
+	if err := workspace.EvictJobTree(t.Context(), filepath.Dir(mgr.BranchBase()), root, nil); err == nil {
+		t.Fatal("evicted a branch with an unreadable record")
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "unsaved" {
+		t.Fatalf("lost edit after damaged record: %q, %v", got, err)
 	}
 }

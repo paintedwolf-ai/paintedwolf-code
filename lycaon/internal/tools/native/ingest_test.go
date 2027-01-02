@@ -9,9 +9,9 @@ import (
 )
 
 func TestExtractionFailureKeepsCompletePathsOutsideBoundedCopy(t *testing.T) {
-	budget := &extractBudget{entries: 500, bytes: 500}
+	budget := &extractBudget{}
 	for i := 0; i < 500; i++ {
-		budget.out = append(budget.out, extractEntryResult{Path: strings.Repeat("p", 80) + string(rune('a'+i))})
+		budget.addMade(strings.Repeat("p", 80)+string(rune('a'+i)), "", 1, false)
 	}
 	cause := &toolrejection.ToolReject{Code: policycode.ExtractEntryLimit, Data: map[string]any{"max_entries": 500}}
 	err := extractionFailure(cause, "archive.zip", "output", budget)

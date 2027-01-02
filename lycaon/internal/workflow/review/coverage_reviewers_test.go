@@ -10,9 +10,9 @@ import (
 )
 
 func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
-	mgr, run, _ := reviewAssignmentFixture(t)
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	task := &api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: "judge", AgentType: "auditor"}
-	testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, task))
+	bindReview(t, mgr, database, run, task)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), task)
 	testutil.FailErr(t, "load independent assignment", err)
 	assignment := binding.Subject
@@ -22,6 +22,11 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 		t.Fatalf("missing structured repair: %v", err)
 	}
 	review := &api.CoverageReview{Revision: assignment.Facts.Revision, Assessments: []api.CoverageAssessment{}}
+	unknown := &api.CoverageReview{Revision: assignment.Facts.Revision, Assessments: []api.CoverageAssessment{{ID: "other"}}}
+	rejected = toolrejection.AsToolReject(mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, unknown))
+	if rejected == nil || rejected.Data["assignment"] == "" {
+		t.Fatalf("a review of other facts was refused without the assigned ones: %+v", rejected)
+	}
 	testutil.FailErr(t, "accept current worker assessment", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
 	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "changed", Status: api.CodeScanStatusComplete, Warnings: []api.ScanWarning{{Kind: "file_partial_semantics", File: "service/main.go"}}}}}
 	testutil.FailErr(t, "retain historical assessment after scope changes", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
@@ -30,10 +35,33 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 	testutil.FailErr(t, "leave ordinary worker unconstrained", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, nil))
 }
 
+// A defect in one assessment's own members names that member and does not send the
+// whole assignment again.
+func TestCoverageMemberDefectIsRefusedWithoutTheAssignment(t *testing.T) {
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
+	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "scan", Status: api.CodeScanStatusComplete, Warnings: []api.ScanWarning{{Kind: "file_partial_semantics", File: "service/main.go"}}}}}
+	task := &api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: "judge", AgentType: "auditor"}
+	bindReview(t, mgr, database, run, task)
+	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), task)
+	testutil.FailErr(t, "load assignment", err)
+	facts := binding.Subject.Facts
+	if len(facts.Gaps) == 0 {
+		t.Fatalf("the fixture assigns no gap: %+v", facts)
+	}
+	review := &api.CoverageReview{Revision: facts.Revision}
+	for _, gap := range facts.Gaps {
+		review.Assessments = append(review.Assessments, api.CoverageAssessment{ID: gap.ID, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1", Line: 3}}})
+	}
+	rejected := toolrejection.AsToolReject(mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
+	if rejected == nil || rejected.Code != policycode.CompleteLegCoverageInvalid || rejected.Data["detail"] == "" || rejected.Data["assignment"] != "" {
+		t.Fatalf("rejection = %+v, want the named defects alone", rejected)
+	}
+}
+
 func TestCompletedReviewerGapDoesNotInvalidateAssessment(t *testing.T) {
-	mgr, run, manifest := reviewAssignmentFixture(t)
+	mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 	task := api.WorkerTask{ID: "review-with-gap", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "bind reviewer", mgr.Assignments.Bind(t.Context(), run, &task))
+	bindReview(t, mgr, database, run, &task)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
 	testutil.FailErr(t, "read sealed subject", err)
 	review := api.CoverageReview{Revision: binding.Subject.Facts.Revision, Assessments: []api.CoverageAssessment{}}

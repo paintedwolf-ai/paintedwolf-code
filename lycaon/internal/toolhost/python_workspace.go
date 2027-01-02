@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,7 +22,7 @@ import (
 
 // buildPythonRoots constructs HostRootConfigs and host-spelled RootSpecs from
 // the caller's immutable PythonLayout.
-func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, layout projectpaths.PythonLayout) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
+func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, layout projectpaths.PythonLayout, protected *pythonProtectedPaths) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
 	roots := make([]pythondocuments.HostRootConfig, 0, len(layout.Usable))
 	specs := make([]pythondocuments.RootSpec, 0, len(layout.Usable))
 	for _, entry := range layout.Usable {
@@ -35,7 +34,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			ReadOnly: entry.ReadOnly,
 		}
 		if entry.Kind == projectpaths.PythonMountProject {
-			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg)
+			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg, protected)
 		}
 		var materialize func(context.Context, string) error
 		if entry.Kind == projectpaths.PythonMountOutput {
@@ -73,6 +72,9 @@ func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) f
 		var refused *toolrejection.ToolReject
 		if errors.As(err, &refused) {
 			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
+		}
+		if lost, ok := sourcerelations.IsVersionNotRetained(err); ok {
+			lost.Report(tc)
 		}
 		return err
 	}
@@ -112,7 +114,7 @@ func pythonUsableFolderVars(layout projectpaths.PythonLayout) []string {
 }
 
 // bindPythonRootPolicy applies the same profile and project boundary as Command.
-func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, config pythondocuments.HostRootConfig) pythondocuments.HostRootConfig {
+func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, config pythondocuments.HostRootConfig, protected *pythonProtectedPaths) pythondocuments.HostRootConfig {
 	root := config.Dir
 	profile := tc.ProfileID()
 	canonicalRoot := fspath.CanonicalPath(root)
@@ -122,10 +124,10 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		scopeRoot = branchRoot
 		scopePrefix, _ = filepath.Rel(branchRoot, root)
 	}
-	var readFilter sandbox.ReadFilter
+	var readScope sandbox.CompiledReadScope
 	var filterErr error
 	if boundary != nil {
-		readFilter, filterErr = boundary.CompileReadFilter(authorityCtx, scopeRoot, profile)
+		readScope, filterErr = boundary.CompileReadScope(authorityCtx, scopeRoot, profile)
 	}
 	// Runtime settlement may outlive the guest context. Keep the call's frozen
 	// profile, document policy and turn scope when publishing its staged changes.
@@ -135,7 +137,20 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 			return boundary.AssertReadGlobs(authorityCtx, filepath.ToSlash(filepath.Join(scopePrefix, rel)), profile)
 		}
 	}
-	config.AdmitPath = func(ctx context.Context, rel string, write, directory bool) error {
+	config.AdmitText = func(rel string) error {
+		// ReviewRead answers for the file when it opens, and can ask.
+		if tc.Files.FileReadReview != nil {
+			return nil
+		}
+		err := projectpaths.AdmitRuledRead(tc, filepath.Join(root, filepath.FromSlash(rel)))
+		var ruled *projectpaths.PathRuleError
+		if errors.As(err, &ruled) {
+			projectpaths.RecordLeftOut(tc.Effects.Out, ruled)
+		}
+		return err
+	}
+	config.AdmitPath = func(ctx context.Context, rel string, use pythondocuments.PathUse, directory bool) error {
+		write := use == pythondocuments.PathWrite
 		if filterErr != nil {
 			return filterErr
 		}
@@ -151,10 +166,8 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		if err != nil || !filepath.IsLocal(rootRel) || fspath.CanonicalPath(root) != canonicalRoot {
 			return fs.ErrPermission
 		}
-		for _, protected := range portablepython.DefaultProtectedPaths() {
-			if confine.PathAtOrUnder(canonical, filepath.Join(canonicalRoot, filepath.FromSlash(protected))) {
-				return fs.ErrPermission
-			}
+		if !protected.admits(canonicalRoot, rel, canonical, use, directory) {
+			return fs.ErrPermission
 		}
 		if confine.ControlPlanePathDenied(canonical, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
 			return fs.ErrPermission
@@ -169,13 +182,10 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 					return err
 				}
 			}
-			if confine.ClassifyBlockedWrite(canonical).Kind != confine.WriteSubjectOrdinary {
-				return fs.ErrPermission
-			}
 			if _, err := projectpaths.ResolveWrite(authorityCtx, boundary, tc, canonical); err != nil {
 				return err
 			}
-		} else if readFilter != nil && !readFilter(scopeRel, directory) {
+		} else if readScope.Profile != nil && !readScope.Profile(scopeRel, directory) {
 			return fs.ErrPermission
 		}
 		return tc.CheckPathPolicy(authorityCtx, canonical, write)

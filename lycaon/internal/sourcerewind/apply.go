@@ -181,7 +181,7 @@ func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (so
 			Op: op, Origin: api.SourceChangeOriginUser, PersonID: o.PersonID, OperationID: operationID,
 			BatchID: o.AttemptID, Cause: cause, ChangeClass: changeClass, Before: before.Content, After: after.Content,
 			BeforeSHA256: before.SHA256, AfterSHA256: after.SHA256},
-		Change: sourcefeed.Change{ProjectID: o.ProjectID, WorkspaceID: o.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject,
+		Change: sourcefeed.Change{ProjectID: o.ProjectID, WorkspaceID: o.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject, BranchID: after.BranchID,
 			RootID: after.RootID, Path: after.Path, Op: op, Origin: api.SourceChangeOriginUser,
 			AfterSHA256: after.SHA256, AbsPath: filepath.Join(f.RootPath, filepath.FromSlash(after.Path))}, Target: loc,
 		BeforeEntryKind: beforeKind,

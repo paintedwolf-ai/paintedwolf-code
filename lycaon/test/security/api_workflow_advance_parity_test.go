@@ -10,21 +10,25 @@ import (
 	"strings"
 	"testing"
 
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/workflow"
-	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func TestAdvanceToolAndHTTPParity(t *testing.T) {
+func TestAdvanceRowAndHTTPParity(t *testing.T) {
 	parity := newAdvanceParityRig(t)
 
 	t.Run("happy path returns matching run state", func(t *testing.T) {
@@ -34,25 +38,22 @@ func TestAdvanceToolAndHTTPParity(t *testing.T) {
 		parity.seedReady(t, toolRun.ID)
 
 		httpStatus, httpRunOut, httpErr := parity.advanceHTTP(t, httpRun.ID)
-		toolStatus, toolResult, toolRunOut := parity.advanceTool(t, parity.toolSession.ID)
+		rowRunOut, rowErr := parity.advanceRow(t)
 
-		if httpStatus != http.StatusOK {
+		if httpStatus != http.StatusOK || httpRunOut == nil {
 			t.Fatalf("http advance status = %d body = %+v", httpStatus, httpErr)
 		}
-		if toolStatus != advanceToolStatusOK {
-			t.Fatalf("tool advance status = %v result = %+v", toolStatus, toolResult)
+		if rowErr != nil || rowRunOut == nil {
+			t.Fatalf("row advance: run %v, error %v", rowRunOut, rowErr)
 		}
-		if httpRunOut == nil || toolRunOut == nil {
-			t.Fatalf("expected runs on both surfaces, got http=%v tool=%v", httpRunOut, toolRunOut)
+		if httpRunOut.CurrentPhase != rowRunOut.CurrentPhase {
+			t.Fatalf("phase divergence: http=%q row=%q", httpRunOut.CurrentPhase, rowRunOut.CurrentPhase)
 		}
-		if httpRunOut.CurrentPhase != toolRunOut.CurrentPhase {
-			t.Fatalf("phase divergence: http=%q tool=%q", httpRunOut.CurrentPhase, toolRunOut.CurrentPhase)
+		if httpRunOut.WorkflowID != rowRunOut.WorkflowID {
+			t.Fatalf("workflow id divergence: http=%q row=%q", httpRunOut.WorkflowID, rowRunOut.WorkflowID)
 		}
-		if httpRunOut.WorkflowID != toolRunOut.WorkflowID {
-			t.Fatalf("workflow id divergence: http=%q tool=%q", httpRunOut.WorkflowID, toolRunOut.WorkflowID)
-		}
-		if httpRunOut.Status != toolRunOut.Status {
-			t.Fatalf("status divergence: http=%q tool=%q", httpRunOut.Status, toolRunOut.Status)
+		if httpRunOut.Status != rowRunOut.Status {
+			t.Fatalf("status divergence: http=%q row=%q", httpRunOut.Status, rowRunOut.Status)
 		}
 	})
 
@@ -64,42 +65,20 @@ func TestAdvanceToolAndHTTPParity(t *testing.T) {
 
 		// With ready unseeded, the var_truthy:ready gate stays unmet for both.
 		httpStatus, _, httpErr := parity.advanceHTTP(t, httpRun.ID)
-		toolStatus, toolResult, _ := parity.advanceTool(t, parity.toolSession.ID)
+		_, rowErr := parity.advanceRow(t)
 
-		if httpStatus != http.StatusConflict {
-			t.Fatalf("http status = %d want 409", httpStatus)
+		if httpStatus != http.StatusConflict || httpErr.Code != "phase_gate_unmet" {
+			t.Fatalf("http status = %d code = %q, want 409 phase_gate_unmet", httpStatus, httpErr.Code)
 		}
-		if toolStatus != advanceToolStatusErr {
-			t.Fatalf("tool status = %v want err", toolStatus)
-		}
-		if httpErr.Code != "phase_gate_unmet" {
-			t.Fatalf("http code = %q", httpErr.Code)
-		}
-		if toolResult.Error != "phase_gate_unmet" {
-			t.Fatalf("tool error code = %q", toolResult.Error)
-		}
-
-		httpPhase, _ := httpErr.Details["phase"].(string)
-		if httpPhase != toolResult.Phase {
-			t.Fatalf("phase divergence: http=%q tool=%q", httpPhase, toolResult.Phase)
-		}
-		if httpPhase == "" {
-			t.Fatal("http body missing phase detail")
-		}
-		httpFailedGate, _ := httpErr.Details["failed_gate"].(string)
-		if httpFailedGate != toolResult.FailedGate {
-			t.Fatalf("failed_gate divergence: http=%q tool=%q", httpFailedGate, toolResult.FailedGate)
-		}
-		httpReason, _ := httpErr.Details["reason"].(string)
-		if httpReason != toolResult.Reason {
-			t.Fatalf("reason divergence: http=%q tool=%q", httpReason, toolResult.Reason)
+		row := workflowrowstest.RequireRefusal(t, rowErr, policycode.WorkflowTransitionNotArmed).Data
+		phase, _ := httpErr.Details["phase"].(string)
+		if phase == "" || phase != row["phase"] {
+			t.Fatalf("phase divergence: http=%q row=%q", phase, row["phase"])
 		}
 		httpLeaves := stringSliceDetail(httpErr.Details["failed_leaves"])
-		if !equalStringSlices(httpLeaves, toolResult.FailedLeaves) {
-			t.Fatalf("failed_leaves divergence: http=%v tool=%v", httpLeaves, toolResult.FailedLeaves)
-		}
-		if len(toolResult.FailedLeaves) == 0 {
-			t.Fatal("expected at least one failed leaf in tool result")
+		rowLeaves, _ := row["failed_leaves"].([]string)
+		if len(rowLeaves) == 0 || !slices.Equal(httpLeaves, rowLeaves) {
+			t.Fatalf("failed_leaves divergence: http=%v row=%v", httpLeaves, rowLeaves)
 		}
 	})
 
@@ -117,27 +96,16 @@ func TestAdvanceToolAndHTTPParity(t *testing.T) {
 		}
 		// No catalog run is started.
 		httpStatus, _, httpErr := parity.advanceUnknownRunHTTP(t, "nonexistent-run-id")
-		toolStatus, _, toolBareErr := parity.advanceToolRaw(t, parity.toolSession.ID)
+		_, rowErr := parity.advanceRow(t)
 
-		if httpStatus < 400 {
-			t.Fatalf("http status = %d want >=400", httpStatus)
+		if httpStatus < 400 || httpErr.Code == "" {
+			t.Fatalf("http status = %d code = %q, want a refusal", httpStatus, httpErr.Code)
 		}
-		if toolStatus == advanceToolStatusOK {
-			t.Fatal("tool should reject with no active run")
-		}
-		if httpErr.Code == "" {
-			t.Fatal("http error code missing")
-		}
-		if toolBareErr == nil {
-			t.Fatal("tool should return error for no active run")
-		}
-		if !strings.Contains(toolBareErr.Error(), "active") {
-			t.Fatalf("tool error %q should mention no active run", toolBareErr.Error())
-		}
+		workflowrowstest.RequireRefusal(t, rowErr, policycode.WorkflowTransitionInactive)
 	})
 
 	t.Run("gate-unmet HTTP path queues KickGateBlocked nudge", func(t *testing.T) {
-		// HTTP advance queues feedback; tool advance returns the gate details directly.
+		// HTTP advance queues feedback; a row gets the gate details directly.
 		parity := newAdvanceParityRig(t)
 		httpRun := parity.startRunHTTP(t, "parity-coord", "1.0.0")
 		// A startup turn already in flight ignores the held lane and would take the kick.
@@ -165,26 +133,17 @@ func TestAdvanceToolAndHTTPParity(t *testing.T) {
 
 // --- helpers -----------------------------------------------------------------
 
-type advanceToolStatus int
-
-const (
-	advanceToolStatusOK advanceToolStatus = iota
-	advanceToolStatusErr
-)
-
 type advanceParityRig struct {
 	srv          *api.Server
 	wfMgr        *workflow.RunManager
 	blueprintMgr *blueprint.Manager
 	sessionMgr   *session.Host
-	registry     *tools.DefaultRegistry
+	database     db.Handle
 	httpSession  wire.Session
 	toolSession  wire.Session
-	httpProject  string
-	toolProject  string
 }
 
-// The fixture uses coordinator advance so both HTTP and tool entry points are available.
+// The fixture uses coordinator advance so both entry points are available.
 const parityCoordWorkflowYAML = `id: parity-coord
 version: 1.0.0
 trigger: /parity-coord
@@ -231,11 +190,9 @@ func newAdvanceParityRig(t *testing.T) *advanceParityRig {
 		wfMgr:        h.Workflows.Manager,
 		blueprintMgr: h.Workflows.Blueprints,
 		sessionMgr:   h.Sessions.Manager,
-		registry:     h.ToolRegistry,
+		database:     h.DB,
 		httpSession:  httpSession,
 		toolSession:  toolSession,
-		httpProject:  httpSession.WorkspacePath,
-		toolProject:  toolSession.WorkspacePath,
 	}
 }
 
@@ -291,39 +248,19 @@ func (p *advanceParityRig) advanceHTTPBody(t *testing.T, runID string, body *str
 	return w.Code, nil, DecodeAPIError(t, w)
 }
 
-func (p *advanceParityRig) advanceTool(t *testing.T, sessionID string) (advanceToolStatus, workflowphases.AdvanceToolResult, *wire.WorkflowRun) {
+// advanceRow leaves the phase as the coordinator does, with a phase_exits row.
+func (p *advanceParityRig) advanceRow(t *testing.T) (*wire.WorkflowRun, error) {
 	t.Helper()
-	out, err := p.registry.Run(context.Background(), "workflow_advance", map[string]any{}, SecurityToolContext(sessionID, p.toolProject, "coordinator"))
+	active, err := p.wfMgr.Store.Runs.ActiveBySession(t.Context(), p.toolSession.ID)
+	testutil.FailErr(t, "find the run", err)
+	_, err = workflowrowstest.New(t, p.database, p.wfMgr).Insert(t.Context(), p.toolSession.ID, runrows.LeavePhase, map[string]any{})
 	if err != nil {
-		// Gate failures use the structured result error.
-		t.Fatalf("tool advance returned bare error: %v", err)
+		return nil, err
 	}
-	var result workflowphases.AdvanceToolResult
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		t.Fatalf("decode tool result: %v body = %s", err, out)
-	}
-	status := advanceToolStatusOK
-	if result.Error != "" {
-		status = advanceToolStatusErr
-	}
-	return status, result, result.Run
-}
-
-func (p *advanceParityRig) advanceToolRaw(t *testing.T, sessionID string) (advanceToolStatus, workflowphases.AdvanceToolResult, error) {
-	t.Helper()
-	out, err := p.registry.Run(context.Background(), "workflow_advance", map[string]any{}, SecurityToolContext(sessionID, p.toolProject, "coordinator"))
-	if err != nil {
-		return advanceToolStatusErr, workflowphases.AdvanceToolResult{}, err
-	}
-	var result workflowphases.AdvanceToolResult
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		t.Fatalf("decode tool result: %v body = %s", err, out)
-	}
-	status := advanceToolStatusOK
-	if result.Error != "" {
-		status = advanceToolStatusErr
-	}
-	return status, result, nil
+	// The exit may have ended the run, so it is read by its ID.
+	run, err := p.wfMgr.Store.Runs.Get(t.Context(), active.ID)
+	testutil.FailErr(t, "read the run", err)
+	return run, nil
 }
 
 // seedReady satisfies the parity-coord gate (var_truthy:ready) for a run.
@@ -350,16 +287,4 @@ func stringSliceDetail(v any) []string {
 		out = append(out, s)
 	}
 	return out
-}
-
-func equalStringSlices(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

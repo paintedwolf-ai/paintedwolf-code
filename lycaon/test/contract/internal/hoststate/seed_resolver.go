@@ -69,6 +69,11 @@ type WorkerSeed struct {
 	TempState                TempState
 	MCPState                 MCPState
 	PythonHostClass          PythonHostClass
+	// HoldsReview marks a worker that the host has given a review.
+	HoldsReview bool
+	// FolderDatabaseUnlisted marks a worker whose folders have no database that
+	// it can open, so that it reads no scan.
+	FolderDatabaseUnlisted bool
 }
 
 var (

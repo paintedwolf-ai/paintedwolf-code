@@ -25,7 +25,7 @@ x-paintedwolf-scenarios:
       path: internal/huge.go
       profile: implement
       size: 5242880
-      tool: edit
+      tool: write
   - id: without_command
     vars:
       admitted_stream_edit_forms: []
@@ -34,4 +34,4 @@ x-paintedwolf-scenarios:
       path: internal/huge.go
       profile: implement
       size: 5242880
-      tool: edit
+      tool: write

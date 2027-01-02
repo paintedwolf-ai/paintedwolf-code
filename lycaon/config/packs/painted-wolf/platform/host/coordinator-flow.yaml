@@ -29,19 +29,13 @@ rules:
       cases: { vet: observe_investigate }
       default: implement_overlay_promote
 
-  # A delivered worker's result needs the coordinator's call before new work,
-  # except inside a manifest-bound workflow phase whose surface already owns adjudication.
+  # Beside running workers a delivered result is reviewed read-only, except
+  # inside a manifest-bound workflow phase whose surface owns adjudication.
   - when: { workers_delivered: ">0", workers_in_flight: ">0", manifest_bound_surface: absent }
     surface:
       dispatch_on: posture
       cases: { vet: observe_investigate }
       default: implement_overlay_review
-
-  - when: { workers_delivered: ">0", manifest_bound_surface: absent }
-    surface:
-      dispatch_on: posture
-      cases: { vet: observe_investigate }
-      default: implement_overlay_promote
 
   # The host owns the phase's pending work; the person's turns get an answer
   # until it settles, whatever surface the phase declares. Host-opened turns
@@ -58,7 +52,7 @@ rules:
 
   # An orchestrate-mode request keeps the dispatch surface until its batch is out:
   # a refused or corrected dispatch is a later call of the same request, and
-  # pulling `task` from under it would strand the batch.
+  # taking worker starts away from it would strand the batch.
   - when: { workflow_declared_mode: orchestrate, workers_in_flight: 0, batch_ready_for_synthesis: false }
     surface: implement_dispatch
 
@@ -79,6 +73,12 @@ rules:
 
   - when: { workers_in_flight: ">0" }
     surface: implement_park
+
+  # Nothing runs and no result holds changes to land: the coordinator
+  # acknowledges what was delivered and works directly, whichever agent
+  # delivered it.
+  - when: { workers_delivered: ">0" }
+    surface: *investigate
 
   - when: { wrapup_gates_loaded: true, open_repair_since_user_intent: true }
     surface: *investigate

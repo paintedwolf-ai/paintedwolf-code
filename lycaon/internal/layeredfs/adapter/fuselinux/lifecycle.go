@@ -75,39 +75,28 @@ func (a *Adapter) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 	}, nil
 }
 
-// CheckpointBarrier coordinates writer quiescence, client file/mapping flush, FUSE server request
-// drain + mutation gating, and final Core.BeginCheckpointBarrier freeze in strict order.
-func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
-	receipt := adapter.BarrierReceipt{ViewID: viewID, AdapterID: adapter.AdapterFUSELinux}
+// CheckpointBarrier holds the view as it is at one moment: every request that reached its server is done,
+// and every later one waits until release. Programs may go on running. What the kernel has not sent yet,
+// such as a write to a shared mapping, follows at the latest when the program unmaps it.
+// The files are synced first, because a sync would wait for the held requests.
+func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (layeredfs.BarrierToken, func() error, error) {
+	fail := func(reason adapter.ReasonCode, err error) (layeredfs.BarrierToken, func() error, error) {
+		return layeredfs.BarrierToken{}, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: reason, Diagnostic: err.Error(), Cause: err}
+	}
 	if err := ctx.Err(); err != nil {
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: adapter.ReasonContextCanceled, Diagnostic: err.Error(), Cause: err}
+		return fail(adapter.ReasonContextCanceled, err)
 	}
 	a.mu.RLock()
 	st, ok := a.views[viewID]
 	a.mu.RUnlock()
 	if !ok || st == nil || st.releasing.Load() {
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
+		return fail(adapter.ReasonViewNotFound, errors.New(viewID))
 	}
 	for rootID, m := range st.mounts {
 		if err := verifyMountAndServerForBarrier(st, viewID, rootID, m, "checkpoint_barrier"); err != nil {
-			return receipt, nil, err
+			return layeredfs.BarrierToken{}, nil, err
 		}
 	}
-	if st.quiesceHook == nil {
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: adapter.ReasonBarrierFailed, Diagnostic: "checkpoint barrier requires QuiesceHook to establish WritersQuiesced"}
-	}
-	if err := st.quiesceHook(ctx, viewID); err != nil {
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
-	}
-	receipt.WritersQuiesced = true
-	if st.flushHook == nil {
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: adapter.ReasonBarrierFailed, Diagnostic: "checkpoint barrier requires FlushClientHook to establish WritableMappingsFlushed"}
-	}
-	if err := st.flushHook(ctx, viewID); err != nil {
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
-	}
-	receipt.WritableMappingsFlushed = true
-
 	var gateReleases []func()
 	releaseGates := func() {
 		for i := len(gateReleases) - 1; i >= 0; i-- {
@@ -119,29 +108,25 @@ func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		fSync, dSync, err := a.syncMountedRootFiles(ctx, st, rootID, m)
 		if err != nil {
 			releaseGates()
-			return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
+			return fail(classifyBarrierError(err), err)
 		}
 		totalFiles += fSync
 		totalDirs += dSync
 		relGate, gErr := m.server.BeginBarrierDrain(ctx, viewID)
 		if gErr != nil {
 			releaseGates()
-			return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: classifyBarrierError(gErr), Diagnostic: gErr.Error(), Cause: gErr}
+			return fail(classifyBarrierError(gErr), gErr)
 		}
 		gateReleases = append(gateReleases, relGate)
 	}
 	st.flushStatsMu.Lock()
 	st.lastFilesSynced, st.lastDirsSynced = totalFiles, totalDirs
 	st.flushStatsMu.Unlock()
-	receipt.OperationsDrained = true
-	receipt.DirtyDataFlushed = true
-
 	token, err := st.core.BeginCheckpointBarrier(ctx)
 	if err != nil {
 		releaseGates()
-		return receipt, nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "checkpoint_barrier", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
+		return fail(classifyBarrierError(err), err)
 	}
-	receipt.Token = token
 	var released atomic.Bool
 	var releaseErr error
 	releaseFn := func() error {
@@ -151,7 +136,7 @@ func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		}
 		return releaseErr
 	}
-	return receipt, releaseFn, nil
+	return token, releaseFn, nil
 }
 
 // Release revokes private-git bindings, unmounts each root while retaining view state on failure,

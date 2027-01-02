@@ -126,19 +126,12 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 			return nil, false, err
 		}
 		batch[i] = &agentAcceptance{input: in, document: d, project: p}
-		var digest string
-		err = s.store.db.QueryRowContext(ctx, `SELECT input_digest FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, d.ID, in.OperationID).Scan(&digest)
-		if err == nil {
-			inputDigest, err := agentInputDigest(in)
-			if err != nil {
-				return nil, false, err
-			}
-			if digest != inputDigest {
-				return nil, false, ErrOperationConflict
-			}
-			replays++
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		accepted, err := s.acceptedAgentEdit(ctx, d, in)
+		if err != nil {
 			return nil, false, err
+		}
+		if accepted {
+			replays++
 		}
 	}
 	if replays > 0 {
@@ -152,7 +145,7 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 			return nil, false, err
 		}
 		if item.input.ReviewedRevision != 0 && item.input.ReviewedRevision != item.document.Revision {
-			return nil, false, ErrRevisionConflict
+			return nil, false, revisionConflict(item.document, item.input.ReviewedRevision)
 		}
 		plan, err := s.planAgentEdit(ctx, item.document, item.input)
 		if err != nil {
@@ -195,14 +188,18 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 			return err
 		}
 	}
-	if d.Dirty && !d.Diverged {
-		in := item.input
-		mutation, err := s.prepareSaveMutation(ctx, d, in.OperationID, saveActor{Origin: api.SourceChangeOriginAgent,
-			SessionID: strings.TrimSpace(in.SessionID), Turn: in.Turn, ToolCallID: strings.TrimSpace(in.ToolCallID), ToolName: strings.TrimSpace(in.ToolName)})
+	in := item.input
+	if !d.Diverged && (!d.IsItsFile() || in.Encoding != "") {
+		mutation, err := s.prepareMutation(ctx, d, in.OperationID, saveActor{Origin: api.SourceChangeOriginAgent,
+			SessionID: strings.TrimSpace(in.SessionID), Turn: in.Turn, ToolCallID: strings.TrimSpace(in.ToolCallID), ToolName: strings.TrimSpace(in.ToolName)},
+			func(before []byte) (fileText, error) { return s.agentFileText(ctx, d, d.Draft, in, before) })
 		if err != nil {
 			return err
 		}
-		item.mutation = mutation
+		// The same text can still be another file: its encoding or line endings.
+		if !d.IsItsFile() || mutation.AfterSHA256 != d.BaseSHA256 {
+			item.mutation = mutation
+		}
 	}
 	return nil
 }
@@ -231,15 +228,25 @@ func (b agentBatchPlanner) commitAgentAcceptance(ctx context.Context, tx *sql.Tx
 func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *agentAcceptance) *AgentEditResult {
 	s := b.s
 	d := item.document
-	result := &AgentEditResult{Document: s.withParticipants(ctx, d), Saved: !d.Dirty && !d.Diverged, HeldVersionID: d.HeldAgentVersionID}
+	result := &AgentEditResult{
+		Document:          s.withParticipants(ctx, d),
+		Saved:             d.IsItsFile(),
+		HeldVersionID:     d.HeldAgentVersionID,
+		CommittedRevision: d.Revision,
+	}
 	if item.mutation == nil {
+		if result.Saved {
+			result.CommittedSHA256 = d.BaseSHA256
+		}
 		return result
 	}
 	saved, err := s.finishMutation(ctx, item.project, d, item.mutation)
 	if err == nil {
 		result.Document, result.Saved = saved, true
+		result.CommittedSHA256 = item.mutation.AfterSHA256
 		return result
 	}
+	result.Saved = false
 	current, getErr := s.store.Get(ctx, d.ID)
 	if getErr != nil {
 		result.PublicationError = errors.Join(err, getErr)

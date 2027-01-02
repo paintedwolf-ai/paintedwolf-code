@@ -18,6 +18,7 @@ import (
 
 func expectedSandboxPostInvokeCodes() []string {
 	codes := []string{
+		policycode.CommandOutputLeftOpen.String(),
 		policycode.CommandSettledProcesses.String(),
 		policycode.GitSshTransportDenied.String(),
 		policycode.GitSshTransportDialFailed.String(),
@@ -25,6 +26,8 @@ func expectedSandboxPostInvokeCodes() []string {
 		policycode.GitSshTransportSetupFailed.String(),
 		policycode.RemotePackageExecutionDestinationDenied.String(),
 		policycode.SandboxBoundaryRefused.String(),
+		policycode.SandboxRefusedProgramFailed.String(),
+		policycode.SandboxRefusedProgramStopped.String(),
 		policycode.SshAgentIdentitiesRequested.String(),
 		policycode.SshAgentUnavailable.String(),
 		policycode.SshHostKeyChanged.String(),
@@ -39,8 +42,6 @@ func expectedSandboxPostInvokeCodes() []string {
 func expectedPeerSharedCodes() []string {
 	codes := []string{
 		policycode.DoomLoopRepeat.String(),
-		policycode.FindPathNotFound.String(),
-		policycode.GrepPathNotFound.String(),
 		policycode.ReadPathNotFound.String(),
 		policycode.SurveyPathEscape.String(),
 	}
@@ -102,8 +103,6 @@ func TestDeclaredFamilyParity(t *testing.T) {
 	}
 
 	wantPathNotFound := []string{
-		policycode.FindPathNotFound.String(),
-		policycode.GrepPathNotFound.String(),
 		policycode.ReadPathNotFound.String(),
 	}
 	slices.Sort(wantPathNotFound)
@@ -200,6 +199,14 @@ func TestDecodePropertiesRejectsMalformedDeclarations(t *testing.T) {
 				"x-paintedwolf-emit: guard:test\n" +
 				"x-paintedwolf-prerequisite-tool: nonexistent_tool_xyz\nmessage: m\n",
 			wantErr: hintregistry.ErrUnknownPrerequisiteTool,
+		},
+		{
+			name: "prerequisite record nobody writes",
+			body: "spec_version: '1.0'\nid: TEST_BAD_RECORD\nkind: policy\non: tool.rejected\n" +
+				"selector: {}\nwhen: 'false'\neffect: block\n" +
+				"x-paintedwolf-emit: guard:test\n" +
+				"x-paintedwolf-prerequisite-record: commands\nmessage: m\n",
+			wantErr: hintregistry.ErrUnknownPrerequisiteRecord,
 		},
 	}
 

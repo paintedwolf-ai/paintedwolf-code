@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,7 +36,9 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
 		return RegisterReceipt{}, err
 	}
-	if isTreeStopping(s, normalized.Owner.SessionID) {
+	if stopping, err := isTreeStopping(ctx, s, normalized.Owner.SessionID); err != nil {
+		return RegisterReceipt{}, err
+	} else if stopping {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
 	baseMatches, err := collectInitialProcessMatches(ctx, s, normalized)
@@ -115,7 +117,6 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		}
 	}
 	if !replayed && len(initialMatches) > 0 {
-		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
 		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
 			s.OfferAmbientWake(reg.Owner.SessionID)
 		}
@@ -135,40 +136,6 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		receipt.OverlappingStanding = overlaps
 	}
 	return receipt, nil
-}
-
-func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registration, receipt RegisterReceipt, initial []MatchInput) RegisterReceipt {
-	for _, m := range initial {
-		if m.SourceKind != ConditionProcessDone {
-			continue
-		}
-		handle, _ := m.Evidence["handle"].(string)
-		decision, err := ClaimPresentation(ctx, s, reg.Owner, m.OccurrenceID, ClaimWatchEvidence, false, "")
-		if err != nil {
-			continue
-		}
-		if decision.TransferredKick && handle != "" {
-			notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
-		}
-		if handle != "" {
-			notifyProcessObserve(s, reg.Owner.SessionID, handle)
-		}
-		if decision.AlreadyAdmitted && decision.ExistingReceiptID != "" {
-			if _, err := s.db.ExecContext(ctx, `UPDATE watch_matches
-				SET reservation_state = 'delivered', retained_ref = ?
-				WHERE watch_id = ? AND source_occurrence_id = ? AND reservation_state = 'pending'`,
-				decision.ExistingReceiptID, reg.WatchID, m.OccurrenceID); err != nil {
-				slog.WarnContext(ctx, "mark initial watch match delivered", "watch_id", reg.WatchID, "err", err)
-			}
-			if _, err := s.db.ExecContext(ctx, releaseTerminalInitialWatchSlotSQL, reg.WatchID); err != nil {
-				slog.WarnContext(ctx, "release terminal initial watch slot", "watch_id", reg.WatchID, "err", err)
-			}
-			if receipt.PendingMatches > 0 {
-				receipt.PendingMatches--
-			}
-		}
-	}
-	return receipt
 }
 
 func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterRequest, error) {
@@ -206,7 +173,7 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	hasTimer := false
 	for i, cond := range req.Conditions {
 		kind := strings.TrimSpace(cond.Kind)
-		if kind == "" || kind == ConditionWatchMatch || kind == "program_done" {
+		if kind == "" || kind == ConditionWatchMatch || kind == awaitstore.ConditionProgramDone {
 			return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.kind", i), Message: fmt.Sprintf("condition kind %q is not allowed on watch", kind)}
 		}
 		if kind == "timer" {
@@ -247,13 +214,13 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 
 const standingDraftCursorKey = "_standing_draft"
 
-// DismissedStandingDraftHandle returns the handle of a dismissed standing-watch draft
+// DismissedStandingDraft returns the watch ID of a dismissed standing-watch draft
 // in sessionID with identical normalized conditions, or "" when none matches.
-func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID string, conditions []awaitstore.Condition) (string, error) {
+func (s *Store) DismissedStandingDraft(ctx context.Context, sessionID string, conditions []awaitstore.Condition) (string, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || len(conditions) == 0 {
 		return "", nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT handle, conditions_json FROM watch_registrations
+	rows, err := s.db.QueryContext(ctx, `SELECT watch_id, conditions_json FROM watch_registrations
 		WHERE session_id = ? AND terminal_outcome = 'dismissed'
 		  AND (standing_draft IS NOT NULL OR json_extract(cursors_json, '$._standing_draft') IS NOT NULL)
 		ORDER BY seq DESC`,
@@ -263,13 +230,13 @@ func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID stri
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var handle, condJSON string
-		if err := rows.Scan(&handle, &condJSON); err != nil {
+		var watchID, condJSON string
+		if err := rows.Scan(&watchID, &condJSON); err != nil {
 			return "", err
 		}
 		var stored []awaitstore.Condition
 		if json.Unmarshal([]byte(condJSON), &stored) == nil && StandingConditionsEqual(stored, conditions) {
-			return handle, nil
+			return watchID, nil
 		}
 	}
 	return "", rows.Err()
@@ -390,31 +357,20 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	}
 
 	for _, match := range initial {
-		alreadyAdmitted := false
-		existingReceipt := ""
-		if match.ClaimPresentation {
-			decision, err := claimPresentationTx(ctx, tx, now, req.Owner, match.OccurrenceID, ClaimWatchEvidence, false, "")
-			if err != nil {
-				return RegisterReceipt{}, Registration{}, false, err
-			}
-			if decision.AlreadyAdmitted {
-				alreadyAdmitted = true
-				existingReceipt = decision.ExistingReceiptID
-				match.RetainedRef = existingReceipt
-			} else if !decision.Granted {
-				continue
-			}
+		if stands, err := decisionStandsTx(ctx, tx, match); err != nil {
+			return RegisterReceipt{}, Registration{}, false, err
+		} else if !stands {
+			continue
 		}
-		recorded, outcome, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
+		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
 		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
 		}
-		if outcome == observationRecorded && alreadyAdmitted {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
-				existingReceipt, recorded.MatchID); err != nil {
-				return RegisterReceipt{}, Registration{}, false, err
-			}
+		if !inserted {
+			continue
+		}
+		if _, err := retireIfShownTx(ctx, tx, watchID, recorded, nowStr); err != nil {
+			return RegisterReceipt{}, Registration{}, false, err
 		}
 	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
@@ -466,7 +422,6 @@ func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 		Delivery:       reg.Lifecycle.Delivery,
 		Destination:    reg.Owner.Destination(),
 		ExpiresAt:      reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		WaitCondition:  watchMatchCondition(reg.Handle),
 		PendingMatches: pending,
 		Hint:           "When you need this result, pass this condition to wait.",
 	}
@@ -542,15 +497,16 @@ func watchHandle(seq int) string {
 	return fmt.Sprintf("watch-%d", seq)
 }
 
-// watchMatchCondition is the wait condition a registration receipt offers.
-func watchMatchCondition(handle string) awaitstore.Condition {
-	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
+// ensureSessionStateTx gives the session its row before something is recorded in
+// it. A session without one was never stopped and has no wakes counted.
+func ensureSessionStateTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO watch_session_state (session_id, next_seq) VALUES (?, 1) ON CONFLICT(session_id) DO NOTHING`, sessionID)
+	return err
 }
 
 func allocateWatchSeqTx(ctx context.Context, tx *sql.Tx, sessionID string) (int, error) {
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO watch_session_state (session_id, next_seq) VALUES (?, 1) ON CONFLICT(session_id) DO NOTHING`,
-		sessionID); err != nil {
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
 		return 0, err
 	}
 	var seq int

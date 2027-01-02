@@ -23,7 +23,8 @@ func (f *Fixture) recordCompletion(completion bgprocess.Completion) {
 	}
 }
 
-func (f *Fixture) completion(handle string) (bgprocess.Completion, bool) {
+// Completion is the reported end of the job with the handle.
+func (f *Fixture) Completion(handle string) (bgprocess.Completion, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	completion, ok := f.completions[handle]
@@ -40,8 +41,9 @@ func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramO
 	if continued {
 		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 		testutil.FailErr(t, "wait for continued program", err)
-		raw, err = f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
+		receipt, err := f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
 		testutil.FailErr(t, "read continued program receipt", err)
+		raw = receipt.Result
 	}
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(raw), &outcome))
@@ -49,7 +51,7 @@ func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramO
 		return outcome, false
 	}
 	if outcome.Refusal == nil {
-		if completion, ok := f.completion(running.Handle); ok && completion.ProgramStop.Code != "" && completion.ProgramStop.Feedback != "" {
+		if completion, ok := f.Completion(running.Handle); ok && completion.ProgramStop.Code != "" && completion.ProgramStop.Feedback != "" {
 			outcome.Refusal = &command.ProgramRefusal{
 				Code:     completion.ProgramStop.Code,
 				Feedback: completion.ProgramStop.Feedback,

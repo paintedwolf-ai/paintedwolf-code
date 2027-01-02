@@ -16,6 +16,12 @@ var npmValueOptions = map[string]struct{}{
 	"--registry": {}, "--tag": {}, "--access": {}, "--otp": {}, "--loglevel": {}, "--provenance-file": {},
 }
 
+// npmFlags are the publish options without a value, beside every --no- form.
+var npmFlags = map[string]struct{}{
+	"--dry-run": {}, "--json": {}, "--provenance": {}, "--force": {}, "-f": {}, "--ignore-scripts": {}, "--silent": {}, "-s": {},
+	"--quiet": {}, "-q": {}, "--verbose": {}, "-d": {}, "--yes": {}, "-y": {}, "--report-summary": {}, "--tolerate-republish": {},
+}
+
 // npmRedirectOptions select a package or configuration this resolver does not follow.
 var npmRedirectOptions = map[string]struct{}{
 	"--workspace": {}, "-w": {}, "--workspaces": {}, "-ws": {}, "--prefix": {}, "-C": {}, "--cwd": {}, "--dir": {},
@@ -62,8 +68,9 @@ func resolveNpmPublishReach(tool, cmd string, args map[string]any, projectDir st
 		return stage.image == image && publishVerb(stage.argv) > 0
 	})
 	files := npmFiles{roots: authorizedConfigRoots(projectDir, roots), projectDir: projectDir}
-	pkg, ok := publishedPackage(files, argv[verb], npmOperands(argv[verb+1:]), state)
-	if !ok {
+	operands, known := npmOperands(argv[verb+1:])
+	pkg, ok := publishedPackage(files, argv[verb], operands, state)
+	if !known || !ok {
 		return EffectReachUnproven, true
 	}
 	setting := func(key string) []string {
@@ -73,10 +80,14 @@ func resolveNpmPublishReach(tool, cmd string, args map[string]any, projectDir st
 		if image != "npm" || !envKnown || !state.envKnown || !state.dirKnown || !state.onlyNavigates {
 			return []string{""}
 		}
+		var matches []string
 		for name, value := range env {
 			if strings.EqualFold(name, "npm_config_"+key) && value != "" {
-				return []string{value}
+				matches = append(matches, value)
 			}
+		}
+		if len(matches) > 0 {
+			return matches
 		}
 		return files.projectSettings(state.dir, key)
 	}
@@ -120,8 +131,10 @@ func isNpmRedirectOption(token string) bool {
 	return ok
 }
 
-func npmOperands(tokens []string) []string {
-	var out []string
+// npmOperands returns the operands. known is false when a word after an option
+// that is not listed here may be its value or an operand.
+func npmOperands(tokens []string) (out []string, known bool) {
+	known = true
 	for i := 0; i < len(tokens); i++ {
 		if !strings.HasPrefix(tokens[i], "-") {
 			out = append(out, tokens[i])
@@ -129,9 +142,14 @@ func npmOperands(tokens []string) []string {
 		}
 		if _, takesValue := npmValueOptions[tokens[i]]; takesValue || (strings.HasPrefix(tokens[i], "--@") && !strings.Contains(tokens[i], "=")) {
 			i++
+			continue
+		}
+		_, flag := npmFlags[tokens[i]]
+		if !flag && !strings.HasPrefix(tokens[i], "--no-") && !strings.Contains(tokens[i], "=") && i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+			known = false
 		}
 	}
-	return out
+	return out, known
 }
 
 // publishedPackage returns the name and publishing settings of the package a

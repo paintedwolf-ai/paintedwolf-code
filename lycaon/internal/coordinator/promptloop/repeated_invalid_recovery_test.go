@@ -85,8 +85,8 @@ type schemaToolPolicy struct {
 	reg *toolstest.Registry
 }
 
-func (p *schemaToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.reg.List()
+func (p *schemaToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.reg.List(), nil
 }
 
 func runRecoveryLoop(t *testing.T, reg *toolstest.Registry, client modelcall.LLMClient) (*store.Repositories, *api.Session, *promptloop.PromptRunResult, error) {
@@ -143,7 +143,7 @@ func TestRepeatedInvalidCommandBoundsDispatchAndReturnsTypedFailure(t *testing.T
 	if !ok {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}
-	if !repeatErr.Recoverable() || repeatErr.Tool != "command" || repeatErr.Code != "TOOL_ARGS_INVALID" || repeatErr.ResponseCount != 2 {
+	if repeatErr.Tool != "command" || repeatErr.Code != "TOOL_ARGS_INVALID" || repeatErr.ResponseCount != 2 {
 		t.Fatalf("unexpected repeatErr: %+v", repeatErr)
 	}
 	if len(repeatErr.MissingFields) != 1 || repeatErr.MissingFields[0] != "command" {

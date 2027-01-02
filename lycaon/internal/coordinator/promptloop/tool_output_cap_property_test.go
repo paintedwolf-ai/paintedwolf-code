@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,16 +15,19 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,7 +38,7 @@ const (
 )
 
 // truncationCodes are the receipts a fitted result may carry.
-var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped, policycode.OverlayPromoteSpill}
+var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped}
 
 // refusalCodes are the typed refusals a result past its limits may earn.
 var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.ToolOutputSpillCapExceeded, policycode.ToolOutputSpillUnavailable}
@@ -45,15 +49,14 @@ var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.T
 // whole, or cut to the cap with a receipt and spilled in full, or refused
 // with a typed code; none reaches the model past its cap unannounced.
 func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
-	ids, err := toolstest.ParseCatalogToolIDs()
-	testutil.FailErr(t, "read the tool catalog", err)
+	ids := toolcontract.ContractNames()
 	if len(ids) == 0 {
 		t.Fatal("the tool catalog names no tools")
 	}
 	dataDir := t.TempDir()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.SessionLimits{MaxToolResultBytes: capPropertyResultBytes, MaxToolSpillBytes: capPropertySpillBytes}
+		Context: ContextDeps{Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.SessionLimits{MaxToolResultBytes: capPropertyResultBytes, MaxToolSpillBytes: capPropertySpillBytes}, nil
 		}},
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
 		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, DataDir: dataDir},
@@ -67,7 +70,7 @@ func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
 	for _, tool := range ids {
 		for name, size := range sizes {
 			content := capPropertyOutput(size)
-			got := loop.Batch.fitToolOutput(t.Context(), sess, tool, map[string]any{}, content, true, toolOutputFraming{})
+			got := loop.Batch.fitToolOutput(t.Context(), sess, tool, map[string]any{}, content, true, toolOutputFraming{}, settings.SessionLimits{MaxToolResultBytes: capPropertyResultBytes, MaxToolSpillBytes: capPropertySpillBytes})
 			if problem := capPropertyViolation(tool, content, got, hostDir); problem != "" {
 				t.Errorf("%s, %s its cap (%d bytes): %s", tool, name, size, problem)
 			}
@@ -87,9 +90,6 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 		return ""
 	}
 	limit := capPropertyResultBytes
-	if tooloutput.IsOverlayPromoteTool(tool) {
-		limit = tooloutput.OverlayToolResultMaxBytes(capPropertyResultBytes)
-	}
 	code := policycode.Code{}
 	for _, candidate := range truncationCodes {
 		if got.facts.HasCode(candidate) {
@@ -101,9 +101,9 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 		return "changed a result without a receipt"
 	case code.IsZero() && len(content) > limit:
 		return "delivered past the cap without a receipt"
-	case !code.IsZero() && len(got.content) > limit:
-		return code.String() + " delivered " + strconv.Itoa(len(got.content)) + " bytes past the cap (including truncation notice)"
-	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, got.content, content):
+	case !code.IsZero() && (len(got.content)+len(got.facts.HostNote)) > limit:
+		return code.String() + " delivered " + strconv.Itoa((len(got.content) + len(got.facts.HostNote))) + " bytes past the cap (including truncation notice)"
+	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, got.content+got.facts.HostNote, content):
 		return "truncated without spilling the whole result; spill files: " + spillFiles(hostDir)
 	}
 	return ""
@@ -192,8 +192,8 @@ func newFramingBoundaryPromptLoop(t *testing.T, maxBytes int) (*PromptLoop, stri
 	t.Helper()
 	dataDir := t.TempDir()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}
+		Context: ContextDeps{Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}, nil
 		}},
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
 		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, DataDir: dataDir},
@@ -220,7 +220,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loop, _ := newFramingBoundaryPromptLoop(t, tc.maxCap)
-			got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, "payload", true, toolOutputFraming{frameSource: frameSource})
+			got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, "payload", true, toolOutputFraming{frameSource: frameSource}, settings.SessionLimits{MaxToolResultBytes: tc.maxCap, MaxToolSpillBytes: capPropertySpillBytes})
 			if got.reject == nil || got.reject.Code != policycode.ToolResultTooLarge {
 				t.Fatalf("cap=%d (overhead=%d): expected %s rejection, got content=%q reject=%+v",
 					tc.maxCap, overhead, policycode.ToolResultTooLarge, got.content, got.reject)
@@ -246,22 +246,32 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 				if trailingNL {
 					raw += "\n"
 				}
-				got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, raw, true, toolOutputFraming{frameSource: frameSource})
+				got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, raw, true, toolOutputFraming{frameSource: frameSource}, settings.SessionLimits{MaxToolResultBytes: maxCap, MaxToolSpillBytes: capPropertySpillBytes})
+				if !spillArtifactOnDiskHolds(project.HostDataDir(dataDir, sess.ProjectID), raw) {
+					t.Fatal("raw result not preserved in spill")
+				}
+				if delta <= 128 {
+					if got.reject == nil || got.reject.Code != policycode.ToolResultTooLarge {
+						t.Fatal("accepted a result without room for its complete spill notice")
+					}
+					return
+				}
 				if got.reject != nil {
 					t.Fatalf("unexpected reject at cap=%d: %+v", maxCap, got.reject)
 				}
 				run := toolInvocation{content: got.content, facts: got.facts}
 				msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginRetrieval, &run)
+				run.presentation(msg.Origin, "command").frame(&msg)
 				if !utf8.ValidString(msg.Content) {
 					t.Fatalf("emitted framed content is invalid UTF-8")
 				}
-				if len(msg.Content) > maxCap {
+				if len(msg.Content)+len(run.facts.HostNote) > maxCap {
 					t.Fatalf("emitted framed content len=%d exceeds cap=%d (overhead=%d)", len(msg.Content), maxCap, overhead)
 				}
 				assertValidClosedDatamarkFrame(t, msg.Content)
 				hostDir := project.HostDataDir(dataDir, sess.ProjectID)
 				if delta >= 512 {
-					if !spillHolds(hostDir, msg.Content, raw) {
+					if !spillHolds(hostDir, msg.Content+run.facts.HostNote, raw) {
 						t.Fatalf("full raw payload was not preserved in referenced spill artifact")
 					}
 				} else if !spillArtifactOnDiskHolds(hostDir, raw) {
@@ -282,17 +292,18 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 		if len(preframed) <= maxCap {
 			t.Fatalf("fixture sanity: preframed len=%d must exceed cap=%d", len(preframed), maxCap)
 		}
-		got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, preframed, true, toolOutputFraming{frameSource: frameSource})
+		got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, preframed, true, toolOutputFraming{frameSource: frameSource}, settings.SessionLimits{MaxToolResultBytes: maxCap, MaxToolSpillBytes: capPropertySpillBytes})
 		if got.reject != nil {
 			t.Fatalf("unexpected reject for preframed payload: %+v", got.reject)
 		}
 		run := toolInvocation{content: got.content, facts: got.facts}
 		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginRetrieval, &run)
-		if len(msg.Content) > maxCap {
+		run.presentation(msg.Origin, "command").frame(&msg)
+		if len(msg.Content)+len(run.facts.HostNote) > maxCap {
 			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
 		}
 		assertValidClosedDatamarkFrame(t, msg.Content)
-		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), msg.Content, inner) {
+		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), msg.Content+run.facts.HostNote, inner) {
 			t.Fatalf("unwrapped inner payload was not preserved in spill artifact")
 		}
 	})
@@ -315,14 +326,12 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 }
 
 func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
-	sess := &api.Session{ID: "frame-sess", ProjectID: "frame-proj"}
 	handle := "command#1"
 	jsonBody := `{"stdout":"UTF8_SENTINEL ` + strings.Repeat("abc", 120) + `","status":0}`
-	banner := "Spilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
-	tagged := guidance.PrependHandleTag(jsonBody, handle) + "\n\n" + banner
+	banner := "\n\nSpilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
+	tagged := guidance.PrependHandleTag(jsonBody, handle)
 
 	// (a) Near-cap: fits within 512 bytes preserving handle, valid JSON, stdout sentinel, and code.
-	loopFit, _ := newFramingBoundaryPromptLoop(t, 512)
 	msgFit := api.Message{
 		ID:              "m-fit",
 		Role:            api.MessageRoleTool,
@@ -338,7 +347,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	testutil.FailErr(t, "near-cap committed wire cap", loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit, banner))
+	testutil.FailErr(t, "near-cap committed wire cap", enforceCommittedToolWireCap(512, &msgFit, banner))
 	if gotBytes := toolWireProjectionBytes(msgFit); gotBytes > 512 {
 		t.Fatalf("near-cap projected wire bytes = %d exceeds 512", gotBytes)
 	}
@@ -361,7 +370,6 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 
 	// (b) Unshrinkable structured JSON at mid cap (140 bytes): never drops JSON while
 	//     claiming completed; emits bounded TOOL_RESULT_TOO_LARGE refusal within cap.
-	loopMid, _ := newFramingBoundaryPromptLoop(t, 140)
 	msgMid := api.Message{
 		ID:              "m-mid",
 		Role:            api.MessageRoleTool,
@@ -377,7 +385,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	testutil.FailErr(t, "mid-cap bounded refusal", loopMid.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgMid, banner))
+	testutil.FailErr(t, "mid-cap bounded refusal", enforceCommittedToolWireCap(140, &msgMid, banner))
 	if gotBytes := toolWireProjectionBytes(msgMid); gotBytes > 140 {
 		t.Fatalf("mid-cap bounded refusal wire bytes = %d exceeds 140", gotBytes)
 	}
@@ -386,7 +394,6 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 	}
 
 	// (c) Impossible cap (12 bytes < data header overhead): must propagate explicit error.
-	loopTiny, _ := newFramingBoundaryPromptLoop(t, 12)
 	msgTiny := api.Message{
 		ID:              "m-tiny",
 		Role:            api.MessageRoleTool,
@@ -402,13 +409,12 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	if err := loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny, banner); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
+	if err := enforceCommittedToolWireCap(12, &msgTiny, banner); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
 		t.Fatalf("impossible cap expected explicit %s error, got %v", policycode.ToolResultTooLarge, err)
 	}
 }
 
 func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
-	sess := &api.Session{ID: "frame-sess", ProjectID: "frame-proj"}
 	makePreRejected := func(id, rev string) api.Message {
 		body := "Refused oversized output: " + strings.Repeat("detail ", 40)
 		return api.Message{
@@ -429,7 +435,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 					Tool:           "command",
 					ToolCallID:     "tc-" + id,
 					Status:         api.InvocationStatusRejected,
-					Invoked:        false,
+					Invoked:        new(false),
 					SourceRevision: rev,
 					Failure:        &api.InvocationFailure{Code: policycode.ToolResultTooLarge.String()},
 				},
@@ -441,8 +447,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 	msgPreFit := makePreRejected("pre-fit", "rev-1")
 	metaOverhead := toolWireProjectionBytes(msgPreFit) - len(msgPreFit.Content)
 	fitCap := metaOverhead + len("[truncated] Code: "+policycode.ToolResultTooLarge.String()) + 8
-	loopPreFit, _ := newFramingBoundaryPromptLoop(t, fitCap)
-	testutil.FailErr(t, "pre-rejected fit within cap", loopPreFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreFit, ""))
+	testutil.FailErr(t, "pre-rejected fit within cap", enforceCommittedToolWireCap(fitCap, &msgPreFit, ""))
 	if gotBytes := toolWireProjectionBytes(msgPreFit); gotBytes > fitCap {
 		t.Fatalf("pre-rejected projected wire bytes = %d exceeds cap %d", gotBytes, fitCap)
 	}
@@ -456,8 +461,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 	// Oversized metadata case: metadata alone exceeds cap -> must fail closed.
 	msgPreOver := makePreRejected("pre-over", strings.Repeat("r", 300))
 	overCap := 120
-	loopPreOver, _ := newFramingBoundaryPromptLoop(t, overCap)
-	if err := loopPreOver.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreOver, ""); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
+	if err := enforceCommittedToolWireCap(overCap, &msgPreOver, ""); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
 		t.Fatalf("pre-rejected oversized metadata must fail closed with %s, got %v (wire=%d cap=%d)",
 			policycode.ToolResultTooLarge, err, toolWireProjectionBytes(msgPreOver), overCap)
 	}
@@ -476,12 +480,13 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		"stdout":     stdout,
 		"stderr":     "",
 		"outputs": []map[string]any{{
-			"stream":      "stdout",
-			"total_bytes": len(stdout),
-			"total_lines": 11,
-			"complete":    true,
-			"truncated":   false,
-			"output_path": ".paintedwolf/tool-output/stdout.log",
+			"stream":        "stdout",
+			"total_bytes":   len(stdout),
+			"total_lines":   2,
+			"complete":      true,
+			"truncated":     false,
+			"head_end_byte": 0,
+			"output_path":   ".paintedwolf/tool-output/stdout.log",
 		}},
 	})
 	testutil.FailErr(t, "marshal command payload", err)
@@ -493,16 +498,16 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		run := toolInvocation{
 			content: string(payload),
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted},
-			captures: toolCaptures{
+			captures: toolCaptures{callRecord: callRecord{
 				commandProgram: &api.CommandProgramReceipt{
 					ID:         "prog-utf8-fit",
 					State:      "completed",
 					StatusCode: &statusZero,
 				},
-			},
+			}},
 		}
 		_, refused := loop.Batch.fitToolOutputToProjectedWire(
-			t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, &run,
+			t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: capBytes, MaxToolSpillBytes: capPropertySpillBytes}, &run,
 		)
 		if refused {
 			t.Fatalf("cap=%d unexpectedly refused valid command payload: %q", capBytes, run.content)
@@ -513,12 +518,13 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
 			Status:     api.InvocationStatusCompleted,
-			Invoked:    true,
+			Invoked:    new(true),
 		}
 		tagged := guidance.PrependHandleTag(msg.Content, "command#9999")
 		msg.Content = tagged
 		msg.ToolResult.Content = tagged
 		msg.EvidenceHandles = []string{"command#9999"}
+		testutil.FailErr(t, "finalize command result", enforceCommittedToolWireCap(capBytes, &msg, run.facts.HostNote))
 		gotBytes := toolWireProjectionBytes(msg)
 		if gotBytes > capBytes {
 			t.Fatalf("cap=%d projected wire bytes = %d exceeds cap", capBytes, gotBytes)
@@ -531,6 +537,21 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		}
 		if !strings.Contains(msg.Content, "Code: TOOL_OUTPUT_TRUNCATED") {
 			t.Fatalf("cap=%d missing TOOL_OUTPUT_TRUNCATED banner: %q", capBytes, msg.Content)
+		}
+		_, body, _, _ := hostmarker.SplitToolJSONBody(msg.Content)
+		var shown struct {
+			Stdout  string
+			Outputs []api.CommandProgramOutputWindow
+		}
+		testutil.FailErr(t, "decode shown result", json.Unmarshal([]byte(body), &shown))
+		if len(shown.Outputs) != 1 {
+			t.Fatalf("cap=%d windows %+v", capBytes, shown.Outputs)
+		}
+		window := shown.Outputs[0]
+		head, tail, _ := strings.Cut(shown.Stdout, "…")
+		if end := stdout[window.TailStartByte:]; !window.Truncated || head != stdout[:window.HeadEndByte] || tail != end && tail != "\n"+end ||
+			window.OmittedBytes != window.TailStartByte-window.HeadEndByte {
+			t.Fatalf("cap=%d window %+v does not describe %q", capBytes, window, shown.Stdout)
 		}
 	}
 }
@@ -590,14 +611,14 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	if len(minDeclared)+2+len(pathOnlyBanner) <= tightDeclaredCap {
 		t.Fatalf("test setup: pathOnlyBanner unexpectedly fits declared payload (%d <= %d)", len(minDeclared)+2+len(pathOnlyBanner), tightDeclaredCap)
 	}
-	got, _ := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightDeclaredCap)
+	got, note := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightDeclaredCap)
 	if got == "" {
 		t.Fatalf("declared wire_spill_path should qualify for code-only banner under cap=%d", tightDeclaredCap)
 	}
-	if len(got) > tightDeclaredCap {
+	if len(got)+len(note) > tightDeclaredCap {
 		t.Fatalf("fitted output len=%d exceeds cap=%d", len(got), tightDeclaredCap)
 	}
-	if !strings.HasSuffix(got, "\n\n"+codeBanner) {
+	if note != "\n\n"+codeBanner {
 		t.Fatalf("expected code-only banner suffix %q, got %q", codeBanner, got)
 	}
 	if !structuredJSONCarriesSpillLocator(got, facts) {
@@ -618,7 +639,6 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 	const mark = runeclamp.TruncatedSuffix
 	const hint = "spill available"
 	prefix := strings.Repeat("a", 100)
-	sess := &api.Session{ID: "refit-sess", ProjectID: "refit-proj"}
 	for _, notice := range []struct{ name, code string }{
 		{"plain", ""},
 		{"notice", policycode.ToolOutputTruncated.String()},
@@ -637,13 +657,17 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 			{"whole_fits", prefix, len(prefix), prefix},
 			{"first_cut", prefix, 50 + len(mark), prefix[:50] + mark},
 		} {
-			input := guidance.AppendOutputBanner(tc.body, notice.code, hint)
+			input := tc.body
 			want := guidance.AppendOutputBanner(tc.want, notice.code, hint)
-			limit := tc.budget + len(input) - len(tc.body)
+			limit := tc.budget + len(want) - len(tc.want)
 			t.Run(notice.name+"/"+tc.name+"/preview", func(t *testing.T) {
 				got, gotBanner := fitTruncatedToolOutputWithBanner(tc.body, "", notice.code, hint, compactSpillFacts{}, limit)
-				if got != want || gotBanner != banner {
-					t.Fatalf("preview = %q, banner = %q, want %q and %q", got, gotBanner, want, banner)
+				wantNote := ""
+				if banner != "" {
+					wantNote = "\n\n" + banner
+				}
+				if gotBanner != wantNote || !strings.HasPrefix(tc.body, got) || len(got)+len(gotBanner) > limit || got == "" {
+					t.Fatalf("preview = %q, banner = %q, want non-empty prefix of body with note %q within %d bytes", got, gotBanner, wantNote, limit)
 				}
 			})
 			t.Run(notice.name+"/"+tc.name+"/committed", func(t *testing.T) {
@@ -654,8 +678,7 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 					ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc", Content: input, Outcome: api.ToolResultOutcomeCompleted},
 				}
 				wireLimit := limit + toolWireProjectionBytes(msg) - len(input)
-				loop, _ := newFramingBoundaryPromptLoop(t, wireLimit)
-				testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, banner))
+				testutil.FailErr(t, "committed wire cap", enforceCommittedToolWireCap(wireLimit, &msg, want[len(tc.want):]))
 				if msg.Content != want || msg.ToolResult.Content != want || msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
 					t.Fatalf("message = %q, result = %q (%v), want completed %q", msg.Content, msg.ToolResult.Content, msg.ToolResult.Outcome, want)
 				}
@@ -670,25 +693,23 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 // Only the notice the host appended survives the committed-wire trim; a tool's
 // own trailing paragraph is trimmed like the rest of its output, whatever it says.
 func TestEnforceCommittedToolWireCapKeepsOnlyHostBanner(t *testing.T) {
-	sess := &api.Session{ID: "banner-sess", ProjectID: "banner-proj"}
 	toolTail := "Code: TOOL_OUTPUT_TRUNCATED"
 	hostBanner := guidance.AppendOutputBanner("", "TOOL_OUTPUT_TRUNCATED", "Output truncated.")
 	body := strings.Repeat("line of tool output\n", 40)
 	for _, tc := range []struct {
 		name, content, banner, kept string
 	}{
-		{"host banner", body + "\n\n" + hostBanner, hostBanner, hostBanner},
+		{"host banner", body, "\n\n" + hostBanner, hostBanner},
 		{"tool-authored tail", body + "\n\n" + toolTail, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			loop, _ := newFramingBoundaryPromptLoop(t, 400)
 			msg := api.Message{
 				ID: "m", Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
 				Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
 				Content:    tc.content,
 				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc", Content: tc.content, Outcome: api.ToolResultOutcomeCompleted},
 			}
-			testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, tc.banner))
+			testutil.FailErr(t, "committed wire cap", enforceCommittedToolWireCap(400, &msg, tc.banner))
 			if got := toolWireProjectionBytes(msg); got > 400 {
 				t.Fatalf("projected wire bytes = %d exceed 400", got)
 			}
@@ -700,6 +721,149 @@ func TestEnforceCommittedToolWireCapKeepsOnlyHostBanner(t *testing.T) {
 			}
 			if tc.kept == "" && strings.HasSuffix(msg.Content, toolTail) {
 				t.Fatalf("tool-authored tail was preserved as a host banner: %q", msg.Content)
+			}
+		})
+	}
+}
+
+func TestTurnKeepsStartLimitsCapWhenLaterLimitsReadsFail(t *testing.T) {
+	var calls int
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			calls++
+			if calls > 1 {
+				return settings.SessionLimits{}, errors.New("settings store unavailable")
+			}
+			return settings.SessionLimits{MaxToolResultBytes: 120, MaxToolSpillBytes: capPropertySpillBytes}, nil
+		}},
+		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
+		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, DataDir: t.TempDir()},
+	})
+	sess := &api.Session{ID: "cap-sess", ProjectID: "cap-proj"}
+	limits, err := loop.Context.Deps.Limits(t.Context(), sess)
+	testutil.FailErr(t, "initial limits read", err)
+	got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, strings.Repeat("x", 400), true, toolOutputFraming{}, limits)
+	if calls != 1 {
+		t.Fatalf("fitToolOutput re-read limits (%d calls), want 1", calls)
+	}
+	if len(got.content) > 120 {
+		t.Fatalf("fitted content len = %d, want <= 120", len(got.content))
+	}
+}
+
+func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
+	const limit = 4096
+	const pending = "pending_feedback: review-438"
+	sess := &api.Session{ID: "session", ProjectID: "project"}
+	large := strings.Repeat("line of text ", 1200)
+	lines := make([]string, 120)
+	for i := range lines {
+		lines[i] = strings.Repeat("word ", 20)
+	}
+	numbered, err := json.Marshal(map[string]any{"path": "main.go", "content": hostmarker.FormatNumberedLines(lines, 1)})
+	testutil.FailErr(t, "marshal numbered read", err)
+	for _, tc := range []struct {
+		name, body string
+		cut        bool
+	}{
+		{"opaque", large, true},
+		{"numbered", string(numbered), true},
+		{"structured", `{"path":"main.go","content":"` + large + `"}`, true},
+		{"multiple additions", "  observed\n\n" + pending + "\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			loop, _ := newFramingBoundaryPromptLoop(t, limit)
+			call := api.ToolCall{ID: "read-1", Name: "read", Args: map[string]any{"path": "main.go"}}
+			enricher := guidance.NewToolOutputEnricher(loadCoordinatorTestHintConfig(t), nil, nil)
+			input := guidance.EnrichInput{
+				Session: sess, Tool: call.Name, Output: tc.body,
+				Args:  map[string]any{"_pending_feedback_line": pending},
+				Facts: guidance.ToolResultFacts{}.WithCode(policycode.InvocationSettlementRefused),
+			}
+			result := enricher.Enrich(ctx, input)
+			run := toolInvocation{invoked: true, content: result.Body, facts: result.Facts}
+			if _, refused := loop.Batch.fitToolOutputToProjectedWire(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: limit}, &run); refused {
+				t.Fatal("deliverable tool result refused")
+			}
+			msg := loop.Tools.composeToolResultMessage(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, &run)
+			var saved string
+			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+				saved = output.Body
+				return "read#1", output.Body, nil
+			}
+			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.presentation(msg.Origin, call.Name), &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}))
+			prefix := "[read#1]\n" + saved
+			notes, ok := strings.CutPrefix(msg.Content, prefix)
+			if !ok || notes != run.facts.HostNote || !strings.Contains(notes, pending) || !result.Facts.RenderedCode(policycode.InvocationSettlementRefused) ||
+				msg.Content != msg.ToolResult.Content || toolWireProjectionBytes(msg) > limit {
+				t.Fatalf("message does not preserve evidence and complete feedback: saved %d, message %d, notes %d", len(saved), len(msg.Content), len(notes))
+			}
+			if tc.name == "opaque" && !strings.HasPrefix(tc.body, saved) {
+				t.Fatal("opaque evidence is not an exact prefix of the tool result")
+			}
+			if !tc.cut && saved != tc.body {
+				t.Fatal("uncut evidence changed")
+			}
+			cutCode := policycode.ToolOutputTruncated
+			if tc.name == "numbered" {
+				cutCode = policycode.ToolSurveyByteClamped
+				var page struct {
+					End int `json:"end_line"`
+				}
+				testutil.FailErr(t, "decode retained read", json.Unmarshal([]byte(saved), &page))
+				if page.End <= 0 || page.End >= len(lines) || strings.Contains(saved, cutCode.String()) {
+					t.Fatal("survey did not preserve its range separately from the notice")
+				}
+			}
+			if tc.cut && (len(saved) == 0 || len(saved) >= len(tc.body) || strings.Contains(saved, pending) || !run.facts.HasCode(cutCode)) {
+				t.Fatal("incorrect cut or host feedback in evidence")
+			}
+			if json.Valid([]byte(tc.body)) && !json.Valid([]byte(saved)) {
+				t.Fatal("cut structured evidence is not JSON")
+			}
+		})
+	}
+}
+
+func TestEvidencePublicationChecksStampedAndTransientWire(t *testing.T) {
+	const limit = 1024
+	for _, mode := range []string{"stamped", "transient", "fits"} {
+		t.Run(mode, func(t *testing.T) {
+			loop, _ := newFramingBoundaryPromptLoop(t, limit)
+			sess := &api.Session{ID: "session", ProjectID: "project"}
+			row := api.Message{
+				Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "observed",
+				ToolResult: &api.ToolResult{Tool: "read", Content: "observed", Outcome: api.ToolResultOutcomeCompleted},
+			}
+			raw := deliveryCopy(&row)
+			raw.Content = "original"
+			if mode == "transient" {
+				raw.Content = strings.Repeat("a", limit)
+			}
+			raw.ToolResult.Content = raw.Content
+			transient := &raw
+			published := false
+			st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}
+			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, check evidence.DeliveryCheck) (string, string, error) {
+				body := output.Body
+				if mode == "stamped" {
+					body += strings.Repeat("a", limit)
+				}
+				if err := check("read#1", body); err != nil {
+					return "", "", err
+				}
+				published = true
+				return "read#1", body, nil
+			}
+			view := toolPresentation{note: "\n\nhost feedback"}
+			testutil.FailErr(t, "project delivery", loop.Batch.enrichToolRow(t.Context(), sess.ID, sess, "read", nil, &row, &transient, true, view, st))
+			if mode == "fits" {
+				if !published || row.Content != "[read#1]\nobserved"+view.note || transient == nil || transient.Content != "original"+view.note {
+					t.Fatal("fitting observation lost its evidence or feedback")
+				}
+			} else if published || transient != nil || len(row.EvidenceHandles) != 0 || row.ToolResult.Outcome != api.ToolResultOutcomeRejected || toolWireProjectionBytes(row) > limit {
+				t.Fatal("refusal left an observation, raw overlay or oversized message")
 			}
 		})
 	}

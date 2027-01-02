@@ -28,45 +28,56 @@ const (
 )
 
 // ObservePythonOutsidePaths projects a tool invocation's aggregated
-// outside-path observations onto gc for PYTHON_PATH_OUTSIDE_FOLDERS.
+// outside-path observations onto gc for PYTHON_PATH_OUTSIDE_FOLDERS and
+// PYTHON_LOOK_OUTSIDE_FOLDERS.
 func ObservePythonOutsidePaths(ctx context.Context, gc *oar.GuardContext, obs *guidance.PythonOutsidePaths) {
 	if gc == nil || obs.Empty() {
 		return
 	}
 	p := projectPythonOutsidePaths(ctx, obs)
 	gc.Invocation.PythonOutsideAttempts = int64(p.attempts)
+	gc.Invocation.PythonOutsideLooks = p.looks
 	gc.Invocation.PythonOutsideReadRoute = p.readRoute
 	gc.PutRejectData(policycode.PythonPathOutsideFolders.String(), map[string]any{
 		"python_outside_attempts":   p.attempts,
 		"python_outside_read_route": string(p.readRoute),
 	})
+	gc.PutRejectData(policycode.PythonLookOutsideFolders.String(), map[string]any{
+		"python_outside_looks": p.looks,
+	})
 	gc.ObservationData["python_outside_paths_display"] = p.pathsDisplay
 	gc.ObservationData["python_outside_withheld"] = p.withheld
+	gc.ObservationData["python_outside_looks_display"] = p.looksDisplay
 	gc.ObservationData["python_folders_display"] = p.foldersDisplay
 }
 
-// pythonOutsideFacts are the bounded OAR facts for PYTHON_PATH_OUTSIDE_FOLDERS.
+// pythonOutsideFacts are the bounded OAR facts of both advisories.
 // Empty displays mean no path or folder variable was recorded; the pack
 // copy states that case.
 type pythonOutsideFacts struct {
 	attempts       int64
 	pathsDisplay   string
 	withheld       bool
+	looks          int64
+	looksDisplay   string
 	foldersDisplay string
 	readRoute      oar.PythonOutsideReadRoute
 }
 
 // projectPythonOutsidePaths converts a tool invocation's aggregated
-// outside-path observations into the OAR facts for PYTHON_PATH_OUTSIDE_FOLDERS.
+// outside-path observations into the OAR facts of both advisories.
 func projectPythonOutsidePaths(ctx context.Context, obs *guidance.PythonOutsidePaths) pythonOutsideFacts {
 	if obs.Empty() {
 		return pythonOutsideFacts{}
 	}
-	paths, withheld := formatPythonOutsidePathsDisplay(obs.Summary)
+	paths, withheld := formatPythonOutsidePathsDisplay(obs.Summary.Samples, obs.Summary.HasOmitted)
+	looks, _ := formatPythonOutsidePathsDisplay(obs.Summary.Looked, obs.Summary.LookedOmitted)
 	return pythonOutsideFacts{
 		attempts:       int64(obs.Summary.Attempts),
 		pathsDisplay:   paths,
 		withheld:       withheld,
+		looks:          int64(len(obs.Summary.Looked)),
+		looksDisplay:   looks,
 		foldersDisplay: formatPythonFoldersDisplay(obs.FolderVars),
 		readRoute:      pythonOutsideReadRoute(ctx),
 	}
@@ -77,22 +88,16 @@ func pythonOutsideReadRoute(ctx context.Context) oar.PythonOutsideReadRoute {
 	if reach.Status(toolreach.ProgramTool) == toolreach.Callable && reach.Program(outsideReadProgram) {
 		return oar.PythonOutsideReadRouteCommand
 	}
-	if reach.Status(toolreach.ReadTool) == toolreach.Callable {
-		return oar.PythonOutsideReadRouteRead
-	}
 	return oar.PythonOutsideReadRouteAttach
 }
 
 // formatPythonOutsidePathsDisplay quotes the recorded paths within the
-// display bound and reports whether any refused path was withheld for length.
+// display bound and reports whether any was withheld for length.
 // It returns "" when no path can be shown.
-func formatPythonOutsidePathsDisplay(summary *pythonruntime.OutsidePathSummary) (string, bool) {
-	if summary == nil {
-		return "", false
-	}
+func formatPythonOutsidePathsDisplay(recorded []pythonruntime.OutsidePathSample, omitted bool) (string, bool) {
 	var samples []pythonruntime.OutsidePathSample
 	withheld := false
-	for _, s := range summary.Samples {
+	for _, s := range recorded {
 		if s.Withheld {
 			withheld = true
 			continue
@@ -102,7 +107,7 @@ func formatPythonOutsidePathsDisplay(summary *pythonruntime.OutsidePathSummary) 
 	if len(samples) == 0 {
 		return "", withheld
 	}
-	return formatQuotedPaths(samples, summary.HasOmitted), withheld
+	return formatQuotedPaths(samples, omitted), withheld
 }
 
 func formatQuotedPaths(samples []pythonruntime.OutsidePathSample, hasOmitted bool) string {

@@ -146,7 +146,7 @@ func TestSequenceOutputOrder(t *testing.T) {
 
 // A plan with no sequencing keeps its existing shape exactly: one group, piped.
 func TestGroupStagesPartitions(t *testing.T) {
-	pipeStages, err := StagesFromCommandLines([]string{"echo hi", "cat", "wc -l"})
+	pipeStages, err := StagesFromCommandLine("echo hi | cat | wc -l")
 	testutil.FailErr(t, "parse pipeline", err)
 	if groups := GroupStages(pipeStages); len(groups) != 1 || groups[0].Len() != 3 {
 		t.Fatalf("pipeline groups = %+v, want one group of 3", groups)
@@ -162,14 +162,6 @@ func TestGroupStagesPartitions(t *testing.T) {
 		if group.Connector != want[i] {
 			t.Fatalf("group %d connector = %q, want %q", i, group.Connector, want[i])
 		}
-	}
-}
-
-// A sequenced pipeline stage would have no stdout to wire forward, so the pipeline
-// array keeps one argv vector per element.
-func TestPipelineStageRejectsSequencing(t *testing.T) {
-	if _, err := StagesFromCommandLines([]string{"go build && go test"}); err == nil {
-		t.Fatal("expected a sequenced pipeline stage to be rejected")
 	}
 }
 

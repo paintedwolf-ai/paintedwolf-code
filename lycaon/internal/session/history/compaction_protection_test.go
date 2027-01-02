@@ -23,7 +23,7 @@ func TestWorkerCharterSurvivesBackgroundAndForcedCompaction(t *testing.T) {
 			cfg.ChunkTargetTokens = 40
 			cfg.ChunkMinSavingsTokens = 20
 			cfg.ChunkStrategyDefault = "truncate"
-			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 1, TargetPct: 1})
 			mgr, st := newCompactionManager(t, cfg)
 			parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create coordinator", err)
@@ -162,7 +162,7 @@ func TestCompactionViewExcludesTranscriptChrome(t *testing.T) {
 			cfg.ChunkTargetTokens = 40
 			cfg.ChunkMinSavingsTokens = 20
 			cfg.ChunkStrategyDefault = "truncate"
-			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 1, TargetPct: 1})
 			mgr, st := newCompactionManager(t, cfg)
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
@@ -188,6 +188,39 @@ func TestCompactionViewExcludesTranscriptChrome(t *testing.T) {
 			}
 			if slices.Contains(ids, "boundary") || !slices.Contains(ids, "request") || !slices.Contains(ids, "recent") {
 				t.Fatalf("published view ids = %v want request and recent without the boundary row", ids)
+			}
+		})
+	}
+}
+
+// Shortening one message renews everything a provider cached after it, so the
+// background pass changes nothing until the session needs the space.
+func TestBackgroundCompactionWaitsForTheWatermark(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		window limitstest.Window
+		want   bool
+	}{
+		{"room left", limitstest.Window{Tokens: 131072, TargetPct: 1}, false},
+		{"space needed", limitstest.Window{Tokens: 8192, TriggerPct: 20, HardCeilingPct: 25, TargetPct: 12}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := compaction.DefaultCompactionConfig()
+			cfg.KeepRecentMessages = 1
+			cfg.ChunkTokenThreshold, cfg.ChunkTargetTokens, cfg.ChunkMinSavingsTokens = 100, 40, 20
+			cfg.ChunkStrategyDefault = "truncate"
+			mgr, st := newCompactionManager(t, limitstest.Budget(t, cfg, tc.window))
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "append history", st.Transcript.AppendMessages(t.Context(), sess.ID,
+				api.Message{ID: "request", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Plan the change"},
+				api.Message{ID: "evidence", Role: api.MessageRoleAssistant, Content: strings.Repeat("Prior evidence\n", 1000)},
+				api.Message{ID: "recent", Role: api.MessageRoleAssistant, Content: "Continue"}))
+			mgr.runBackgroundCompactionPage(t.Context(), sess.ID, mgr.Compactor.(*compaction.SimpleCompactor))
+			_, published, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
+			testutil.FailErr(t, "read view", err)
+			if published != tc.want {
+				t.Fatalf("published a view = %v, want %v", published, tc.want)
 			}
 		})
 	}

@@ -15,7 +15,7 @@ import (
 
 const fuseRootID uint64 = 1
 
-// ServerConfig configures an in-process Linux FUSE v7.31 server instance for a mounted root.
+// ServerConfig configures an in-process Linux FUSE server instance for a mounted root.
 type ServerConfig struct {
 	ViewID                string
 	RootID                string
@@ -143,7 +143,7 @@ type queuedRequest struct {
 	req   []byte
 }
 
-// Server serves the Linux FUSE v7.31 wire protocol backed directly by *layeredfs.Core.
+// Server serves the Linux FUSE wire protocol backed directly by *layeredfs.Core.
 type Server struct {
 	cfg      ServerConfig
 	core     *layeredfs.Core

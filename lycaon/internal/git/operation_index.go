@@ -16,10 +16,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/sourceblob"
-
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
 type operationIndexKey struct {
@@ -39,9 +38,9 @@ func (m *Manager) IndexBlobOID(ctx context.Context, projectDir, repoRelPath stri
 	if err != nil {
 		return "", err
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return "", ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return "", err
 	}
 	clean := strings.TrimPrefix(filepath.ToSlash(repoRelPath), "/")
 	if clean == "" || clean == "." {
@@ -67,12 +66,14 @@ var ErrUnsafeGitStorage = errors.New("git: unsafe repository storage path")
 // and fall back to bundled git ls-files instead of being rejected as unsafe.
 const maxFastOperationIndexBytes int64 = 16 << 20
 
+const maxOperationIndexEntries = 100000
+
 // Conflict resolution replaces stages 1–3 with stage 0, even when file bytes match.
 func readOperationIndex(ctx context.Context, dir string, opts gitexec.Opts, paths ...string) (operationIndex, error) {
-	return readOperationIndexWithLimit(ctx, dir, opts, maxFastOperationIndexBytes, paths...)
+	return readOperationIndexWithLimit(ctx, dir, opts, maxFastOperationIndexBytes, maxOperationIndexEntries, paths...)
 }
 
-func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.Opts, maxBytes int64, paths ...string) (operationIndex, error) {
+func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.Opts, maxBytes int64, maxEntries int, paths ...string) (operationIndex, error) {
 	if opts.IndexFile == "" && ctx.Err() == nil {
 		if len(paths) == 0 {
 			fast, ok, err := readOperationIndexFastWithLimit(dir, maxBytes)
@@ -107,8 +108,8 @@ func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.O
 		}
 		fileMode := indexModeToFileMode(uint32(mode))
 		entries[operationIndexKey{path, stage}] = operationIndexEntry{fields[1], fileMode}
-		if len(entries) > 100000 {
-			return operationRefusal("repository_entry_limit")
+		if len(entries) > maxEntries {
+			return operationRefusal(RefusedRepositoryTooLarge)
 		}
 		return nil
 	})
@@ -129,9 +130,12 @@ func indexModeToFileMode(mode uint32) os.FileMode {
 // verifyRepoIndexConfinement performs a preflight check rejecting symlinked or
 // non-regular index files before falling back to bundled git ls-files.
 func verifyRepoIndexConfinement(dir string) error {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	gitRoot, err := os.OpenRoot(repo.GitDir)
 	if err != nil {
@@ -149,9 +153,12 @@ func verifyRepoIndexConfinement(dir string) error {
 }
 
 func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex, bool, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	gitRoot, err := os.OpenRoot(repo.GitDir)
 	if err != nil {
@@ -247,9 +254,12 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 	if !validObjectID(oid) {
 		return "", nil, false, nil
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
 	}
 	commonRoot, err := os.OpenRoot(repo.CommonDir)
 	if err != nil {
@@ -323,7 +333,7 @@ func readOperationBlob(ctx context.Context, dir string, entry operationIndexEntr
 		return RestoreContent{}, nil
 	}
 	if entry.mode.IsDir() {
-		return RestoreContent{}, operationRefusal("submodule_change_unsupported")
+		return RestoreContent{}, operationRefusal(RefusedSubmoduleChangeUnsupported)
 	}
 	if validObjectID(entry.oid) && ctx.Err() == nil {
 		if cached, ok := operationBlobCache.Load(entry.oid); ok {

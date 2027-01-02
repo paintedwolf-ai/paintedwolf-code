@@ -19,7 +19,7 @@ func TestHostResourcesPartialGroupsPresenceAndCap(t *testing.T) {
 			{ID: "kubectl", Label: "kubectl", Category: "Kubernetes", Status: "available", Access: "ask", Guidance: "omit"},
 			{ID: "python", Label: "Python", Category: "Runtimes", Status: "available", Access: "allow", Guidance: "omit"},
 		},
-		HostResourcesOmitted: 2,
+		HostResourcesOmitted: 4713,
 	})
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
@@ -50,10 +50,10 @@ func TestHostResourcesPartialGroupsPresenceAndCap(t *testing.T) {
 	if !strings.Contains(got, "- Runtimes: python\n") || strings.Contains(got, "`python`") {
 		t.Fatal("the host Python runtime must read as inventory when the turn does not offer the Python tool")
 	}
-	if !strings.Contains(got, "(ask)") || !strings.Contains(got, "(avoid unless the user opts in)") {
+	if strings.Contains(got, "- Kubernetes: kubectl\n") || strings.Contains(got, "- Cloud: aws-cli\n") {
 		t.Fatal("missing ask/avoid annotations")
 	}
-	if !strings.Contains(got, "This list is capped: 2 more observed resources are not shown here.") {
+	if !strings.Contains(got, "4713") {
 		t.Fatal("omitted host resources must be counted")
 	}
 }

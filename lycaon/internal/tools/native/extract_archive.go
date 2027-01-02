@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
@@ -36,6 +38,7 @@ type ExtractInput struct {
 	Select          func(name string) bool
 	Flatten         bool
 	Overwrite       bool
+	Memory          *toolcontract.ProgramMemory
 }
 
 // Extract writes each entry through the reviewed, recoverable stream door
@@ -57,22 +60,43 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
-	if err != nil {
-		return ExtractResult{}, err
-	}
 	budget, err := newExtractBudget(size)
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil {
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	defer func() {
+		if changes := budget.originChanges(archive.Abs); len(changes) > 0 {
+			recordOrigins(changes...)
+		}
+	}()
+	dest, missing, err := t.resolveDest(ctx, tctx, in.Dest, prof)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	folder := &extractFolder{missing: missing}
+	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), folder: folder, archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
+	if sink.tctx, err = reviewRuledEntries(sink, spec, archive, size, in.Memory); err != nil {
+		return ExtractResult{}, err
+	}
+	tctx = sink.tctx
+	relDest := filepath.ToSlash(in.Dest)
+	folder.make = func() error { return makeDest(ctx, tctx, dest, relDest, budget) }
+	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+	if err == nil {
+		err = folder.ensure() // for an archive that wrote no entry
+	}
+	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
 	}
-	resp := ExtractResult{Path: relArchive, Dest: relDest, Extracted: budget.out, Entries: budget.entries, Bytes: budget.bytes, Skipped: budget.skipped}
-	mutLocations := make([]mutationLocation, 0, max(1, len(budget.out)))
-	for _, e := range budget.out {
+	extracted := budget.extractedResults()
+	resp := ExtractResult{Path: relArchive, Dest: relDest, Extracted: extracted, Entries: budget.entries, Bytes: budget.bytes, Skipped: budget.skipped}
+	mutLocations := make([]mutationLocation, 0, max(1, len(extracted)))
+	for _, e := range extracted {
 		if p := strings.TrimSpace(e.Path); p != "" {
 			loc := resolvedMutationLocation(dest)
 			loc.scopeRel = filepath.ToSlash(filepath.Join(dest.ScopeRel, p))
@@ -105,9 +129,12 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	}
 	data["dest"] = dest
 	data["extracted_entries"], data["extracted_bytes"] = budget.entries, budget.bytes
-	paths := make([]string, 0, len(budget.out))
-	for _, entry := range budget.out {
-		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.Path)))
+	paths := make([]string, 0, len(budget.made))
+	for _, entry := range budget.made {
+		if entry.auxiliary {
+			continue
+		}
+		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.rel)))
 	}
 	data["extracted_paths"] = paths
 	sample := extractionPathSample(paths)
@@ -117,6 +144,7 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	if original == nil {
 		data["reason"] = cause.Error()
 	}
+	reject.BeforeEffect = !budget.hasEffect()
 	reject.Data = data
 	return errors.Join(&reject, cause)
 }
@@ -145,7 +173,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 		return projectpaths.Resolved{}, "", 0, err
 	}
 	relSlash := filepath.ToSlash(resolved.DisplayPath)
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := resolved.OpenRead(ctx, tctx, nil)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: policycode.ExtractNotFound, Data: map[string]any{"path": relSlash}}
@@ -163,33 +191,62 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 	return resolved, relSlash, info.Size(), nil
 }
 
-func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string) (projectpaths.Resolved, string, error) {
+// resolveDest finds the destination folder and reports whether it is missing.
+func (t *ExtractArchiveTool) resolveDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string) (projectpaths.Resolved, bool, error) {
 	if sandbox.HasParentTraversal(relPath) {
-		return projectpaths.Resolved{}, "", toolkit.PathEscapeReject(relPath)
+		return projectpaths.Resolved{}, false, toolkit.PathEscapeReject(relPath)
 	}
-	relSlash := filepath.ToSlash(relPath)
 	resolved, err := assertExtractWritePath(ctx, t.Boundary, tctx, relPath, profileID)
 	if err != nil {
-		return projectpaths.Resolved{}, "", err
+		return projectpaths.Resolved{}, false, err
 	}
-	fullPath := resolved.Abs
-	info, err := os.Lstat(fullPath)
+	info, err := os.Lstat(resolved.Abs)
+	if os.IsNotExist(err) {
+		return resolved, true, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			if _, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), nil); err != nil {
-				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, err)
-			}
-			return resolved, relSlash, nil
-		}
-		return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, err)
+		return projectpaths.Resolved{}, false, fmt.Errorf("extract dest %s: %w", relPath, err)
 	}
 	if !info.IsDir() {
-		return projectpaths.Resolved{}, "", &toolrejection.ToolReject{
+		return projectpaths.Resolved{}, false, &toolrejection.ToolReject{
 			Code: policycode.ExtractDestNotDir,
-			Data: map[string]any{"dest": relSlash},
+			Data: map[string]any{"dest": filepath.ToSlash(relPath)},
 		}
 	}
-	return resolved, relSlash, nil
+	return resolved, false, nil
+}
+
+func makeDest(ctx context.Context, tctx tools.ToolContext, dest projectpaths.Resolved, relSlash string, budget *extractBudget) error {
+	created, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(dest), nil)
+	if created > 0 {
+		budget.addAuxiliaryDir(relSlash, dest.Abs)
+	}
+	if err != nil {
+		return fmt.Errorf("extract dest %s: %w", relSlash, err)
+	}
+	return nil
+}
+
+// reviewRuledEntries settles the path rules for every entry before the first is
+// written. It reads the archive once more, within the same limits; what ends
+// that reading also ends the extraction, which reports it.
+func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive projectpaths.Resolved, size int64, memory *toolcontract.ProgramMemory) (tools.ToolContext, error) {
+	closed := pathrule.Close(sink.tctx.Files.PathRules)
+	if _, held := closed.At(sink.dest.Abs, pathrule.Write); !held && !closed.Below(sink.dest.Abs) {
+		return sink.tctx, nil
+	}
+	budget, err := newExtractBudget(size)
+	if err != nil {
+		return sink.tctx, err
+	}
+	sink.survey = &extractSurvey{seen: map[string]bool{}}
+	if sink.folder.missing {
+		sink.survey.add(sink.dest, false)
+	}
+	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil && sink.ctx.Err() != nil {
+		return sink.tctx, err
+	}
+	return ReviewRuledChanges(sink.ctx, sink.tctx, memory, sink.survey.changes)
 }
 
 // protectedEntryGuard rejects governed archive destinations.

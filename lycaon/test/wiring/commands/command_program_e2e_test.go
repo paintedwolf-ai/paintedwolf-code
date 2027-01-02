@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -21,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,6 +46,8 @@ type commandProgramSession struct {
 	dir     string
 	project string
 	session string
+	// jobID is the worker job behind the session, when it is a worker's.
+	jobID string
 }
 
 // newProgramHost builds the host, optionally with an approval posture.
@@ -86,9 +90,14 @@ func (p *programHost) programWithoutProgress(t *testing.T, program, approvals st
 
 // programModel answers "run the program" with one command call.
 func programModel(args map[string]any) modelcall.LLMClient {
+	return programModelCall("program-1", args)
+}
+
+// programModelCall is programModel for a call with that ID.
+func programModelCall(id string, args map[string]any) modelcall.LLMClient {
 	return llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern:      "run the program",
-		ToolCalls:    []llm.MockToolCall{{ID: "program-1", Name: "command", Args: args}},
+		ToolCalls:    []llm.MockToolCall{{ID: id, Name: "command", Args: args}},
 		FollowUpText: "Program finished.",
 	}}})
 }
@@ -106,16 +115,27 @@ func (p *programHost) withClient(t *testing.T, model modelcall.LLMClient, reques
 // withClientAt starts an implementer session on an existing project directory.
 func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLMClient, request wire.CreateSessionRequest, approvals string) *commandProgramSession {
 	t.Helper()
+	return p.withClientIn(t, []string{dir}, dir, model, request, approvals)
+}
+
+// withClientIn starts the session in open, one of a project's folders. The
+// first folder is the primary one.
+func (p *programHost) withClientIn(t *testing.T, folders []string, open string, model modelcall.LLMClient, request wire.CreateSessionRequest, approvals string) *commandProgramSession {
+	t.Helper()
 	h := p.h
-	overlay := filepath.Join(dir, settingsoverlay.DirName())
-	testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o700))
 	rules := "rules:\n  - category: tool\n    pattern: command\n    effect: allow\n  - category: tool\n    pattern: write\n    effect: allow\n" + approvals
 	if p.posture != "" {
 		rules = "approval_posture: " + string(p.posture) + "\n" + rules
 	}
-	testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(rules), 0o600))
 	projectID := uuid.NewString()
-	h.AttachProjectRoot(t, projectID, dir)
+	for _, folder := range folders {
+		overlay := filepath.Join(folder, settingsoverlay.DirName())
+		testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o700))
+		testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(rules), 0o600))
+		if rootID := h.AttachProjectRoot(t, projectID, folder); folder == open {
+			request.WorkspaceRootID = rootID
+		}
+	}
 	request.ProjectID = projectID
 	sess, err := h.Store.Sessions.Create(t.Context(), request, projectID)
 	testutil.FailErr(t, "create session", err)
@@ -123,19 +143,25 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
 	testutil.FailErr(t, "active run", err)
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "get scaffold vars", err)
-	delete(vars, "content_review")
-	testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, dir, vars))
+	// An Ask session binds no workflow run.
+	if run != nil {
+		vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "get scaffold vars", err)
+		delete(vars, "content_review")
+		testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, open, vars))
+	}
 	h.Server.Admin.Capabilities.Access.Gate.PutAskQuiet(hitl.AskQuiet{
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
 	}, 0)
-	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
-	return &commandProgramSession{h: h, dir: dir, project: projectID, session: sess.ID}
+	h.SetAgentType(t, sess.ID, "implementer")
+	return &commandProgramSession{h: h, dir: open, project: projectID, session: sess.ID}
 }
 
 func (s *commandProgramSession) prompt(ctx context.Context) error {
+	if s.jobID != "" {
+		ctx = workercontext.WithJob(ctx, s.jobID)
+	}
 	_, err := s.h.Sessions.Manager.Submissions.Prompt(ctx, s.session, "run the program")
 	return err
 }
@@ -143,6 +169,24 @@ func (s *commandProgramSession) prompt(ctx context.Context) error {
 // promptUntilApproval starts the prompt and returns the first pending tool
 // approval the host announces for this session, with the prompt's result.
 func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
+	t.Helper()
+	checkpoint, done := s.promptOrApproval(t)
+	if checkpoint.ID == "" {
+		err := <-done
+		msgs, readErr := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+		testutil.FailErr(t, "read transcript", readErr)
+		var results []string
+		for _, msg := range msgs {
+			if msg.ToolResult != nil {
+				results = append(results, msg.ToolResult.Content)
+			}
+		}
+		t.Fatalf("prompt ended before an approval was announced: %v; results: %q", err, results)
+	}
+	return checkpoint, done
+}
+
+func (s *commandProgramSession) promptOrApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 	t.Helper()
 	stream, unsubscribe, err := s.h.Events.Subscribe(t.Context(), events.Subscription{Project: s.project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to checkpoints", err)
@@ -152,7 +196,8 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("prompt ended before an approval was announced: %v", err)
+			done <- err
+			return wire.CheckpointEvent{}, done
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue
@@ -325,7 +370,7 @@ func TestCommandProgramRefusesUnknownCapabilityRequestKeys(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, t.TempDir())
 	testutil.FailErr(t, "create session", err)
-	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
+	h.SetAgentType(t, sess.ID, "implementer")
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "run the program")
 	testutil.FailErr(t, "prompt", err)
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
@@ -504,7 +549,7 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 			}
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 			result := s.result(t)
-			for _, want := range []string{`"stop_code": "PROGRESS_MISSING"`, `"completed_effects": 0`, c.stop, "[PROGRESS_MISSING]"} {
+			for _, want := range []string{`"stop_code": "PROGRESS_MISSING"`, `"completed_effects": 0`, c.stop, "[PROGRESS_MISSING]", "INSERT INTO plan"} {
 				if !strings.Contains(result, want) {
 					t.Fatalf("missing %q in result: %s", want, result)
 				}
@@ -575,7 +620,7 @@ func TestCommandProgramHTTPMessagesEndpointReturnsContentAndReceipt(t *testing.T
 				t.Fatalf("HTTP message missing running command: %q", m.Content)
 			}
 			testutil.FailErr(t, "decode visible running command", json.Unmarshal([]byte(body), &visible))
-			if running.ProgramID != receipt.ID || running.Handle == "" || visible != running {
+			if running.ProgramID != receipt.ID || running.Handle == "" || !reflect.DeepEqual(visible, running) {
 				t.Fatalf("HTTP running result = %+v, tool result = %+v, program = %s", visible, running, receipt.ID)
 			}
 		} else if receipt.State != "completed" || !strings.Contains(m.Content, stdout) || !strings.Contains(m.ToolResult.Content, stdout) {

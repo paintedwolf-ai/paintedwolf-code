@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE orders [<!ENTITY shop "Shop"><!ELEMENT orders (row*)>]>
+<?style type="a"?>
+<orders xmlns="urn:a" xmlns:b="urn:b" b:kind='one'>
+  <!-- rows -->
+  <row x="1" y="a &lt; b &amp; c"><b:name>&shop; &#233;</b:name><empty/></row>
+  <text><![CDATA[if (a < b && c > d) { }]]></text>
+  <deep><deeper><deepest>x</deepest></deeper></deep>
+</orders>

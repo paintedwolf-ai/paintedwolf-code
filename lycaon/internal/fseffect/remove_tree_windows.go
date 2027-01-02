@@ -35,9 +35,9 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 		return ErrPostcondition
 	}
 	if err := r.removeHandle(handle, "."); err != nil {
-		return treeWalkError(err)
+		return WithOutcome(PerhapsMade, treeWalkError(err))
 	}
-	return windows.FlushFileBuffers(parent.handle)
+	return WithOutcome(Made, windows.FlushFileBuffers(parent.handle))
 }
 
 func (r *TreeRemoval) removeHandle(handle windows.Handle, rel string) error {

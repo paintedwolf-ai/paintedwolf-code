@@ -6,11 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const plantAWS = "AKIAQYJK5TXV4NZR7SGB"
@@ -256,5 +261,44 @@ func TestCommandSecretDenialPreservesDirectionAndObservableDestination(t *testin
 	_, destination := argvSecretDestination(tc)
 	if reject.Data[toolrejection.UserGuidanceKey] != "Use the public endpoint." || reject.Data["host"] != destination {
 		t.Fatalf("denial lost actual context: %+v", reject.Data)
+	}
+}
+
+// A card about a stage that carries a secret says what its answer does: it is
+// about that stage alone, whatever rule asks about the stage as well.
+func TestASecretsCardCoversNoFurtherStage(t *testing.T) {
+	e := argvScreenExecutor(t)
+	e.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
+	fixture := testsecret.New(t, "p1", "root-1", "s1")
+	e.Secrets.secretMatcher.SetFingerprinter(fixture.Fingerprinter)
+	reference := fixture.Put(t, "service token", "value-for-the-service-9f27c1", secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	for command, secret := range map[string]bool{"curl https://example.test": false, "curl -H 'X-Key: " + reference + "' https://example.test": true} {
+		args := map[string]any{"command": command}
+		review := toolApprovalRaise{Title: "Approve command", Decision: &gate.Decision{
+			Primary: api.GateUserRule, Cited: []gate.Fact{{Gate: api.GateUserRule, Key: "rule.pattern", Value: "curl", Source: gate.SourceApprovalRules}},
+		}, Action: hitl.ProposedAction{
+			Invocation:   hitl.ActionInvocation{Tool: "command", Args: args, ToolCallID: "tc1"},
+			Presentation: hitl.ActionPresentation{Command: command, FurtherStages: "curl"},
+			Scope:        hitl.ActionScope{SessionID: "s1", RootSessionID: "root-1", ProjectID: "p1"},
+		}}
+		tc := tools.ToolContext{
+			Invocation: tools.Invocation{Contract: catalogContract(t, "command")},
+			Identity:   tools.InvocationIdentity{SessionID: "s1", ParentSessionID: "root-1", ProjectID: "p1", ToolCallID: "tc1"},
+		}
+		tc.Direct.DirectIPAuthorized = true
+		tc.Effects.Secrets = fixture.Resolve(t, args)
+		permission, err := e.Secrets.composeToolSecretReview(t.Context(), &review, tc)
+		testutil.FailErr(t, "compose the review", err)
+		if (permission != nil) != secret || (review.Action.Presentation.FurtherStages == "") != secret {
+			t.Fatalf("secret = %t: permission = %v, further stages = %q", secret, permission != nil, review.Action.Presentation.FurtherStages)
+		}
+		if review.Plan == nil {
+			continue
+		}
+		for _, option := range review.Plan.Options {
+			if strings.Contains(option.Coverage, hitl.CoverageFurtherStages("curl")) {
+				t.Errorf("option %s covers further stages: %s", option.ID, option.Coverage)
+			}
+		}
 	}
 }

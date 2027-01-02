@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: SYSTEM_PATH_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.creation_required, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.refused_by_file_permissions, paintedwolf.refused_by_system_protection, paintedwolf.system_refusal_kind]
+when: paintedwolf.rejection_code == "SYSTEM_PATH_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox_approval
+x-paintedwolf-families: [isolation]
+message: a required path is unavailable
+what: '{% if paintedwolf.creation_required %}No access was granted to create an entry in `{{ paintedwolf.path }}`.{% else %}The operating system refused access to `{{ paintedwolf.path }}` during wildcard expansion.{% endif %}'
+cause: '{% if paintedwolf.refused_by_file_permissions %}File permissions prevent this operation.{% else %}{% if paintedwolf.refused_by_system_protection %}System protection or a read-only volume prevents this operation.{% else %}{% if paintedwolf.creation_required %}{% if paintedwolf.system_refusal_kind %}The operating system refused creation there.{% else %}The parent directory could not be verified.{% endif %}{% endif %}{% endif %}{% endif %}'
+why: ''
+fix: 'Choose {% if paintedwolf.creation_required %}a writable location{% else %}an accessible path and preserve completed work{% endif %}{% if paintedwolf.refused_by_file_permissions %} or ask someone who controls the permissions to change them{% endif %}.'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: permissions
+    vars: {tool: command, creation_required: true, path: folder, system_refusal_kind: file_permissions, refused_by_file_permissions: true}
+  - id: protected
+    vars: {tool: command, creation_required: true, path: folder, system_refusal_kind: system_protection, refused_by_system_protection: true}
+  - id: unknown
+    vars: {tool: command, creation_required: true, path: folder, system_refusal_kind: system_refused}
+  - id: changed_parent
+    vars: {tool: command, creation_required: true, path: folder}
+  - id: wildcard
+    vars: {tool: command, creation_required: false, path: folder, system_refusal_kind: file_permissions, refused_by_file_permissions: true}

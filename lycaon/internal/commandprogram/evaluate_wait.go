@@ -2,8 +2,10 @@ package commandprogram
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,17 +17,40 @@ type executionWaits struct {
 	clock      Clock
 	port       ProgramWaits
 	live       map[*ExecutionWait]*blockedActivity
-	deadlines  map[*ExecutionWait]WaitState
+	deadlines  map[*ExecutionWait][]*waitDeadline
 	foreground *ExecutionWait
 	err        error
 	cancel     context.CancelCauseFunc
 	unblock    func()
+	// held keeps the words of the commands an interruption ended.
+	held []*heldWords
+	// plan is the evaluation's resume plan for a program held by its waits.
+	plan func(held []*heldWords) ResumePlan
+}
+
+// waitDeadline is a timer that can end a nested blocking operation. Its end
+// moves while a person is waited on.
+type waitDeadline struct {
+	until     func() time.Time
+	statement string
 }
 
 type blockedActivity struct {
-	state  WaitState
-	prior  *blockedActivity
-	active bool
+	state     WaitState
+	deadlines []*waitDeadline
+	prior     *blockedActivity
+	active    bool
+}
+
+// fact is the blocked state as of now, ended by its earliest timer.
+func (b *blockedActivity) fact() WaitState {
+	state := b.state
+	for _, deadline := range b.deadlines {
+		if until := deadline.until(); state.Until.IsZero() || until.Before(state.Until) {
+			state.Until, state.Statement = until, deadline.statement
+		}
+	}
+	return state
 }
 
 // ExecutionWait is one evaluator activity's blocking state. Nested synchronous
@@ -36,7 +61,7 @@ type ExecutionWait struct {
 }
 
 func newExecutionWaits(ctx context.Context, clock Clock, port ProgramWaits, cancel context.CancelCauseFunc) *executionWaits {
-	return &executionWaits{ctx: ctx, clock: clock, port: port, live: map[*ExecutionWait]*blockedActivity{}, deadlines: map[*ExecutionWait]WaitState{}, cancel: cancel}
+	return &executionWaits{ctx: ctx, clock: clock, port: port, live: map[*ExecutionWait]*blockedActivity{}, deadlines: map[*ExecutionWait][]*waitDeadline{}, cancel: cancel}
 }
 
 func (w *executionWaits) start() *ExecutionWait {
@@ -83,27 +108,39 @@ func (a *ExecutionWait) clock() Clock {
 	return a.set.clock
 }
 
-// Deadline scopes the earliest timer that can end a nested blocking operation.
-func (a *ExecutionWait) Deadline(until time.Time, statement string) func() {
+// Deadline scopes a timer that can end a nested blocking operation.
+func (a *ExecutionWait) Deadline(until func() time.Time, statement string) func() {
 	if a == nil {
 		return func() {}
 	}
 	w := a.set
 	w.mu.Lock()
-	prior, had := w.deadlines[a]
-	if prior.Until.IsZero() || until.Before(prior.Until) {
-		w.deadlines[a] = WaitState{Until: until, Statement: statement}
-	}
+	deadline := &waitDeadline{until: until, statement: statement}
+	w.deadlines[a] = append(w.deadlines[a], deadline)
 	w.mu.Unlock()
 	return func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if had {
-			w.deadlines[a] = prior
-		} else {
-			delete(w.deadlines, a)
-		}
+		w.deadlines[a] = slices.DeleteFunc(w.deadlines[a], func(other *waitDeadline) bool { return other == deadline })
 	}
+}
+
+// Expire returns a context that ends at until, and a function that releases the
+// timer and reports whether it ended the context.
+func (a *ExecutionWait) Expire(ctx context.Context, until time.Time, statement string) (context.Context, func() bool) {
+	limited, cancel := context.WithCancel(ctx)
+	var expired atomic.Bool
+	restore := a.Deadline(func() time.Time { return until }, statement)
+	stop := a.clock().AfterFunc(until.Sub(a.Now()), func() {
+		expired.Store(true)
+		cancel()
+	})
+	return limited, sync.OnceValue(func() bool {
+		stop()
+		restore()
+		cancel()
+		return expired.Load()
+	})
 }
 
 // Block records one actual blocking interval and restores running state once.
@@ -115,16 +152,13 @@ func (a *ExecutionWait) Block(ctx context.Context, state WaitState) (func(), err
 	w := a.set
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if deadline, ok := w.deadlines[a]; ok && (state.Until.IsZero() || deadline.Until.Before(state.Until)) {
-		state.Until, state.Statement = deadline.Until, deadline.Statement
-	}
 	key := a
 	if _, ok := w.live[key]; !ok {
 		return func() {}, nil
 	}
 	prior := w.live[key]
 	state.Jobs = append([]string(nil), state.Jobs...)
-	blocked := &blockedActivity{state: state, prior: prior, active: true}
+	blocked := &blockedActivity{state: state, deadlines: slices.Clone(w.deadlines[a]), prior: prior, active: true}
 	w.live[key] = blocked
 	w.clear()
 	if err := w.publish(ctx); err != nil {
@@ -178,6 +212,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 		}
 	}
 	foregroundReason := ""
+	processes := false
 	for activity, head := range w.live {
 		if head == nil {
 			return nil
@@ -186,17 +221,21 @@ func (w *executionWaits) publish(ctx context.Context) error {
 			if !blocked.active {
 				continue
 			}
-			fact := blocked.state
+			fact := blocked.fact()
+			processes = processes || fact.process && activity.job == ""
 			if fact.process && fact.Until.IsZero() && !jobs[activity.job] {
 				return nil
 			}
 			if !fact.Until.IsZero() && (state.Until.IsZero() || fact.Until.Before(state.Until) || fact.Until.Equal(state.Until) && fact.Statement < state.Statement) {
 				state.Until, state.Statement = fact.Until, fact.Statement
 			}
-			if activity == w.foreground && len(fact.Jobs) > 0 {
+			state.Records = state.Records || fact.Records
+			state.Workers = state.Workers || fact.Workers
+			events := len(fact.Jobs) > 0 || fact.Records
+			if activity == w.foreground && events {
 				foregroundReason = fact.Statement
 			}
-			if state.Statement == "" && len(fact.Jobs) > 0 {
+			if state.Statement == "" && events {
 				state.Statement = fact.Statement
 			}
 			for _, job := range fact.Jobs {
@@ -207,13 +246,22 @@ func (w *executionWaits) publish(ctx context.Context) error {
 	if foregroundReason != "" {
 		state.Statement = foregroundReason
 	}
-	if state.Until.IsZero() && len(jobs) == 0 {
+	if state.Until.IsZero() && len(jobs) == 0 && !state.Records {
 		return nil
 	}
 	for job := range jobs {
 		state.Jobs = append(state.Jobs, job)
 	}
 	sort.Strings(state.Jobs)
+	if plan, held := w.plan, slices.Clone(w.held); plan != nil {
+		state.Resume = func() ResumePlan {
+			if processes {
+				// A launched program is still running, so its effects are not known.
+				return ResumePlan{Unavailable: ResumeGapEffects}
+			}
+			return plan(held)
+		}
+	}
 	unblock, err := w.port.Block(ctx, state)
 	if err == nil {
 		w.unblock = unblock
@@ -291,6 +339,17 @@ func (a *ExecutionWait) Job(handle string) {
 	a.set.mu.Lock()
 	a.job = handle
 	a.set.mu.Unlock()
+}
+
+// JobHandle names the & job that the activity runs in, or "" for the program
+// itself.
+func (a *ExecutionWait) JobHandle() string {
+	if a == nil {
+		return ""
+	}
+	a.set.mu.Lock()
+	defer a.set.mu.Unlock()
+	return a.job
 }
 
 // Process observes supervised completion without guessing whether the child runs.

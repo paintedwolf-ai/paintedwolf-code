@@ -3,21 +3,21 @@ id: EDIT_OLD_STRING_AMBIGUOUS
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.occurrences, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation == "edit" && paintedwolf.rejection_code == "EDIT_OLD_STRING_AMBIGUOUS"
+requires_facts: [paintedwolf.occurrences, paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "EDIT_OLD_STRING_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:edit
-message: edit old_string matches more than once
-what: edit on {{ paintedwolf.path }} found {{ paintedwolf.occurrences }} matches for the searched text — a single-occurrence edit needs a unique target.
-cause: edit replaces a single exact substring by default; multiple matches make the target ambiguous.
-why: Silent first-match replacement would edit the wrong site — either widen the searched text with surrounding context until it is unique, or set replace_all to change every occurrence.
-fix: For a single edit, include more neighboring context so the searched text is unique. Set replace_all true only when changing every matching occurrence is intended.
-instead: Branch on Code; set replace_all true for all sites, else widen the searched text until unique
+x-paintedwolf-emit: guard:write
+message: searched text matches more than one line
+what: 'Nothing was written: {{ paintedwolf.occurrences }} lines of {{ paintedwolf.path }} match the searched text.'
+cause: A secret is written into exactly one line.
+why: Writing it to every match could place the secret where it does not belong.
+fix: Add neighboring text from the intended line, or its line number, so that one line matches.
+instead: Narrow the search to one line
 x-paintedwolf-scenarios:
   - id: default
     vars:
       occurrences: 2
-      path: internal/foo.go
+      path: config/app.env
       profile: implement
-      tool: edit
+      tool: command

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -27,10 +28,11 @@ func TestToolResultMessageRetainsProvenanceAfterMetadata(t *testing.T) {
 			run := toolInvocation{
 				content:  body,
 				facts:    guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted},
-				captures: toolCaptures{completion: &api.ToolCompletion{Operation: "fetch", State: "completed"}},
+				captures: toolCaptures{callRecord: callRecord{completion: &api.ToolCompletion{Operation: "fetch", State: "completed"}}},
 			}
 			call := api.ToolCall{ID: "call-1", Name: "fetch_url", Args: map[string]any{"url": "https://example.com"}}
 			message := loop.Tools.composeToolResultMessage(t.Context(), nil, "session-1", call, "assistant-1", origin, &run)
+			run.presentation(origin, call.Name).frame(&message)
 			if datamark.Framed(message.Content) != (origin == api.MessageOriginRetrieval) {
 				t.Fatalf("origin %s lost its provenance framing: %q", origin, message.Content)
 			}
@@ -54,7 +56,7 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}}
 	result := &api.ToolResult{Content: "promoted", ToolCallID: "merge-call"}
 	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"promote_overlay", result.Content, result, toolCapturesFrom(capture))
+		"command", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
 	raw, err := json.Marshal(result)
 	testutil.FailErr(t, "marshal promotion result", err)
 	var restored api.ToolResult
@@ -64,30 +66,12 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}
 }
 
-func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
-	capture := &tools.ToolInvocationOut{Instruction: &api.WorkerInstructReceipt{
-		Outcome:        api.WorkerInstructOutcomeStarted,
-		Round:          2,
-		InstructionSeq: 5,
-	}}
-	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
-	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"instruct_worker", result.Content, result, toolCapturesFrom(capture))
-	raw, err := json.Marshal(result)
-	testutil.FailErr(t, "marshal instruction result", err)
-	var restored api.ToolResult
-	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
-	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
-		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
-	}
-}
-
 func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	failure := errors.New("evidence store unavailable")
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
+			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
 				return "", "", failure
 			},
 		},
@@ -95,7 +79,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	message := api.Message{ID: "result", Content: "observed bytes"}
 	enriched := message
 	err := loop.Batch.enrichToolRow(t.Context(), "session", &api.Session{ID: "session"},
-		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, "", &promptLoopTurnState{})
+		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, toolPresentation{}, &promptLoopTurnState{})
 	if !errors.Is(err, failure) {
 		t.Fatalf("evidence failure = %v, want store failure", err)
 	}
@@ -112,9 +96,6 @@ func TestFailedEffectEvidenceRetainsOutcomeWithoutInventingFileProof(t *testing.
 		want                  bool
 	}{
 		{"command", true, false, api.InvocationStatusError, true},
-		{"verify", true, false, api.InvocationStatusError, true},
-		{"verify", false, false, api.InvocationStatusError, false},
-		{"verify", true, true, api.InvocationStatusError, false},
 		{"git_commit", true, false, api.InvocationStatusError, true},
 		{"git_merge", true, false, api.InvocationStatusError, true},
 		{"write", true, false, api.InvocationStatusError, false},
@@ -129,7 +110,7 @@ func TestFailedEffectEvidenceRetainsOutcomeWithoutInventingFileProof(t *testing.
 		}
 		run := toolInvocation{contract: contract, hostAnswered: tc.hostAnswered,
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError},
-			receipt: &api.InvocationReceipt{Invoked: tc.invoked, Status: tc.status}}
+			receipt: &api.InvocationReceipt{Invoked: new(tc.invoked), Status: tc.status}}
 		if got := toolEvidenceEligible(run, tc.tool, nil); got != tc.want {
 			t.Fatalf("case %+v: eligible=%v", tc, got)
 		}
@@ -142,7 +123,7 @@ func TestApplyToolResultSidecars_stampsProcessHandle(t *testing.T) {
 	applyToolResultSidecars(
 		context.Background(), nil, nil, "proj-1", "root-1", "root-1",
 		"command", `{"running":true,"handle":"h-1"}`, tr,
-		toolCaptures{process: &api.ToolProcessHandle{Handle: "h-1", Running: true}},
+		toolCaptures{callRecord: callRecord{process: &api.ToolProcessHandle{Handle: "h-1", Running: true}}},
 	)
 	if tr.Process == nil {
 		t.Fatal("tool result carries no process handle")
@@ -174,7 +155,7 @@ func TestInvocationOwnerRefPrefersHandlerCapture(t *testing.T) {
 func TestApplyToolResultSidecarsRetainsResolvedSubject(t *testing.T) {
 	out := &tools.ToolInvocationOut{DisplaySubject: "./task den:test:fast"}
 	result := &api.ToolResult{Tool: "command_output", ToolArgs: map[string]any{"handle": "exact-handle"}}
-	applyToolResultSidecars(t.Context(), nil, nil, "project", "session", "session", "command_output", "done", result, toolCapturesFrom(out))
+	applyToolResultSidecars(t.Context(), nil, nil, "project", "session", "session", "command_output", "done", result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}}))
 	if result.DisplaySubject != out.DisplaySubject || result.ToolArgs["handle"] != "exact-handle" {
 		t.Fatalf("resolved target or routing identity lost: %+v", result)
 	}
@@ -218,7 +199,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		t.Fatal("missing contract for write")
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
-	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
+	runErr := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{
@@ -242,13 +223,13 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 
 func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T) {
 	calls := 0
-	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
+	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
 		calls++
 		return "command#1", "scraped legacy body", nil
 	}}})
 	printed := "cat src/unseen.go\nsrc/unseen.go:42: claimed text"
 	portable := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed, CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"}}}
-	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true)
+	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true, toolPresentation{}, nil)
 	if err != nil {
 		t.Fatalf("commit portable result: %v", err)
 	}
@@ -256,7 +237,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 		t.Fatal("portable external stdout populated legacy source evidence")
 	}
 	legacy := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed}}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true)
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true, toolPresentation{}, nil)
 	if err != nil {
 		t.Fatalf("preserve current restricted command: %v", err)
 	}
@@ -272,7 +253,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 			CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"},
 		},
 	}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true)
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true, toolPresentation{}, nil)
 	if err != nil {
 		t.Fatalf("commit portable source delivery result: %v", err)
 	}

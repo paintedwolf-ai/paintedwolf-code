@@ -18,11 +18,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -30,6 +30,8 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -711,12 +713,12 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 		t.Fatal("missing overlay-lease-job")
 	}
 	promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
-	tx, err := beginPromoteTransaction(f.merge.hostDataDirFor(task), task.ID, []promoteMutation{{
+	tx, err := beginPromoteTransaction(promoteTestDir(t, f.merge, task), task.ID, []promoteMutation{{
 		path:           "app.go",
-		original:       []byte("package app\nconst Ver = 1\n"),
+		original:       checkpoint.HeldContent([]byte("package app\nconst Ver = 1\n")),
 		originalExists: true,
 		originalMode:   0o644,
-		target:         []byte("package app\nconst Ver = 999\n"),
+		target:         checkpoint.HeldContent([]byte("package app\nconst Ver = 999\n")),
 		targetExists:   true,
 	}})
 	testutil.FailErr(t, "beginPromoteTransaction", err)
@@ -787,7 +789,7 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) ReadTask(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
+func (o *overlayOutcomeTracker) TaskByID(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok, err := o.queue.reads.ReadTask(ctx, id)
 	if err != nil || !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false, err
@@ -824,33 +826,22 @@ func (o *overlayOutcomeTracker) RecordTerminalProof(context.Context, string, str
 	return nil
 }
 
-func (o *overlayOutcomeTracker) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
 func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 	o.mu.Lock()
 	o.delivered++
 	o.mu.Unlock()
 }
 
-func (o *overlayOutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
-func (o *overlayOutcomeTracker) ShouldNudge(context.Context, string, string, string) bool {
-	return false
-}
-func (o *overlayOutcomeTracker) Arm(context.Context, string, string) {}
-
 type overlayFailAckQueue struct {
 	*SQLQueue
 	failAck atomic.Bool
 }
 
-func (q *overlayFailAckQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *overlayFailAckQueue) MarkOutcomeDeliveredFor(ctx context.Context, id string, kind OutcomeKind, outcomeID string) (bool, error) {
 	if q.failAck.Load() {
-		return errors.New("crash before outcome acknowledgement")
+		return false, errors.New("crash before outcome acknowledgement")
 	}
-	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
+	return q.SQLQueue.MarkOutcomeDeliveredFor(ctx, id, kind, outcomeID)
 }
 
 type overlayPoisonReportHost struct{}
@@ -977,19 +968,11 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		return receipt
 	}
 
-	persistAcceptedReport := func(t *testing.T, sqlDB *db.Store, childID, jobID, msgID string, receipt *api.WorkerReportAcceptance) {
+	persistAcceptedReport := func(t *testing.T, sqlDB *db.Store, jobID string, receipt *api.WorkerReportAcceptance) {
 		t.Helper()
-		repos := sessionstore.NewSQL(sqlDB)
-		testutil.FailErr(t, "AppendMessages complete_leg", repos.AppendMessages(ctx, childID, api.Message{
-			ID:       msgID,
-			Role:     api.MessageRoleTool,
-			WorkerID: jobID,
-			ToolResult: &api.ToolResult{
-				Tool:         "complete_leg",
-				Outcome:      api.ToolResultOutcomeCompleted,
-				WorkerReport: receipt,
-			},
-		}))
+		var child string
+		testutil.FailErr(t, "read the worker's session", sqlDB.QueryRowContext(ctx, `SELECT child_session_id FROM worker_jobs WHERE id = ?`, jobID).Scan(&child))
+		deliverytest.Record(t, sqlDB, child, receipt)
 	}
 
 	t.Run("restart_before_report_validation_persists", func(t *testing.T) {
@@ -1041,11 +1024,10 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		testutil.FailErr(t, "expire claim lease", err)
 		f.reopen(t)
 
-		// After restart, no accepted report exists in the reopened child transcript.
 		repos := sessionstore.NewSQL(f.sqlDB)
-		msgs, err := repos.Transcript.GetWorkerJobMessages(ctx, childID, id)
-		testutil.FailErr(t, "GetWorkerJobMessages after pre-persist crash", err)
-		if _, _, ok := workercompletion.AcceptedWorkerReport(msgs, id); ok {
+		_, ok, err := workerdeliveries.New(f.sqlDB).Get(ctx, id)
+		testutil.FailErr(t, "read delivery after pre-persist crash", err)
+		if ok {
 			t.Fatal("pre-persist crash unexpectedly persisted an accepted report")
 		}
 
@@ -1061,11 +1043,11 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		}
 
 		receipt := validateReport(t, id, childID, "validated on attempt 2")
-		persistAcceptedReport(t, f.sqlDB, childID, id, "overlay-msg-rv-before-2", receipt)
+		persistAcceptedReport(t, f.sqlDB, id, receipt)
 
 		outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
 			ctx, repos.Transcript, overlayPoisonReportHost{}, childID, "security-reviewer",
-			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}},
+			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}, Deliveries: workerdeliveries.New(f.sqlDB)},
 		)
 		testutil.FailErr(t, "FinalizeWorkerSummaryForChild", err)
 		if outcome.Provenance != "complete_leg" || outcome.Summary != "validated on attempt 2" {
@@ -1096,7 +1078,7 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	bindChildSession func(*testing.T, *overlaySQLFixture, string) string,
 	validateReport func(*testing.T, string, string, string) *api.WorkerReportAcceptance,
-	persistAcceptedReport func(*testing.T, *db.Store, string, string, string, *api.WorkerReportAcceptance),
+	persistAcceptedReport func(*testing.T, *db.Store, string, *api.WorkerReportAcceptance),
 ) {
 	t.Helper()
 	f := overlayNewSQLFixture(t, nil)
@@ -1115,7 +1097,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	// Validate report via real AcceptWorkerReport and persist the accepted report to SQLite,
 	// then hit the restart barrier BEFORE Queue.Complete commits any worker_results row.
 	receipt := validateReport(t, id, childID, "validated report persisted before crash")
-	persistAcceptedReport(t, f.sqlDB, childID, id, "overlay-msg-rv-after-1", receipt)
+	persistAcceptedReport(t, f.sqlDB, id, receipt)
 
 	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 0 {
 		t.Fatalf("worker_results count before Queue.Complete = %d, want 0", n)
@@ -1124,7 +1106,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	testutil.FailErr(t, "expire claim lease", err)
 	f.reopen(t)
 
-	// After restart, recover expired claim and finalize using the reopened SQLite transcript.
+	// After restart, recover expired claim and finalize from the reopened database.
 	// overlayPoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
 	// WorkerReportAcceptance without re-evaluating or running a host closeout turn.
 	_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
@@ -1140,7 +1122,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	repos := sessionstore.NewSQL(f.sqlDB)
 	outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
 		ctx, repos.Transcript, overlayPoisonReportHost{}, childID, "security-reviewer",
-		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}},
+		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}, Deliveries: workerdeliveries.New(f.sqlDB)},
 	)
 	testutil.FailErr(t, "FinalizeWorkerSummaryForChild after restart", err)
 	if outcome.Provenance != "complete_leg" || outcome.Summary != "validated report persisted before crash" {
@@ -1164,7 +1146,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	f.reopen(t)
 	exec := &overlayBarrierExecutor{}
 	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
+	bridge := &SessionOutcomeBridge{Workers: tracker, Results: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Queue.reads, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
 	poller.claimAvailable(ctx)
@@ -1271,9 +1253,9 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 
 	// Side 1: crash during parent projection (ProjectResult fails before RecordTerminalProof / ack).
 	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
-	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Loop: tracker1, Results: tracker1, State: tracker1, Closure: tracker1}
+	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Results: tracker1}
 	poller1 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
-	if err := poller1.deliverPendingOutcomes(ctx); err == nil {
+	if err := poller1.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected projection failure")
 	}
 	if tracker1.delivered != 0 {
@@ -1295,9 +1277,9 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	failAckQ := &overlayFailAckQueue{SQLQueue: f.svcs.Queue}
 	failAckQ.failAck.Store(true)
 	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Loop: tracker2, Results: tracker2, State: tracker2, Closure: tracker2}
+	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Results: tracker2}
 	poller2 := NewLocalWorkerPoller(failAckQ, failAckQ.reads, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
-	if err := poller2.deliverPendingOutcomes(ctx); err == nil {
+	if err := poller2.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected ack failure")
 	}
 	if tracker2.projections != 1 || tracker2.proofs != 1 || tracker2.delivered != 0 {
@@ -1307,9 +1289,9 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	// Restart again: pending outcome replays cleanly, marks delivered, and result handle stays intact.
 	f.reopen(t)
 	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Loop: tracker3, Results: tracker3, State: tracker3, Closure: tracker3}
+	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Results: tracker3}
 	poller3 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
-	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.deliverPendingOutcomes(ctx))
+	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.Outcomes.DeliverPending(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {
 		t.Fatalf("post-restart counts: projections=%d proofs=%d delivered=%d", tracker3.projections, tracker3.proofs, tracker3.delivered)
 	}
@@ -1352,12 +1334,12 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 			t.Fatal("missing job")
 		}
 		promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
-		tx, err := beginPromoteTransaction(f.merge.hostDataDirFor(task), task.ID, []promoteMutation{{
+		tx, err := beginPromoteTransaction(promoteTestDir(t, f.merge, task), task.ID, []promoteMutation{{
 			path:           "service.go",
-			original:       []byte("package svc\nconst State = \"before\"\n"),
+			original:       checkpoint.HeldContent([]byte("package svc\nconst State = \"before\"\n")),
 			originalExists: true,
 			originalMode:   0o644,
-			target:         []byte("package svc\nconst State = \"after\"\n"),
+			target:         checkpoint.HeldContent([]byte("package svc\nconst State = \"after\"\n")),
 			targetExists:   true,
 		}})
 		testutil.FailErr(t, "beginPromoteTransaction", err)
@@ -1411,14 +1393,14 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		if !ok {
 			t.Fatal("missing job")
 		}
-		hostDataDir := f.merge.hostDataDirFor(task)
+		hostDataDir := promoteTestDir(t, f.merge, task)
 		promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
 		tx, err := beginPromoteTransaction(hostDataDir, task.ID, []promoteMutation{{
 			path:           "service.go",
-			original:       []byte("package svc\nconst State = \"before\"\n"),
+			original:       checkpoint.HeldContent([]byte("package svc\nconst State = \"before\"\n")),
 			originalExists: true,
 			originalMode:   0o644,
-			target:         []byte("package svc\nconst State = \"after\"\n"),
+			target:         checkpoint.HeldContent([]byte("package svc\nconst State = \"after\"\n")),
 			targetExists:   true,
 		}})
 		testutil.FailErr(t, "beginPromoteTransaction", err)

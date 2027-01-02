@@ -26,6 +26,7 @@ type Retirement struct {
 var retirements = map[string][]Retirement{
 	"source-manifests-and-command-records": {
 		turnLoadReceiptRetirement,
+		workerDeliveryRetirement,
 		liveModelOutputsRetirement,
 		delegationLegRetirement,
 		delegationRetirement,
@@ -33,6 +34,9 @@ var retirements = map[string][]Retirement{
 		sessionProgressContentRetirement,
 		promotionErrorTextRetirement,
 		sessionEntryResourceRetirement,
+		editorRetargetRetirement,
+		checkpointDecisionStampsRetirement,
+		commandWindowObjectsRetirement,
 	},
 	"session-entry-slots": {
 		sessionEntryResourceRetirement,

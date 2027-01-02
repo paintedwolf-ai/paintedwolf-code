@@ -112,6 +112,12 @@ func argEnvironment(args map[string]any) map[string]string {
 			out[name] = strings.TrimSpace(value)
 		}
 	}
+	// An installed stage records the actual environment as parallel arrays.
+	names, _ := args["environment_names"].([]string)
+	values, _ := args["environment_values"].([]string)
+	for i := min(len(names), len(values)) - 1; i >= 0; i-- {
+		out[names[i]] = strings.TrimSpace(values[i])
+	}
 	return out
 }
 
@@ -163,16 +169,20 @@ func environmentEndpointValues(endpoint environmentEndpoint, program resolvedSta
 	if positionals := awsCommandPositionals(program.argv[1:]); len(positionals) > 0 {
 		service = serviceKey(positionals[0])
 	}
-	var others []string
+	var matching, others []string
 	for name, value := range env {
 		suffix, ok := strings.CutPrefix(name, endpoint.Variable+"_")
 		if !ok || value == "" {
 			continue
 		}
 		if service != "" && serviceKey(suffix) == service {
-			return []string{value}
+			matching = append(matching, value)
+			continue
 		}
 		others = append(others, value)
+	}
+	if len(matching) > 0 {
+		return matching
 	}
 	if general == "" && len(others) == 0 {
 		return nil

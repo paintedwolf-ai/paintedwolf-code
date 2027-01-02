@@ -72,7 +72,6 @@ describe("verbose visibility is monotone", () => {
         "either keep them visible for the whole lifecycle, or wait for the result",
     ).toEqual([]);
     // Verify the catalog includes both visibility modes.
-    expect(inFlight).toContain("instruct_worker");
     expect(inFlight).toContain("task");
     expect(inFlight).not.toContain("command");
   });

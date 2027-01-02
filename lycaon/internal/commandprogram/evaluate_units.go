@@ -41,6 +41,7 @@ func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, reque
 	defer release()
 	g.parent, g.loops, g.returnable = run.inv, 0, false
 	g.state.options.errexit = false
+	g.check, g.upstream = nil, nil
 	g.io.streams = f.io.streams
 	g.io.setStdin(NullInput())
 	g.io.setWriter(1, stdout)
@@ -99,7 +100,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
-	if err := preflight(lease.Plan.Statements, f.e.ports, files); err != nil {
+	if err := preflight(lease.Plan.Statements, f.e.ports.sourced(), files); err != nil {
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		errors.As(err, &refusal)
@@ -138,7 +139,7 @@ func (f *frame) sourceRefusal(ctx context.Context, run *childRun, s commandsurfa
 	case errors.As(err, &diagnostic):
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: diagnostic.Code, EffectCertainty: toolcontract.EffectNone}, err)
 		if report := f.e.ports.Refusals; report != nil {
-			report(f.io.streams.Error, RefusalReport{Operation: command, Operand: fmt.Sprintf("line %d", diagnostic.Span.Line), Code: diagnostic.Code, Expected: diagnostic.Expected, Span: diagnostic.Span, Cause: err})
+			report(ctx, f.io.streams.Error, RefusalReport{Operation: command, Operand: fmt.Sprintf("line %d", diagnostic.Span.Line), Code: diagnostic.Code, Expected: diagnostic.Expected, Span: diagnostic.Span, Cause: err})
 		}
 		return f.refuse(s.SyntaxLocation, diagnostic.Code, diagnostic.Expected, err)
 	case errors.As(err, &integrity):
@@ -153,6 +154,15 @@ func (e *evaluation) recordSource(executionID string, pin toolcontract.SourcePin
 	e.mu.Lock()
 	e.sources = append(e.sources, SourceRecord{ExecutionID: executionID, Pin: pin})
 	e.mu.Unlock()
+}
+
+type backgroundJobKey struct{}
+
+// InBackgroundJob reports whether ctx belongs to a job that a trailing &
+// started, whose results no longer reach the call that wrote it.
+func InBackgroundJob(ctx context.Context) bool {
+	background, _ := ctx.Value(backgroundJobKey{}).(bool)
+	return background
 }
 
 // background hands a trailing & statement to host job supervision. The job runs
@@ -172,6 +182,8 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	job.wait, _ = f.wait.Fork()
 	job.io.wait = job.wait
 	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID, s.Span)
+	// A job answers for itself; the program sees its status only through wait.
+	job.check, job.work, job.upstream = nil, nil, nil
 	job.leave(s)
 	statement := s
 	statement.Background = false
@@ -184,6 +196,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		defer release()
 		defer job.wait.finish()
 		job.wait.Job(handle)
+		jobCtx = context.WithValue(jobCtx, backgroundJobKey{}, true)
 		job.io.streams = streams.withDefaults()
 		_, err := job.statement(jobCtx, statement)
 		if trapErr := runExitTrap(jobCtx, job, err); trapErr != nil && err == nil {

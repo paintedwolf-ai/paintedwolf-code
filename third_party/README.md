@@ -15,7 +15,7 @@ work="$(mktemp -d)" && cp -R "third_party/$name" "$work/b"
     mkdir -p "$(dirname "$work/a/$f")" && cat "$release/$f" >"$work/a/$f"
   fi
 done
-(cd "$work" && git diff --no-index --no-prefix --no-renames --full-index a b) >"third_party/$name.patch"
+(cd "$work" && git diff --no-index --no-prefix --no-renames --full-index --binary a b) >"third_party/$name.patch"
 ```
 
 After a change in `gotreesitter/` also run `./task codegen:parser-version`.
@@ -36,12 +36,20 @@ The upstream license and source notices remain in the module directory.
 The upstream Git ignore files are omitted so all module files remain visible
 to this repository.
 
-The source modifications are recorded in [gotreesitter.patch](gotreesitter.patch).
-Swift recovery must inspect erroneous `if_statement` and `while_statement`
-parents even when those statement nodes exist. Otherwise, an optional-binding
-condition can absorb its body as a trailing closure and prevent recovery of the
-complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates.
+The copy itself is the record of the modifications; compare it with the released
+module to see them. `ParserRevision` in
+[`revision.go`](../lycaon/internal/tsparse/revision.go) holds a digest of the
+copy, and a test asks for the new value after each change to it.
+
+The Swift table is generated from
+[`swift_grammar.go`](gotreesitter/grammargen/swift_grammar.go), which departs
+from the upstream grammar where that misreads valid Swift: operator precedence
+follows the language, and a member, call or trailing closure belongs to the last
+operand. Where the table alone cannot decide, `conflict_policy.go` does from the
+open tokens: a brace in the header of a statement opens its body, elsewhere a
+closure. No pass rewrites a Swift condition or its source. Integer generic
+arguments, embedded feature flags in `#if`, and a modifier word as the operand of
+`consume`, `copy` or `unsafe` are still misread.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
@@ -55,12 +63,102 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
+C# recovery parses a statement or member again inside a synthetic class. An
+unfinished block then takes the closing brace of that class, and the recovered
+node ends past the source. Such a node is refused, so the text stays an error.
+
+The Cairo grammar blob (`grammars/grammar_blobs/cairo.bin`) and highlight query
+are repinned from `https://github.com/amaanq/tree-sitter-cairo`
+(`6238f609bea233040fe927858156dee5515a0745`, which did not parse Cairo 2
+`visibility_modifier` / `pub` declarations) to the official StarkWare Cairo
+grammar `https://github.com/starkware-libs/tree-sitter-cairo` (Apache-2.0),
+commit `638b096f276196e0e201970f39f665c2e4613b0d`:
+
+- `src/parser.c` SHA-256: `2fb592fda7bcad7f97e52c2c7bf5e41a715eb2fc2b4139737b8fb05b08ccf1c4`
+- `queries/highlights.scm` SHA-256: `231ba765fbcb4bb313836196b988de0ec896fd0cef713dc7bc26cbc356776c02`
+- Compiled with `go run ./cmd/ts2go -input <parser.c> -output <out.go> -package grammars -name cairo`
+  yielding `grammar_blobs/cairo.bin` (2075 states, 250 symbols, no external scanner),
+  SHA-256 `470a316a0b884aa48763286a6ef4462985763f277f92640fcc7829fbdad52dc9`.
+- Removed the obsolete `amaanq/tree-sitter-cairo` external scanner files
+  (`cairo_scanner.go`, `cairo_external_lex_states_gen.go`,
+  `z_subset_scanner_register_cairo.go`) and updated `languages.lock`,
+  `languages.manifest`, `grammar_updates.json`, `registry_builtin_gen.go`,
+  `z_subset_registry_register_cairo.go`, and `zzz_scanner_attachments.go`.
+
+Tables made from an original grammar keep the parse versions in the order of the
+C runtime, with its limits and its rules for joining them. Each node of the stack
+carries the best dynamic precedence of the paths to it, as in C. Tables from
+`grammargen` (Go, Swift, YAML) rank their conflicts by rules of their own and keep
+the older order, and so does an incremental parse, which the product does not use.
+One token is still read for all versions; a version whose lexer mode reads the
+same bytes as another symbol is dispatched with that symbol, and a version in the
+error state whose mode reads nothing there waits, as in C.
+
+Recovery after a fault is that of C wherever the table lists which external
+tokens each state takes. HCL and XML got that list from their locked originals,
+and HTML, JavaScript and Julia no longer opt out. C++ still does: C calls a macro
+line without a semicolon a fault, and many files have one.
+
+The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
+after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
+original scanner ends it at any line that starts with the word.
+
+No recovery drops its fault. When a C++ or Perl declaration breaks off, the pieces
+put down at the top level are checked against the table; only a macro before a
+declaration is left out of that check. A root keeps an error behind its last
+statement, and no pass replaces a broken Swift declaration by a second parse of
+its text.
+
+A missing token that is hidden stays in the tree when it is all its parent has: in
+Kotlin `val x = }` was read without a fault before. Beside other children it is a
+separator that only the grammar asks for, and is left out.
+
+The Kotlin scanner ends no statement at a line comment that a call chain goes on
+after (`// c` and then `.map`), as the newest original does.
+
+The Kotlin table is made from the locked grammar with two changes. In
+`collection_literal` everything between `[` and `]` is optional, so `@A(b = [])`
+is read. In `_class_member_declarations` the `_semi` after the last member is
+optional, so the body of `object : B { val x = 1 }` is a class body and not a
+lambda. To make it again, change `src/grammar.json` so, run `tree-sitter generate
+--abi 14` (0.25.10) on it and give the commit with the new `parser.c` to `ts2go`.
+Without the changes the same steps give the trees of the original table.
+
+JSON, PowerShell and Dart are at newer commits of their grammars than in the
+release (`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads
+`--name=value`, a bare `--` and `&` at the end of a pipeline, Dart reads
+`f.of<Map<K, V>>(x)` as a call. All are MIT as before. Build their
+tables with `go run ./cmd/ts2go -manifest <lines of languages.lock> -outdir <dir>
+-package grammars -compact=true`.
+
+The work of a parse follows the length of its text, also where the text is
+damaged and followed by many blank lines. Upstream reads the same run of text
+again for each token that starts in it, walks a nested list again at each of its
+levels, and cuts a damaged end from the whole stack at each entry. The copy does
+each of these once, and the tokens and trees stay the same. Scanners of
+languages use `SkipBlanks`, `SkipBlankLines` and `AdvanceUntilAny` for this.
+
+A parse counts what it reads (`parse_work.go`) and asks its limits by that
+amount, also inside a scanner or a reduction, because one step can read much of
+the text. A scanner of a stopped parse sees the end of the text.
+`text_work_test.go` in `lycaon/internal/syntaxhealth/` holds every grammar to this.
+
+The `parser` CI lane runs the tests of the root package. Tests that need
+upstream's repository are not in the copy: the inventory and lifecycle of its
+route campaign, and the witnesses kept in its C comparison harness.
+`compat_ownership_test.go` leaves out evidence that names files of that harness.
+
+`ImportRef` names its kind with a type, and the generated language data also holds
+the extensions of prose languages. `cmd/ts2go` checks the bounds of the tables
+that it reads.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.
 
 To update this dependency, replace the module directory with the verified source
-of the selected release and review whether the patch is still needed. Update
+of the selected release, and bring over each modification that is still needed.
+Update
 `lycaon/go.mod`, its module checksums, and this record together. Run the source
 parser regression suites and the repository closeout checks through `./task`.
 When an upstream release includes the correction, remove the local replacement
@@ -204,6 +302,10 @@ replacement layer, protecting the entire encoded unit where the capture falls
 inside one. A generic finding yields to a more specific finding only when the
 specific finding covers that source occurrence and satisfies the filter's
 existing content and rule checks.
+
+`sources.Files` yields every file and folder it cannot read with its error,
+where upstream only logs it, and returns the error of a context that ended
+inside the last file. The secret scan names those files as gaps.
 
 Complete command-stream projection uses the bounded entry. Its invocation-local
 meter reserves storage before index enumeration, decoding, finding growth,
@@ -438,6 +540,65 @@ the arguments of `LINK` in the order of RFC 1813 and answers as it describes, an
 supports exclusive `CREATE`: the client's verifier is kept in the file times, so
 a repeated request succeeds and a second creator is refused.
 
+## Language detection
+
+`go-enry/` contains the library source of `github.com/go-enry/go-enry/v2`
+v2.9.6, commit `71719e4bdde528496011d030354a97b7f3ed4ff6` (Apache-2.0).
+Upstream module checksum: `h1:np63eOtMV56zfYDHnFVgpEVOk8fr2kmylcMnAZUDbSs=`.
+The snapshot omits tests, the command, the bindings, the generators and the
+flex tokenizer.
+
+The engine starts itself several times for each confined command. Upstream
+builds its word table and compiles every expression before `main`, which was
+the largest part of each start. [go-enry.patch](go-enry.patch) does both at the
+first use: `data.TokensLogProbabilities` is a function, and `regex.EnryRegexp`
+is an expression that compiles itself. Results stay the same.
+
+To update this copy, copy the same files of the verified release, apply the
+patch and write it again, then run
+`./task test:digest -- ./internal/repoinfo ./internal/confine`.
+
+## fzf fuzzy finder
+
+`fzf/` contains the runtime Go module subset of `github.com/junegunn/fzf`
+v0.73.1, annotated tag `d3be1c9bfd547be77995536f0d374dcdfe9929dd`, commit
+`ce4bef75954bebd87e0886435bcf8c6904328ab0` (MIT).
+
+Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
+The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
+directory.
+Module dependencies pinned in `lycaon/go.mod` for this runtime are
+`github.com/junegunn/go-shellwords` (MIT, splits option files and
+`FZF_DEFAULT_OPTS`), `github.com/rivo/uniseg` v0.4.7 (MIT, Unicode
+grapheme/width data), `github.com/charlievieth/fastwalk` v1.0.14 (MIT), and
+the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
+`github.com/gdamore/encoding` v1.0.1 (Apache-2.0).
+
+[fzf.patch](fzf.patch) holds every change to the copied files:
+
+- `src/algo/algo.go` replaces mutable package-global scoring tables with
+  immutable `*Scheme` values initialized once per scheme (`default`, `path`,
+  `history`) from pristine defaults. `algo.SchemeByName` returns one of them
+  without mutating package state. `algo.Init` only selects the one that the
+  package-level functions and upstream's own `Run` use.
+- `src/result.go` and `src/pattern.go` pass per-invocation sort criteria and
+  `*algo.Scheme` through pattern compilation and scoring instead of reading
+  package-global `sortCriteria` or package-level `algo` functions.
+- `src/options.go` adds `defaultOptionsWithEnv` and `parseOptionsWithHost` so
+  host option parsing never consults ambient `os.Getenv`, `os.Stdin`,
+  `os.ReadFile`, `os.Stat`, or history file I/O. It records each option the
+  parser reads, with its place in argv.
+- `src/hostadapter.go` exports `ParseHostOptions` and `HostMatcher` for
+  isolated option parsing, extended query matching, delimiter/field transforms
+  (`--delimiter`, `--nth`, `--with-nth`, `--accept-nth`), ANSI handling,
+  tiebreak criteria, and per-worker `HostSlab` scratch. A refused argv names
+  the option it is refused for.
+- `hostassets.go` embeds the shell integration scripts.
+
+To update this copy, verify the release commit and module checksum above,
+extract the same runtime subset, and apply `fzf.patch` with `git apply`. Then
+run `./task test:digest -- -race ./internal/tools/native/search/...
+./internal/commandmode/... ./internal/commandprogram/...`.
 
 ## SQLite driver
 
@@ -456,6 +617,10 @@ work limit active through prepare, stepping and finalization alongside normal
 context cancellation. Workspace connections opt into raw text and a row byte
 limit before copying variable-width results. Their private virtual table
 registrations must be released after closing all statements and connections.
+A staged connection records its row changes with SQLite's session extension
+(`session.go`), with rowid recording so tables without a declared primary key
+are included, and combines changesets recorded in order.
+
 Connecting a virtual table presents no reads to the authorizer: SQLite reports
 the key columns of its declaration as reads of `main`, which the statement never
 made.

@@ -18,14 +18,30 @@ func (s *Git) GitMutationContext(ctx context.Context, projectID string, roots []
 	if s == nil || s.gitReader == nil {
 		return ctx
 	}
-	return gitstate.WithMutationObserver(ctx, func(ctx context.Context, dir string, paths gitstate.MutationPaths) (func(context.Context) error, error) {
-		for _, root := range roots {
-			if gitrepo.CanonicalDir(dir) == gitrepo.CanonicalDir(root.Path) {
-				return s.beginGitMutation(ctx, projectID, roots, root, paths, actor)
-			}
+	ctx = gitstate.WithContentKeeper(ctx, func(ctx context.Context, dir, path string) (bool, error) {
+		root, err := mutatedRoot(roots, dir)
+		if err != nil {
+			return false, err
 		}
-		return nil, fmt.Errorf("the Git mutation has no attached source root")
+		withheld, err := s.withheld(ctx, projectID, root.ID, path)
+		return err == nil && !withheld, err
 	})
+	return gitstate.WithMutationObserver(ctx, func(ctx context.Context, dir string, paths gitstate.MutationPaths) (func(context.Context) error, error) {
+		root, err := mutatedRoot(roots, dir)
+		if err != nil {
+			return nil, err
+		}
+		return s.beginGitMutation(ctx, projectID, roots, root, paths, actor)
+	})
+}
+
+func mutatedRoot(roots []RootSpec, dir string) (RootSpec, error) {
+	for _, root := range roots {
+		if gitrepo.CanonicalDir(dir) == gitrepo.CanonicalDir(root.Path) {
+			return root, nil
+		}
+	}
+	return RootSpec{}, fmt.Errorf("the Git mutation has no attached source root")
 }
 
 func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []RootSpec, root RootSpec, paths gitstate.MutationPaths, actor Contributor) (func(context.Context) error, error) {
@@ -61,7 +77,7 @@ func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []Ro
 	}
 	return func(ctx context.Context) error {
 		defer release()
-		observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		observation, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		id, gitErr := s.observeRootGitState(observation, projectID, root, gitAttribution{actor: actor})
 		_, pathErr := s.inventory.observePaths(observation, projectID, roots, refs, map[string]string{root.ID: id}, &actor)
@@ -81,6 +97,18 @@ func gitObservationKey(projectID string, root RootSpec) string {
 type gitAttribution struct {
 	actor           Contributor
 	commandWindowID string
+	// started is when the command began that may have moved HEAD. It is zero for a
+	// managed mutation, which looks right before it begins.
+	started time.Time
+}
+
+// within drops the attribution if the log shows no movement since the command
+// began: the position then moved before it.
+func (a gitAttribution) within(reflog []gitstate.RefLogEntry) gitAttribution {
+	if !a.started.IsZero() && len(gitstate.EntriesSince(a.started, reflog)) == 0 {
+		return gitAttribution{}
+	}
+	return a
 }
 
 // Stable ordering prevents multi-root inventory from deadlocking a path observer.

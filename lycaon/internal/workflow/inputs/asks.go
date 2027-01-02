@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/visual"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/publication"
@@ -19,7 +21,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// MaxAskUserPromptRunes caps ask_user prompt length.
+// MaxAskUserPromptRunes caps the length of a question to the person.
 const MaxAskUserPromptRunes = 800
 
 // MaxAskUserOptions caps choice options.
@@ -27,10 +29,7 @@ const MaxAskUserOptions = 6
 
 const maxAskSecretAgentUseLifetimeSeconds = int64((365 * 24 * time.Hour) / time.Second)
 
-const (
-	askUserPhasePrefix = "ask-"
-	askUserCompareMin  = 2
-)
+const askUserCompareMin = 2
 
 var askUserCompareLabels = hostmarker.CompareLabels()
 var askUserCompareMax = len(askUserCompareLabels)
@@ -52,7 +51,7 @@ type UserInputRequest struct {
 	WorkspaceImages WorkspaceImageReader
 }
 
-// UserInputHandle is returned after a successful ask_user pending open.
+// UserInputHandle is returned after a question is open.
 type UserInputHandle struct {
 	PhaseID        string
 	Prompt         string
@@ -71,7 +70,7 @@ type AskUserReject struct {
 
 func (e *AskUserReject) Error() string {
 	if e == nil {
-		return "ask_user rejected"
+		return "question rejected"
 	}
 	return e.Code.String()
 }
@@ -80,150 +79,174 @@ func askUserReject(code policycode.Code, data map[string]any) error {
 	return &AskUserReject{Code: code, Data: data}
 }
 
-// RequestUserInput parks the active leaf on one durable ask.
+// preparedQuestion is a question that only has to be stored.
+type preparedQuestion struct {
+	Prompt       string                       `json:"prompt"`
+	Purpose      string                       `json:"purpose"`
+	ResponseType wire.FeedbackResponseType    `json:"response_type"`
+	Options      []string                     `json:"options,omitempty"`
+	ArtifactID   string                       `json:"artifact_id,omitempty"`
+	ArtifactIDs  []string                     `json:"artifact_ids,omitempty"`
+	Secret       *workflowdef.SecretInputSpec `json:"secret,omitempty"`
+	ToolCallID   string                       `json:"tool_call_id,omitempty"`
+}
+
+// RequestUserInput asks a person on the session's active run.
 func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserInputRequest) (UserInputHandle, error) {
 	if m == nil {
 		return UserInputHandle{}, fmt.Errorf("workflow manager not configured")
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
+	if sessionID = strings.TrimSpace(sessionID); sessionID == "" {
 		return UserInputHandle{}, fmt.Errorf("session_id required")
 	}
+	question, attached, err := m.prepareQuestion(ctx, sessionID, req)
+	if err != nil {
+		return UserInputHandle{}, err
+	}
+	id := uuid.NewString()
+	run, err := m.storeQuestion(ctx, sessionID, id, question)
+	if err != nil {
+		attached.discard(ctx, m.Artifacts)
+		return UserInputHandle{}, err
+	}
+	m.questionOpened(ctx, sessionID, id, run)
+	return UserInputHandle{
+		PhaseID: id, Prompt: question.Prompt, ResponseType: question.ResponseType, Purpose: question.Purpose,
+		RunID: run.ID, IssuedRevision: run.Revision, Secret: question.Secret,
+	}, nil
+}
 
+func (m *Asks) storeQuestion(ctx context.Context, sessionID, id string, question preparedQuestion) (*wire.WorkflowRun, error) {
+	runID, leave, err := m.enterQuestion(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	run, err := m.Vars.StampLocked(ctx, runID, openQuestion(id, question))
+	if err == nil && run == nil {
+		err = askUserReject(policycode.AskUserNoActiveRun, nil)
+	}
+	return run, err
+}
+
+// prepareQuestion completes a question and stores the workspace images it
+// shows. A question that could not be asked now stores none.
+func (m *Asks) prepareQuestion(ctx context.Context, sessionID string, req UserInputRequest) (preparedQuestion, attachedArtifacts, error) {
 	norm, err := normalizeAskUserRequest(req)
 	if err != nil {
-		return UserInputHandle{}, err
+		return preparedQuestion{}, attachedArtifacts{}, err
 	}
-	if norm.rt == wire.FeedbackResponseSecret && norm.secret != nil && norm.secret.Variable != "" && m.SecretVariableCheck != nil && m.SessionStore != nil {
-		if sess, sessErr := m.SessionStore.Get(ctx, sessionID); sessErr == nil && sess != nil {
-			reason, holder, ok, checkErr := m.SecretVariableCheck(ctx, sess.ProjectID, m.treeRoot(ctx, sessionID), norm.secret.Scope, norm.secret.Variable)
-			if checkErr != nil {
-				return UserInputHandle{}, checkErr
-			}
-			if !ok {
-				data := map[string]any{"field": "secret.variable", "reason": reason}
-				if holder != "" {
-					data["secret_variable_holder"] = holder
-				}
-				return UserInputHandle{}, askUserReject(policycode.SecretVariableInvalid, data)
-			}
-		}
+	if err := m.checkSecretVariable(ctx, sessionID, norm); err != nil {
+		return preparedQuestion{}, attachedArtifacts{}, err
 	}
-	inputDigest, err := askUserInputDigest(norm)
+	run, err := m.askableRun(ctx, sessionID)
 	if err != nil {
-		return UserInputHandle{}, err
+		return preparedQuestion{}, attachedArtifacts{}, err
 	}
-	guard := m.Guard(sessionID)
-	guard.Lock()
-	unlocked := false
-	defer func() {
-		if !unlocked {
-			guard.Unlock()
-		}
-	}()
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return preparedQuestion{}, attachedArtifacts{}, err
+	}
+	if scaffoldvars.HasPendingUserInput(vars) {
+		return preparedQuestion{}, attachedArtifacts{}, askUserReject(policycode.AskUserAlreadyPending, pendingAskRejectData(vars))
+	}
+	attached, err := m.resolveAskArtifacts(ctx, sessionID, norm.artifactRefs, req.WorkspaceImages)
+	if err != nil {
+		return preparedQuestion{}, attachedArtifacts{}, err
+	}
+	norm.attach(attached.ids)
+	return preparedQuestion{
+		Prompt: norm.prompt, Purpose: norm.purpose, ResponseType: norm.rt, Options: norm.options,
+		ArtifactID: norm.artifactID, ArtifactIDs: norm.artifactIDs, Secret: norm.secret, ToolCallID: strings.TrimSpace(req.ToolCallID),
+	}, attached, nil
+}
 
+func (m *Asks) checkSecretVariable(ctx context.Context, sessionID string, norm normalizedAskUser) error {
+	if norm.rt != wire.FeedbackResponseSecret || norm.secret == nil || norm.secret.Variable == "" || m.SecretVariableCheck == nil || m.SessionStore == nil {
+		return nil
+	}
+	sess, err := m.SessionStore.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	root, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		return err
+	}
+	reason, holder, ok, err := m.SecretVariableCheck(ctx, sess.ProjectID, root, norm.secret.Scope, norm.secret.Variable)
+	if err != nil || ok {
+		return err
+	}
+	data := map[string]any{"field": "secret.variable", "reason": reason}
+	if holder != "" {
+		data["secret_variable_holder"] = holder
+	}
+	return askUserReject(policycode.SecretVariableInvalid, data)
+}
+
+// askableRun returns the active run that a question of the session belongs to.
+func (m *Asks) askableRun(ctx context.Context, sessionID string) (*wire.WorkflowRun, error) {
 	run, err := m.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil {
-		return UserInputHandle{}, err
+		return nil, err
 	}
 	if run == nil {
-		return UserInputHandle{}, askUserReject(policycode.AskUserNoActiveRun, nil)
+		return nil, askUserReject(policycode.AskUserNoActiveRun, nil)
 	}
 	if approval := m.Approvals.InheritedApprovalSnapshot(ctx, run); approval != nil {
-		return UserInputHandle{}, askUserReject(policycode.AskUserInheritedBlueprintForbidden, map[string]any{
+		return nil, askUserReject(policycode.AskUserInheritedBlueprintForbidden, map[string]any{
 			"blueprint_status":           approval.Status,
 			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == string(wire.BlueprintStatusApproved),
 			"inherited_parent_run": approval.ParentRunID,
 			"parent_run_id":        approval.ParentRunID,
 		})
 	}
+	return run, nil
+}
 
+// enterQuestion keeps every other writer of the session's active run out until
+// leave is called, and returns the run.
+func (m *Asks) enterQuestion(ctx context.Context, sessionID string) (runID string, leave func(), err error) {
+	guard := m.Guard(sessionID)
+	guard.Lock()
+	run, err := m.askableRun(ctx, sessionID)
+	if err != nil {
+		guard.Unlock()
+		return "", nil, err
+	}
 	unlockVars := m.Vars.Lock(run.ID)
-	varsUnlocked := false
-	defer func() {
-		if !varsUnlocked {
-			unlockVars()
-		}
-	}()
-	// Admission checks run before any artifact is copied, so a refused or
-	// replayed ask leaves no stored image behind.
-	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
-	if err != nil {
-		return UserInputHandle{}, err
-	}
-	if handle, ok, replayErr := replayUserInputFromVars(vars, run.ID, req.ToolCallID, inputDigest); replayErr != nil || ok {
-		return handle, replayErr
-	}
-	if scaffoldvars.HasPendingUserInput(vars) {
-		return UserInputHandle{}, askUserReject(policycode.AskUserAlreadyPending, pendingAskRejectData(vars))
-	}
-	attached, err := m.resolveAskArtifacts(ctx, sessionID, norm.artifactRefs, req.WorkspaceImages)
-	if err != nil {
-		return UserInputHandle{}, err
-	}
-	norm.attach(attached.ids)
+	return run.ID, func() { unlockVars(); guard.Unlock() }, nil
+}
 
-	phaseID := askUserPhasePrefix + uuid.NewString()
-	var replayed UserInputHandle
-	replayHit := false
-	stamped, err := m.Vars.StampLocked(ctx, run.ID, func(_ context.Context, run *wire.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		replayHit = false
-		if handle, ok, replayErr := replayUserInputFromVars(vars, run.ID, req.ToolCallID, inputDigest); replayErr != nil || ok {
-			replayed, replayHit = handle, true
-			return nil, false, replayErr
-		}
+// openQuestion stores the question on its run, unless another waits there.
+func openQuestion(id string, q preparedQuestion) runstate.VarsMutation {
+	return func(_ context.Context, run *wire.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		if scaffoldvars.HasPendingUserInput(vars) {
 			return nil, false, askUserReject(policycode.AskUserAlreadyPending, pendingAskRejectData(vars))
 		}
 		vars = runstate.CloneAskVars(vars)
-		if norm.rt.IsChoice() {
-			vars = runstate.SetDecisionPending(vars, phaseID, norm.prompt, norm.options)
+		if q.ResponseType.IsChoice() {
+			vars = runstate.SetDecisionPending(vars, id, q.Prompt, q.Options)
 		} else {
-			vars = runstate.SetFeedbackPending(vars, phaseID, norm.prompt)
+			vars = runstate.SetFeedbackPending(vars, id, q.Prompt)
 		}
 		return runstate.SetCoordinatorAsk(vars, runstate.CoordinatorAsk{
-			ID: phaseID, RunID: run.ID, IssuedRevision: run.Revision + 1,
-			Prompt: norm.prompt, ResponseType: norm.rt, Options: append([]string(nil), norm.options...),
-			AllowOther: true, ArtifactID: norm.artifactID, ArtifactIDs: append([]string(nil), norm.artifactIDs...),
-			Purpose: norm.purpose, ToolCallID: strings.TrimSpace(req.ToolCallID), InputDigest: inputDigest,
-			Secret: norm.secret,
-			State:  runstate.CoordinatorAskPending, CreatedAt: time.Now().UTC(),
+			ID: id, RunID: run.ID, IssuedRevision: run.Revision + 1,
+			Prompt: q.Prompt, ResponseType: q.ResponseType, Options: append([]string(nil), q.Options...),
+			AllowOther: true, ArtifactID: q.ArtifactID, ArtifactIDs: append([]string(nil), q.ArtifactIDs...),
+			Purpose: q.Purpose, ToolCallID: q.ToolCallID, Secret: q.Secret,
+			State: runstate.CoordinatorAskPending, CreatedAt: time.Now().UTC(),
 		}), true, nil
-	})
-	if replayHit || err != nil || stamped == nil {
-		attached.discard(ctx, m.Artifacts)
 	}
-	if replayHit {
-		return replayed, err
-	}
-	if err != nil {
-		return UserInputHandle{}, err
-	}
-	if stamped == nil {
-		return UserInputHandle{}, askUserReject(policycode.AskUserNoActiveRun, nil)
-	}
-	run = stamped
+}
 
-	handle := UserInputHandle{
-		PhaseID:        phaseID,
-		Prompt:         norm.prompt,
-		ResponseType:   norm.rt,
-		Purpose:        norm.purpose,
-		RunID:          run.ID,
-		IssuedRevision: run.Revision,
-		Secret:         norm.secret,
-	}
-	unlockVars()
-	varsUnlocked = true
-	guard.Unlock()
-	unlocked = true
-
-	m.Feedback.NotifyPhasePending(ctx, sessionID, phaseID)
+// questionOpened tells who watches for a stored question.
+func (m *Asks) questionOpened(ctx context.Context, sessionID, id string, run *wire.WorkflowRun) {
+	m.Feedback.NotifyPhasePending(ctx, sessionID, id)
 	if m.OnToolAskOpened != nil {
-		m.OnToolAskOpened(ctx, sessionID, phaseID)
+		m.OnToolAskOpened(ctx, sessionID, id)
 	}
 	m.Publication.PublishSession(ctx, run)
-	return handle, nil
 }
 
 // AnnouncePendingAsk appends one card after its tool row commits.
@@ -268,15 +291,7 @@ func (m *Asks) AnnouncePendingAsk(ctx context.Context, sessionID string) {
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
 }
 
-// pendingCoordinatorAskFromVars rebuilds a pending ask card.
-
-// attach records resolved artifact ids: one is a single review subject, two
-// or more are the card's artifact set.
-
 var askUserPurposes = []string{"clarify", "review", "compare"}
-
-// validateAskPurpose checks that an explicit purpose names a mode and fits the
-// artifact count: clarify carries none, review and compare carry some.
 
 // attachedArtifacts are the resolved ids of one ask and the workspace copies
 // it stored for them.
@@ -306,7 +321,10 @@ func (m *Asks) resolveAskArtifacts(ctx context.Context, sessionID string, refs [
 	if m == nil || m.Artifacts == nil {
 		return out, askUserReject(policycode.AskUserArtifactNotFound, map[string]any{"ref": refs[0], "reason": "store_unavailable"})
 	}
-	root := m.treeRoot(ctx, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.SessionStore, sessionID)
+	if err != nil {
+		return out, err
+	}
 	for _, ref := range refs {
 		id, err := m.resolveAskArtifact(ctx, sessionID, root, ref, workspace, &out)
 		if err != nil {
@@ -366,8 +384,6 @@ func (m *Asks) sessionProjectID(ctx context.Context, sessionID string) string {
 	return sess.ProjectID
 }
 
-// Return only the field identity; protected values never enter recovery facts.
-
 type Asks struct {
 	Runs                runstate.RunsRepository
 	SessionStore        Sessions
@@ -376,7 +392,6 @@ type Asks struct {
 	Publication         *publication.Runs
 	Cards               *Cards
 	Artifacts           visual.Store
-	RootSessionID       func(context.Context, string) string
 	SecretCapture       SecretCapture
 	SecretVariableCheck SecretVariableCheck
 	Approvals           AskApprovals
@@ -389,15 +404,9 @@ func (m *Asks) Guard(sessionID string) *sync.Mutex {
 	guard, _ := m.guards.LoadOrStore(sessionID, &sync.Mutex{})
 	return guard.(*sync.Mutex)
 }
-func (m *Asks) ForgetSession(sessionID string) { m.guards.Delete(sessionID) }
-func (m *Asks) treeRoot(ctx context.Context, sessionID string) string {
-	sessionID = strings.TrimSpace(sessionID)
-	if m.RootSessionID != nil {
-		if root := strings.TrimSpace(m.RootSessionID(ctx, sessionID)); root != "" {
-			return root
-		}
-	}
-	return sessionID
+func (m *Asks) ForgetSession(sessionID string) {
+	m.guards.Delete(sessionID)
+	m.Cards.answered.forget(sessionID)
 }
 func (m *Asks) CancelPendingAsk(vars map[string]any, reason string) map[string]any {
 	ask, ok := runstate.CoordinatorAskPendingFromVars(vars)

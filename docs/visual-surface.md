@@ -56,7 +56,7 @@ Host-produced images take a different path: `render_view` and `capture_page` mas
 
 ## What a capture proves
 
-Each evidence kind grounds only its own claim. A render grounds authored intent; it cannot prove the running application looks or behaves that way. A page or terminal capture grounds the observed running surface together with its structural snapshot, console and network evidence. A geometry measurement grounds quantitative layout, spacing, overlap and contrast; a screenshot alone cannot. The grounding gate requires the kind that matches the claim ([Grounding](grounding.md#surface-verification)). On a non-vision model, appearance judgment needs human review of the referenced artifact.
+Each evidence kind grounds only its own claim. A render grounds authored intent; it cannot prove the running application looks or behaves that way. A page or terminal capture grounds the observed running surface together with its structural snapshot, console and network evidence. A viewed image or video grounds what that picture shows, not how anything runs. A geometry measurement grounds quantitative layout, spacing, overlap and contrast; a screenshot alone cannot. The grounding gate requires the kind that matches the claim ([Grounding](grounding.md#surface-verification)). On a non-vision model, appearance judgment needs human review of the referenced artifact.
 
 A capture states the geometry it can be judged against. A render reports its canvas, including the frame height viewport units resolved against, separately from content height, because a full-content capture grows the captured region without changing the layout viewport. If a complete surface cannot fit at a legible scale, capture rejects rather than cropping or returning an unreadable whole.
 

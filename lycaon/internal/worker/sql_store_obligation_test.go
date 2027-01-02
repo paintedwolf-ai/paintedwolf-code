@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,6 +47,7 @@ func insertApplyingWorker(t *testing.T, store *SQLStore, jobID, projectDir strin
 	testutil.FailErr(t, "InsertTask", store.InsertTask(t.Context(), api.WorkerTask{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
 		DelegationID: "dep-1", WorkflowRunID: "run-1", AgentType: "implementer",
+		Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite},
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusComplete,
 	}))
 	bound, err := store.SetWorkerWorkspace(t.Context(), jobID, filepath.Join(testbaseline.DataDir(t, store.db), "worker-branches", jobID), testbaseline.Durable(t, "root", store.db, jobID, t.TempDir()))
@@ -54,7 +55,7 @@ func insertApplyingWorker(t *testing.T, store *SQLStore, jobID, projectDir strin
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on a fresh job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", store.SetMergeStatus(t.Context(), jobID, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, store.db, jobID, api.WorkerMergeStatusPending)
 	token, ok, err := store.BeginMergeApply(t.Context(), jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !ok {
@@ -246,7 +247,7 @@ func TestSetMergeStatusesRollsBackTheWholeOverlayTree(t *testing.T) {
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "fixture", Brief: "fixture",
 	}))
-	testutil.FailErr(t, "set parent pending", store.SetMergeStatus(t.Context(), "parent", api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, store.db, "parent", api.WorkerMergeStatusPending)
 
 	err := store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{
 		{JobID: "parent", Status: api.WorkerMergeStatusRejected},
@@ -274,9 +275,11 @@ func seedWorkerReservation(t *testing.T, store *SQLStore, jobID, sessionID strin
 	testdbseed.InsertSession(t, store.db, sessionID, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "bind worker session", execWorkerSQL(t, store, `
 		UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, sessionID, jobID))
+	rootID := testdbseed.InsertProjectRoot(t, store.db, testdbseed.DefaultProjectID, t.TempDir())
 	testutil.FailErr(t, "insert worker reservation", execWorkerSQL(t, store, `
-		INSERT INTO call_reservations(path, agent, session_id, created_at)
-		VALUES (?, ?, ?, ?)`, "src/main.go", jobID, sessionID, timelayout.Format(time.Now().UTC())))
+		INSERT INTO call_reservations(root_id, path, agent, session_id, created_at)
+		VALUES (?, ?, ?, ?, ?)`, rootID, "src/main.go", jobID, sessionID, timelayout.Format(time.Now().UTC())))
+	assertReservationCount(t, store, sessionID, 1)
 }
 
 func assertReservationCount(t *testing.T, store *SQLStore, sessionID string, want int) {

@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -99,9 +101,18 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 
 type publicationReviewGate struct{ calls *int }
 
-func (g publicationReviewGate) GateApply(_ context.Context, _, _ string, _ *string, _ string, _ tools.ToolContext) (string, error) {
+func (g publicationReviewGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (native.ContentReview, error) {
+	return g, nil
+}
+
+func (g publicationReviewGate) ApproveText(context.Context, *string, string, tools.ToolContext) (string, error) {
 	*g.calls++
 	return "", &toolrejection.ToolReject{Code: policycode.ApprovalDenied}
+}
+
+func (g publicationReviewGate) ApproveWhole(context.Context, hitl.UncomparedContent, tools.ToolContext) error {
+	*g.calls++
+	return &toolrejection.ToolReject{Code: policycode.ApprovalDenied}
 }
 
 func TestProgramPublicationRedirectEffectsAdmitBeforeOpening(t *testing.T) {
@@ -256,6 +267,14 @@ func TestProgramPublicationReviewRaceStopsBeforeRead(t *testing.T) {
 
 type publicationRaceGate struct{ change func(context.Context) error }
 
-func (g publicationRaceGate) GateApply(ctx context.Context, _, _ string, _ *string, proposed string, _ tools.ToolContext) (string, error) {
+func (g publicationRaceGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (native.ContentReview, error) {
+	return g, nil
+}
+
+func (g publicationRaceGate) ApproveText(ctx context.Context, _ *string, proposed string, _ tools.ToolContext) (string, error) {
 	return proposed, g.change(ctx)
+}
+
+func (g publicationRaceGate) ApproveWhole(ctx context.Context, _ hitl.UncomparedContent, _ tools.ToolContext) error {
+	return g.change(ctx)
 }

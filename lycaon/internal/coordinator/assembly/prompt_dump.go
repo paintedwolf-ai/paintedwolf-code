@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -100,7 +101,6 @@ func RenderPromptDump(
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
 			DirectWorkReturns:     surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess),
-			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,
@@ -211,16 +211,18 @@ func promptDumpReader(sess *api.Session, profile surface.TurnProfile, rootCount 
 	}
 	var hasGit bool
 	if sess.WorkspacePath != "" {
-		_, hasGit = gitrepo.Discover(sess.WorkspacePath)
+		hasGit = gitrepo.MayHold(sess.WorkspacePath)
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		SessionMode:    string(api.SessionModeAgent),
-		Profiles:       profiles,
-		RootCount:      rootCount,
-		HasGit:         hasGit,
-		HasAnyGitRoot:  hasGit,
-		WebSearch:      true,
-		SpawnAllowlist: effectiveAgents,
+		SessionMode:     string(api.SessionModeAgent),
+		Profiles:        sandbox.ProfilesFor(profiles, rootCount > 0),
+		RootCount:       rootCount,
+		HasGit:          hasGit,
+		HasAnyGitRoot:   hasGit,
+		WebSearch:       true,
+		SpawnAllowlist:  effectiveAgents,
+		FolderDatabase:  rootCount > 0,
+		RecordsDatabase: recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName),
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: profile.SurfaceID,

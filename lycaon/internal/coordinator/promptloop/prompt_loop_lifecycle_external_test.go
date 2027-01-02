@@ -3,12 +3,15 @@ package promptloop_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -168,5 +171,53 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 	}
 	if !toolSaved {
 		t.Fatalf("expected saved tool result in transcript, got %+v", msgs)
+	}
+}
+
+// A run that cannot be read was not stopped, whether a batch or the next step
+// asks for it: the turn ends with the read as its reason. So it is with the
+// tool access of a call, and each call has its result.
+func TestLoopReturnsAnUnreadRun(t *testing.T) {
+	for asker, reads := range map[string]int{"batch": 1, "next step": 2, "tool access": 9} {
+		t.Run(asker, func(t *testing.T) {
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			reg := toolstest.NewRegistry()
+			testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return "contents", nil
+			}))
+			client := &sequentialLLMClient{completions: []*modelcall.Completion{
+				{ToolCalls: []api.ToolCall{{ID: "call", Name: "read", Args: map[string]any{"path": "a.go"}}}},
+				{Content: "Done."},
+			}}
+			deps := promptloop.StoreDeps(st)
+			deps.Model.LLM = client
+			deps.Context.Tools = reg
+			deps.Context.Policy = &recordingToolPolicy{}
+			deps.Control.AssertRunnable = func(context.Context, string) error {
+				if reads--; reads < 0 {
+					return &noticeerr.UnreadError{Fact: "run", Cause: errors.New("store cannot be read")}
+				}
+				return nil
+			}
+			if asker == "tool access" {
+				deps.Context.RefreshToolContext = func(context.Context, *api.Session, inject.Machine) (tools.ToolContext, error) {
+					return tools.ToolContext{}, &noticeerr.UnreadError{Fact: "workflow of run", Cause: errors.New("store cannot be read")}
+				}
+			}
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
+				SessionID: sess.ID, Session: sess, History: userHistory("go"), ProfileID: "coordinator",
+			})
+			var unread *noticeerr.UnreadError
+			if !errors.As(err, &unread) || len(client.requests) != 1 {
+				t.Fatalf("turn = %v after %d requests", err, len(client.requests))
+			}
+			messages, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+			testutil.FailErr(t, "read transcript", err)
+			if !slices.ContainsFunc(messages, func(m api.Message) bool { return m.ToolResult != nil }) {
+				t.Fatal("the call has no result")
+			}
+		})
 	}
 }

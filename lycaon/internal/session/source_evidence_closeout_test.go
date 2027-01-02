@@ -14,10 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -111,6 +114,12 @@ func (q sourceEvidenceWorkerQueue) ListBySession(context.Context, string, string
 
 func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, []api.Message) {
 	t.Helper()
+	mgr, child, task, _ := workerCloseoutHarness(t)
+	return mgr, child, task, nil
+}
+
+func workerCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, *sessionstore.Repositories) {
+	t.Helper()
 	mgr, parent, repositories := newSynthesisDelayManager(t)
 	mgr.Verification.SetRevisionSource(func(_ context.Context, root string) (string, string) {
 		return invocation.SourceRevisionForRoot(root)
@@ -126,9 +135,9 @@ func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *ap
 	testutil.FailErr(t, "CreateChild", err)
 	task := &api.WorkerTask{
 		ID: "job-worker", ParentSessionID: parent.ID, ChildSessionID: child.ID,
-		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, AgentType: "implementer",
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay, WorkspaceBaselinePath: raw}, AgentType: "implementer",
 		Status: api.WorkerStatusRunning, MergeStatus: api.WorkerMergeStatusPending,
-		Scope: &scope, WorkspaceBaselinePath: raw,
+		Scope: &scope,
 	}
 	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil)
 	return mgr, child, task, nil
@@ -171,15 +180,55 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: task.ID, Child: child.ID})
 	mgr.SetDecisionStore(decisions)
-	testutil.FailErr(t, "record worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}))
-	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
+	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "record worker decision", putErr)
+	}
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"command"}, true)
 	if blocked || reject != nil {
 		t.Fatalf("accepted decision forced worker closeout: blocked=%v reject=%v", blocked, reject)
 	}
 }
 
-func (sourceEvidenceWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
+// unreadableDecisions fails its read number failing.
+type unreadableDecisions struct {
+	*decisions.SQL
+	failing, reads int
+}
+
+func (d *unreadableDecisions) Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error) {
+	if d.reads++; d.reads == d.failing {
+		return api.WorkerDecisionRequest{}, false, errors.New("unreadable")
+	}
+	return d.SQL.Get(ctx, childSessionID)
+}
+
+// A question that cannot be read is not a missing one: no turn asks the worker
+// for a report over it, the round gets no outcome, and the question stays.
+func TestUnreadableWorkerDecisionStopsTheAttempt(t *testing.T) {
+	mgr, child, task, history := workerSourceEvidenceCloseoutHarness(t)
+	ctx := workercontext.WithJob(t.Context(), task.ID)
+	stored := decisionstest.New(t, decisionstest.Job{ID: task.ID, Child: child.ID})
+	_, err := stored.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}})
+	testutil.FailErr(t, "record worker decision", err)
+
+	mgr.SetDecisionStore(&unreadableDecisions{SQL: stored, failing: 1})
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"command"}, true)
+	if !blocked || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("finish: blocked = %v, reject = %v, want the turn stopped", blocked, reject)
+	}
+	// Finalization reads before it looks at the report and again at its end.
+	for _, failing := range []int{1, 2} {
+		mgr.SetDecisionStore(&unreadableDecisions{SQL: stored, failing: failing})
+		// With no turn runner, a started turn would panic.
+		out, err := workercloseout.FinalizeWorkerSummaryForChild(ctx, nil, nil, child.ID, "implementer",
+			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: task.ID, DecisionPending: mgr.Workers.DecisionPending})
+		if err == nil || out.Status != "" {
+			t.Fatalf("read %d failed: outcome = %+v, error = %v", failing, out, err)
+		}
+	}
+	if _, open, err := stored.GetByJob(ctx, task.ID); err != nil || !open {
+		t.Fatalf("question open = %v, error = %v", open, err)
+	}
 }
 
 type stubSpendPricer struct {
@@ -323,7 +372,7 @@ func TestReviewedStopTransitionPreservesRuntimeOnRejection(t *testing.T) {
 			if current.Status != want || mgr.Chats.Gate.MayDrain(token) == accepted {
 				t.Fatalf("status=%s drain=%v accepted=%v", current.Status, mgr.Chats.Gate.MayDrain(token), accepted)
 			}
-			if mgr.Chats.Gate.InProgress(ctx, sess.ID) {
+			if stopping, err := mgr.Chats.Gate.InProgress(ctx, sess.ID); err != nil || stopping {
 				t.Fatal("stop barrier retained after transition")
 			}
 			testutil.FailErr(t, "admit next turn", mgr.Chats.Gate.WithSessionTreeAdmission(ctx, sess.ID, func() error { return nil }))

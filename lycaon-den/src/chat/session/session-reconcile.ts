@@ -145,7 +145,7 @@ export async function reconcileActiveScope(
       return;
     }
     if (lock !== sessionId) {
-      appStore.actions.beginSessionResumeSwitch(sessionId);
+      appStore.actions.beginSessionResumeSwitch(sessionId, projectId);
       epoch = appStore.state.sessionViewEpoch;
     }
   }

@@ -3,13 +3,16 @@ package conditions
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,11 +166,24 @@ func registerCorePosture(reg *ConditionRegistry) error {
 	}); err != nil {
 		return err
 	}
-	return reg.RegisterParameterized("posture_is:", func(ec EvalContext) (bool, error) {
-		want := suffixAfter(ec.ConditionID, "posture_is:")
-		return want != "" && string(ec.SessionPosture) == want, nil
+	// Project rules may also write a posture as one bare condition name.
+	for _, posture := range api.AllSessionPostureValues() {
+		if err := reg.Register("posture_is_"+string(posture), func(ec EvalContext) (bool, error) {
+			return ec.SessionPosture == posture, nil
+		}); err != nil {
+			return err
+		}
+	}
+	const prefix = "posture_is:"
+	return reg.registerParameterized(prefix, func(ec EvalContext) (bool, error) {
+		return string(ec.SessionPosture) == suffixAfter(ec.ConditionID, prefix), nil
+	}, func(arg string) bool {
+		return posture.Valid(api.SessionPosture(arg))
 	})
 }
+
+// scanPackTool is the released name that conditions written for it still carry.
+const scanPackTool = "scan_pack"
 
 func registerCoreTools(reg *ConditionRegistry) error {
 	entries := []struct {
@@ -177,31 +193,36 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		{"high_risk_tool", func(ec EvalContext) (bool, error) {
 			return isHighRiskTool(ec.ToolName, ec.ToolArgs), nil
 		}},
+		{"proposes_workflow", func(ec EvalContext) (bool, error) {
+			return recordrelations.InvocationClassesOf(ec.ToolName).State, nil
+		}},
+		{"starts_worker", func(ec EvalContext) (bool, error) {
+			return recordrelations.InvocationClassesOf(ec.ToolName).Task, nil
+		}},
+		// Released names of the same two facts. Rules of projects still use them.
 		{"tool_is_state", func(ec EvalContext) (bool, error) {
-			return toolcontract.InvocationClassesOf(ec.ToolName).State, nil
+			return recordrelations.InvocationClassesOf(ec.ToolName).State, nil
 		}},
 		{"tool_is_delegation", func(ec EvalContext) (bool, error) {
-			return toolcontract.InvocationClassesOf(ec.ToolName).Delegation, nil
-		}},
-		{"tool_is_handoff", func(ec EvalContext) (bool, error) {
-			return toolcontract.InvocationClassesOf(ec.ToolName).Handoff, nil
+			return recordrelations.InvocationClassesOf(ec.ToolName).Delegation, nil
 		}},
 		{"tool_is_task", func(ec EvalContext) (bool, error) {
-			return toolcontract.InvocationClassesOf(ec.ToolName).Task, nil
+			return recordrelations.InvocationClassesOf(ec.ToolName).Task, nil
 		}},
 		{"tool_names_agent", func(ec EvalContext) (bool, error) {
 			_, ok := namedAgent(ec.ToolName, ec.ToolArgs)
 			return ok, nil
 		}},
-		// The compiled axis avoids a tools → guidance → conditions import cycle.
+		// The compiled facts avoid a tools → guidance → conditions import cycle.
 		{"tool_is_write", func(ec EvalContext) (bool, error) {
-			return toolcontract.MutatesContent(ec.ToolName), nil
+			return recordrelations.InvocationClassesOf(ec.ToolName).WritesContent || toolIsWrite(ec), nil
 		}},
 		{"tool_is_command", func(ec EvalContext) (bool, error) {
 			return ec.ToolName == toolcontract.ToolCommand, nil
 		}},
 		{"tool_is_scan_pack", func(ec EvalContext) (bool, error) {
-			return ec.ToolName == toolcontract.ToolScanPack, nil
+			op, _ := recordrelations.OperationNamed(ec.ToolName)
+			return ec.ToolName == scanPackTool || slices.Contains(op.ReleasedTools, scanPackTool), nil
 		}},
 	}
 	for _, e := range entries {
@@ -211,12 +232,17 @@ func registerCoreTools(reg *ConditionRegistry) error {
 	}
 	return reg.RegisterParameterized("agent_is:", func(ec EvalContext) (bool, error) {
 		want := suffixAfter(ec.ConditionID, "agent_is:")
-		if want == "" || !toolcontract.InvocationClassesOf(ec.ToolName).Task {
+		if want == "" || !recordrelations.InvocationClassesOf(ec.ToolName).Task {
 			return false, nil
 		}
 		agent, _ := ec.ToolArgs["agent_type"].(string)
 		return strings.EqualFold(strings.TrimSpace(agent), want), nil
 	})
+}
+
+// toolIsWrite reads the call's declared effect from toolcontract.WritesFiles.
+func toolIsWrite(ec EvalContext) bool {
+	return ec.ChangesFiles || toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry) error {
@@ -415,18 +441,6 @@ func registerCoreRuleFacts(reg *ConditionRegistry) error {
 		name string
 		fn   ConditionFunc
 	}{
-		{"posture_is_spec", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureSpec, nil
-		}},
-		{"posture_is_build", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureBuild, nil
-		}},
-		{"posture_is_orchestrate", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureOrchestrate, nil
-		}},
-		{"posture_is_vet", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureVet, nil
-		}},
 		{"posture_unresolved", func(ec EvalContext) (bool, error) {
 			return ec.SessionPosture == "", nil
 		}},
@@ -449,34 +463,33 @@ func registerCoreRuleFacts(reg *ConditionRegistry) error {
 // namedAgent is the agent a worker-round call names: a task dispatch always,
 // and another round-starting call when it changes the worker's agent.
 func namedAgent(name string, args map[string]any) (string, bool) {
-	classes := toolcontract.ClassesOf(name)
-	if !classes.Has(toolcontract.ClassStartsWorkerRound) {
+	classes := recordrelations.InvocationClassesOf(name)
+	if !classes.StartsRound {
 		return "", false
 	}
 	agent, _ := args["agent_type"].(string)
 	agent = strings.TrimSpace(agent)
-	return agent, classes.Has(toolcontract.ClassTaskDispatch) || agent != ""
+	return agent, classes.Task || agent != ""
 }
 
-// isHighRiskTool classifies workflow state, handoffs, delegation, and worker
+// isHighRiskTool classifies workflow state, delegation, and worker
 // rounds on an agent whose profile can change files.
 func isHighRiskTool(name string, args map[string]any) bool {
-	classes := toolcontract.InvocationClassesOf(name)
-	if classes.State || classes.Handoff || classes.Delegation {
+	classes := recordrelations.InvocationClassesOf(name)
+	if classes.State || classes.Delegation {
 		return true
 	}
 	return NamedAgentChangesFiles(name, args)
 }
 
-// NamedAgentChangesFiles reports a worker-round call whose named agent's tool
-// profile grants a tool that changes files.
+// NamedAgentChangesFiles reports a worker-round call whose named agent can
+// change files.
 func NamedAgentChangesFiles(name string, args map[string]any) bool {
 	agent, ok := namedAgent(name, args)
 	return ok && agentProfileChangesFiles(agent)
 }
 
-// agentProfileChangesFiles reports whether agent's tool profile grants a tool
-// whose contract declares the file-change capability.
+// agentProfileChangesFiles reports whether agent's tool profile can change files.
 func agentProfileChangesFiles(agent string) bool {
 	profileID, ok := agentdef.ToolProfileFor(agent)
 	if !ok {
@@ -487,13 +500,8 @@ func agentProfileChangesFiles(agent string) bool {
 		return false
 	}
 	for _, profile := range profiles {
-		if profile.ID != profileID {
-			continue
-		}
-		for tool, granted := range profile.Tools {
-			if granted && toolcontract.ChangesFiles(tool) && profile.ToolAllowed(tool) {
-				return true
-			}
+		if profile.ID == profileID {
+			return toolcontract.CanChangeFiles(profile.ToolAllowed, profile.CommandEffects)
 		}
 	}
 	return false

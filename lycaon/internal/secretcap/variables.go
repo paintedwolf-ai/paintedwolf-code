@@ -105,7 +105,7 @@ func (s *repository) resolveVariableForCreate(ctx context.Context, req PutReques
 }
 
 // CheckVariableAvailable validates an explicit variable name before prompting a
-// person (e.g. ask_user). Empty variable is always allowed (derived at save).
+// person. Empty variable is always allowed (derived at save).
 func (s *Service) CheckVariableAvailable(ctx context.Context, projectID, chatSessionID, scope, variable string) error {
 	variable = strings.TrimSpace(variable)
 	if variable == "" {

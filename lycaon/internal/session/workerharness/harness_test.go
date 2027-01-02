@@ -2,16 +2,23 @@ package workerharness
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,26 +56,31 @@ func (f *preparationFixture) Run(_ context.Context, name string, args map[string
 	if c.Identity.WorkerJobID != "job" || c.Identity.ToolCallID == "" || c.Identity.MessageID == "" || c.ActiveRootPath() != "/isolated/worker" || c.Effects.Out == nil {
 		f.t.Fatalf("unbound invocation=%+v", c)
 	}
+	c.Effects.Out.OwnerInvoked = true
 	if f.runErr != nil {
 		return "", f.runErr
 	}
-	if name == "verify" {
-		if args["command"] != "check" {
-			f.t.Fatalf("command=%v", args)
-		}
+	if name == "command" && args["command"] == "{ check\n} | verify" {
 		c.Effects.Out.SourceRun = &f.run
 	} else if name != "command" || args["command"] != `cat "material.txt"` {
 		f.t.Fatalf("unexpected invocation %s %v", name, args)
 	}
 	return "observed material", nil
 }
-func (f *preparationFixture) CommitEvidenceToolResult(_ context.Context, id, root, name string, args map[string]any, content string) (string, string, error) {
-	if id != "child" || root != "/isolated/worker" || name != "read" || args["path"] != "material.txt" || content != "observed material" {
+func (f *preparationFixture) ScreenSessionText(_ context.Context, sessionID, text string) string {
+	if sessionID != "child" {
+		f.t.Fatalf("screening in %s", sessionID)
+	}
+	return strings.ReplaceAll(text, "observed", "screened")
+}
+func (f *preparationFixture) CommitEvidenceToolOutput(_ context.Context, id, root, name string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+	content := output.Body
+	if id != "child" || root != "/isolated/worker" || name != "read" || args["path"] != "material.txt" || content != "screened material" || artifactID != "" {
 		f.t.Fatalf("unbound evidence: %s %s %s %v %s", id, root, name, args, content)
 	}
 	return "evidence:retained", "retained material", nil
 }
-func (f *preparationFixture) AppendMessages(_ context.Context, id string, msgs ...api.Message) error {
+func (f *preparationFixture) Append(_ context.Context, id string, msgs ...api.Message) error {
 	if id != "child" {
 		f.t.Fatalf("session=%s", id)
 	}
@@ -76,11 +88,11 @@ func (f *preparationFixture) AppendMessages(_ context.Context, id string, msgs .
 	return nil
 }
 func (f *preparationFixture) RecordSourceRunEvidence(ctx context.Context, id string, s *api.Session, name string, r tools.SourceRunCapture) {
-	if id != s.ID || name != "verify" || workercontext.Job(ctx) != f.call.Identity.WorkerJobID {
+	if id != s.ID || name != "command" || workercontext.Job(ctx) != f.call.Identity.WorkerJobID {
 		f.t.Fatalf("verification association %s %+v %s", id, s, name)
 	}
 	if f.retain {
-		f.receipts = []workercompletion.WorkerInvocationReceipt{{ID: "receipt", CheckID: r.CheckID, IsCheck: r.IsCheck, Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: string(r.Verdict), SourceRevision: r.SourceRevision, SourceRootDigest: r.SourceRootDigest}}
+		f.receipts = []workercompletion.WorkerInvocationReceipt{{ID: "receipt", CheckID: r.CheckID, IsCheck: r.IsCheck, Tool: "command", Status: api.InvocationStatusCompleted, Verdict: string(r.Verdict), SourceRevision: r.SourceRevision, SourceRootDigest: r.SourceRootDigest}}
 	}
 }
 func (f *preparationFixture) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
@@ -91,7 +103,7 @@ func (f *preparationFixture) WorkerRevision(context.Context, *api.WorkerTask) wo
 	return workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 }
 func (f *preparationFixture) service() *Service {
-	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+	return New(f, f, f, f, f, f, f, f, func(ctx context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
 		if f.inspectErr != nil {
 			return workercompletion.WorkerCompletionProof{}, f.inspectErr
 		}
@@ -99,7 +111,7 @@ func (f *preparationFixture) service() *Service {
 		if !f.clean {
 			entries = []workercompletion.ChangedEntry{{Path: "material.txt", Kind: workercompletion.ChangedEntryKindFile}}
 		}
-		proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r)
+		proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, nil, nil, entries, nil, r)
 		return proof.WithSourceRuns(runs), err
 	})
 }
@@ -144,8 +156,8 @@ func TestVerifyRequiresRetainedCurrentTerminalReceipt(t *testing.T) {
 			{"different outcome", func(f *preparationFixture) {
 				f.retain = false
 				f.receipts = []workercompletion.WorkerInvocationReceipt{
-					{CheckID: "check", Tool: "verify", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictFailed},
-					{CheckID: "other", Tool: "verify", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed},
+					{CheckID: "check", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictFailed},
+					{CheckID: "other", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed},
 				}
 			}, false},
 		} {
@@ -167,6 +179,11 @@ type fakeInvocationRecorder struct {
 	settled   map[string]invocation.Settlement
 	beginErr  error
 	settleErr error
+	ran       *bool
+}
+
+func (r *fakeInvocationRecorder) InterruptedCallRan(context.Context, string) (*bool, error) {
+	return r.ran, nil
 }
 
 func (r *fakeInvocationRecorder) Begin(_ context.Context, start invocation.Start) (*api.InvocationReceipt, error) {
@@ -201,7 +218,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Verify with invocation recorder failed: %v", err)
 		}
-		if len(rec.started) != 1 || rec.started[0].SessionID != "child" || rec.started[0].ToolName != "verify" {
+		if len(rec.started) != 1 || rec.started[0].SessionID != "child" || rec.started[0].ToolName != "command" {
 			t.Fatalf("unexpected Begin calls: %+v", rec.started)
 		}
 		if f.call.Invocation.ID != "child-inv-1" || f.call.Invocation.SessionID != "child" {
@@ -310,7 +327,7 @@ func TestReadOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		f := &preparationFixture{t: t, runErr: context.Canceled}
-		rec := &fakeInvocationRecorder{}
+		rec := &fakeInvocationRecorder{ran: new(true)}
 		svc := f.service()
 		svc.SetInvocations(rec)
 		if _, _, err := svc.Read(ctx, &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job"}, "material.txt"); err == nil {
@@ -319,6 +336,9 @@ func TestReadOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		st, ok := rec.settled["child-inv-1"]
 		if !ok || st.Status != api.InvocationStatusInterrupted || st.EvidenceKind != "interrupted" || st.Failure == nil || st.Failure.Code != "TOOL_OWNER_INTERRUPTED" {
 			t.Fatalf("unexpected interrupted read settlement: ok=%v %+v", ok, st)
+		}
+		if !st.Invoked || st.InvokedUnknown || st.Failure.Retryable {
+			t.Fatalf("settlement %+v, want the run that the command recorded", st)
 		}
 	})
 
@@ -341,4 +361,131 @@ func TestReadOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 			t.Fatalf("expected surfaced read settlement error, got %v", err)
 		}
 	})
+}
+
+type crashCutRecorder struct {
+	*invocation.SQLRecorder
+	failBeforeStart  bool
+	skipSettleOnKill bool
+	killed           bool
+}
+
+func (r *crashCutRecorder) MarkStarted(ctx context.Context, id string) error {
+	if r.failBeforeStart {
+		r.killed = true
+		return context.Canceled
+	}
+	return r.SQLRecorder.MarkStarted(ctx, id)
+}
+
+func (r *crashCutRecorder) Settle(ctx context.Context, id string, s invocation.Settlement) (*api.InvocationReceipt, error) {
+	if r.skipSettleOnKill && r.killed {
+		return nil, errors.New("simulated process kill before settlement")
+	}
+	return r.SQLRecorder.Settle(ctx, id, s)
+}
+
+func TestWorkerHarnessVerifyAndReadCrashSweep(t *testing.T) {
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvHarness, "1")
+
+	for _, op := range []string{"verify", "read"} {
+		toolName := toolcontract.ToolCommand
+		contract, ok := toolcontract.Lookup(toolName)
+		if !ok {
+			t.Fatalf("missing contract for %s", toolName)
+		}
+		for _, cut := range []string{"before_start", "in_handler", "before_settlement", "refused_before_handler"} {
+			t.Run(op+"/"+cut, func(t *testing.T) {
+				database := testdbfixture.Open(t, "store.db")
+				testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
+				sqlRec := invocation.NewSQLRecorder(database)
+				rec := &crashCutRecorder{
+					SQLRecorder:      sqlRec,
+					failBeforeStart:  cut == "before_start",
+					skipSettleOnKill: cut != "refused_before_handler",
+				}
+
+				f := &preparationFixture{t: t, retain: true}
+				reg := tools.NewDefaultRegistry()
+				if cut != "refused_before_handler" {
+					testutil.FailErr(t, "register "+toolName, reg.RegisterDefinition(tools.Definition{
+						Meta:     tools.ToolMeta{Name: toolName, ArgsSchema: map[string]any{"type": "object"}},
+						Contract: contract,
+						Handler: func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+							f.call = tc
+							if cut == "in_handler" {
+								rec.killed = true
+								return "", errors.New("simulated kill in handler")
+							}
+							if cut == "before_settlement" {
+								rec.killed = true
+							}
+							if op == "verify" {
+								tc.Effects.Out.SourceRun = &tools.SourceRunCapture{
+									CheckID: "check", IsCheck: true, SourceRevision: "revision",
+									SourceRootDigest: "root", Verdict: api.SourceVerdictPassed,
+								}
+							}
+							return "observed material", nil
+						},
+					}))
+				}
+
+				svc := New(f, f, f, f, f, f, reg, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+					return workercompletion.WorkerCompletionProof{SourceRevision: r.Revision, SourceRootDigest: r.RootDigest}.WithSourceRuns(runs), nil
+				})
+				svc.SetInvocations(rec)
+
+				sess := &api.Session{ID: "child", ProjectID: testdbseed.DefaultProjectID}
+				task := &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}
+				if op == "verify" {
+					_, _ = svc.Verify(t.Context(), sess, task, "check")
+				} else {
+					_, _, _ = svc.Read(t.Context(), sess, task, "material.txt")
+				}
+
+				if cut == "refused_before_handler" {
+					items, err := sqlRec.ListSession(t.Context(), "child")
+					testutil.FailErr(t, "ListSession", err)
+					if len(items) != 1 || !items[0].NotInvoked() || items[0].Status != api.InvocationStatusError {
+						t.Fatalf("refused_before_handler receipt = %+v, want error invoked=false", items)
+					}
+					return
+				}
+
+				// Inspect crashed state before boot recovery.
+				items, err := sqlRec.ListSession(t.Context(), "child")
+				testutil.FailErr(t, "ListSession crashed", err)
+				if len(items) != 1 || items[0].Status != api.InvocationStatusRunning {
+					t.Fatalf("crashed receipt = %+v, want single running row", items)
+				}
+				wantStarted := cut != "before_start"
+				if (items[0].Invoked == nil) != wantStarted {
+					t.Fatalf("crashed invoked = %v, want unknown %v", items[0].Invoked, wantStarted)
+				}
+
+				n, err := db.New(database).InterruptRunningInvocationReceipts(t.Context(), sql.NullString{String: "2026-01-01T00:01:00Z", Valid: true})
+				testutil.FailErr(t, "InterruptRunningInvocationReceipts", err)
+				if n != 1 {
+					t.Fatalf("interrupted = %d, want 1", n)
+				}
+				recovered, err := sqlRec.ListSession(t.Context(), "child")
+				testutil.FailErr(t, "ListSession recovered", err)
+				got := recovered[0]
+				if got.Status != api.InvocationStatusInterrupted {
+					t.Fatalf("recovered = %+v, want interrupted", got)
+				}
+				if wantStarted && got.Invoked != nil {
+					t.Fatalf("started recovered invoked = %v, want unknown", got.Invoked)
+				}
+				if !wantStarted && !got.NotInvoked() {
+					t.Fatalf("unstarted recovered invoked = %v, want false", got.Invoked)
+				}
+				if got.Failure == nil || got.Failure.Retryable == wantStarted {
+					t.Fatalf("recovered failure = %+v, want retryable=%v", got.Failure, !wantStarted)
+				}
+			})
+		}
+	}
 }

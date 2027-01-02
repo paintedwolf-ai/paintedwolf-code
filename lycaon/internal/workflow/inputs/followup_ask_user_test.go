@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func TestFollowUpQuestionSurvivesWorkflowManagerRestart(t *testing.T) {
 	original.Status = api.WorkflowRunStatusComplete
 	completedAt := time.Now().UTC()
 	original.CompletedAt = &completedAt
-	testutil.FailErr(t, "persist completed workflow", mgr.Store.State.Update(ctx, original))
+	testutil.FailErr(t, "persist completed workflow", runstatetest.Save(ctx, mgr.Store, original))
 
 	recovered := workflow.NewManager(mgr.Store, sessions, mgr.Resolver.Overlay, nil)
 	text, _, handled, err := recovered.Requests.PrepareUserRequest(ctx, "sess-1", "Build a new game")

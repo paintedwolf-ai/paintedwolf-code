@@ -3,17 +3,23 @@ id: BROWSER_ENGINE_UNAVAILABLE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "BROWSER_ENGINE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_browser
 message: The installed browser is unavailable
 what: The host's bundled browser is unavailable for {{ tool }}.
-cause: Browser setup could not find a usable installed binary{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}Browser setup could not find a usable installed binary{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'
 why: Visual tools require the host-managed browser and its resources before a page can be opened.
 fix: The user or host must repair the browser installation; development setup may provision it through the supported browser setup task. Retrying arguments or switching visual tools cannot supply a missing browser. Preserve the requested visual validation as unfinished.
 instead: Report the missing browser prerequisite without claiming the page was tested or starting an unrelated server.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [no_bundled_browser]
+  words:
+    no_bundled_browser:
+      cause: The bundled browser is not installed and automatic download is disabled.
 x-paintedwolf-scenarios:
   - id: missing_browser
     vars:

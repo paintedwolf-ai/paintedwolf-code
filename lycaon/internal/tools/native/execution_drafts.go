@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -43,32 +44,36 @@ func SaveResolvedDrafts(ctx context.Context, tctx tools.ToolContext, resolved pr
 	return err
 }
 
+// anyDraftSize is the limit for an unsaved draft that is moved or removed whole.
+// The editor bounds its text, and the capture reserves the memory.
+const anyDraftSize = math.MaxInt64
+
 // captureDocument pins the encoded bytes an unsaved draft would publish.
 func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) (data []byte, revision toolcontract.ExecutionRevision, release func(), ok bool, err error) {
 	unsaved, err := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
 	if err != nil || !unsaved {
 		return nil, revision, nil, false, err
 	}
-	doc, open, err := sourceview.OpenPinnedDocument(ctx, tctx, resolved)
-	if err != nil || !open || !doc.Dirty {
+	file, open, err := sourceview.OpenPinnedDraft(ctx, tctx, resolved)
+	if err != nil || !open {
 		return nil, revision, nil, false, err
 	}
-	encoded, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, textfile.LimitsForRaw(maxBytes))
-	if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
-		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(doc.Text)), maxBytes)
-	}
-	if err != nil {
+	// Unsaved text is read without opening the file it belongs to.
+	if err := tctx.ReviewFileReads(ctx, resolved.Abs); err != nil {
 		return nil, revision, nil, false, err
+	}
+	doc, encoded := file.Document, file.Bytes
+	root, rel := revisionLocation(resolved)
+	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
+		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256, Representation: toolcontract.OriginalEncodedBytes}
+	if int64(len(encoded)) > maxBytes {
+		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(encoded)), maxBytes)
 	}
 	release, err = e.reserveCapture(ctx, int64(len(encoded)))
 	if err != nil {
 		return nil, revision, nil, false, err
 	}
-	root, rel := revisionLocation(resolved)
-	digest := textfile.SHA256(encoded)
-	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
-		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256,
-		Representation: toolcontract.OriginalEncodedBytes, ContentSHA256: digest, ContentBytes: int64(len(encoded))}
+	revision.ContentSHA256, revision.ContentBytes = textfile.SHA256(encoded), int64(len(encoded))
 	if err := revision.Validate(); err != nil {
 		release()
 		return nil, revision, nil, false, err

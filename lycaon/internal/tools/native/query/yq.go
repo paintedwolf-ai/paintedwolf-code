@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
@@ -43,12 +45,69 @@ type yqRun struct {
 	// sources holds each file captured once, so -i reads and publishes
 	// against the same revision.
 	sources map[commandprogram.Field]*source
+	results yqResults
+}
+
+// yqResults is what the program returned, apart from how it is printed.
+type yqResults struct {
+	count int
+	// found reports a result other than null and false.
+	found bool
+}
+
+func (r *yqResults) add(nodes *list.List) {
+	for el := nodes.Front(); el != nil; el = el.Next() {
+		r.count++
+		node, ok := el.Value.(*yqlib.CandidateNode)
+		r.found = r.found || ok && node.Tag != "!!null" && (node.Tag != "!!bool" || node.Value != "false")
+	}
+}
+
+type resultPrinter struct {
+	yqlib.Printer
+	results *yqResults
+}
+
+func (p resultPrinter) PrintResults(nodes *list.List) error {
+	p.results.add(nodes)
+	return p.Printer.PrintResults(nodes)
+}
+
+// matched is -e: a program without a result other than null and false fails.
+func (r *yqRun) matched() error {
+	if r.inv.flag("-e") && !r.results.found {
+		return errors.New("no matches found")
+	}
+	return nil
 }
 
 // runYq evaluates a yq expression with the yq v4 library. Errors print
 // "Error: ..." and exit 1, as yq does; -i publishes the first file's result
 // at its captured revisions.
 func runYq(inv *invocation) error {
+	if inv.managedWrite != nil {
+		res, err := managedwrite.Execute(inv.ctx, managedwrite.ExecuteDeps{
+			Revisions:    inv.owners.Revisions,
+			Pins:         inv.owners.Pins,
+			Write:        inv.owners.Write,
+			Paths:        inv.paths,
+			Memory:       inv.owners.Revisions.Memory,
+			MaxFileBytes: inv.owners.limit("whole_file_bytes"),
+			Program: managedwrite.ProgramLimits{
+				Outputs: inv.owners.limit("query_outputs"),
+				Elapsed: time.Duration(inv.owners.limit("query_elapsed_ms")) * time.Millisecond,
+			},
+			ExecutionID: inv.request.Invocation.Identity.ExecutionID,
+		}, inv.tc, inv.managedWrite)
+		inv.published = inv.published || res.Published
+		var failed *nativejq.QueryError
+		if errors.As(err, &failed) {
+			_, _ = fmt.Fprintf(inv.stderr, "Error: %s\n", err)
+			inv.status = 1
+			return nil
+		}
+		return err
+	}
 	if inv.pythonYq() {
 		return runPythonYq(inv)
 	}
@@ -72,8 +131,8 @@ func runYq(inv *invocation) error {
 	if err := run.evaluate(printer); err != nil {
 		return run.fail(err)
 	}
-	if inv.flag("-e") && !printer.PrintedAnything() {
-		return run.fail(errors.New("no matches found"))
+	if err := run.matched(); err != nil {
+		return run.fail(err)
 	}
 	return nil
 }
@@ -193,11 +252,9 @@ func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 	if err != nil {
 		return nil, err
 	}
-	indent := 2
-	if text, ok := r.inv.value("-I"); ok {
-		if indent, err = strconv.Atoi(strings.TrimPrefix(text, "=")); err != nil || indent < 0 {
-			return nil, errors.New("indent must not be negative")
-		}
+	indent, err := r.indent()
+	if err != nil {
+		return nil, err
 	}
 	unwrap := format == yqlib.YamlFormat || format == yqlib.PropertiesFormat
 	if value, ok := r.inv.argv.Last("-r"); ok {
@@ -250,6 +307,7 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 // evaluate runs the expression per document (eval) or once over every
 // document (eval-all); with no documents it runs once over null.
 func (r *yqRun) evaluate(printer yqlib.Printer) error {
+	printer = resultPrinter{printer, &r.results}
 	evaluator := yqlib.NewStreamEvaluator()
 	if r.inv.flag("-n") {
 		return evaluator.EvaluateNew(r.expression, printer)
@@ -334,44 +392,4 @@ func (r *yqRun) capture(file commandprogram.Field) (*source, error) {
 	}
 	r.sources[file] = captured
 	return captured, nil
-}
-
-// inPlace evaluates into the first file and publishes the result at the
-// revisions it read, as jq-edit does; unchanged text publishes nothing.
-func (r *yqRun) inPlace() error {
-	target := r.files[0]
-	bound, err := r.inv.paths.Bind(r.inv.ctx, target.Value, true)
-	if err != nil {
-		return err
-	}
-	if bound.Null {
-		return r.inv.usage(target.Value, "a document PATH for -i")
-	}
-	source, err := r.capture(target)
-	if err != nil {
-		return r.fail(err)
-	}
-	destination, err := r.inv.owners.Revisions.CaptureDestination(r.inv.ctx, r.inv.tc, bound.Resolved.Abs)
-	if err != nil {
-		return err
-	}
-	if err := r.inv.recordPin(destination); err != nil {
-		return err
-	}
-	result, err := r.inv.owners.Revisions.NewBufferedBytes(r.inv.ctx, r.inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
-	if err != nil {
-		return err
-	}
-	defer result.Close()
-	printer, err := r.printer(result)
-	if err != nil {
-		return r.fail(err)
-	}
-	if err := r.evaluate(printer); err != nil {
-		return r.fail(err)
-	}
-	if string(result.Bytes) == source.text {
-		return nil
-	}
-	return r.inv.publishBytes(source, destination, result.Bytes)
 }

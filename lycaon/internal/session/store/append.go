@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,30 +32,6 @@ func rejectDuplicateAppendIDs(msgs []api.Message) error {
 			return duplicateMessageID(id)
 		}
 		seen[id] = struct{}{}
-	}
-	return nil
-}
-
-func rejectExistingMessageIDs(existing []api.Message, msgs []api.Message) error {
-	if len(existing) == 0 {
-		return nil
-	}
-	have := make(map[string]struct{}, len(existing))
-	for _, msg := range existing {
-		id := strings.TrimSpace(msg.ID)
-		if id == "" {
-			continue
-		}
-		have[id] = struct{}{}
-	}
-	for _, msg := range msgs {
-		id := strings.TrimSpace(msg.ID)
-		if id == "" {
-			continue
-		}
-		if _, ok := have[id]; ok {
-			return duplicateMessageID(id)
-		}
 	}
 	return nil
 }
@@ -88,127 +65,75 @@ func requireWorkflowRunStamp(msg api.Message) error {
 	return fmt.Errorf("%w (%s)", ErrWorkflowRunStampRequired, kind)
 }
 
-// PatchLiveProjection writes streaming prose and in-flight tool_calls without
-// advancing seq or enqueuing an outbox event.
-func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	core := s.core
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
-	callsJSON, err := db.MarshalJSON(toolCalls)
-	if err != nil {
-		return err
-	}
-	tx, err := core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := core.queries.WithTx(tx)
-	n, err := qtx.PatchLiveProjection(ctx, db.PatchLiveProjectionParams{
-		Content:       content,
-		ToolCallsJson: callsJSON,
-		SessionID:     sessionID,
-		ID:            messageID,
-	})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
-	}
-	// Advance messages.seq transactionally when patching a settled or non-tail
-	// row so durable prefix-revision checks observe the mutation atomically across
-	// any store instance on the same DB, while preserving live tail streaming
-	// draft semantics (draft_status='live' at max ord does not advance seq).
-	patchedMeta, err := qtx.GetMessageOrdAndDraftStatus(ctx, db.GetMessageOrdAndDraftStatusParams{
-		SessionID: sessionID,
-		ID:        messageID,
-	})
-	if err != nil {
-		return err
-	}
-	tailOrd, err := qtx.GetSessionTailMessageOrd(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if patchedMeta.DraftStatus != string(api.DraftStatusLive) || patchedMeta.Ord < tailOrd {
-		seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
-		if err != nil {
-			return err
-		}
-		if err := qtx.SetMessageSeq(ctx, db.SetMessageSeqParams{
-			Seq:       seq,
-			SessionID: sessionID,
-			ID:        messageID,
-		}); err != nil {
-			return err
-		}
-	}
-	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
-		SessionID: sessionID, MessageID: messageID,
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// carryCheckpointDecision preserves a settled decision across stale row writes.
-func carryCheckpointDecision(msg *api.Message, storedToolResultJSON string) {
-	if msg == nil || msg.ToolResult == nil || msg.ToolResult.CheckpointDecision != nil {
-		return
-	}
-	if strings.TrimSpace(storedToolResultJSON) == "" {
-		return
-	}
-	var stored api.ToolResult
-	if err := json.Unmarshal([]byte(storedToolResultJSON), &stored); err != nil {
-		return
-	}
-	if stored.CheckpointDecision == nil {
-		return
-	}
-	decision := *stored.CheckpointDecision
-	msg.ToolResult.CheckpointDecision = &decision
-}
-
-func applyCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) (bool, error) {
+// takeCallDecisionsTx puts the first waiting decision of a call into the
+// result that is being recorded. The later ones wait for their own messages.
+func takeCallDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) error {
 	if msg == nil || msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
-		return false, nil
+		return nil
 	}
 	toolCallID := strings.TrimSpace(msg.ToolResult.ToolCallID)
 	if toolCallID == "" {
-		return false, nil
-	}
-	qtx := db.New(tx)
-	raw, err := qtx.GetCheckpointDecisionStamp(ctx, db.GetCheckpointDecisionStampParams{
-		SessionID: sessionID, ToolCallID: toolCallID,
-	})
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, err
-	}
-	var decision api.CheckpointDecisionMeta
-	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
-		return false, err
-	}
-	msg.ToolResult.CheckpointDecision = &decision
-	return true, nil
-}
-
-func deleteCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg api.Message) error {
-	toolCallID := ""
-	if msg.ToolResult != nil {
-		toolCallID = strings.TrimSpace(msg.ToolResult.ToolCallID)
-	}
-	if toolCallID == "" {
 		return nil
 	}
-	return db.New(tx).DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
+	qtx := db.New(tx)
+	rows, err := qtx.ListCallCheckpointDecisions(ctx, db.ListCallCheckpointDecisionsParams{
 		SessionID: sessionID, ToolCallID: toolCallID,
 	})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	decisions, err := decodeDecisions(rows)
+	if err != nil {
+		return err
+	}
+	msg.ToolResult.CheckpointDecision = &decisions[0]
+	if err := qtx.DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
+		SessionID: sessionID, CheckpointID: decisions[0].CheckpointID,
+	}); err != nil || len(decisions) == 1 {
+		return err
+	}
+	msg.ToolResult.AddFurtherDecision(&decisions[len(decisions)-1])
+	return qtx.MarkCallCheckpointDecisionsLate(ctx, db.MarkCallCheckpointDecisionsLateParams{
+		SessionID: sessionID, ToolCallID: toolCallID,
+	})
+}
+
+// ShowFurtherDecisionTx updates the human view and its search entries in the
+// decision transaction. The original result stays fixed for model requests.
+func ShowFurtherDecisionTx(ctx context.Context, tx *sql.Tx, sessionID, id string, decision *api.CheckpointDecisionMeta) error {
+	q := db.New(tx)
+	msg, err := readMessageByIDTx(ctx, q, sessionID, id)
+	if err != nil {
+		return err
+	}
+	if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+		return fmt.Errorf("invalid tool result on message %s", id)
+	}
+	projectID, err := q.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	msg.ToolResult.AddFurtherDecision(decision)
+	updated, err := json.Marshal(msg.ToolResult)
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
+		ToolResultJson: db.NullString(string(updated)), ID: id, SessionID: sessionID,
+	}); err != nil {
+		return err
+	}
+	return search.SyncMessageWriteThrough(ctx, tx, projectID, sessionID, msg)
+}
+
+// carryCheckpointDecisions keeps the stored decisions of a result that is replaced.
+func carryCheckpointDecisions(msg *api.Message, stored api.Message) {
+	if msg.ToolResult == nil || stored.ToolResult == nil {
+		return
+	}
+	result := *msg.ToolResult
+	result.CheckpointDecision = stored.ToolResult.CheckpointDecision
+	result.RecordedDecision = stored.ToolResult.RecordedDecision
+	result.FurtherDecision = stored.ToolResult.FurtherDecision
+	msg.ToolResult = &result
 }

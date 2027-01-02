@@ -16,10 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-const (
-	durableRepoFormatVersion  = 1
-	maxDurableRepoRecordBytes = 64 << 10
-)
+const durableRepoFormatVersion = 1
 
 type durableRepoStatus string
 
@@ -36,6 +33,7 @@ type durableRepoRecord struct {
 	PrivateGitDir  string            `json:"private_git_dir,omitempty"`
 	LeaseID        string            `json:"lease_id,omitempty"`
 	InitialHeadOID string            `json:"initial_head_oid,omitempty"`
+	InitialRefs    map[string]string `json:"initial_refs,omitzero"`
 }
 
 func durableRepoStatePath(mgr *Manager, viewID, repoRel string) string {
@@ -101,11 +99,16 @@ func validateDurableRepoRecord(mgr *Manager, view *managedView, viewID, expected
 		if rec.InitialHeadOID != "" && (len(rec.InitialHeadOID) != 40 || !isHexString(rec.InitialHeadOID)) {
 			return fmt.Errorf("%w: %w: invalid initial_head_oid %q", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, rec.InitialHeadOID)
 		}
+		for ref, oid := range rec.InitialRefs {
+			if !isValidGitRefName(ref) || len(oid) != 40 || !isHexString(oid) {
+				return ErrInvalidRepoStateRecord
+			}
+		}
 		if strings.TrimSpace(rec.LeaseID) == "" {
 			return fmt.Errorf("%w: %w: established repository record missing lease_id", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord)
 		}
 	case repoStatusNoSourceRepo:
-		if rec.PrivateGitDir != "" || rec.LeaseID != "" || rec.InitialHeadOID != "" {
+		if rec.PrivateGitDir != "" || rec.LeaseID != "" || rec.InitialHeadOID != "" || rec.InitialRefs != nil {
 			return fmt.Errorf("%w: %w: no_source_repo record cannot carry private git state", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord)
 		}
 	case repoStatusFailed:
@@ -127,7 +130,8 @@ func readDurableRepoRecord(mgr *Manager, view *managedView, viewID, repoRel stri
 		}
 		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: lstat %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxDurableRepoRecordBytes {
+	// A record names every ref the repository started with, so the repository alone decides its size.
+	if !info.Mode().IsRegular() || info.Size() <= 0 {
 		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: invalid file mode or size for %s", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p)
 	}
 	raw, err := os.ReadFile(p)
@@ -253,26 +257,23 @@ func discoverPriorPrivateStateEvidence(mgr *Manager, view *managedView, viewID, 
 }
 
 // hasObject reports whether the repository's own objects include oid.
-func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
-	if len(oid) != 40 || !isHexString(oid) {
-		return false
-	}
+func (r *openedRepo) hasObject(ctx context.Context, store *RetainedObjectStore, oid string) (bool, error) {
 	objRoot, err := openFolderIn(r.root, "objects")
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer func() { _ = objRoot.Close() }()
 	if info, err := objRoot.Lstat(filepath.Join(oid[:2], oid[2:])); err == nil && info.Mode().IsRegular() {
-		return true
+		return true, nil
 	}
 	packs, err := openFolderIn(objRoot, "pack")
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer func() { _ = packs.Close() }()
 	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	for _, de := range entries {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".idx") {
@@ -282,21 +283,41 @@ func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
 		if _, err := objRoot.Lstat(filepath.Join("pack", base+".pack")); err != nil {
 			continue
 		}
-		members, comp, err := parsePackIndexOIDsFromRoot(context.Background(), store.rootDir, objRoot, filepath.Join("pack", de.Name()))
+		members, comp, err := parsePackIndexOIDsFromRoot(ctx, store.rootDir, objRoot, filepath.Join("pack", de.Name()))
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		if err != nil {
 			continue
 		}
 		if comp != nil && comp.containsHex(oid) {
-			return true
+			return true, nil
 		}
 		if _, ok := members[oid]; ok {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// requireObject refuses an object that neither the store nor the repository
+// holds. A canceled search says nothing about the repository.
+func (r *openedRepo) requireObject(ctx context.Context, store *RetainedObjectStore, oid, what string) error {
+	if len(oid) != 40 || !isHexString(oid) || storeHasObjectOnDisk(store, oid) {
+		return nil
+	}
+	held, err := r.hasObject(ctx, store, oid)
+	if err != nil {
+		return fmt.Errorf("%w: look for %s %s: %w", layeredfs.ErrGitPending, what, oid, err)
+	}
+	if !held {
+		return fmt.Errorf("%w: %w: %s %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, what, oid)
+	}
+	return nil
 }
 
 func verifyEstablishedPrivateRepo(
+	ctx context.Context,
 	mgr *Manager,
 	view *managedView,
 	viewID, repoRel string,
@@ -345,11 +366,11 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
-		tipOIDs, _, err := opened.tips(context.Background(), mgr.store.ObjectsDir())
+		tipOIDs, _, err := opened.tips(ctx, mgr.store.ObjectsDir())
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
-		reachable, err := opened.retain(context.Background(), mgr.store, tipOIDs)
+		reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
 		if err != nil {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository objects for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
@@ -362,7 +383,9 @@ func verifyEstablishedPrivateRepo(
 			return "", "", "", fmt.Errorf("%w: %w: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
 		}
 	}
-	if !storeLeaseBoundAndIntactOnDisk(mgr.store, holder, leaseID) {
+	// A repository made without any ref holds a lease on nothing. Its later tips are checked below.
+	emptyStart := hasDurable && durable.InitialHeadOID == "" && durable.InitialRefs != nil && len(durable.InitialRefs) == 0
+	if !emptyStart && !storeLeaseBoundAndIntactOnDisk(mgr.store, holder, leaseID) {
 		return "", "", "", fmt.Errorf("%w: %w: retained object store lease %q unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore, leaseID)
 	}
 	if headOID == "" {
@@ -370,22 +393,16 @@ func verifyEstablishedPrivateRepo(
 			headOID = head.oid
 		}
 	}
-	if len(headOID) == 40 && isHexString(headOID) {
-		if !storeHasObjectOnDisk(mgr.store, headOID) &&
-			!opened.hasObject(mgr.store, headOID) {
-			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
-		}
+	if err := opened.requireObject(ctx, mgr.store, headOID, "initial HEAD object"); err != nil {
+		return "", "", "", err
 	}
-	tipOIDs, _, rErr := opened.tips(context.Background(), mgr.store.ObjectsDir())
+	tipOIDs, _, rErr := opened.tips(ctx, mgr.store.ObjectsDir())
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}
 	for _, refOID := range tipOIDs {
-		if len(refOID) == 40 && isHexString(refOID) {
-			if !storeHasObjectOnDisk(mgr.store, refOID) &&
-				!opened.hasObject(mgr.store, refOID) {
-				return "", "", "", fmt.Errorf("%w: %w: ref object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, refOID)
-			}
+		if err := opened.requireObject(ctx, mgr.store, refOID, "ref object"); err != nil {
+			return "", "", "", err
 		}
 	}
 	return gitDir, leaseID, headOID, nil

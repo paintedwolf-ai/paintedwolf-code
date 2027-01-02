@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -53,9 +54,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 		t.Setenv(configdir.EnvDev, "")
 		t.Setenv(configdir.EnvHarness, "")
 		capture := &launchLogCapture{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(capture))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+		testutil.SwapLogger(t, slog.New(capture))
 
 		f := newProgramFixture(t)
 		raw, err := f.call(t, t.Context(), `external -- /bin/echo default-ok`)
@@ -72,9 +71,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 		t.Setenv(configdir.EnvDev, "1")
 		t.Setenv(configdir.EnvHarness, "1")
 		capture := &launchLogCapture{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(capture))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+		testutil.SwapLogger(t, slog.New(capture))
 
 		f := newProgramFixture(t)
 		raw, err := f.call(t, t.Context(), `external -- /bin/echo provenance-ok`)
@@ -118,9 +115,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 		t.Setenv(configdir.EnvDev, "1")
 		t.Setenv(configdir.EnvHarness, "1")
 		capture := &launchLogCapture{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(capture))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+		testutil.SwapLogger(t, slog.New(capture))
 
 		f := newProgramFixture(t)
 		rawMissing, err := f.call(t, t.Context(), `external -- /no/such/binary-bb09-provenance`)
@@ -131,7 +126,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 
 		fRefused := newProgramFixture(t)
 		fRefused.Context = func(_ string, tc *tools.ToolContext) {
-			tc.Source.RecordViewProcess = func(int) error { return errors.New("injected start refusal") }
+			tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { return errors.New("injected start refusal") }
 		}
 		_, _ = fRefused.call(t, t.Context(), `external -- /bin/echo refused-start`)
 		if got := capture.snapshot(); len(got) != 0 {

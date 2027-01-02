@@ -103,6 +103,24 @@ func (r *checkRepo) addFile(name string, content []byte) error {
 	return because(CauseStoreFailed, os.WriteFile(filepath.Join(r.dir, name), content, 0o600))
 }
 
+// addCopy gives the check repository a file it does not have yet.
+func (r *checkRepo) addCopy(name string, content io.Reader) error {
+	dst := filepath.Join(r.dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return because(CauseStoreFailed, err)
+	}
+	file, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return because(CauseStoreFailed, err)
+	}
+	_, err = io.Copy(file, content)
+	return because(CauseStoreFailed, errors.Join(err, file.Close()))
+}
+
+func (r *checkRepo) remove(name string) error {
+	return because(CauseStoreFailed, os.Remove(filepath.Join(r.dir, filepath.FromSlash(name))))
+}
+
 // movePacks moves the packs Git wrote into the check repository to dir, each index after its pack.
 func (r *checkRepo) movePacks(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {

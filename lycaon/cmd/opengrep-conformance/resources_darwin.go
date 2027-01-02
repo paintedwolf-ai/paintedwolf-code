@@ -22,12 +22,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func processGroupEntries(group int) ([]groupProcessMemory, error) {
+func processGroupMemory(group int) (processMemorySample, error) {
 	members, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", group)
 	if err != nil {
-		return nil, err
+		return processMemorySample{}, err
 	}
-	entries := make([]groupProcessMemory, 0, len(members))
+	var memory processMemorySample
 	for _, member := range members {
 		var resident C.uint64_t
 		code := C.evaluation_resident_bytes(C.int(member.Proc.P_pid), &resident)
@@ -35,13 +35,10 @@ func processGroupEntries(group int) ([]groupProcessMemory, error) {
 			if vanishedProcess(syscall.Errno(code)) {
 				continue
 			}
-			return nil, fmt.Errorf("read process memory: %w", syscall.Errno(code))
+			return processMemorySample{}, fmt.Errorf("read process memory: %w", syscall.Errno(code))
 		}
-		entries = append(entries, groupProcessMemory{
-			PID:      int(member.Proc.P_pid),
-			PGID:     group,
-			RSSBytes: int64(resident),
-		})
+		memory.RSSBytes += int64(resident)
+		memory.Processes++
 	}
-	return entries, nil
+	return memory, nil
 }

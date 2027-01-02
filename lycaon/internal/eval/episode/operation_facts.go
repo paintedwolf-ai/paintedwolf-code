@@ -49,7 +49,7 @@ type Operation struct {
 	ArgsDigest      string          `json:"args_sha256,omitempty"`
 	Source          string          `json:"source"`
 	Contract        string          `json:"contract"`
-	Invoked         bool            `json:"invoked"`
+	Invoked         *bool           `json:"invoked"`
 	Settlement      Settlement      `json:"settlement"`
 	SemanticOutcome SemanticOutcome `json:"semantic_outcome"`
 	EffectState     EffectState     `json:"effect_state"`
@@ -119,9 +119,9 @@ func (s receiptSource) Operations(_ context.Context, receipt api.InvocationRecei
 		op.FailureCode = receipt.Failure.Code
 	}
 	switch {
-	case !receipt.Invoked:
+	case receipt.NotInvoked():
 		op.EffectState = EffectsNone
-	case op.Settlement == Settled && receipt.Status != api.InvocationStatusInterrupted:
+	case receipt.WasInvoked() && receipt.Status != api.InvocationStatusInterrupted:
 		op.EffectState = EffectsKnown
 	}
 	return []Operation{op}, nil
@@ -178,9 +178,6 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 	children := make([]Operation, 0, len(executions))
 	allSettled, allSucceeded := true, true
 	effects := EffectsNone
-	if program.ProgressState == api.CommandProgramProgressStateUnknown {
-		effects = EffectsUnknown
-	}
 	for _, execution := range executions {
 		child := executionOperation(identity, execution, receipt.ID, sessionID)
 		allSettled = allSettled && child.Settlement == Settled
@@ -196,7 +193,7 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 	switch program.State {
 	case api.CommandProgramStateCompleted:
 		parent.SemanticOutcome = OutcomeFailure
-		if program.StatusCode != nil && *program.StatusCode == 0 && allSucceeded && program.ProgressState != api.CommandProgramProgressStateUnknown {
+		if program.StatusCode != nil && *program.StatusCode == 0 && allSucceeded {
 			parent.SemanticOutcome = OutcomeSuccess
 		}
 	case api.CommandProgramStateFailed, api.CommandProgramStateRejected:
@@ -207,10 +204,14 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 }
 
 func executionOperation(identity SourceIdentity, execution api.CommandExecutionReceipt, parentID, sessionID string) Operation {
+	invoked := new(execution.OwnerInvoked)
+	if execution.State == api.CommandExecutionStateInterrupted && execution.OwnerStarted && !execution.OwnerInvoked {
+		invoked = nil
+	}
 	op := Operation{
 		ID: execution.ID, ParentID: parentID, SessionID: sessionID, Tool: execution.NativeCommand,
 		ArgsDigest: execution.ArgumentsDigest, Source: identity.Source, Contract: identity.Contract,
-		Invoked: execution.OwnerInvoked, Settlement: Unsettled, SemanticOutcome: OutcomeUnknown,
+		Invoked: invoked, Settlement: Unsettled, SemanticOutcome: OutcomeUnknown,
 		FailureCode: execution.StopCode, SourceRevision: execution.PublishedRevision,
 	}
 	if execution.State.IsTerminal() {

@@ -63,14 +63,7 @@ func (f fixture) readers(session string) *recordrelations.Readers {
 }
 
 func (f fixture) source(session string) Source {
-	return Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
-		tx, err := f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		return read(tx)
-	}}
+	return Source{SessionID: session, Jobs: f.jobs, Database: f.database}
 }
 
 func (f fixture) run(t *testing.T, writes ...string) string {
@@ -327,7 +320,7 @@ func TestRefusalsNobodyCountedToTheEndAreNotKnown(t *testing.T) {
 			})
 			testutil.FailErr(t, "start program", err)
 			if tt.openStage {
-				f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+				f.jobs.AttachProgramStage("session", task, bgprocess.ProgramStage{
 					Boundary: confine.Boundary{Applied: true}, Lease: &stageLease{refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}},
 				})
 			}
@@ -408,7 +401,7 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 			known = false
 		}
 		if settles[i] == beforeTheJob {
-			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, seen, nil, reached(i))
+			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, bgprocess.StageEnd{Refusals: seen, Transports: []confine.GitTransportObservation{reached(i)}})
 			continue
 		}
 		leases[i] = &stageLease{refusals: seen}
@@ -435,12 +428,14 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 	})
 	testutil.FailErr(t, "start program", err)
 	for i, lease := range leases {
-		settle := f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
+		settle := f.jobs.AttachProgramStage("session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
 		switch settles[i] {
 		case whileItRuns:
-			settle(lease.Refusals(), nil, reached(i))
+			settle(bgprocess.StageEnd{Refusals: lease.Refusals(), Transports: []confine.GitTransportObservation{reached(i)}})
 		case whenItIsOver:
-			atEnd = append(atEnd, func() { settle(lease.Refusals(), nil, reached(i)) })
+			atEnd = append(atEnd, func() {
+				settle(bgprocess.StageEnd{Refusals: lease.Refusals(), Transports: []confine.GitTransportObservation{reached(i)}})
+			})
 		case beforeTheJob, neverReported:
 		}
 	}
@@ -692,5 +687,68 @@ func TestQuietFollowsTheWriteClock(t *testing.T) {
 	rows, _, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(rows) != 1 || rows[0].QuietMs == nil || *rows[0].QuietMs != 90_000 {
 		t.Fatalf("details = %+v, err = %v, want 90000 ms of quiet", rows, err)
+	}
+}
+
+// A different reader pins the DB while both jobs run. By the time the
+// statement reads output, the first job has already lost its buffer.
+func TestACommandForgottenAfterTheDatabaseReadLeavesAGap(t *testing.T) {
+	config := bgprocess.DefaultConfig()
+	config.MaxRecent = 1
+	f := newFixture(t, config)
+	runs := processruns.New(f.database, "boot-1", func(_ context.Context, s processruns.Start) string { return s.Command })
+	_, err := runs.Start(t.Context(), processruns.Start{
+		Handle: "before-placement", SessionID: "session", Mode: "background", Command: "waiting", StartedAt: time.Now(),
+	})
+	testutil.FailErr(t, "record a job before placement", err)
+	start := func(before, after []string) (string, func()) {
+		t.Helper()
+		wrote, release := make(chan struct{}), make(chan struct{})
+		resume := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(resume)
+		id, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+			SessionID: "session", CommandLine: "producer", Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+				for _, line := range before {
+					_, _ = io.WriteString(stdout, line)
+				}
+				close(wrote)
+				<-release
+				for _, line := range after {
+					_, _ = io.WriteString(stdout, line)
+				}
+				return bgprocess.ProgramJobResult{}, nil
+			},
+		})
+		testutil.FailErr(t, "start", err)
+		testutil.AwaitClosed(t, "initial writes", wrote)
+		return id, func() {
+			resume()
+			_, _, err := f.jobs.Lifecycle.Wait(t.Context(), "session", id)
+			testutil.FailErr(t, "join", err)
+		}
+	}
+	gone, finishFirst := start([]string{"one\n", "two\n"}, nil)
+	kept, finishSecond := start(nil, []string{"three\n"})
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	testutil.FailErr(t, "pin another reader", db.InReadSnapshot(ctx, f.database, func(*sql.Tx) error { return nil }))
+	finishFirst()
+	finishSecond()
+	readers := f.readers("session")
+	for _, ctx := range []context.Context{recordrelations.WithStatementScope(ctx), t.Context()} {
+		for _, after := range []int64{1, 2} {
+			rows, gaps, err := readers.Output(ctx, recordrelations.Request{Above: map[string]int64{"seq": after}})
+			testutil.FailErr(t, "continue output", err)
+			if len(rows) != 1 || rows[0].Seq != 3 || rows[0].TaskId != kept || lost(gaps, "") != 2-after {
+				t.Errorf("after %d: output=%+v gaps=%+v", after, rows, gaps)
+			}
+		}
+		for id, want := range map[string]int64{gone: 1, kept: 0, "before-placement": 0} {
+			_, gaps, err := readers.Confinement(ctx, recordrelations.Request{Equal: map[string]any{"task_id": id}})
+			testutil.FailErr(t, "read confinement", err)
+			if lost(gaps, id) != want {
+				t.Errorf("confinement %q: gaps=%+v, want %d", id, gaps, want)
+			}
+		}
 	}
 }

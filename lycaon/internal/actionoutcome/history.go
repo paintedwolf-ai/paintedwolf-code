@@ -53,6 +53,13 @@ func (h *History[T]) Change(id string, apply func(T) (T, bool)) bool {
 	return true
 }
 
+func (h *History[T]) open(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.records[id]
+	return e != nil && !e.terminal
+}
+
 func (h *History[T]) rememberSettled(id string, e *entry[T]) {
 	close(e.done)
 	h.settled = append(h.settled, id)
@@ -100,6 +107,18 @@ func (h *History[T]) Await(ctx context.Context, id string) (T, error) {
 	case <-ctx.Done():
 		return zero, ctx.Err()
 	}
+}
+
+// Current returns the record's latest published value.
+func (h *History[T]) Current(id string) (T, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.records[id]
+	if e == nil {
+		var zero T
+		return zero, false
+	}
+	return e.value, true
 }
 
 func (h *History[T]) Snapshot() []T {

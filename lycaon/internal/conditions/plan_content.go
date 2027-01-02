@@ -6,9 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprintfile"
 )
 
-// PlanStubTitleLabel is the agent-facing requirement for a declared blueprint name.
-const PlanStubTitleLabel = "`title:` in frontmatter (a name, not the host placeholder)"
-
 // blueprintRequirement is one thing a blueprint must carry.
 type blueprintRequirement struct {
 	// name is what a reader sees it called in the document.
@@ -52,27 +49,66 @@ func PlanStubValidText(text string) bool {
 	return blueprintValidText("plan_stub_valid", text)
 }
 
-// planStubHeadings is the ## sections plan_stub_valid enforces. The first entry
-// of each row is the canonical title the agent should write; the rest are titles
-// evaluation also accepts.
-var planStubHeadings = [][]string{
-	{"## Goal"},
-	{"## Assumptions"},
-	{"## Plan implementation scope", "## Scope"},
-	{"## Plan breaking changes", "## Breaking changes", "## Breaking"},
-	{"## Approach", "## Expand", "## Expansion scope"},
+// PlanSection is one ## section the host reads from a plan. Heading is the title
+// the agent is told to write; Accepted are titles evaluation takes in its place.
+type PlanSection struct {
+	Heading  string
+	Accepted []string
+}
+
+var (
+	PlanScope    = PlanSection{"## Plan implementation scope", []string{"## Scope"}}
+	PlanBreaking = PlanSection{"## Plan breaking changes", []string{"## Breaking changes", "## Breaking"}}
+	// PlanReviewDepth is read only for project rules that ask for it.
+	PlanReviewDepth = PlanSection{Heading: "## Plan review depth"}
+)
+
+// planStubSections is the sections plan_stub_valid enforces.
+var planStubSections = []PlanSection{
+	{Heading: "## Goal"},
+	{Heading: "## Assumptions"},
+	PlanScope,
+	PlanBreaking,
+	{"## Approach", []string{"## Expand", "## Expansion scope"}},
+}
+
+// Content returns the body of the first of the section's titles that has one.
+func (s PlanSection) Content(text string) string {
+	sections := parsePlanSections(text)
+	for _, heading := range append([]string{s.Heading}, s.Accepted...) {
+		for _, section := range sections {
+			if section.heading == heading && section.body != "" {
+				return section.body
+			}
+		}
+	}
+	return ""
+}
+
+// Missing reports whether the section is absent or empty under every title.
+func (s PlanSection) Missing(text string) bool {
+	return s.Content(text) == ""
+}
+
+// PlanStubHeadings is the canonical ## headings a valid stub must carry.
+func PlanStubHeadings() []string {
+	out := make([]string, 0, len(planStubSections))
+	for _, section := range planStubSections {
+		out = append(out, section.Heading)
+	}
+	return out
 }
 
 func planStubRequirements() []blueprintRequirement {
-	out := make([]blueprintRequirement, 0, len(planStubHeadings)+1)
-	for _, row := range planStubHeadings {
+	out := make([]blueprintRequirement, 0, len(planStubSections)+1)
+	for _, row := range planStubSections {
 		out = append(out, blueprintRequirement{
-			name:  strings.TrimPrefix(row[0], "## "),
-			label: row[0],
-			met:   func(text string) bool { return !PlanSectionMissing(text, row...) },
+			name:  strings.TrimPrefix(row.Heading, "## "),
+			label: row.Heading,
+			met:   func(text string) bool { return !row.Missing(text) },
 		})
 	}
-	out = append(out, blueprintRequirement{name: "title", label: PlanStubTitleLabel, met: func(text string) bool {
+	out = append(out, blueprintRequirement{name: "title", label: PlanStubTitleLabel(), met: func(text string) bool {
 		_, ok := blueprintfile.DeclaredTitle(text)
 		return ok
 	}})
@@ -249,43 +285,6 @@ func MarkdownH2Headings(text string) []string {
 		}
 	}
 	return out
-}
-
-func firstPopulatedSection(text string, headings ...string) (planSection, bool) {
-	if strings.TrimSpace(text) == "" {
-		return planSection{}, false
-	}
-	accepted := make(map[string]struct{}, len(headings))
-	for _, heading := range headings {
-		if norm, ok := normalizeHeading(heading); ok {
-			accepted[norm] = struct{}{}
-		}
-	}
-	if len(accepted) == 0 {
-		return planSection{}, false
-	}
-	for _, sec := range parsePlanSections(text) {
-		if _, ok := accepted[sec.heading]; ok && sec.body != "" {
-			return sec, true
-		}
-	}
-	return planSection{}, false
-}
-
-// PlanSectionContent returns the trimmed body of the first populated section
-// matching an exact H1/H2 heading line.
-func PlanSectionContent(text, heading string) string {
-	sec, ok := firstPopulatedSection(text, heading)
-	if !ok {
-		return ""
-	}
-	return sec.body
-}
-
-// PlanSectionMissing reports whether every listed heading is absent or empty.
-func PlanSectionMissing(text string, headings ...string) bool {
-	_, ok := firstPopulatedSection(text, headings...)
-	return !ok
 }
 
 // ResearchRequiredText is true when a valid stub declares a depth that opens research.

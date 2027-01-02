@@ -65,7 +65,7 @@ groups:
   - id: node-and-web
     tier: boundary
     why: Package installations, bundler caches, framework builds, generated sites, and browser-test reports.
-    languages: [javascript, typescript, vue, html]
+    languages: [javascript, typescript, tsx, vue, html]
     patterns:
       - node_modules
       - bower_components

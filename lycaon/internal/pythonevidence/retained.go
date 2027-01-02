@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
@@ -62,13 +64,6 @@ type RetainedArtifactSummary struct {
 	CreatedAt         time.Time                           `json:"created_at"`
 }
 
-// RetainedArtifact holds a bounded, secret-screened derived payload exchanged
-// between Portable Python and Portable Command.
-type RetainedArtifact struct {
-	RetainedArtifactSummary
-	Data []byte `json:"-"`
-}
-
 // RetainedArtifactConfig bounds a RetainedArtifactStore.
 type RetainedArtifactConfig struct {
 	MaxArtifactBytes int64
@@ -79,9 +74,8 @@ type RetainedArtifactConfig struct {
 	Now              func() time.Time
 }
 
-// RetainedArtifactStore stores bounded, screened derived artifacts so Python
-// and Portable Command can exchange data without round-tripping large payloads
-// through model context. Every read enforces ViewerScope authorization.
+// RetainedArtifactStore bounds the live claims on screened streams. The
+// durable receipts authorize reads, including after the service reopens.
 type RetainedArtifactStore struct {
 	mu               sync.Mutex
 	maxArtifactBytes int64
@@ -90,7 +84,7 @@ type RetainedArtifactStore struct {
 	screener         SecretScreener
 	streamPort       RetainedStreamPort
 	now              func() time.Time
-	artifacts        map[string]RetainedArtifact
+	claims           []RetainedArtifactSummary
 	totalBytes       int64
 	reservedCount    int
 	reservedBytes    int64
@@ -116,7 +110,7 @@ func NewProductionRetainedArtifactStore(cfg RetainedArtifactConfig) (*RetainedAr
 	return newRetainedArtifactStore(cfg), nil
 }
 
-// NewTestRetainedArtifactStore constructs an in-memory RetainedArtifactStore
+// NewTestRetainedArtifactStore constructs a RetainedArtifactStore
 // for unit tests and offline fixtures.
 func NewTestRetainedArtifactStore(cfg RetainedArtifactConfig) *RetainedArtifactStore {
 	if cfg.Screener == nil {
@@ -145,7 +139,6 @@ func newRetainedArtifactStore(cfg RetainedArtifactConfig) *RetainedArtifactStore
 		screener:         cfg.Screener,
 		streamPort:       cfg.StreamPort,
 		now:              cfg.Now,
-		artifacts:        make(map[string]RetainedArtifact),
 	}
 }
 
@@ -184,7 +177,7 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 	payload := []byte(screenedOut.String())
 	truncated := false
 	if int64(len(payload)) > s.maxArtifactBytes {
-		payload = payload[:s.maxArtifactBytes]
+		payload = []byte(runeclamp.CutBytes(screenedOut.String(), int(s.maxArtifactBytes)))
 		truncated = true
 		screenedOut = tooloutput.Screened(string(payload))
 	}
@@ -194,13 +187,15 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 
 	byteLen := int64(len(payload))
 	s.mu.Lock()
-	nextCount := len(s.artifacts) + s.reservedCount + 1
+	// In-flight writes cannot be evicted. Keep committed output until
+	// replacement storage succeeds, then rotate the oldest entries.
+	nextCount := s.reservedCount + 1
 	if nextCount > s.maxArtifacts {
 		maxArtifacts := s.maxArtifacts
 		s.mu.Unlock()
 		return RetainedArtifactSummary{}, fmt.Errorf("%w: artifact count %d > %d", ErrArtifactStoreFull, nextCount, maxArtifacts)
 	}
-	nextBytes := s.totalBytes + s.reservedBytes + byteLen
+	nextBytes := s.reservedBytes + byteLen
 	if nextBytes > s.maxTotalBytes {
 		maxTotalBytes := s.maxTotalBytes
 		s.mu.Unlock()
@@ -243,82 +238,28 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 		CreatedAt:         s.now().UTC(),
 	}
 
-	var stored []byte
-	if s.streamPort == nil {
-		stored = make([]byte, len(payload))
-		copy(stored, payload)
-	}
-
 	s.mu.Lock()
 	s.reservedCount--
 	s.reservedBytes -= byteLen
-	s.artifacts[id] = RetainedArtifact{
-		RetainedArtifactSummary: summary,
-		Data:                    stored,
-	}
+	s.claims = append(s.claims, summary)
 	s.totalBytes += summary.ByteLength
-	s.mu.Unlock()
-	return summary, nil
-}
-
-// Get authorizes scope against the artifact's owning session/checkout/actor/view
-// before returning a copy of the artifact. Fails closed on incomplete scope or
-// cross-session/cross-worker access.
-func (s *RetainedArtifactStore) Get(ctx context.Context, scope ViewerScope, artifactID string) (RetainedArtifact, error) {
-	if err := ValidateViewerScope(scope); err != nil {
-		return RetainedArtifact{}, err
-	}
-	s.mu.Lock()
-	art, ok := s.artifacts[artifactID]
-	s.mu.Unlock()
-	if !ok {
-		return RetainedArtifact{}, ErrArtifactNotFound
-	}
-	owner := ExecutionRecord{
-		SessionID:  art.SessionID,
-		CheckoutID: art.CheckoutID,
-		Actor:      art.Actor,
-		View:       art.View,
-	}
-	if !AuthorizeExecutionAccess(owner, scope) {
-		return RetainedArtifact{}, ErrAccessDenied
-	}
-	if s.streamPort != nil && art.StreamRef != nil {
-		data, err := s.streamPort.LoadScreened(ctx, *art.StreamRef)
-		if err != nil {
-			return RetainedArtifact{}, fmt.Errorf("load retained stream: %w", err)
+	var expired []tooloutput.RetainedStreamReference
+	for len(s.claims) > s.maxArtifacts || s.totalBytes > s.maxTotalBytes {
+		art := s.claims[0]
+		s.claims[0] = RetainedArtifactSummary{}
+		s.claims = s.claims[1:]
+		s.totalBytes -= art.ByteLength
+		if art.StreamRef != nil {
+			expired = append(expired, *art.StreamRef)
 		}
-		art.Data = data
-		return art, nil
 	}
-	copied := make([]byte, len(art.Data))
-	copy(copied, art.Data)
-	art.Data = copied
-	return art, nil
-}
-
-// Delete removes an artifact and reclaims its byte budget.
-func (s *RetainedArtifactStore) Delete(ctx context.Context, artifactID string) bool {
-	s.mu.Lock()
-	art, ok := s.artifacts[artifactID]
-	if !ok {
-		s.mu.Unlock()
-		return false
-	}
-	delete(s.artifacts, artifactID)
-	s.totalBytes -= art.ByteLength
 	s.mu.Unlock()
-	if s.streamPort != nil && art.StreamRef != nil {
-		_ = s.streamPort.ReleaseStream(ctx, *art.StreamRef)
+	for _, ref := range expired {
+		if err := s.streamPort.ReleaseStream(context.WithoutCancel(ctx), ref); err != nil {
+			slog.WarnContext(ctx, "failed to release retained output", "claim", ref.RetentionClaimID)
+		}
 	}
-	return true
-}
-
-// TotalBytes returns the aggregate retained byte count across the store.
-func (s *RetainedArtifactStore) TotalBytes() int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.totalBytes
+	return summary, nil
 }
 
 func newDurableArtifactID(now func() time.Time, seq uint64) string {

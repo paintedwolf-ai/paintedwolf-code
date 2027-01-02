@@ -1,0 +1,148 @@
+diff --git a/classifier.go b/classifier.go
+index e1d52f938010f883eb307150769ff7a4a00d2944..eec779baa29d6c4d91c9071c4dd00d117723f653 100644
+--- a/classifier.go
++++ b/classifier.go
+@@ -15,7 +15,7 @@ type classifier interface {
+ 
+ type naiveBayes struct {
+ 	languagesLogProbabilities map[string]float64
+-	tokensLogProbabilities    map[string]map[string]float64
++	tokensLogProbabilities    func() map[string]map[string]float64
+ 	tokensTotal               float64
+ }
+ 
+@@ -88,15 +88,16 @@ func (c *naiveBayes) knownLangs() map[string]float64 {
+ 
+ func (c *naiveBayes) tokensLogProbability(tokens []string, language string) float64 {
+ 	var sum float64
++	known := c.tokensLogProbabilities()[language]
+ 	for _, token := range tokens {
+-		sum += c.tokenProbability(token, language)
++		sum += c.tokenProbability(token, known)
+ 	}
+ 
+ 	return sum
+ }
+ 
+-func (c *naiveBayes) tokenProbability(token, language string) float64 {
+-	tokenProb, ok := c.tokensLogProbabilities[language][token]
++func (c *naiveBayes) tokenProbability(token string, known map[string]float64) float64 {
++	tokenProb, ok := known[token]
+ 	if !ok {
+ 		tokenProb = math.Log(1.000000 / c.tokensTotal)
+ 	}
+diff --git a/data/frequencies.go b/data/frequencies.go
+index 1bea94e335d761e7f965ded7340c66c4042c3dec..9bd44b2ceb8848b9bbfcb51ca37edec6443018dc 100644
+--- a/data/frequencies.go
++++ b/data/frequencies.go
+@@ -741,7 +741,8 @@ var LanguagesLogProbabilities = map[string]float64{
+ 	"xBase":                              -6.988721,
+ }
+ 
+-var TokensLogProbabilities = map[string]map[string]float64{
++func newTokensLogProbabilities() map[string]map[string]float64 {
++	return map[string]map[string]float64{
+ 	"1C Enterprise": map[string]float64{
+ 		"#":  -8.978471,
+ 		"&":  -6.675886,
+@@ -241336,5 +241337,6 @@ var TokensLogProbabilities = map[string]map[string]float64{
+ 		"}":                 -3.797262,
+ 	},
+ }
++}
+ 
+ var TokensTotal = 2440725.000000
+diff --git b/data/tokens.go b/data/tokens.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e00d63031a94d024e8aa847d830e1571217cd37c
+--- /dev/null
++++ b/data/tokens.go
+@@ -0,0 +1,15 @@
++package data
++
++import "sync"
++
++var (
++	tokensOnce             sync.Once
++	tokensLogProbabilities map[string]map[string]float64
++)
++
++// TokensLogProbabilities builds its table at the first call. It has 240,000
++// lines, and most processes that link this package classify nothing.
++func TokensLogProbabilities() map[string]map[string]float64 {
++	tokensOnce.Do(func() { tokensLogProbabilities = newTokensLogProbabilities() })
++	return tokensLogProbabilities
++}
+diff --git b/regex/lazy.go b/regex/lazy.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0facfaaaac98a37cd858c0199583b5a7af9869b6
+--- /dev/null
++++ b/regex/lazy.go
+@@ -0,0 +1,42 @@
++//go:build !oniguruma
++// +build !oniguruma
++
++package regex
++
++import (
++	"regexp"
++	"sync"
++)
++
++// Lazy is a regular expression that is compiled at its first use. The data
++// package declares hundreds, and most processes that link it use none.
++type Lazy struct {
++	expr     string
++	once     sync.Once
++	compiled *regexp.Regexp
++}
++
++func (l *Lazy) regexp() *regexp.Regexp {
++	l.once.Do(func() { l.compiled = regexp.MustCompile(l.expr) })
++	return l.compiled
++}
++
++func (l *Lazy) String() string { return l.expr }
++
++func (l *Lazy) Match(b []byte) bool { return l.regexp().Match(b) }
++
++func (l *Lazy) MatchString(s string) bool { return l.regexp().MatchString(s) }
++
++func (l *Lazy) FindAll(b []byte, n int) [][]byte { return l.regexp().FindAll(b, n) }
++
++func (l *Lazy) FindSubmatch(b []byte) [][]byte { return l.regexp().FindSubmatch(b) }
++
++func (l *Lazy) FindStringSubmatch(s string) []string { return l.regexp().FindStringSubmatch(s) }
++
++func (l *Lazy) FindAllSubmatch(b []byte, n int) [][][]byte { return l.regexp().FindAllSubmatch(b, n) }
++
++func (l *Lazy) FindAllStringSubmatch(s string, n int) [][]string {
++	return l.regexp().FindAllStringSubmatch(s, n)
++}
++
++func (l *Lazy) ReplaceAll(src, repl []byte) []byte { return l.regexp().ReplaceAll(src, repl) }
+diff --git a/regex/standard.go b/regex/standard.go
+index e9ccdb9caabfd8b9be45d93acc93cb604193c8c9..a55024f86328c128db698f6c2e4133b4a61a3829 100644
+--- a/regex/standard.go
++++ b/regex/standard.go
+@@ -9,17 +9,17 @@ import (
+ 
+ const Name = RE2
+ 
+-type EnryRegexp = *regexp.Regexp
++type EnryRegexp = *Lazy
+ 
+ func MustCompile(str string) EnryRegexp {
+-	return regexp.MustCompile(str)
++	return &Lazy{expr: str}
+ }
+ 
+ // MustCompileMultiline mimics Ruby defaults for regexp, where ^$ matches begin/end of line.
+ // I.e. it converts Ruby regexp syntaxt to RE2 equivalent
+ func MustCompileMultiline(s string) EnryRegexp {
+ 	const multilineModeFlag = "(?m)"
+-	return regexp.MustCompile(multilineModeFlag + s)
++	return &Lazy{expr: multilineModeFlag + s}
+ }
+ 
+ // MustCompileRuby used for expressions with syntax not supported by RE2.

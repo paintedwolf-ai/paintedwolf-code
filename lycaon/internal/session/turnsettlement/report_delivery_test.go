@@ -3,6 +3,7 @@ package turnsettlement
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -32,7 +34,7 @@ func (g deliveryGate) AssertSessionCompletion(context.Context, string) error {
 type deliveryFixture struct {
 	*quiescenceHarness
 	t          *testing.T
-	plan       *progress.SQLStore
+	plan       *progresstest.Store
 	run        db.WorkflowRuns
 	report     api.Message
 	after      []api.Message
@@ -60,8 +62,8 @@ func (f *deliveryFixture) CheckReportEligibility(_ context.Context, _ *api.Sessi
 	return &f.candidate
 }
 
-func (f *deliveryFixture) replaceProgress(spec progress.RowSpec) progress.Snapshot {
-	got, err := f.plan.Apply(f.t.Context(), f.sess.ID, progress.Mutation{Replace: []progress.RowSpec{spec}}, progress.ApplyOptions{})
+func (f *deliveryFixture) replaceProgress(spec progresstest.Item) progress.Snapshot {
+	got, err := f.plan.Apply(f.t.Context(), f.sess.ID, progresstest.Edit{Replace: []progresstest.Item{spec}}, progresstest.Turn{})
 	if err != nil {
 		f.t.Errorf("update checklist: %v", err)
 	}
@@ -81,8 +83,8 @@ func (f *deliveryFixture) advancePhase() {
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	t.Helper()
 	f := &deliveryFixture{t: t}
-	f.quiescenceHarness = newQuiescenceHarness(t, progress.Snapshot{}, func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-		return api.WakeReasonNonActionable
+	f.quiescenceHarness = newQuiescenceHarness(t, progress.Snapshot{}, func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
 	}, func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 		if wake.Wake != anchor.LoopWake {
 			t.Errorf("unexpected successor wake %s", wake.Wake)
@@ -93,9 +95,9 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	})
 	id := f.sess.ID
 	testdbseed.InsertWorkflowRun(t, f.store.DB(), "run-1", id, f.sess.ProjectID)
-	f.plan = progress.NewSQLStore(f.store.DB(), f.store)
+	f.plan = progresstest.Over(f.store.DB(), progress.NewSQLStore(f.store.DB(), f.store))
 	f.svc.SetProgress(f.plan)
-	snap := f.replaceProgress(progress.RowSpec{Label: "Verify"})
+	snap := f.replaceProgress(progresstest.Item{Label: "Verify"})
 	run, err := db.New(f.store.DB()).ActiveWorkflowRunBySession(t.Context(), id)
 	testutil.FailErr(t, "active workflow", err)
 	f.run = run
@@ -200,16 +202,16 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 			}
 		}},
 		{name: "new work at idle write", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Repair"})
+			f.replaceProgress(progresstest.Item{Label: "Repair"})
 		}},
 		{name: "new work before finish", successor: true, before: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Repair"})
+			f.replaceProgress(progresstest.Item{Label: "Repair"})
 		}},
 		{name: "progress resolved before finish", before: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
+			f.replaceProgress(progresstest.Item{Label: "Verified", State: progress.ProgressStateDone})
 		}},
 		{name: "progress resolved at idle write", rechecks: 1, atCheck: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
+			f.replaceProgress(progresstest.Item{Label: "Verified", State: progress.ProgressStateDone})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,43 +238,53 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 	}
 }
 
-func TestBlockedDeliveryReadRecovery(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		fail    func(*deliveryFixture)
-		recover bool
-	}{
-		{"unknown eligibility", func(f *deliveryFixture) { f.candidate.Status = promptresult.EligibilityStatusUnknown }, false},
-		{"unreadable workflow gate", func(f *deliveryFixture) { f.gateFailure(errors.New("gate unavailable")) }, false},
-		{"eligibility recovered", func(f *deliveryFixture) {
-			f.atCheck = func(f *deliveryFixture) {
-				f.candidate.Status = f.admitted.Status
-				if f.rechecks.Load() == 1 {
-					f.candidate.Status = promptresult.EligibilityStatusUnknown
-				}
-			}
-		}, true},
+// A report whose reads fail stays with its turn until they can be answered. One
+// that only a repair can answer ends the turn, which says so.
+func TestABlockedReportWaitsForItsReads(t *testing.T) {
+	eligibility := func(f *deliveryFixture, err error) {
+		f.candidate.Status, f.candidate.Unread = f.admitted.Status, err
+		if err != nil {
+			f.candidate.Status = promptresult.EligibilityStatusUnknown
+		}
+	}
+	for name, read := range map[string]func(*deliveryFixture, error){
+		"eligibility": eligibility, "workflow gate": (*deliveryFixture).gateFailure,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name+" is not answered", func(t *testing.T) {
 			f := newDeliveryFixture(t)
-			tc.fail(f)
+			read(f, errors.New("the store does not answer"))
 			f.finish(false)
 			loop := f.rt.CoordinatorLoop()
-			testutil.WaitFor(t, "protected report read failure", func() bool {
-				sess, err := f.store.Sessions.Get(t.Context(), f.sess.ID)
-				return f.successors.Load() > 0 || (err == nil && sess.Status == api.SessionStatusIdle && !loop.Turns.Active(f.sess.ID))
-			})
+			for range 3 {
+				loop.Subscriptions.AskAgain(t.Context())
+				loop.Turns.WaitForAsyncTurns(t.Context())
+			}
+			if !f.svc.Pending(f.sess.ID) || f.successors.Load() != 0 || len(collectIdleEvents(t, f.eventCh)) != 0 {
+				t.Fatal("an unread report ended its turn")
+			}
+			read(f, nil)
+			loop.Subscriptions.AskAgain(t.Context())
 			loop.Turns.WaitForAsyncTurns(t.Context())
-			idle := collectIdleEvents(t, f.eventCh)
-			want := api.SessionIdleDispositionTurnError
-			if tc.recover {
-				want = api.SessionIdleDispositionCompleted
-			}
-			if f.rechecks.Load() <= 1 || f.successors.Load() != 0 || len(idle) != 1 || idle[0].IdleDisposition != want ||
-				(!tc.recover && idle[0].LastMessage == "") || f.svc.Pending(f.sess.ID) || loop.Nudges.HasPendingLoopWakes(f.sess.ID) {
-				t.Fatalf("checks=%d prompts=%d idle=%+v", f.rechecks.Load(), f.successors.Load(), idle)
-			}
+			f.assertEnded(api.SessionIdleDispositionCompleted)
 		})
+		t.Run(name+" is damaged", func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			read(f, fmt.Errorf("read the report's state: %w", db.ErrDamaged))
+			f.finish(false)
+			f.assertEnded(api.SessionIdleDispositionTurnError)
+		})
+	}
+}
+
+func (f *deliveryFixture) assertEnded(want api.SessionIdleDisposition) {
+	f.t.Helper()
+	loop := f.rt.CoordinatorLoop()
+	idle := collectIdleEvents(f.t, f.eventCh)
+	if len(idle) != 1 || idle[0].IdleDisposition != want || (want == api.SessionIdleDispositionTurnError && idle[0].LastMessage == "") {
+		f.t.Fatalf("the turn ended with %+v, want one %s", idle, want)
+	}
+	if f.successors.Load() != 0 || f.svc.Pending(f.sess.ID) || loop.Nudges.HasPendingLoopWakes(f.sess.ID) {
+		f.t.Fatal("the ended turn still holds the session")
 	}
 }
 

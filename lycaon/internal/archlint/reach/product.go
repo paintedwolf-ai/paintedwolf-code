@@ -150,8 +150,15 @@ func (f productFlow) scan(instr ssa.Instruction, declaring bool) {
 				if strings.HasPrefix(key, factNamespace) {
 					f.providers[key] = true
 				}
-				if m, ok := in.Map.Type().Underlying().(*types.Map); ok && types.Identical(m.Elem(), types.Universe.Lookup("any").Type()) {
+				if observes(in) {
 					f.observations[key] = true
+				}
+			}
+		} else if table := lookedUpIn(in.Key); table != nil && observes(in) {
+			for _, key := range tableValues(table) {
+				f.observations[key] = true
+				if strings.HasPrefix(key, factNamespace) {
+					f.providers[key] = true
 				}
 			}
 		}
@@ -182,6 +189,54 @@ func (f productFlow) scan(instr ssa.Instruction, declaring bool) {
 			f.constants(*op)
 		}
 	}
+}
+
+// observes reports a write into a map of observation data.
+func observes(in *ssa.MapUpdate) bool {
+	m, ok := in.Map.Type().Underlying().(*types.Map)
+	return ok && types.Identical(m.Elem(), types.Universe.Lookup("any").Type())
+}
+
+// lookedUpIn returns the package-level table a key was looked up in.
+func lookedUpIn(key ssa.Value) *ssa.Global {
+	if extract, ok := key.(*ssa.Extract); ok && extract.Index == 0 {
+		key = extract.Tuple
+	}
+	lookup, ok := key.(*ssa.Lookup)
+	if !ok {
+		return nil
+	}
+	load, ok := lookup.X.(*ssa.UnOp)
+	if !ok {
+		return nil
+	}
+	table, _ := load.X.(*ssa.Global)
+	return table
+}
+
+// tableValues are the string constants a table is initialized with.
+func tableValues(table *ssa.Global) []string {
+	var out []string
+	for _, b := range table.Pkg.Func("init").Blocks {
+		for _, instr := range b.Instrs {
+			store, ok := instr.(*ssa.Store)
+			if !ok || store.Addr != table {
+				continue
+			}
+			made, ok := store.Val.(*ssa.MakeMap)
+			if !ok {
+				continue
+			}
+			for _, use := range *made.Referrers() {
+				if update, ok := use.(*ssa.MapUpdate); ok {
+					if value, ok := stringConst(update.Value); ok {
+						out = append(out, value)
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 func (f productFlow) constants(v ssa.Value) {

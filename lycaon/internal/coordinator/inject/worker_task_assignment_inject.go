@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/spawn"
-
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -39,15 +37,16 @@ type WorkerTaskAssignmentInput struct {
 	ScanInventory      string
 	SessionID          string
 	ProjectDir         string
-	Charter            api.WorkerTaskCharter
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
-	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
 	Scope              api.TaskScope
 	Attachments        []promptattach.ForwardedAttachment
+	// HandedOver names what the host copied from the coordinator's scratch into
+	// the worker's.
+	HandedOver []string
 	// RecordedVerdicts are the run's stamped verdicts in phase order.
 	RecordedVerdicts []RecordedVerdict
 }
@@ -60,73 +59,54 @@ type WorkerTaskAssignmentData struct {
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
-	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
-	// Charter is the task charter with its lists bounded for this assignment.
-	Charter          api.WorkerTaskCharter
-	ScopeMode        string
-	ScopePaths       []string
-	LinkedCheckout   bool
-	FileOrientations []ScopeFileOrientation
-	Attachments      []promptattach.ForwardedAttachment
-	RecordedVerdicts []RecordedVerdict
+	ScopeMode          string
+	ScopePaths         []string
+	LinkedCheckout     bool
+	FileOrientations   []ScopeFileOrientation
+	Attachments        []promptattach.ForwardedAttachment
+	HandedOver         []string
+	RecordedVerdicts   []RecordedVerdict
 	// Elisions names every list this assignment shortened.
-	Elisions []string
+	Elisions []CutList
 }
 
 // BuildWorkerTaskAssignmentData maps runtime facts into inject DTO fields.
 func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentInput) WorkerTaskAssignmentData {
 	norm := in.Scope.Normalized()
-	var elisions []string
-	charter := func(what string, items []string) []string {
-		kept, elided := bound(trimWorkerCharterItems(items), MaxCharterItems)
-		if elided > 0 {
-			elisions = append(elisions, elisionNote(what, len(kept), elided))
-		}
-		return kept
-	}
+	var elisions []CutList
 	paths, pathsElided := bound(append([]string(nil), norm.Paths...), MaxScopePaths)
 	if pathsElided > 0 {
-		elisions = append(elisions, elisionNote("suggested paths", len(paths), pathsElided))
+		elisions = append(elisions, CutList{List: CutListScopePaths, Shown: len(paths), Omitted: pathsElided})
 	}
 	attachments, attachElided := bound(append([]promptattach.ForwardedAttachment(nil), in.Attachments...), MaxForwardedAttachments)
 	if attachElided > 0 {
-		elisions = append(elisions, elisionNote("forwarded attachments", len(attachments), attachElided))
+		elisions = append(elisions, CutList{List: CutListAttachments, Shown: len(attachments), Omitted: attachElided})
 	}
 	verdicts, verdictsElided := bound(append([]RecordedVerdict(nil), in.RecordedVerdicts...), MaxRecordedVerdicts)
 	if verdictsElided > 0 {
-		elisions = append(elisions, elisionNote("recorded verdicts", len(verdicts), verdictsElided))
+		elisions = append(elisions, CutList{List: CutListRecordedVerdicts, Shown: len(verdicts), Omitted: verdictsElided})
 	}
 	for i, v := range verdicts {
 		fields, fieldsElided := bound(v.Fields, MaxRecordedVerdictFields)
 		if fieldsElided > 0 {
-			elisions = append(elisions, elisionNote("fields of verdict `"+v.EvidenceKey+"`", len(fields), fieldsElided))
+			elisions = append(elisions, CutList{List: CutListVerdictFields, Subject: v.EvidenceKey, Shown: len(fields), Omitted: fieldsElided})
 		}
 		verdicts[i].Fields = fields
 	}
-	_, discoveredGit := gitrepo.Discover(in.ProjectDir)
-	hasGit := norm.Mode != api.TaskScopeModeWrite && (in.HasGit || discoveredGit)
 	data := WorkerTaskAssignmentData{
 		WorkerName:        strings.TrimSpace(in.WorkerName),
 		RoundInstructions: strings.TrimSpace(in.RoundInstructions),
 		ViewKind:          strings.TrimSpace(in.ViewKind),
-		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
-		Charter: api.WorkerTaskCharter{
-			Goal:          strings.TrimSpace(in.Charter.Goal),
-			SharedContext: in.Charter.SharedContext,
-			KnownFacts:    charter("known facts", in.Charter.KnownFacts),
-			Constraints:   charter("constraints", in.Charter.Constraints),
-			DoneWhen:      charter("done-when criteria", in.Charter.DoneWhen),
-			ContextRefs:   charter("context refs", in.Charter.ContextRefs),
-		},
-		ScopeMode:      string(norm.Mode),
-		ScopePaths:     paths,
-		LinkedCheckout: norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
-		Attachments:    attachments,
+		ScopeMode:         string(norm.Mode),
+		ScopePaths:        paths,
+		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
+		Attachments:       attachments,
 
+		HandedOver:       in.HandedOver,
 		RecordedVerdicts: verdicts,
 		ScanInventory:    in.ScanInventory,
 	}
@@ -134,7 +114,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		data.FileOrientations = orientations
 		for _, o := range orientations {
 			if o.SymbolsElided > 0 {
-				elisions = append(elisions, elisionNote("outline symbols for `"+o.Path+"`", len(o.Symbols), o.SymbolsElided))
+				elisions = append(elisions, CutList{List: CutListOutlineSymbols, Subject: o.Path, Shown: len(o.Symbols), Omitted: o.SymbolsElided})
 			}
 		}
 	}
@@ -215,17 +195,16 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"worker_name":         data.WorkerName,
 		"round_instructions":  data.RoundInstructions,
 		"view_kind":           data.ViewKind,
-		"scope_has_git":       data.HasGit,
 		"agent_type":          data.AgentType,
 		"worker_job_id":       data.WorkerJobID,
-		"charter":             spawn.FormatCharter(data.Charter),
 		"scope_mode":          data.ScopeMode,
 		"scope_paths":         data.ScopePaths,
 		"linked_checkout":     data.LinkedCheckout,
 		"file_orientations":   orientations,
 		"attachments":         attachments,
+		"handed_over":         data.HandedOver,
 		"recorded_verdicts":   recorded,
-		"elisions":            data.Elisions,
+		"elisions":            cutListRows(data.Elisions),
 	}
 }
 

@@ -214,14 +214,6 @@ func argvSecretDestination(tc tools.ToolContext) (string, string) {
 	return string(hitl.ContainedEgressProxy), "processes in this chat with mediated network access"
 }
 
-func stringArgOrEmpty(args map[string]any, key string) string {
-	if args == nil {
-		return ""
-	}
-	s, _ := args[key].(string)
-	return strings.TrimSpace(s)
-}
-
 func argvSecretReject(
 	ctx context.Context,
 	e *Secrets,
@@ -232,7 +224,7 @@ func argvSecretReject(
 	resolution secretmatch.Resolution,
 ) error {
 	tc.Effects.Secrets.Withhold(ctx)
-	_, destination := fileSecretDestination(stringArgOrEmpty(tc.Effects.CanonicalArgs, "path"))
+	_, destination := fileSecretDestination(fileSecretPath(tc.Effects.CanonicalArgs))
 	if surface != secretmatch.SurfaceFile {
 		_, destination = argvSecretDestination(tc)
 	}
@@ -245,7 +237,7 @@ func argvSecretReject(
 			"host":    destination,
 		},
 	}
-	toolrejection.AttachUserGuidance(reject, resolution.Guidance)
+	reject = toolrejection.WithUserGuidance(reject, resolution.Guidance)
 	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, nil, reject)
 }
 

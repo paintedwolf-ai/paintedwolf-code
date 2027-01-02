@@ -96,7 +96,7 @@ func TestConcurrentReaderAdmittedAgainstParseNeed(t *testing.T) {
 				defer c.Close()
 
 				base := fixture(map[string]string{"a.py": src})
-				files, err := base.Files(t.Context())
+				files, err := base.Files(t.Context(), nil)
 				if err != nil {
 					t.Fatalf("Files: %v", err)
 				}
@@ -105,7 +105,7 @@ func TestConcurrentReaderAdmittedAgainstParseNeed(t *testing.T) {
 					parseGate = make(chan struct{})
 				}
 				p := &growingParser{nodes: parsedNodes, gate: parseGate}
-				k := key{base.id.RootID, base.id.Visibility, p.Version(), files[0]}
+				k := key{p.Version(), files[0]}
 
 				smallLease := &gatedReadLease{
 					lease:   fixture(map[string]string{"a.py": src}),
@@ -203,7 +203,7 @@ func TestWaitingReaderRetriesOnceOnInitiatorTransientLimitNotSharedLimit(t *test
 			defer c.Close()
 
 			base := fixture(map[string]string{"a.py": src})
-			files, err := base.Files(t.Context())
+			files, err := base.Files(t.Context(), ReadsPath)
 			if err != nil {
 				t.Fatalf("Files: %v", err)
 			}
@@ -212,7 +212,7 @@ func TestWaitingReaderRetriesOnceOnInitiatorTransientLimitNotSharedLimit(t *test
 				entered: make(chan struct{}),
 				release: make(chan struct{}),
 			}
-			k := key{base.id.RootID, base.id.Visibility, p.Version(), files[0]}
+			k := key{parser: p.Version(), file: files[0]}
 
 			smallBudget := &limitBudget{limit: initialNeed}
 			largeBudget := &limitBudget{limit: realNeed * 4}
@@ -261,7 +261,7 @@ func TestWaitingReaderRetriesOnceOnInitiatorTransientLimitNotSharedLimit(t *test
 			defer c.Close()
 
 			base := fixture(map[string]string{"a.py": src})
-			files, err := base.Files(t.Context())
+			files, err := base.Files(t.Context(), ReadsPath)
 			if err != nil {
 				t.Fatalf("Files: %v", err)
 			}
@@ -270,7 +270,7 @@ func TestWaitingReaderRetriesOnceOnInitiatorTransientLimitNotSharedLimit(t *test
 				entered: make(chan struct{}),
 				release: make(chan struct{}),
 			}
-			k := key{base.id.RootID, base.id.Visibility, p.Version(), files[0]}
+			k := key{parser: p.Version(), file: files[0]}
 			largeBudget := &limitBudget{limit: realNeed * 4}
 
 			var err1, err2 error

@@ -153,57 +153,6 @@ func (q *Queries) BoardAssessmentCandidates(ctx context.Context, arg BoardAssess
 	return items, nil
 }
 
-const comparisonAssessmentCandidates = `-- name: ComparisonAssessmentCandidates :many
-WITH latest AS (
- SELECT a.id FROM security_assessments a WHERE a.canonical_path = ?1
- ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1
-), complete AS (
- SELECT b.id FROM security_assessments b WHERE b.canonical_path = ?1 AND b.is_complete = 1
- ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
-)
-SELECT c.id, c.required_scanners_json, c.created_at, CAST(c.rowid AS INTEGER) AS admission_order
-FROM security_assessments c
-WHERE c.id IN (SELECT latest.id FROM latest UNION SELECT complete.id FROM complete)
-ORDER BY c.created_at DESC, c.rowid DESC
-`
-
-type ComparisonAssessmentCandidatesRow struct {
-	ID                   string `json:"id"`
-	RequiredScannersJson string `json:"required_scanners_json"`
-	CreatedAt            string `json:"created_at"`
-	AdmissionOrder       int64  `json:"admission_order"`
-}
-
-// ComparisonAssessmentCandidates shortlists assessments for pair precomputation
-// by assessment canonical_path using the canonical_path indexes.
-func (q *Queries) ComparisonAssessmentCandidates(ctx context.Context, canonicalPath string) ([]ComparisonAssessmentCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, comparisonAssessmentCandidates, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ComparisonAssessmentCandidatesRow
-	for rows.Next() {
-		var i ComparisonAssessmentCandidatesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.RequiredScannersJson,
-			&i.CreatedAt,
-			&i.AdmissionOrder,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const findingEntries = `-- name: FindingEntries :many
 SELECT finding_json FROM scan_finding_entries
 WHERE finding_set_id = ?1 ORDER BY ordinal
@@ -275,6 +224,19 @@ func (q *Queries) GetFindingRollup(ctx context.Context, findingSetID string) (st
 	var rollup_json string
 	err := row.Scan(&rollup_json)
 	return rollup_json, err
+}
+
+const getProjectScanSummary = `-- name: GetProjectScanSummary :one
+SELECT s.summary_json FROM scan_summaries s
+JOIN scan_run_facts f ON f.scan_id = s.scan_id
+WHERE s.scan_id = ?1 AND f.worker_source_json = ''
+`
+
+func (q *Queries) GetProjectScanSummary(ctx context.Context, scanID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getProjectScanSummary, scanID)
+	var summary_json string
+	err := row.Scan(&summary_json)
+	return summary_json, err
 }
 
 const getScanComparison = `-- name: GetScanComparison :one
@@ -488,37 +450,6 @@ func (q *Queries) RefreshAssessmentComplete(ctx context.Context, assessmentID st
 	return err
 }
 
-const scanAssessmentCanonicalPaths = `-- name: ScanAssessmentCanonicalPaths :many
-SELECT DISTINCT a.canonical_path
-FROM assessment_scan_bindings b
-JOIN security_assessments a ON a.id = b.assessment_id
-WHERE b.scan_id = ?1
-ORDER BY a.canonical_path
-`
-
-func (q *Queries) ScanAssessmentCanonicalPaths(ctx context.Context, scanID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, scanAssessmentCanonicalPaths, scanID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var canonical_path string
-		if err := rows.Scan(&canonical_path); err != nil {
-			return nil, err
-		}
-		items = append(items, canonical_path)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const scanAssessmentIDs = `-- name: ScanAssessmentIDs :many
 SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = ?1
 `
@@ -536,6 +467,47 @@ func (q *Queries) ScanAssessmentIDs(ctx context.Context, scanID string) ([]strin
 			return nil, err
 		}
 		items = append(items, assessment_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const scanAssessmentScopes = `-- name: ScanAssessmentScopes :many
+SELECT DISTINCT a.canonical_path,
+       CAST(json_insert((
+         SELECT json_group_array(f.canonical_path)
+         FROM security_full_pass_folders f
+         WHERE f.pass_id = a.id AND f.canonical_path != a.canonical_path
+       ), '$[#]', a.canonical_path) AS TEXT) AS allowed_paths_json
+FROM assessment_scan_bindings b
+JOIN security_assessments a ON a.id = b.assessment_id
+WHERE b.scan_id = ?1
+ORDER BY a.canonical_path
+`
+
+type ScanAssessmentScopesRow struct {
+	CanonicalPath    string `json:"canonical_path"`
+	AllowedPathsJson string `json:"allowed_paths_json"`
+}
+
+func (q *Queries) ScanAssessmentScopes(ctx context.Context, scanID string) ([]ScanAssessmentScopesRow, error) {
+	rows, err := q.db.QueryContext(ctx, scanAssessmentScopes, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanAssessmentScopesRow
+	for rows.Next() {
+		var i ScanAssessmentScopesRow
+		if err := rows.Scan(&i.CanonicalPath, &i.AllowedPathsJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -1,18 +1,62 @@
-"""Worker dispatch, command and settlement observations from live tool results."""
+"""Worker rounds, commands and settlement as the product recorded them."""
+import contextlib
+import pathlib
+import sqlite3
 from typing import Any
 
-
-def dispatched_job(result: dict[str, Any]) -> str:
-    """Only a completed dispatch starts a round. Other actions may reference an existing job."""
-    if not isinstance(result, dict) or result.get("outcome") != "completed":
-        return ""
-    dispatch = result.get("dispatch")
-    job = dispatch.get("worker_id") if isinstance(dispatch, dict) else None
-    return job if isinstance(job, str) and job == job.strip() else ""
+from record_outcomes import refused_row, row_outcomes
 
 
-def undispatched_run(task: dict, code: str) -> dict:
-    return {"job_id": "", "task_res": task, "task_code": code}
+def _rows(db_path: pathlib.Path, sql: str, params: tuple) -> list[tuple]:
+    with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute(sql, params).fetchall()
+
+
+def row_refusal(db_path: pathlib.Path, call_id: str) -> str:
+    """The code with which the product refused a row that this call wrote; '' when it refused none."""
+    refused = refused_row(row_outcomes(db_path, call_id))
+    if refused:
+        return str(refused["code"])
+    settled = _rows(db_path, "SELECT code FROM result_decisions WHERE tool_call_id=? AND outcome IN ('conflicts', 'refused')", (call_id,))
+    return str(settled[0][0]) if settled else ""
+
+
+def started_job(db_path: pathlib.Path, call_id: str) -> str:
+    """The round that the start or instruction of this call opened; '' when it opened none."""
+    rounds = [row["job_id"] for outcome in row_outcomes(db_path, call_id) for row in outcome.get("rows") or ()
+              if row.get("outcome") == "started"]
+    return str(rounds[0]) if rounds else ""
+
+
+def job_status(db_path: pathlib.Path, job_id: str) -> tuple[str, str]:
+    """The status and the error of a round; empty while it has no record."""
+    rows = _rows(db_path, "SELECT status, error FROM worker_jobs WHERE id=?", (job_id,))
+    return (str(rows[0][0]), str(rows[0][1] or "")) if rows else ("", "")
+
+
+def latest_result(db_path: pathlib.Path, job_id: str) -> str:
+    """The handle of a round's result; '' when it has none."""
+    rows = _rows(db_path, "SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,))
+    return str(rows[0][0]) if rows else ""
+
+
+def pending_results(content: str, *workers: str) -> dict[str, str]:
+    """Exactly one result for each worker, from the printed rows of `record_rows.results_to_decide`."""
+    handles: dict[str, str] = {}
+    for line in content.splitlines():
+        worker, separator, handle = line.partition("|")
+        if not separator or worker not in workers:
+            continue
+        if worker in handles or not handle.strip() or handle in handles.values():
+            raise RuntimeError("Ambiguous pending worker result")
+        handles[worker] = handle
+    if not all(name in handles for name in workers):
+        raise RuntimeError("Missing pending worker result")
+    return {name: handles[name] for name in workers}
+
+
+def undispatched_run(start: dict, code: str) -> dict:
+    return {"job_id": "", "start_res": start, "start_code": code}
 
 
 def command_observation(command: str, result: dict, code: str) -> dict:
@@ -20,13 +64,13 @@ def command_observation(command: str, result: dict, code: str) -> dict:
 
 
 def settled_run(*, job_id: str, child_sid: str, worker_name: str, result_handle: str,
-                task_res: dict, cmd_results: list[dict], leg_res: dict) -> dict:
+                start_res: dict, cmd_results: list[dict], delivery_res: dict) -> dict:
     return {
         "job_id": job_id,
         "child_sid": child_sid,
         "worker_name": worker_name,
         "result_handle": result_handle,
-        "task_res": task_res,
+        "start_res": start_res,
         "cmd_results": cmd_results,
-        "leg_res": leg_res,
+        "delivery_res": delivery_res,
     }

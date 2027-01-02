@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	osexec "os/exec"
 	"sync"
 	"time"
@@ -109,10 +111,13 @@ func (p *stdioProcessPipe) Close() error {
 		defer timer.Stop()
 		select {
 		case p.closeErr = <-done:
-			return
 		case <-timer.C:
 			p.kill()
 			p.closeErr = <-done
+		}
+		// Whoever closes a connection does not look at how its server ended.
+		if errors.Is(p.closeErr, execpkg.ErrStopIncomplete) {
+			slog.Warn("an MCP server did not end completely", "component", "mcp", "err", p.closeErr)
 		}
 	})
 	return p.closeErr

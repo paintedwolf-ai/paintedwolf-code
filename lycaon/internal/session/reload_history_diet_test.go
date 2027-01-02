@@ -68,7 +68,7 @@ func TestReloadHistoryReassemblesDiet(t *testing.T) {
 	}
 	testutil.FailErr(t, "append messages", store.Transcript.AppendMessages(ctx, sess.ID, msgs...))
 
-	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess, "")
+	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess)
 	testutil.FailErr(t, "reloadAssembledHistory", err)
 	if len(assembled) == 0 {
 		t.Fatal("expected assembled projection")
@@ -174,7 +174,7 @@ func TestReloadHistoryDoesNotWriteStore(t *testing.T) {
 		beforeLens[i] = len(m.Content)
 	}
 
-	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess, "")
+	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess)
 	testutil.FailErr(t, "reloadAssembledHistory", err)
 	if len(assembled) == 0 {
 		t.Fatal("expected assembled projection")
@@ -197,7 +197,7 @@ func TestReloadHistoryDoesNotWriteStore(t *testing.T) {
 
 func TestReloadHistoryFailsClosedWithoutSession(t *testing.T) {
 	mgr, _ := newCompactionManager(t, compaction.DefaultCompactionConfig())
-	_, err := mgr.Runner.History.Reload(context.Background(), "sess", nil, "")
+	_, err := mgr.Runner.History.Reload(context.Background(), "sess", nil)
 	if err == nil {
 		t.Fatal("expected error when sess is nil")
 	}
@@ -318,7 +318,7 @@ func TestRewindApplyPanicRollsBackInPlace(t *testing.T) {
 	recordRewindTestEffect(t, mgr, repositories, sessionID, "b.txt", []byte("before-b"), []byte("after-b"), api.SourceChangeOpWrite)
 
 	// Apply a.txt before injecting a panic on b.txt.
-	originalSource := mgr.Chats.Rewinds.SourceRewinds()
+	originalSource := checkpointSourceRewinds(mgr, repositories.DB())
 	faultSource := &sourcerewind.Service{Planner: originalSource.Planner, Mutations: &rewindFaultJournal{Journal: originalSource.Mutations, before: func(entryIndex int) {
 		if entryIndex == 1 {
 			panic("boom: injected rewind apply panic")

@@ -47,12 +47,16 @@ func (g *pythonPauseApprovalGate) Evaluate(_ context.Context, _ hitl.ProposedAct
 	}, nil
 }
 
-func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (*pythonPauseApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return nil
 }
 
-func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
+}
+
+func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)      { return false, nil }
@@ -94,6 +98,10 @@ func (m *pythonPauseHITL) PollCheckpoint(_ context.Context, checkpointID string)
 func (m *pythonPauseHITL) ResolveCheckpoint(context.Context, string, string, wire.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *pythonPauseHITL) HasPending(context.Context, string, wire.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *pythonPauseHITL) ListPending(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -136,7 +144,7 @@ func (w *testDynamicBranchWorkspace) ValidateMeta(_ context.Context) error {
 	return nil
 }
 
-func (w *testDynamicBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (*testDynamicBranchWorkspace) Watch(func()) func() { return func() {} }
 
 func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testing.T) {
 	svc := newRealPortablePythonService(t)

@@ -3,6 +3,7 @@ package hitl
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestCapabilityCompositionPreservesIndependentPathAuthority(t *testing.T) {
 		want := review.Request.ApprovalPlan.Options[0].Authority[0]
 		got := option.Authority[i]
 		if got.Kind != want.Kind || got.Grant == nil || want.Grant == nil || got.Grant.Predicate.Path == nil || want.Grant.Predicate.Path == nil ||
-			*got.Grant.Predicate.Path != *want.Grant.Predicate.Path || got.Grant.ID != want.Grant.ID || got.Grant.Scope != want.Grant.Scope {
+			!reflect.DeepEqual(got.Grant.Predicate.Path, want.Grant.Predicate.Path) || got.Grant.ID != want.Grant.ID || got.Grant.Scope != want.Grant.Scope {
 			t.Fatalf("composition changed path authority: %+v versus %+v", got, want)
 		}
 	}
@@ -155,7 +156,7 @@ func TestCapabilityCompositionAdmitsProgramChildExecutionAndRefusesSiblingExecut
 	write.Request.ToolCallID, read.Request.ToolCallID = "", ""
 	write.Request.ProposedAction.Invocation.ActionID, read.Request.ProposedAction.Invocation.ActionID = "", ""
 	postRun := ProposedAction{
-		Invocation: ActionInvocation{Tool: "verify"},
+		Invocation: ActionInvocation{Tool: "command"},
 		Scope:      ActionScope{SessionID: "session", ProjectID: "project"},
 	}
 	if _, _, err := ComposeCapabilityApprovals(postRun, []*PreparedApproval{write, read}); err != nil {

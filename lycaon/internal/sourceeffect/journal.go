@@ -20,6 +20,8 @@ type Memory interface {
 type Journal interface {
 	CanMoveAside(context.Context, fseffect.Location) (bool, error)
 	InspectRemoval(context.Context, fseffect.Location, Memory) (RemovalSnapshot, error)
+	// CheckMove refuses a move onto unsaved text. root holds its destination.
+	CheckMove(ctx context.Context, record sourceledger.RecordInput, root string) error
 	PrepareEffect(context.Context, Plan) (Pending, error)
 	PrepareEffects(context.Context, Memory, []Plan) (PendingEffects, error)
 	SettleEffects(context.Context, []PendingEffects) error
@@ -125,6 +127,8 @@ func (e *AppliedError) Error() string {
 }
 
 func (e *AppliedError) Unwrap() error { return e.Cause }
+
+func (e *AppliedError) Outcome() fseffect.Outcome { return fseffect.Made }
 
 // Completion describes an actual publication attempt. An unattempted entry or
 // PublicationNotCommitted cannot establish an effect by comparing destination bytes.

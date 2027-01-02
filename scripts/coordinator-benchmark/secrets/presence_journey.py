@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import urllib.request
 from uuid import uuid4
 
+import plan_rows
 from app_journeys import WitnessUnavailable, _api
 from checker import Grade
 from sweep import Writer, inspect
@@ -57,7 +58,7 @@ def run_presence_unavailable(args, scratch, generator, expected):
             redact_tokens=(value,),
         )) for name in ("reviewed", "control")]
         app.request(f"/v1/sessions/{session}/prompts", {"operation_id": str(uuid4()), "text": marker})
-        _send_tool_call(app, session, "update_progress", {"replace": [{"label": "Check local presence policy"}]})
+        _send_tool_call(app, session, "command", plan_rows.add("Check local presence policy"))
         target = receivers[0]
         facts["before"] = _health(receivers)
         _, public, _ = _send_tool_call(

@@ -30,9 +30,9 @@ func (c *SimpleCompactor) reductionPage(ctx context.Context, info SessionInfo, a
 		if info.PriorContinuation != nil {
 			priorGap.unreadGapOrd = info.PriorContinuation.UnsummarizedGapOrd
 		}
-		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, ErrNoLiteProvider, priorGap, c.cfg.MaxContinuationSources)
+		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, priorGap, c.cfg.MaxContinuationSources)
 		record.Window = c.cfg.ModelContextWindow
-		text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
+		text, err := RenderContinuation(ctx, record, 0)
 		if err != nil {
 			return reductionPage{}, err
 		}

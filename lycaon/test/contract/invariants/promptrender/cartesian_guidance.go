@@ -3,19 +3,21 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -30,7 +32,7 @@ func runGuidanceAndUtilityRenders(
 	engine := s.Engine()
 	gr := prompts.NewGuidanceRenderer(engine)
 	ur := prompts.NewUtilityPromptRenderer(engine)
-	zeroAuth := zeroToolAuthority(cReps[0].auth)
+	zeroAuth := zeroToolAuthority(utilitySessionBaseAuthority(cReps))
 
 	// RenderWithReach templates across Coordinator and Worker Reach projections and narrowed recall schema.
 	reachAuths, err := collectDistinctReachAuthorities(s, cReps, wReps)
@@ -43,26 +45,6 @@ func runGuidanceAndUtilityRenders(
 		}
 	}
 
-	// RenderWithReader templates: survey/*-specifics and editor/*, once per
-	// distinct reader.
-	for _, idx := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
-		cr := cReps[idx]
-		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
-			if !cr.auth.Reader.Held()["command"] {
-				continue
-			}
-			if ref == "survey/read-specifics" && !cr.auth.Reader.CanReachProgram("summarize") {
-				continue
-			}
-			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
-			if err != nil {
-				return err
-			}
-			sum.InjectAndGuidanceCount++
-			viols := checkClaimsOnce(s, ref+" ("+cr.state.ID+")", out, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
-		}
-	}
 	if err := renderEditorActionPrompts(ctx, s, gr, wReps, sum); err != nil {
 		return err
 	}
@@ -89,97 +71,13 @@ func collectDistinctReachAuthorities(s *Stock, cReps []coordRep, wReps []workerR
 	for _, i := range distinctReaderIndexes(len(wReps), func(i int) prompts.Reader { return wReps[i].auth.Reader }) {
 		out = append(out, labeledAuth{label: wReps[i].ws.ID, auth: wReps[i].auth})
 	}
-	// Narrowed recall and overlay projections no stock state produces, so the
-	// recall and overlay guidance branches that read those facts render.
-	if len(cReps) > 0 {
-		baseAuth := cReps[0].auth
-		for _, cr := range cReps {
-			if cr.state.RootCount >= 1 && cr.state.SessionMode == api.SessionModeAgent && cr.state.Posture == api.SessionPostureBuild {
-				baseAuth = cr.auth
-				break
-			}
-		}
-		var readerErr error
-		mkSyntheticReachAuth := func(offered []string, metas []tools.ToolMeta, schemas map[string]map[string]any) hoststate.TurnAuthority {
-			a := baseAuth
-			a.Offered = offered
-			a.Metas = metas
-			a.Schemas = schemas
-			a.PostLoadSchemas = nil
-			a.Plan = toolsurface.Compile(offered, nil)
-			a.Reach = toolreach.Offered(offered).WithSchemas(schemas)
-			r, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  s.Profiles,
-				Schemas:   s.Schemas,
-				RootCount: 1,
-				HasGit:    true,
-			}, prompts.TurnProjection{
-				ProfileID:        prompts.CoordinatorProfileID,
-				Plan:             a.Plan,
-				Offered:          offered,
-				ProjectedSchemas: schemas,
-			})
-			if rErr != nil {
-				readerErr = rErr
-			}
-			a.Reader = r
-			return a
-		}
-		partialRecallSchema := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"history": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"after_ord":   map[string]any{"type": "integer"},
-						"through_ord": map[string]any{"type": "integer"},
-					},
-				},
-			},
-		}
-		narrowAuth := mkSyntheticReachAuth(
-			[]string{"recall"},
-			[]tools.ToolMeta{{Name: "recall", Description: "Recall session history.", ArgsSchema: partialRecallSchema}},
-			map[string]map[string]any{"recall": partialRecallSchema},
-		)
-		out = append(out, labeledAuth{label: "recall-history-only-no-record-no-query", auth: narrowAuth})
-
-		recordNoQuerySchema := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"history": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"after_ord":   map[string]any{"type": "integer"},
-						"through_ord": map[string]any{"type": "integer"},
-						"search":      map[string]any{"type": "string"},
-						"message_id":  map[string]any{"type": "string"},
-						"offset":      map[string]any{"type": "integer"},
-						"format":      map[string]any{"type": "string", "enum": []any{"prose", "record"}},
-					},
-				},
-			},
-		}
-		recOnlyAuth := mkSyntheticReachAuth(
-			[]string{"recall"},
-			[]tools.ToolMeta{{Name: "recall", Description: "Recall history.", ArgsSchema: recordNoQuerySchema}},
-			map[string]map[string]any{"recall": recordNoQuerySchema},
-		)
-		out = append(out, labeledAuth{label: "recall-record-without-query", auth: recOnlyAuth})
-
-		previewMeta, _ := s.Schemas.ToolMeta("preview_overlay")
-		instructMeta, _ := s.Schemas.ToolMeta("instruct_worker")
-		previewNoPromote := mkSyntheticReachAuth(
-			[]string{"preview_overlay", "instruct_worker"},
-			[]tools.ToolMeta{
-				{Name: "preview_overlay", Description: previewMeta.Description, ArgsSchema: previewMeta.ArgsSchema},
-				{Name: "instruct_worker", Description: instructMeta.Description, ArgsSchema: instructMeta.ArgsSchema},
-			},
-			map[string]map[string]any{"preview_overlay": previewMeta.ArgsSchema, "instruct_worker": instructMeta.ArgsSchema},
-		)
-		out = append(out, labeledAuth{label: "preview-and-instruct-without-promote", auth: previewNoPromote})
-		if readerErr != nil {
-			return nil, readerErr
+	// Rules can admit sed without head and tail, which read inside a line.
+	for _, cr := range cReps {
+		if cr.state.RootCount >= 1 && cr.state.SessionMode == api.SessionModeAgent && cr.state.Posture == api.SessionPostureBuild {
+			sedOnly := cr.auth
+			sedOnly.Reach = sedOnly.Reach.WithPrograms(func(name string) bool { return name == "sed" })
+			out = append(out, labeledAuth{label: "command-with-sed-only", auth: sedOnly})
+			break
 		}
 	}
 	return out, nil
@@ -195,9 +93,7 @@ func renderReachBoundGuidance(
 ) error {
 	mints := auth.Reader.Mints()
 	var evHandles, readHandles12, readHandles3 []string
-	readHandle1 := ""
 	if mints["read"] {
-		readHandle1 = "read#1"
 		readHandles12 = []string{"read#1", "read#2"}
 		readHandles3 = []string{"read#3"}
 		evHandles = append(evHandles, "read#1")
@@ -205,12 +101,14 @@ func renderReachBoundGuidance(
 	if mints["grep"] {
 		evHandles = append(evHandles, "grep#2")
 	}
+	readRelation, _ := recordrelations.Lookup("worker_rounds")
 	cases := []struct {
 		ref  string
 		data map[string]any
 	}{
-		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "after_ord": 1, "through_ord": 4}},
-		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "after_ord": 2, "through_ord": 5}},
+		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "message_id": "m-1"}},
+		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "outcome": "completed", "message_id": "m-2"}},
+		{"compaction/context-trimmed", nil},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 10, "through_ord": 12, "summary_through_ord": 8,
 			"compacted_sources": []map[string]any{
@@ -219,8 +117,13 @@ func renderReachBoundGuidance(
 				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
 				{"tool": "", "handles": nil, "message_id": "m-3"},
 			},
-			"reference_only":  true,
 			"sources_omitted": 2,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 1,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
@@ -230,6 +133,7 @@ func renderReachBoundGuidance(
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
+			"unsummarized_from_ord": 9, "unsummarized_through_ord": 12,
 			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
 			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
@@ -241,17 +145,46 @@ func renderReachBoundGuidance(
 			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 9, "unsummarized_from_ord": 10, "unsummarized_through_ord": 10,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 10,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "summary", "through_ord": 0, "summary_through_ord": 0,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
-		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
-		{"recall/history-continuation", map[string]any{"after_ord": 5, "through_ord": 10}},
-		{"recall/record-request", map[string]any{"message_id": "m-1", "after_ord": 1, "through_ord": 2}},
-		{"utility/command-output-omitted", map[string]any{"complete": true, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
-		{"utility/command-output-omitted", map[string]any{"complete": false, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
+		{guidance.UtilityWorkerReportShortenedRef, map[string]any{"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "message_id": "m-1"}},
+	}
+	for _, data := range commandOutputOmissions(readRelation) {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityCommandOutputOmittedRef, data})
+	}
+	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
+	}
+	for _, check := range reportCheckStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportCheckRef, check})
+	}
+	for _, data := range workerRepositoryStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/worker-repositories", data}, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/worker-repositories-unlisted", unlistedRepositories(data)})
 	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)
@@ -267,6 +200,26 @@ func renderReachBoundGuidance(
 	return nil
 }
 
+// reportCheckStates are the reports a host check can refuse: with or without a
+// brief, with and without rejected references, and with copy that names a next
+// step for the coordinator or none.
+func reportCheckStates() []map[string]any {
+	var out []map[string]any
+	for _, reported := range []bool{true, false} {
+		for _, message := range []string{"Worker cited a source it never read", ""} {
+			for _, nextStep := range []string{"", "Preview what it changed."} {
+				for _, rejected := range [][2]int{{0, 0}, {1, 0}, {3, 0}, {9, 4}} {
+					out = append(out, map[string]any{
+						"code": "WORKER_EVIDENCE_HANDLE_UNKNOWN", "reported": reported, "message": message, "next_step": nextStep,
+						"rejected_count": rejected[0], "rejected_omitted": rejected[1],
+					})
+				}
+			}
+		}
+	}
+	return out
+}
+
 // closedEditorPromptVars mirrors editorPromptVars in
 // internal/api/extensionadmin/contributions_invoke.go.
 func closedEditorPromptVars() map[string]any {
@@ -280,6 +233,46 @@ func closedEditorPromptVars() map[string]any {
 		"finding_id":   "finding-1",
 		"instruction":  "ReadConfig",
 	}
+}
+
+func stockWorkerOverlay(reps []workerRep) (hoststate.PackOverlay, error) {
+	for i := range reps {
+		if reps[i].ws.Overlay.ID == "stock" {
+			return reps[i].ws.Overlay, nil
+		}
+	}
+	return hoststate.PackOverlay{}, fmt.Errorf("missing stock worker overlay for editor turns")
+}
+
+// editorTurnReader prefixes the name of a reader that is an editor turn.
+const editorTurnReader = "editor-turn:"
+
+// stockEditorRep is the reader of an editor turn that runs on profileID, which
+// offers all its tools from the first request.
+func stockEditorRep(ctx context.Context, overlay hoststate.PackOverlay, profileID string) (workerRep, error) {
+	ws, err := hoststate.BuildWorkerState(ctx, overlay, hoststate.WorkerAgent{
+		ID:          profileID,
+		ToolProfile: profileID,
+	}, hoststate.WorkerSeed{
+		Posture:           api.SessionPostureBuild,
+		BranchView:        hoststate.BranchMainGit,
+		RootCount:         1,
+		Loading:           hoststate.WorkerLoadingStickyOnly,
+		ParentSessionMode: api.SessionModeAgent,
+		WebSearch:         true,
+	})
+	if err != nil {
+		return workerRep{}, err
+	}
+	if ws.Excluded {
+		return workerRep{}, fmt.Errorf("stock editor preset %s excluded: %s", profileID, ws.ExcludedReason)
+	}
+	ws.ID, ws.EditorTurn = editorTurnReader+profileID, true
+	auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
+	if err != nil {
+		return workerRep{}, err
+	}
+	return workerRep{ws: ws, auth: auth}, nil
 }
 
 func renderEditorActionPrompts(
@@ -304,47 +297,10 @@ func renderEditorActionsForReps(
 	wReps []workerRep,
 	sum *CartesianSummary,
 ) error {
-	var stockOverlay hoststate.PackOverlay
-	for i := range wReps {
-		if wReps[i].ws.Overlay.ID == "stock" {
-			stockOverlay = wReps[i].ws.Overlay
-			break
-		}
+	stockOverlay, err := stockWorkerOverlay(wReps)
+	if err != nil {
+		return err
 	}
-	if stockOverlay.ID == "" {
-		return fmt.Errorf("missing stock worker overlay for editor actions")
-	}
-	stockPresetCache := map[string]workerRep{}
-	stockPresetRep := func(profileID string) (workerRep, error) {
-		if cached, ok := stockPresetCache[profileID]; ok {
-			return cached, nil
-		}
-		ws, err := hoststate.BuildWorkerState(ctx, stockOverlay, hoststate.WorkerAgent{
-			ID:          profileID,
-			ToolProfile: profileID,
-		}, hoststate.WorkerSeed{
-			Posture:           api.SessionPostureBuild,
-			BranchView:        hoststate.BranchMainGit,
-			RootCount:         1,
-			Loading:           hoststate.WorkerLoadingAllLoaded,
-			ParentSessionMode: api.SessionModeAgent,
-			WebSearch:         true,
-		})
-		if err != nil {
-			return workerRep{}, err
-		}
-		if ws.Excluded {
-			return workerRep{}, fmt.Errorf("stock editor preset %s excluded: %s", profileID, ws.ExcludedReason)
-		}
-		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
-		if err != nil {
-			return workerRep{}, err
-		}
-		rep := workerRep{ws: ws, auth: auth}
-		stockPresetCache[profileID] = rep
-		return rep, nil
-	}
-
 	occ := closedEditorPromptVars()
 	covered := map[bool]bool{}
 	for _, action := range actions {
@@ -353,36 +309,21 @@ func renderEditorActionsForReps(
 			return fmt.Errorf("missing editor preset %s", action.Execution.Preset)
 		}
 		ref := strings.TrimPrefix(action.Execution.PromptRef, "guidance/")
-		var reps []workerRep
-		for _, rep := range wReps {
-			if rep.ws.Overlay.ID != "stock" || rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
-				continue
-			}
-			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
-				continue
-			}
-			reps = append(reps, rep)
+		rep, err := stockEditorRep(ctx, stockOverlay, preset.ToolProfile)
+		if err != nil {
+			return fmt.Errorf("editor action %s stock preset %s: %w", ref, preset.ToolProfile, err)
 		}
-		if len(reps) == 0 {
-			rep, err := stockPresetRep(preset.ToolProfile)
-			if err != nil {
-				return fmt.Errorf("editor action %s stock preset %s: %w", ref, preset.ToolProfile, err)
-			}
-			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
-				return fmt.Errorf("editor action %s stock preset %s command_mutation=%t, want %t", ref, preset.ToolProfile, rep.auth.Reader.Held()["command_mutation"], preset.Writes)
-			}
-			reps = append(reps, rep)
+		if writes := rep.auth.Reader.Held()["command_mutation"]; writes != preset.Writes {
+			return fmt.Errorf("editor action %s stock preset %s command_mutation=%t, want %t", ref, preset.ToolProfile, writes, preset.Writes)
 		}
-		for _, rep := range reps {
-			text, err := gr.RenderWithReader(ctx, rep.auth.Reader, ref, occ)
-			if err != nil {
-				return err
-			}
-			covered[preset.Writes] = true
-			sum.InjectAndGuidanceCount++
-			viols := checkClaimsOnce(s, ref+" ("+rep.ws.ID+")", text, rep.auth, rep.ws.ParentSessionMode, rep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
+		text, err := gr.RenderWithReader(ctx, rep.auth.Reader, ref, occ)
+		if err != nil {
+			return err
 		}
+		covered[preset.Writes] = true
+		sum.InjectAndGuidanceCount++
+		viols := checkClaimsOnce(s, ref+" ("+rep.ws.ID+")", text, rep.auth, rep.ws.ParentSessionMode, rep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+		sum.Violations = append(sum.Violations, viols...)
 	}
 	if !covered[true] || !covered[false] {
 		return fmt.Errorf("stock editor actions must exercise inspect and edit presets")
@@ -397,6 +338,10 @@ func renderStructuralGuidanceVariants(
 	zeroAuth hoststate.TurnAuthority,
 	sum *CartesianSummary,
 ) error {
+	var recordGaps []map[string]any
+	for _, reason := range recordrelations.IncompleteReasons() {
+		recordGaps = append(recordGaps, map[string]any{"relation": "git_commits", "reason": string(reason)})
+	}
 	cases := []struct {
 		ref  string
 		data map[string]any
@@ -407,31 +352,56 @@ func renderStructuralGuidanceVariants(
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "clean"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "opaque"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "entry"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "shared_target"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "reconciled"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "overlapping"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "attributes"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "linked"}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0), "coverage_table": "coverage", "gaps": recordGaps}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0), "coverage_table": "", "gaps": recordGaps[:1]}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B3", "what": "What"}},
 		{"reject/spec-posture-block", map[string]any{"phase_required": true, "phase_name": "implement", "what": "W", "cause": "C", "why": "Y", "fix": "F", "instead": "I", "required": "R", "details": "D"}},
 		{"reject/spec-posture-block", map[string]any{}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 5}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 0}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8, "operators": "||"}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 42, "count": 100}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 0, "count": 10}},
-		{"survey/jq-zoom", map[string]any{"bytes": 8000}},
 		{"utility/catalog-discovery", map[string]any{"total": 0, "has_more": false}},
 		{"utility/catalog-discovery", map[string]any{"total": 5, "has_more": true}},
 		{"utility/catalog-discovery", map[string]any{"total": 3, "has_more": false}},
+		{"utility/command-result-missing", map[string]any{"completed": false}},
+		{"utility/command-result-missing", map[string]any{"completed": true}},
+		{"utility/background-output-unchecked", nil},
 		{"utility/reserved-paths-unread", nil},
 		{"utility/source-remove-permanent", map[string]any{"files": 1, "recovery_known": false, "recovery_bytes": 0, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},
 	}
+	for _, data := range worker.ConflictCauseFacts("internal/auth/login.go", "utf-16le") {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/overlay-conflict-cause", data})
+	}
+	for _, data := range missingResultStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"utility/call-result-missing", data})
+	}
+	for _, data := range callRecordStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"utility/call-record", data})
+	}
+	for _, user := range []bool{false, true} {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"utility/worker-decision-answer", map[string]any{"question": "Which file?", "answer": "main.go", "user": user}})
+	}
+
 	for i, tc := range cases {
 		out, err := gr.Render(ctx, tc.ref, tc.data)
 		if err != nil {
@@ -444,6 +414,63 @@ func renderStructuralGuidanceVariants(
 		}
 	}
 	return nil
+}
+
+// missingResultStates are the completed calls of the coordinator and of a worker
+// whose result was not stored: one that only read, a worker's report, one that
+// started a worker, and ones that changed no, some and many files.
+func missingResultStates() []map[string]any {
+	state := func(readOnly, report bool, worker string, changed []string, more int) map[string]any {
+		return map[string]any{"read_only": readOnly, "report_lost": report, "worker": worker, "changed": changed, "changed_more": more}
+	}
+	return []map[string]any{
+		state(true, false, "", nil, 0),
+		state(false, true, "", nil, 0),
+		state(false, false, "path-explorer-1", nil, 0),
+		state(false, false, "", nil, 0),
+		state(false, false, "", []string{"main.go"}, 0),
+		state(false, false, "", []string{"main.go", "data.db"}, 7),
+	}
+}
+
+// callRecordStates are the calls whose output was refused: each thing a call can
+// have done on its own, and all of them together, for a call that ended and for
+// one that was cut off.
+func callRecordStates() []map[string]any {
+	facts := []map[string]any{
+		{"changed": []string{"main.go"}},
+		{"changed": []string{"main.go", "data.db"}, "changed_more": 7},
+		{"changed_unnamed": true},
+		{"records": []string{"plan"}},
+		{"records": []string{"plan", "findings"}},
+		{"notices": []string{"plan 3: another change came first."}},
+		{"exited": true, "exit_status": 0},
+		{"exited": true, "exit_status": 2},
+		{"running": "shell-1"},
+		{"ended": "shell-1"},
+		{"jobs": []string{"job-1"}},
+		{"jobs": []string{"job-1", "job-2"}},
+		{"worker": "path-explorer-1"},
+		{"instruction": "queued"},
+		{"step_done": true},
+		{"report_accepted": true},
+		{"operation": "overlay_promotion", "state": "promoted"},
+	}
+	all := map[string]any{}
+	for _, fact := range facts {
+		maps.Copy(all, fact)
+	}
+	delete(all, "changed_unnamed")
+	delete(all, "ended")
+	var states []map[string]any
+	for _, fact := range append(facts, all) {
+		for _, interrupted := range []bool{false, true} {
+			state := maps.Clone(fact)
+			state["interrupted"] = interrupted
+			states = append(states, state)
+		}
+	}
+	return states
 }
 
 func renderZeroToolUtilityPrompts(
@@ -556,6 +583,18 @@ func runGateFeedbackRenders(
 	return nil
 }
 
+// utilitySessionBaseAuthority picks a coordinator rep whose session can mint
+// read# handles so zero-tool utility prompts (compaction, curator) evaluate
+// historical transcript handles against a session that can produce them.
+func utilitySessionBaseAuthority(cReps []coordRep) hoststate.TurnAuthority {
+	for _, cr := range cReps {
+		if cr.auth.Reader.Mints()["read"] {
+			return cr.auth
+		}
+	}
+	return cReps[0].auth
+}
+
 func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out := base
 	out.Metas = nil
@@ -566,4 +605,39 @@ func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out.ProgramTable = nil
 	out.Reach = toolreach.Offered(nil)
 	return out
+}
+
+// commandOutputOmissions crosses what a command result leaves out: whole lines,
+// parts of one or two lines, or both, of a complete or an incomplete capture,
+// with and without a message that is cut.
+func commandOutputOmissions(readRelation recordrelations.Relation) []map[string]any {
+	var states []map[string]any
+	for _, saved := range []struct{ complete, unchecked, cut bool }{{true, false, false}, {false, false, false}, {false, false, true}, {false, true, false}, {false, true, true}} {
+		state := func(facts map[string]any) {
+			maps.Copy(facts, map[string]any{
+				"complete": saved.complete, "unchecked": saved.unchecked, "cut": saved.cut, "total_lines": 400, "total_bytes": int64(16384),
+				"output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"",
+			})
+			states = append(states, facts)
+		}
+		if !saved.complete {
+			state(map[string]any{
+				"omitted_lines": "0", "omitted_size": "0 bytes", "cut_lines": []int(nil), "only_cut_lines": false,
+				"next_line": 0, "end_line": 0, "next_byte": int64(0), "read_bytes": int64(0), "read_command": "",
+			})
+		}
+		for _, readCommand := range []string{"", recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))} {
+			for _, omitted := range []struct {
+				lines string
+				cut   []int
+				next  int
+			}{{"200", nil, 101}, {"199", []int{101}, 102}, {"199", []int{300}, 101}, {"198", []int{101, 300}, 102}, {"0", []int{101}, 102}, {"0", []int{101, 102}, 102}} {
+				state(map[string]any{
+					"omitted_lines": omitted.lines, "omitted_size": "8,192 bytes", "cut_lines": omitted.cut, "only_cut_lines": omitted.lines == "0",
+					"next_line": omitted.next, "end_line": 200, "next_byte": int64(4097), "read_bytes": int64(8192), "read_command": readCommand,
+				})
+			}
+		}
+	}
+	return states
 }

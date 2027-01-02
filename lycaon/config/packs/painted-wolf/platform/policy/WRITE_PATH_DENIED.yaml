@@ -13,7 +13,7 @@ what: Writing is denied for {{ paintedwolf.path }}.
 cause: This path crosses a host write-protection boundary.
 why: Write operations cannot override protected-path authority.
 fix: Leave the protected target unchanged. Use a different path only if it is the task's actual intended target; another tool or a broader write glob cannot bypass this floor.
-instead: Branch on Code WRITE_PATH_DENIED; preserve the protected-path boundary
+instead: Preserve the protected-path boundary
 x-paintedwolf-scenarios:
   - id: default
     vars:

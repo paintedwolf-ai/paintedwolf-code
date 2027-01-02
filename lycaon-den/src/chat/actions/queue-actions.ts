@@ -33,17 +33,17 @@ async function mutateQueue(
   const epoch = appStore.state.sessionViewEpoch;
   const activeSessionId = appStore.state.currentSession?.id?.trim();
   const matchesActive = !activeSessionId || activeSessionId === sid;
-  const expectedRevision = matchesActive
-    ? (appStore.state.queueDraft?.revision ?? expectedRevisionOverride ?? 0)
+  const revision = matchesActive
+    ? (expectedRevisionOverride ?? appStore.state.queueDraft?.revision ?? 0)
     : expectedRevisionOverride;
-  if (expectedRevision === undefined) return undefined;
+  if (revision === undefined) return undefined;
   const upgrading = (body.op === QUEUE_MUTATE_OP.SEND || body.op === QUEUE_MUTATE_OP.FIRE_NOW) &&
     sessionModeView(appStore, sid).upgrade !== undefined;
   try {
     const draft = await client.updateSessionQueue(sid, {
       ...body,
       ...(upgrading && { mode: "agent" as const }),
-      expected_revision: expectedRevision,
+      expected_revision: revision,
     });
     appStore.actions.setQueueDraft(sid, epoch, draft);
     return draft;
@@ -128,5 +128,12 @@ export const setQueueHold = (
   client: LycaonClient,
   sessionId: string,
   hold: boolean,
+  transient = false,
   expectedRevision?: number,
-) => mutateQueue(appStore, client, sessionId, { op: "hold", hold }, expectedRevision);
+  clientId?: string,
+) =>
+  mutateQueue(appStore, client, sessionId, {
+    op: "hold",
+    hold,
+    ...(transient && { transient: true, ...(clientId ? { client_id: clientId } : {}) }),
+  }, expectedRevision);

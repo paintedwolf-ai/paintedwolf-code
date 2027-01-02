@@ -25,9 +25,9 @@ func gssNodeWithExtraLinks(node gssNode, links ...gssMainLink) *gssNode {
 }
 
 func TestGSSNodeLayoutSizeBudget(t *testing.T) {
-	want := uintptr(64)
+	want := uintptr(72)
 	if unsafe.Sizeof(uintptr(0)) == 4 {
-		want = 52
+		want = 56
 	}
 	if got := unsafe.Sizeof(gssNode{}); got != want {
 		t.Fatalf("gssNode size = %d bytes, want %d", got, want)
@@ -94,7 +94,7 @@ func TestGSSPackedLinkCertifiedPolicyBillsSevenSlotCapacity(t *testing.T) {
 	head := owner.allocNode(newStackEntryNode(2, &Node{symbol: 1}), prevs[0], 2)
 	baseline := owner.allocatedBytes
 	merge := glrMergeScratch{
-		language:                    &Language{CompactPackedGSSVersionOrderCertified: true},
+		language:                    &Language{},
 		packedGSSVersionOrderActive: true,
 		gssOwner:                    &owner,
 	}
@@ -119,7 +119,7 @@ func TestGSSPackedLinkCertifiedPolicyBillsSevenSlotCapacity(t *testing.T) {
 }
 
 func TestGSSMainLinkLimitRequiresActiveCertifiedRoute(t *testing.T) {
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	scratch := &glrMergeScratch{language: language}
 	if got := gssMainLinkLimitForScratch(scratch); got != maxMainLinkCount {
 		t.Fatalf("inactive certified link limit = %d, want ordinary limit %d", got, maxMainLinkCount)
@@ -797,7 +797,7 @@ func TestGSSEntryHashIncludesDynamicPrecedence(t *testing.T) {
 
 func TestCertifiedCStackLinkPayloadEquivalence(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	parser := &Parser{language: language}
 	scratch := &glrMergeScratch{
 		language:                    language,
@@ -885,7 +885,7 @@ func TestCertifiedCStackLinkPayloadEquivalence(t *testing.T) {
 
 func TestCertifiedCStackLinkZeroArityReceiptsCoverLeafKinds(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	scratch := &glrMergeScratch{language: language, packedGSSVersionOrderActive: true, arena: arena, parser: &Parser{language: language}}
 
 	checkpoint := externalScannerCheckpointRef{}
@@ -928,7 +928,7 @@ func TestCertifiedCStackLinkZeroArityReceiptsCoverLeafKinds(t *testing.T) {
 
 func TestCertifiedCStackLinkPendingParentUsesRawHeader(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	parser := &Parser{language: language}
 	scratch := &glrMergeScratch{language: language, packedGSSVersionOrderActive: true, arena: arena, parser: parser}
 
@@ -963,7 +963,7 @@ func TestCertifiedCStackLinkPendingParentUsesRawHeader(t *testing.T) {
 }
 
 func TestCertifiedCStackLinkRejectsCrossArenaRawRefCollision(t *testing.T) {
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	parser := &Parser{language: language}
 	makeRawRef := func(arena *nodeArena, start uint32) rawShapeRef {
 		child := newLeafNodeInArena(arena, 1, true, 10, 12, Point{}, Point{Column: 2})
@@ -1022,7 +1022,7 @@ func TestCertifiedCStackLinkRejectsCrossArenaRawRefCollision(t *testing.T) {
 
 func TestCertifiedCStackLinkAcceptsOnlyActiveTransientParents(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	transient := &transientParentScratch{}
 	reduce := &reduceBuildScratch{transientParents: transient}
 	parser := &Parser{
@@ -1054,7 +1054,7 @@ func TestCertifiedCStackLinkAcceptsOnlyActiveTransientParents(t *testing.T) {
 func TestCertifiedCStackLinkExternalScannerEndState(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
 	stateful := newC26lCheckpointScanner()
-	language := &Language{CompactPackedGSSVersionOrderCertified: true, ExternalScanner: stateful}
+	language := &Language{ExternalScanner: stateful}
 	if !arena.setExternalScannerCheckpointIdentityForLanguage(language) {
 		t.Fatal("arena rejected external-scanner identity")
 	}
@@ -1093,7 +1093,7 @@ func TestCertifiedCStackLinkExternalScannerEndState(t *testing.T) {
 		t.Fatal("certified C comparison trusted an ambiguous compact-checkpoint tag")
 	}
 
-	statelessLanguage := &Language{CompactPackedGSSVersionOrderCertified: true, ExternalScanner: &capabilityExternalScanner{}}
+	statelessLanguage := &Language{ExternalScanner: &capabilityExternalScanner{}}
 	statelessScratch := &glrMergeScratch{language: statelessLanguage, packedGSSVersionOrderActive: true, arena: arena, parser: &Parser{language: statelessLanguage}}
 	statelessExternal := newLeafNodeInArena(arena, 61, true, 30, 32, Point{}, Point{Column: 2})
 	statelessExternal.rawShape = rawShapeZeroChildRef
@@ -1115,7 +1115,7 @@ func TestCertifiedCStackLinkExternalScannerEndState(t *testing.T) {
 }
 
 func TestCertifiedCStackLinkPreflightAndMutationPredicatesAgree(t *testing.T) {
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	parser := &Parser{language: language}
 	scratch := &glrMergeScratch{language: language, packedGSSVersionOrderActive: true, arena: newNodeArena(arenaClassFull), parser: parser}
 
@@ -1238,7 +1238,7 @@ func TestGSSMainCLinkPolicyUsesEightSlotsThenDropsDistinctLink(t *testing.T) {
 
 	head := &gssNode{entry: entry(20, 1), prev: prev(100), depth: 2}
 	scratch := glrMergeScratch{
-		language:                    &Language{CompactPackedGSSVersionOrderCertified: true},
+		language:                    &Language{},
 		packedGSSVersionOrderActive: true,
 		arena:                       arena,
 	}
@@ -1297,7 +1297,7 @@ func TestGSSMainCLinkPolicyStillUpdatesSamePredecessorAtCap(t *testing.T) {
 	}
 
 	scratch := glrMergeScratch{
-		language:                    &Language{CompactPackedGSSVersionOrderCertified: true},
+		language:                    &Language{},
 		packedGSSVersionOrderActive: true,
 		arena:                       arena,
 	}
@@ -1341,7 +1341,7 @@ func TestGSSMainCLinkPolicyPreflightMatchesMultiLinkMutationAtLimit(t *testing.T
 	}
 
 	scratch := glrMergeScratch{
-		language:                    &Language{CompactPackedGSSVersionOrderCertified: true},
+		language:                    &Language{},
 		packedGSSVersionOrderActive: true,
 		arena:                       arena,
 	}

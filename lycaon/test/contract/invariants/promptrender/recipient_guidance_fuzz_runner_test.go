@@ -46,7 +46,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -460,9 +459,9 @@ func runCoordinatorTwoTurnProperties(
 				return rep, fmt.Errorf("claim violation on %s: %v", stB.ID, viols[0])
 			}
 		}
-		if err := verifyJobGuidanceActions(bundle.stock.Names, hostBlocksB, jobs, evalAuthB); err != nil {
+		if err := verifyJobGuidanceActions(hostBlocksB, jobs, evalAuthB); err != nil {
 			rep.FailedProperty = "turn_b_job_occurrence_obligation"
-			return rep, fmt.Errorf("state=%s instruction=command_output: %w", stB.ID, err)
+			return rep, fmt.Errorf("state=%s instruction=command_jobs: %w", stB.ID, err)
 		}
 		if occ == occNoJob {
 			rep.OmittedOutcome = true
@@ -549,12 +548,12 @@ func runWorkerTwoTurnProperties(
 			rep.FailedProperty = "worker_turn_b_claim_authority"
 			return rep, fmt.Errorf("worker claim violation on %s: %v", stB.ID, viols[0])
 		}
-		jobBlock := inject.RenderCommandJobsBlock(ctx, bundle.injRender, authB.Reader, authB.Schemas["wait"], "sess-fuzz-w", jobs, nil, jobClock, "worker:"+stB.AgentID)
+		jobBlock := inject.RenderCommandJobsBlock(ctx, bundle.injRender, authB.Reader, "sess-fuzz-w", jobs, jobClock, "worker:"+stB.AgentID)
 		var blocks []string
 		if jobBlock != "" {
 			blocks = []string{jobBlock}
 		}
-		if err := verifyJobGuidanceActions(bundle.stock.Names, blocks, jobs, authB); err != nil {
+		if err := verifyJobGuidanceActions(blocks, jobs, authB); err != nil {
 			rep.FailedProperty = "worker_job_occurrence_obligation"
 			return rep, err
 		}
@@ -645,7 +644,9 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			promoted, err := hoststate.FreezeTurnAuthorityWithResources(ctx, st, toolcontract.ResourcePresence{CommandJobs: true})
 			return promoted.Reader, err
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		SessionView: func(context.Context, *api.Session) *catalogview.View {
 			m.mu.Lock()
 			cur := m.st
@@ -666,7 +667,7 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.ImplementState
 		},
-		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
+		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
@@ -674,7 +675,7 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 				Posture:               cur.ApprovalPosture,
 				CommandExternalHidden: cur.CommandExternalHidden,
 				SessionScratchDir:     cur.SessionScratchDir,
-			}
+			}, nil
 		},
 		CoordinatorFrame: dynamicCoordFrame{fn: func(sess *api.Session) api.CoordinatorRunContext {
 			m.mu.Lock()
@@ -972,12 +973,11 @@ func runOARTwoTurnFuzzCheck(
 		}
 		data := map[string]any{
 			"need": "read", "command": "plain", "path": "vendor/sdk.7z", "target": "a.go",
-			"handle": "cmd-1", "handles_text": "held-1", "limit": int64(4), "worker": "impl-1",
+			"handle": "cmd-1", "handles_text": "cmd-2", "limit": int64(4), "worker": "impl-1",
 			"overlay_id": "ov-1", "workflow_work_id": "work-1", "state": "working", "phase": "work",
 			"url": "https://example.com", "query": "main", "symbol": "Run", "reason": "fixture",
 			"rejection_reason": "reset", "format": "toml", "kind": "comment", "line": "3",
-			"missing_paths": []string{"m.go"}, "old_string_chars": int64(10), "total_lines": int64(50),
-			"change_count": int64(1), "replacement_matches": int64(0), "replacement_line": int64(0),
+			"total_lines": int64(50),
 			"http_method": "GET", "http_requests_started": int64(1), "http_responses_received": int64(1),
 			"http_last_status": int64(503), "retryable": true, "code": code,
 			"extract_allowed": []string{".zip", ".tar", ".tar.gz"}, "extract_format_cause": "unsupported_suffix",
@@ -1015,7 +1015,7 @@ func runOARTwoTurnFuzzCheck(
 				switch op {
 				case "http_request":
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-				case "write", "edit", "replace_lines", "code_rewrite", "jq_edit", "restore_version":
+				case "write", "restore_version":
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandMutation]
 				}
 				if !admissible {
@@ -1029,9 +1029,6 @@ func runOARTwoTurnFuzzCheck(
 		if len(natOps) > 0 {
 			natOp := natOps[0]
 			if !slices.Contains(auth.Offered, "command") {
-				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
-			}
-			if (natOp == "edit" || natOp == "jq_edit") && !auth.Reader.Held()[toolcontract.ReachCommandMutation] {
 				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			if natOp == "http_request" && !auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress] {
@@ -1195,7 +1192,7 @@ func runCoordinatorInjectTwoTurnFuzzCheck(
 					ProgressSnapshot: "- [ ] inspect",
 					VerifyRequired:   st.Posture == api.SessionPostureBuild,
 					Workers: workerroster.Roster{Rows: []workerroster.Row{
-						{Name: "w1", Agent: "implementer", State: workerstate.Working},
+						{Name: "w1", Agent: "implementer", State: api.WorkerStateWorking},
 					}}.Vars(),
 				})
 			case "board-orientation":
@@ -1298,14 +1295,16 @@ func runWorkerInjectTwoTurnFuzzCheck(
 			case "worker-leg":
 				out, rErr = inject.RenderWorkerLegInject(ctx, bundle.injRender, auth.Reader, sessID, inject.WorkerLegContext{
 					LegID: "leg-fuzz", AgentType: st.AgentID, WorkflowID: "implement", PhaseID: "execute",
-					LegTools: auth.Offered, Checklist: []string{"Verify slice"},
+					Checklist: []string{"Verify slice"},
 				})
 			case "worker-task-assignment":
 				atts := []promptattach.ForwardedAttachment{
 					{Filename: "brief.pdf", MIME: "application/pdf", Path: "prompt-attachments/brief.pdf", SizeBytes: 1024, Kind: promptattach.ForwardedPayload},
 					{Filename: "shot.png", MIME: "image/png", Path: "prompt-attachments/shot.png", SizeBytes: 2048, Kind: promptattach.ForwardedPayload},
 				}
+				var handedOver []string
 				if (itemSel/len(kinds))%2 == 1 {
+					handedOver = []string{"notes.md", "reference"}
 					for i := len(atts); i < inject.MaxForwardedAttachments+3; i++ {
 						atts = append(atts, promptattach.ForwardedAttachment{
 							Filename: fmt.Sprintf("extra-%d.txt", i), MIME: "text/plain",
@@ -1318,10 +1317,9 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					SessionID:   sessID,
 					WorkerName:  "w-fuzz",
 					AgentType:   st.AgentID,
-					HasGit:      st.HasGit,
-					Charter:     api.WorkerTaskCharter{Goal: "Inspect assigned slice", DoneWhen: []string{"Verified"}},
 					Scope:       api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}},
 					Attachments: atts,
+					HandedOver:  handedOver,
 				})
 			case "worker-task-preamble":
 				out, rErr = taskbrief.RenderPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
@@ -1583,6 +1581,7 @@ func runCompactionTwoTurnFuzzCheck(
 			ref:  "compaction/continuation-record",
 			occ: map[string]any{
 				"level": "summary", "summary_through_ord": 8, "through_ord": 10,
+				"unsummarized_from_ord": 9, "unsummarized_through_ord": 10,
 				"facts":     []string{"inspected main.go"},
 				"completed": []string{"read package"},
 				"reacquire": []string{"main.go (read#1)"},
@@ -1590,16 +1589,6 @@ func runCompactionTwoTurnFuzzCheck(
 					{"tool": "command", "message_id": "m-2"},
 				},
 			},
-		},
-		{
-			name: "recall-history-continuation",
-			ref:  "recall/history-continuation",
-			occ:  map[string]any{},
-		},
-		{
-			name: "recall-record-request",
-			ref:  "recall/record-request",
-			occ:  map[string]any{"through_ord": 10, "message_id": "m-3"},
 		},
 	}
 	tc := cases[itemSel%len(cases)]

@@ -71,12 +71,13 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 func (b *backingWorkspace) workingRecords() ([]byte, []byte, error) {
 	var snapRaw, logRaw []byte
 	err := b.withJournalDirFD(func(dirFD int, _ string) error {
-		var err error
-		if snapRaw, err = readAt(dirFD, workingSnapshotName); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		var snapErr, logErr error
+		snapRaw, snapErr = readAt(dirFD, workingSnapshotName)
+		if errors.Is(snapErr, os.ErrNotExist) {
+			snapErr = nil
 		}
-		logRaw, err = readAt(dirFD, workingLogName)
-		return err
+		logRaw, logErr = readAt(dirFD, workingLogName)
+		return errors.Join(snapErr, logErr)
 	})
 	return snapRaw, logRaw, err
 }
@@ -84,20 +85,21 @@ func (b *backingWorkspace) workingRecords() ([]byte, []byte, error) {
 func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) (ResumeReport, error) {
 	var report ResumeReport
 	var applied uint64
+	var broken error
 	if snapRaw != nil {
 		var snap workingSnapshot
 		if err := json.Unmarshal(snapRaw, &snap); err != nil {
-			return report, err
+			broken = err
+		} else if snap.Format != workingStateFormat {
+			broken = fmt.Errorf("snapshot format %d", snap.Format)
+		} else {
+			touched.add(snap.Paths, snap.Nodes)
+			c.state.applyAlloc(snap.Alloc)
+			c.state.applyPaths(snap.Paths, c.backing.baseDir)
+			c.state.applyNodes(snap.Nodes)
+			c.state.journal = append(c.state.journal, snap.Ops...)
+			applied, report.FromSnapshot = snap.Seq, true
 		}
-		if snap.Format != workingStateFormat {
-			return report, fmt.Errorf("snapshot format %d", snap.Format)
-		}
-		touched.add(snap.Paths, snap.Nodes)
-		c.state.applyAlloc(snap.Alloc)
-		c.state.applyPaths(snap.Paths, c.backing.baseDir)
-		c.state.applyNodes(snap.Nodes)
-		c.state.journal = append(c.state.journal, snap.Ops...)
-		applied, report.FromSnapshot = snap.Seq, true
 	}
 	valid, tail := int64(0), logRaw
 	for len(tail) > 0 {
@@ -111,10 +113,14 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 		if rec.Format != workingStateFormat {
 			return report, fmt.Errorf("record format %d", rec.Format)
 		}
-		switch {
-		case rec.Seq <= applied:
-		case rec.Seq == applied+1:
+		// After a gap the remaining names are still useful to recovery.
+		// No state beyond it can be replayed.
+		if rec.Seq > applied {
 			touched.add(rec.Paths, rec.Nodes)
+		}
+		switch {
+		case broken != nil || rec.Seq <= applied:
+		case rec.Seq == applied+1:
 			c.state.applyAlloc(rec.Alloc)
 			c.state.applyPaths(rec.Paths, c.backing.baseDir)
 			c.state.applyNodes(rec.Nodes)
@@ -122,10 +128,13 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 			applied = rec.Seq
 			report.Records++
 		default:
-			return report, fmt.Errorf("log skips from record %d to %d", applied, rec.Seq)
+			broken = fmt.Errorf("log skips from record %d to %d", applied, rec.Seq)
 		}
 		valid += int64(n)
 		tail = tail[n:]
+	}
+	if broken != nil {
+		return report, broken
 	}
 	report.TruncatedBytes = int64(len(logRaw)) - valid
 	c.wal.seq, c.wal.size, c.wal.snapshotN = applied, valid, int64(len(snapRaw))

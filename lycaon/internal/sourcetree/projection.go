@@ -15,7 +15,6 @@ import (
 type Row struct {
 	Address            Address
 	Name, Kind         string
-	Error              string
 	Depth              int
 	Expanded           bool
 	Symlink            bool
@@ -211,7 +210,7 @@ func (p *Projection) Select(ctx context.Context, rank int64) (Row, error) {
 			return Row{}, pagedview.ErrRange
 		}
 		rank--
-		ancillary, message, err := p.ancillary(ctx, row.Address.Path)
+		ancillary, err := p.ancillary(ctx, row.Address.Path)
 		if err != nil {
 			return Row{}, err
 		}
@@ -220,7 +219,6 @@ func (p *Projection) Select(ctx context.Context, rank int64) (Row, error) {
 				row.Depth++
 				row.Expanded = false
 				row.Kind = ancillary
-				row.Error = message
 				return row, nil
 			}
 			rank--

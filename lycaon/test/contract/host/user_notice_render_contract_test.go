@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
@@ -48,7 +47,7 @@ func TestUserNoticeContextSchemaDocumented(t *testing.T) {
 
 	var violations []string
 	for code, entry := range cfg.UserNotices {
-		keys := contextSchemaKeys(entry)
+		keys := entry.ContextSchema.Facts()
 		if len(keys) == 0 {
 			continue
 		}
@@ -241,33 +240,5 @@ func scenarioVarSetsForEntry(entry usernotice.Entry) []scenarioVarSet {
 	for _, sc := range entry.Scenarios {
 		out = append(out, scenarioVarSet{id: sc.ID, vars: sc.Vars})
 	}
-	return out
-}
-
-// contextSchemaKeys returns every documented context key. Required keys count
-// too: a discriminator is required, and an unsupplied discriminator would leave
-// the notice with no resolvable tier.
-func contextSchemaKeys(entry usernotice.Entry) []string {
-	if entry.ContextSchema == nil {
-		return nil
-	}
-	var out []string
-	for _, group := range []string{"required", "optional"} {
-		raw, ok := entry.ContextSchema[group]
-		if !ok {
-			continue
-		}
-		list, ok := raw.([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range list {
-			s, ok := item.(string)
-			if ok && strings.TrimSpace(s) != "" {
-				out = append(out, s)
-			}
-		}
-	}
-	sort.Strings(out)
 	return out
 }

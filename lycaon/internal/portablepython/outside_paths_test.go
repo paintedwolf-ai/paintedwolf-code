@@ -22,6 +22,8 @@ func (s fixedTokenScreener) ScreenText(in string) (string, int) {
 	return strings.ReplaceAll(in, s.token, "[REDACTED]"), 1
 }
 
+func (fixedTokenScreener) ScreenableEnd(_ string, end int) int { return end }
+
 func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 	t.Parallel()
 
@@ -48,7 +50,7 @@ func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 		},
 	}
 
-	svc.finalizeResponse(context.Background(), settledRun{req: ToolRequest{SessionID: "sess-1"}}, resp, svc.clock.Now())
+	svc.finalizeResponse(context.Background(), ToolRequest{SessionID: "sess-1"}, resp, svc.clock.Now(), nil, nil)
 
 	if resp.OutsidePaths.Empty() {
 		t.Fatal("expected outside paths to be preserved")
@@ -88,7 +90,7 @@ func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 			},
 		},
 	}
-	svc.finalizeResponse(context.Background(), settledRun{req: ToolRequest{SessionID: "sess-1"}}, resp2, svc.clock.Now())
+	svc.finalizeResponse(context.Background(), ToolRequest{SessionID: "sess-1"}, resp2, svc.clock.Now(), nil, nil)
 	if strings.Contains(resp2.OutsidePaths.Samples[0].Path, secret[:12]) || strings.Contains(resp2.OutsidePaths.Samples[0].Path, secret[12:]) {
 		t.Fatalf("secret fragment survived screening: %q", resp2.OutsidePaths.Samples[0].Path)
 	}

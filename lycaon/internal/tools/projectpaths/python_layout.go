@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -64,9 +65,47 @@ type PythonLayout struct {
 // BuildPythonLayout constructs the caller's immutable Python invocation layout
 // from attached/draft roots and session scratch/output areas.
 func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
-	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
-	raw := make([]PythonMountEntry, 0, len(tc.Source.Roots)+2)
+	var layout PythonLayout
+	entries := projectMounts(tc, readOnly)
+	if dir := strings.TrimSpace(tc.Host.SessionScratchDir); dir != "" {
+		scratch := sessionMount(PythonMountScratch, projectroot.VirtualScratchLabel, dir, readOnly)
+		entries = append(entries, scratch)
+		layout.SessionScratchDir = scratch.LogicalDir
+		layout.SharedTempDir = normalizeGuestPosix(filepath.ToSlash(enginepaths.ProgramTempUnder(filepath.Clean(dir))))
+	}
+	if dir := strings.TrimSpace(tc.Host.SessionOutputDir); dir != "" {
+		output := sessionMount(PythonMountOutput, projectroot.VirtualOutputLabel, dir, true)
+		entries = append(entries, output)
+		layout.SessionOutputDir = output.LogicalDir
+	}
+	for i := range entries {
+		if pythonruntime.IsReservedGuestPath(entries[i].LogicalDir) {
+			entries[i].Usable, entries[i].BlockedReason = false, PythonMountBlockedReserved
+		}
+	}
+	repeated, blocked := settleSharedPaths(entries)
+	layout.Entries, layout.BlockedPaths = entries, blocked
 
+	for i, entry := range entries {
+		if entry.Active && !entry.Usable {
+			layout.DefaultBlockedReason = entry.BlockedReason
+		}
+		if !entry.Usable || repeated[i] {
+			continue
+		}
+		layout.Usable = append(layout.Usable, entry)
+		if entry.LogicalDir == "/" {
+			layout.HasSlashMount = true
+		}
+	}
+	layout.DefaultEntry = layout.startFolder(hasProjectFolder(tc))
+	return layout
+}
+
+// projectMounts are the caller's own folders of the attached and draft roots.
+func projectMounts(tc tools.ToolContext, readOnly bool) []PythonMountEntry {
+	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
+	entries := make([]PythonMountEntry, 0, len(tc.Source.Roots)+2)
 	for _, root := range tc.Source.Roots {
 		if root.Outside || root.Path == "" || root.ID == "" {
 			continue
@@ -83,150 +122,94 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 		if label == "" {
 			label = root.ID
 		}
-		logical := normalizeGuestPosix(filepath.ToSlash(filepath.Clean(dir)))
-		physical := canonicalMountDir(dir)
-		entry := PythonMountEntry{
+		entries = append(entries, PythonMountEntry{
 			Kind:        PythonMountProject,
 			RootID:      root.ID,
 			Label:       label,
 			Variable:    root.Variable,
 			Branch:      branch.String(),
-			LogicalDir:  logical,
-			PhysicalDir: physical,
+			LogicalDir:  normalizeGuestPosix(filepath.ToSlash(filepath.Clean(dir))),
+			PhysicalDir: canonicalMountDir(dir),
 			ReadOnly:    readOnly,
 			Active:      root.ID == active.ID,
 			Usable:      true,
-		}
-		if pythonruntime.IsReservedGuestPath(logical) {
-			entry.Usable = false
-			entry.BlockedReason = PythonMountBlockedReserved
-		}
-		raw = append(raw, entry)
+		})
 	}
+	return entries
+}
 
-	var scratchDir, outputDir, sharedTempDir string
-	if s := strings.TrimSpace(tc.Host.SessionScratchDir); s != "" {
-		clean := filepath.Clean(s)
-		scratchDir = normalizeGuestPosix(filepath.ToSlash(clean))
-		sharedTempDir = normalizeGuestPosix(filepath.ToSlash(enginepaths.ProgramTempUnder(clean)))
-		entry := PythonMountEntry{
-			Kind:        PythonMountScratch,
-			RootID:      projectroot.VirtualScratchLabel,
-			Label:       projectroot.VirtualScratchLabel,
-			Variable:    projectroot.VirtualScratchLabel,
-			LogicalDir:  scratchDir,
-			PhysicalDir: canonicalMountDir(clean),
-			ReadOnly:    readOnly,
-			Usable:      true,
-		}
-		if pythonruntime.IsReservedGuestPath(scratchDir) {
-			entry.Usable = false
-			entry.BlockedReason = PythonMountBlockedReserved
-		}
-		raw = append(raw, entry)
+// sessionMount is a folder of the session itself, which one name identifies.
+func sessionMount(kind PythonMountKind, name, dir string, readOnly bool) PythonMountEntry {
+	return PythonMountEntry{
+		Kind:        kind,
+		RootID:      name,
+		Label:       name,
+		Variable:    name,
+		LogicalDir:  normalizeGuestPosix(filepath.ToSlash(filepath.Clean(dir))),
+		PhysicalDir: canonicalMountDir(dir),
+		ReadOnly:    readOnly,
+		Usable:      true,
 	}
-	if o := strings.TrimSpace(tc.Host.SessionOutputDir); o != "" {
-		clean := filepath.Clean(o)
-		outputDir = normalizeGuestPosix(filepath.ToSlash(clean))
-		entry := PythonMountEntry{
-			Kind:        PythonMountOutput,
-			RootID:      projectroot.VirtualOutputLabel,
-			Label:       projectroot.VirtualOutputLabel,
-			Variable:    projectroot.VirtualOutputLabel,
-			LogicalDir:  outputDir,
-			PhysicalDir: canonicalMountDir(clean),
-			ReadOnly:    true,
-			Usable:      true,
-		}
-		if pythonruntime.IsReservedGuestPath(outputDir) {
-			entry.Usable = false
-			entry.BlockedReason = PythonMountBlockedReserved
-		}
-		raw = append(raw, entry)
-	}
+}
 
-	// Detect same-path collisions: coalesce only when root, branch, backing
-	// identity, and authority agree; otherwise mark all conflicting entries
-	// ambiguous and block that guest spelling.
-	byPath := make(map[string][]int, len(raw))
-	for i, e := range raw {
-		if e.LogicalDir == "" {
-			continue
+// settleSharedPaths settles the entries that have the same guest path. Entries
+// that agree in root, branch, backing folder and authority are one mount: the
+// first stands for it, and the others are repeated. Otherwise none of them is
+// usable and the path is blocked.
+func settleSharedPaths(entries []PythonMountEntry) (repeated map[int]bool, blocked []string) {
+	byPath := make(map[string][]int, len(entries))
+	for i, entry := range entries {
+		if entry.LogicalDir != "" {
+			byPath[entry.LogicalDir] = append(byPath[entry.LogicalDir], i)
 		}
-		byPath[e.LogicalDir] = append(byPath[e.LogicalDir], i)
 	}
-	blockedSet := make(map[string]struct{})
-	coalesced := make(map[int]bool)
-	for guestPath, idxs := range byPath {
-		if len(idxs) <= 1 {
-			continue
-		}
-		first := raw[idxs[0]]
-		conflict := false
-		for _, idx := range idxs[1:] {
-			other := raw[idx]
-			if !sameMountIdentity(first, other) {
-				conflict = true
-				break
-			}
-		}
-		if conflict {
-			blockedSet[guestPath] = struct{}{}
-			for _, idx := range idxs {
-				raw[idx].Usable = false
-				if raw[idx].BlockedReason == PythonMountBlockedNone {
-					raw[idx].BlockedReason = PythonMountBlockedAmbiguous
+	repeated = make(map[int]bool)
+	for guestPath, sharing := range byPath {
+		first, others := &entries[sharing[0]], sharing[1:]
+		if slices.ContainsFunc(others, func(i int) bool { return !sameMountIdentity(*first, entries[i]) }) {
+			blocked = append(blocked, guestPath)
+			for _, i := range sharing {
+				entries[i].Usable = false
+				if entries[i].BlockedReason == PythonMountBlockedNone {
+					entries[i].BlockedReason = PythonMountBlockedAmbiguous
 				}
 			}
-		} else {
-			for _, idx := range idxs[1:] {
-				if raw[idx].Active {
-					raw[idxs[0]].Active = true
-				}
-				coalesced[idx] = true
-			}
-		}
-	}
-
-	layout := PythonLayout{
-		Entries:           raw,
-		SessionScratchDir: scratchDir,
-		SessionOutputDir:  outputDir,
-		SharedTempDir:     sharedTempDir,
-	}
-	for p := range blockedSet {
-		layout.BlockedPaths = append(layout.BlockedPaths, p)
-	}
-	sort.Strings(layout.BlockedPaths)
-
-	for i := range raw {
-		e := raw[i]
-		if e.Active && !e.Usable {
-			layout.DefaultBlockedReason = e.BlockedReason
-		}
-		if !e.Usable || coalesced[i] {
 			continue
 		}
-		layout.Usable = append(layout.Usable, e)
-		if e.LogicalDir == "/" {
-			layout.HasSlashMount = true
+		for _, i := range others {
+			first.Active = first.Active || entries[i].Active
+			repeated[i] = true
 		}
 	}
-	for i := range layout.Usable {
-		if layout.Usable[i].Active {
-			layout.DefaultEntry = &layout.Usable[i]
-			break
-		}
+	sort.Strings(blocked)
+	return repeated, blocked
+}
+
+// startFolder is the usable folder in which Python starts: the active one, or
+// the first project folder when none is active. An active folder that is
+// blocked has no replacement. Without a project folder it is session scratch.
+func (l PythonLayout) startFolder(hasProject bool) *PythonMountEntry {
+	if i := slices.IndexFunc(l.Usable, func(e PythonMountEntry) bool { return e.Active }); i >= 0 {
+		return &l.Usable[i]
 	}
-	if layout.DefaultEntry == nil && layout.DefaultBlockedReason == PythonMountBlockedNone {
-		for i := range layout.Usable {
-			if layout.Usable[i].Kind == PythonMountProject {
-				layout.DefaultEntry = &layout.Usable[i]
-				break
-			}
-		}
+	if l.DefaultBlockedReason != PythonMountBlockedNone {
+		return nil
 	}
-	return layout
+	kind := PythonMountProject
+	if !hasProject {
+		kind = PythonMountScratch
+	}
+	if i := slices.IndexFunc(l.Usable, func(e PythonMountEntry) bool { return e.Kind == kind }); i >= 0 {
+		return &l.Usable[i]
+	}
+	return nil
+}
+
+// hasProjectFolder reports whether the session has a project folder. Without
+// one, Python starts in the session scratch folder. A project folder that
+// cannot be used is never replaced by it.
+func hasProjectFolder(tc tools.ToolContext) bool {
+	return slices.ContainsFunc(tc.Source.Roots, func(root projectroot.RootRef) bool { return !root.Outside })
 }
 
 // FolderEnv returns the direct Python folder environment bindings: every usable

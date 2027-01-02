@@ -152,6 +152,45 @@ func TestTaskRootRefsUsesBranchSnapshotAfterProjectRename(t *testing.T) {
 	}
 }
 
+type failProjectStore struct{ t *testing.T }
+
+func (p failProjectStore) Get(context.Context, string) (*project.Project, error) {
+	p.t.Fatalf("TaskRootRefs must not read registered project folders for a chat job")
+	return nil, nil
+}
+
+func TestTaskRootRefsNeverReadsProjectStoreForChatJob(t *testing.T) {
+	t.Run("uses recorded workspace roots", func(t *testing.T) {
+		task := &api.WorkerTask{
+			ProjectID:       "proj-1",
+			ParentSessionID: "chat-1",
+			WorkspaceRootID: "r1",
+			WorkspacePath:   "/wt/repo",
+			WorkspaceRoots: []api.WorkerJobRoot{
+				{ID: "r1", Label: "repo", Path: "/wt/repo", IsPrimary: true},
+				{ID: "r2", Label: "extra", Path: "/other/extra"},
+			},
+		}
+		refs := worker.TaskRootRefs(t.Context(), task, failProjectStore{t: t})
+		if len(refs) != 2 || refs[0].Path != "/wt/repo" || refs[1].Path != "/other/extra" {
+			t.Fatalf("TaskRootRefs = %+v, want recorded chat roots", refs)
+		}
+	})
+
+	t.Run("falls back to task workspace path without reading project store", func(t *testing.T) {
+		task := &api.WorkerTask{
+			ProjectID:       "proj-1",
+			ParentSessionID: "chat-1",
+			WorkspaceRootID: "r1",
+			WorkspacePath:   "/wt/repo",
+		}
+		refs := worker.TaskRootRefs(t.Context(), task, failProjectStore{t: t})
+		if len(refs) != 1 || refs[0].Path != "/wt/repo" || refs[0].ID != "r1" {
+			t.Fatalf("TaskRootRefs = %+v, want single task path", refs)
+		}
+	})
+}
+
 func TestPromoteOverlayDoesNotInferSatisfiedEditsFromLinePresence(t *testing.T) {
 	for _, tc := range []struct {
 		name, base, primary, branch string
@@ -169,7 +208,7 @@ func TestPromoteOverlayDoesNotInferSatisfiedEditsFromLinePresence(t *testing.T) 
 			testutil.FailErr(t, "change worker", os.WriteFile(filepath.Join(branch, path), []byte(tc.branch), 0o644))
 			task := &api.WorkerTask{
 				ID: "content-identity", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-				WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
+				WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline),
 				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{path}},
 			}
@@ -201,13 +240,12 @@ func TestAssessPromoteSafeWithPrimaryContentBaselineDespiteOverlayMtime(t *testi
 
 	raw := primaryBaseline
 	task := &api.WorkerTask{
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branchRoot),
-		WorkspaceBaselinePath: raw,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: dir,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, branchRoot, raw),
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
-	assessment, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, []string{"f.go"})
+	assessment, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess"}, task, []string{"f.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(assessment.CleanPaths) != 1 || assessment.CleanPaths[0] != "f.go" {
 		t.Fatalf("expected safe merge with content baseline: %+v", assessment)
@@ -230,19 +268,18 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 	}))
 
 	task := &api.WorkerTask{
-		ID:                    "job-delete",
-		ParentSessionID:       "sess-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branchRoot),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
-		WorkspaceBaselinePath: raw,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-delete",
+		ParentSessionID: "sess-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branchRoot, raw),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"main.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess-1"}, task, []string{"main.go"})
 	testutil.FailErr(t, "assess deletion", err)
 	if len(got.DeletedPaths) != 1 || got.DeletedPaths[0] != "main.go" {
 		t.Fatalf("DeletedPaths=%v want [main.go]", got.DeletedPaths)

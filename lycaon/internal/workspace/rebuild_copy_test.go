@@ -63,7 +63,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			b, _, err := mgr.CreateWorkerBranch(ctx, roots, "a", "recover-copy")
 			testutil.FailErr(t, "prepare", err)
 			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(b.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
-			cp, err := PublishBranchCheckpoint(ctx, mgr.stateRoot, b.Root)
+			cp, err := PublishBranchCheckpoint(ctx, mgr.placement.stateRoot, b.Root)
 			testutil.FailErr(t, "publish", err)
 			parent := ""
 			if n == 2 {
@@ -71,7 +71,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 				b, _, err = mgr.CreateStackedWorkerBranch(ctx, roots, "a", "recover-child", parent)
 				testutil.FailErr(t, "stack on published copy", err)
 				testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(b.Root, dir, "child.go"), []byte("package child\n"), 0o644))
-				cp, err = PublishBranchCheckpoint(ctx, mgr.stateRoot, b.Root)
+				cp, err = PublishBranchCheckpoint(ctx, mgr.placement.stateRoot, b.Root)
 				testutil.FailErr(t, "publish child", err)
 			}
 			preparePreviouslyEvictedCopy(t, mgr, b.Root)
@@ -93,7 +93,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 					t.Fatalf("interrupted child lost preparation: %+v %v", meta, err)
 				}
 				// A failed replacement must leave the published branch rebuildable.
-				lock, err := acquireWorkspaceProvisionLock(ctx, mgr.stateRoot, b.Root)
+				lock, err := acquireWorkspaceProvisionLock(ctx, mgr.placement.stateRoot, b.Root)
 				testutil.FailErr(t, "lock evicted branch", err)
 				before, err := readProjectMeta(lock.project, b.ID)
 				testutil.FailErr(t, "read evicted record", err)
@@ -147,7 +147,7 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
-			root := filepath.Join(mgr.branchRoot, "project", "job")
+			root := filepath.Join(mgr.placement.branchRoot, "project", "job")
 			dir := enginepaths.MetaDirForBranchRoot(root)
 			meta := JobMeta{Roots: []JobMetaRoot{{ID: "a", Path: materializedSource(t), Label: "primary", IsPrimary: true}}, Settled: true}
 			testutil.FailErr(t, "seed settled branch", WriteJobMeta(dir, meta))
@@ -191,7 +191,7 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 				}
 				return
 			}
-			if !retried || err != nil || !BranchTreePresent(root) {
+			if present, readErr := BranchTreePresent(root); readErr != nil || !retried || err != nil || !present {
 				t.Fatalf("copy retry=%v err=%v", retried, err)
 			}
 		})
@@ -218,13 +218,13 @@ func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
 				base, _, err := m.CreateWorkerBranch(ctx, roots, "a", "base")
 				testutil.FailErr(t, "create parent", err)
 				testutil.FailErr(t, "edit parent", os.WriteFile(filepath.Join(base.Root, first, "main.go"), []byte("parent\n"), 0o644))
-				parent, err := PublishBranchCheckpoint(ctx, m.stateRoot, base.Root)
+				parent, err := PublishBranchCheckpoint(ctx, m.placement.stateRoot, base.Root)
 				testutil.FailErr(t, "publish parent", err)
 				child, layout, err := m.CreateStackedWorkerBranch(ctx, roots, "a", "child", parent)
 				testutil.FailErr(t, "create child", err)
 				root := child.Root
 				testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(root, second, "child.go"), []byte("child\n"), 0o644))
-				cp, err := PublishBranchCheckpoint(ctx, m.stateRoot, root)
+				cp, err := PublishBranchCheckpoint(ctx, m.placement.stateRoot, root)
 				testutil.FailErr(t, "publish child", err)
 				preparePreviouslyEvictedCopy(t, m, root)
 				testutil.FailErr(t, "finish interrupted eviction", m.EvictWorkerBranch(ctx, root, nil))
@@ -306,7 +306,7 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 		}
 		return
 	}
-	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, b.Root)
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.placement.stateRoot, b.Root)
 	testutil.FailErr(t, "provision lock", err)
 	defer lock.close()
 	testutil.FailErr(t, "start replacement", os.Mkdir(b.Root, 0o750))
@@ -317,7 +317,7 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 	}
 	if point == "directory" || point == "foreign file" {
 		if stop == "error" {
-			err := removeEmptySkeleton(m.stateRoot, lock.project, verifiedTree{root: b.Root, identity: id}, nil, nil)
+			err := removeEmptySkeleton(m.placement.stateRoot, lock.project, verifiedTree{root: b.Root, identity: id}, nil, nil)
 			if (err == nil) != (point == "directory") {
 				t.Fatalf("empty rollback: %v", err)
 			}
@@ -341,15 +341,15 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 		}
 	}
 	if stop == "error" {
-		binding := &Binding{ID: b.ID, StateRoot: m.stateRoot, Root: b.Root, preparing: id}
+		binding := &Binding{ID: b.ID, StateRoot: m.placement.stateRoot, Root: b.Root, preparing: id}
 		if point == "record" {
-			dir, err := openBranchMeta(m.stateRoot, b.Root)
+			dir, err := openBranchMeta(m.placement.stateRoot, b.Root)
 			testutil.FailErr(t, "hold replaced record", err)
 			defer func() { _ = dir.Close() }()
 			testutil.FailErr(t, "settle after failed sync", binding.withdrawReplacement(ctx, lock.project, dir))
 			return
 		}
-		testutil.FailErr(t, "discard unpublished reconstruction", binding.discardFailedCopy(ctx, m.stateRoot, lock.project))
+		testutil.FailErr(t, "discard unpublished reconstruction", binding.discardFailedCopy(ctx, m.placement.stateRoot, lock.project))
 	}
 }
 
@@ -358,7 +358,7 @@ func TestRejectedFirstRecordAllowsSameWorkerToStart(t *testing.T) {
 	m := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
 	defer m.CloseRecovery()
 	root := m.jobRoot(source, "new")
-	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, root)
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.placement.stateRoot, root)
 	testutil.FailErr(t, "reserve new branch", err)
 	meta := JobMeta{FormatVersion: -1, Roots: []JobMetaRoot{{ID: "a", Path: source, Label: "primary", IsPrimary: true}}}
 	_, err = m.createBranchSkeleton(ctx, lock.project, root, meta, newWorker)
@@ -368,7 +368,7 @@ func TestRejectedFirstRecordAllowsSameWorkerToStart(t *testing.T) {
 	}
 	b, err := m.CreateWorkerWorkspace(ctx, source, "new")
 	testutil.FailErr(t, "retry same worker", err)
-	if b.Root != root || !BranchTreePresent(root) {
+	if present, readErr := BranchTreePresent(root); readErr != nil || b.Root != root || !present {
 		t.Fatalf("worker restarted at %s, want complete tree at %s", b.Root, root)
 	}
 	testutil.FailErr(t, "finish retried worker", m.DestroyWorkerWorkspace(ctx, b))
@@ -416,7 +416,7 @@ func TestCommittedFirstRecordKeepsItsTreeForUnboundRecovery(t *testing.T) {
 	m := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
 	defer m.CloseRecovery()
 	root := m.jobRoot(source, "unbound")
-	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, root)
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.placement.stateRoot, root)
 	testutil.FailErr(t, "reserve", err)
 	testutil.FailErr(t, "create tree", os.Mkdir(root, 0o750))
 	id, err := fspath.EntryIdentity(root)
@@ -430,7 +430,7 @@ func TestCommittedFirstRecordKeepsItsTreeForUnboundRecovery(t *testing.T) {
 	meta.Preparing = id
 	testutil.FailErr(t, "commit first record", writeHeldMeta(dir, meta, firstRecord))
 	// A failed sync after rename enters cleanup with the record visible.
-	if err := removeEmptySkeleton(m.stateRoot, lock.project, verifiedTree{root: root, identity: id}, nil, dir); !errors.Is(err, ErrBranchRetained) {
+	if err := removeEmptySkeleton(m.placement.stateRoot, lock.project, verifiedTree{root: root, identity: id}, nil, dir); !errors.Is(err, ErrBranchRetained) {
 		t.Fatalf("withdrew a committed preparation: %v", err)
 	}
 	meta.Preparing = "replacement"

@@ -15,33 +15,11 @@ CREATE TABLE IF NOT EXISTS invocation_programs (
     status_code INTEGER CHECK (status_code BETWEEN 0 AND 255),
     stop_code TEXT NOT NULL DEFAULT '',
     detail_ref TEXT NOT NULL DEFAULT '',
-    progress_state TEXT NOT NULL DEFAULT 'unchanged' CHECK (progress_state IN ('unchanged','committed','rejected','unknown')),
-    progress_ref TEXT NOT NULL DEFAULT '',
     trace_events INTEGER NOT NULL DEFAULT 0 CHECK (trace_events >= 0),
     trace_bytes INTEGER NOT NULL DEFAULT 0 CHECK (trace_bytes >= 0),
     started_at TEXT NOT NULL,
     settled_at TEXT
 ) STRICT;
-
--- Envelope progress has no fabricated shell node or source span.
-CREATE TABLE IF NOT EXISTS invocation_program_progress (
-    execution_id TEXT PRIMARY KEY,
-    program_id TEXT NOT NULL UNIQUE REFERENCES invocation_programs(id) ON DELETE CASCADE,
-    actor_id TEXT NOT NULL,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    scope_json TEXT NOT NULL CHECK (json_valid(scope_json)),
-    arguments_representation TEXT NOT NULL CHECK (arguments_representation='operation_arguments_v1'),
-    arguments_digest TEXT NOT NULL,
-    arguments_ref TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('running','unchanged','committed','rejected','unknown')),
-    owner_invoked INTEGER NOT NULL DEFAULT 0 CHECK (owner_invoked IN (0,1)),
-    detail_ref TEXT NOT NULL DEFAULT '',
-    started_at TEXT NOT NULL,
-    settled_at TEXT
-) STRICT;
-CREATE INDEX IF NOT EXISTS idx_invocation_program_progress_session ON invocation_program_progress(session_id);
-CREATE INDEX IF NOT EXISTS idx_invocation_program_progress_root_session ON invocation_program_progress(root_session_id);
 
 CREATE TABLE IF NOT EXISTS invocation_program_sources (
     program_id TEXT NOT NULL REFERENCES invocation_programs(id) ON DELETE CASCADE,
@@ -132,6 +110,8 @@ CREATE TABLE IF NOT EXISTS invocation_program_executions (
     -- A native name launched as its installed program: the command and the
     -- unsupported form, counted so native coverage gaps stay visible.
     native_gap_json TEXT NOT NULL DEFAULT '' CHECK (native_gap_json = '' OR json_valid(native_gap_json)),
+    -- What each statement of a sqlite3 execution read and what was missing.
+    statements_json TEXT NOT NULL DEFAULT '' CHECK (statements_json = '' OR json_valid(statements_json)),
     CHECK (id != parent_execution_id),
     CHECK ((conflict_path = '') = (conflict_expected_revision = '') AND (conflict_path = '') = (conflict_observed_revision = '')),
     UNIQUE (program_id, id),
@@ -164,6 +144,9 @@ CREATE TABLE IF NOT EXISTS invocation_program_outputs (
     inline_digest TEXT NOT NULL DEFAULT '' CHECK (length(inline_digest) IN (0,64)),
     inline_body BLOB CHECK (inline_body IS NULL OR (stream='arguments' AND length(inline_body)<=16384 AND blob_json='{}' AND length(inline_digest)=64)),
     blob_id TEXT CHECK (blob_id IS NULL OR blob_id <> ''),
+    state TEXT NOT NULL DEFAULT 'present' CHECK (state IN ('present','released','releasing')),
+    retained_bytes INTEGER NOT NULL DEFAULT 0 CHECK (retained_bytes >= 0),
+    CHECK (state <> 'released' OR retained_bytes = 0),
     FOREIGN KEY (program_id, execution_id) REFERENCES invocation_program_executions(program_id, id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_invocation_program_outputs_program ON invocation_program_outputs(program_id, id);

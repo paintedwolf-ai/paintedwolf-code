@@ -79,6 +79,9 @@ var pathCreators = []uint32{
 	unix.SYS_LINKAT, unix.SYS_RENAMEAT, unix.SYS_RENAMEAT2, unix.SYS_UNLINKAT, unix.SYS_TRUNCATE,
 }
 
+// execSyscalls start a program from a file, which reads it.
+var execSyscalls = []uint32{unix.SYS_EXECVE, unix.SYS_EXECVEAT}
+
 // fastOpenSends are the send calls that could start a connection through
 // TCP Fast Open, by syscall number and the argument holding their flags.
 var fastOpenSends = []struct{ nr, flagsArg uint32 }{
@@ -90,8 +93,9 @@ func seccompArgLow(n uint32) uint32 { return seccompDataArg0 + 8*n }
 
 // seccompProgram mediates socket addresses and name creation, which the filter
 // cannot inspect. It refuses namespace escapes, unmediated socket families and
-// Fast Open. io_uring and clone3 receive ENOSYS so libraries use mediated calls.
-func seccompProgram() ([]bpf.RawInstruction, error) {
+// Fast Open. With reads, every open and every program start is mediated too.
+// io_uring and clone3 receive ENOSYS so libraries use mediated calls.
+func seccompProgram(reads bool) ([]bpf.RawInstruction, error) {
 	kill := uint32(unix.SECCOMP_RET_KILL_PROCESS)
 	insts := []bpf.Instruction{
 		bpf.LoadAbsolute{Off: seccompDataArch, Size: 4},
@@ -190,18 +194,33 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 			bpf.RetConstant{Val: notify},
 		)
 	}
+	// An open that changes nothing goes unmediated, or with reads only a handle
+	// that reads nothing until it is opened again.
+	unreadOpen := bpf.Instruction(bpf.Jump{Skip: 1})
+	if reads {
+		unreadOpen = bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: unix.O_PATH, SkipTrue: 1}
+	}
 	for _, open := range []struct{ nr, flagsArg uint32 }{{unix.SYS_OPENAT, 2}, {legacyOpen, 1}} {
 		if open.nr == 0 {
 			continue
 		}
 		insts = append(insts,
-			bpf.JumpIf{Cond: bpf.JumpEqual, Val: open.nr, SkipFalse: 5},
+			bpf.JumpIf{Cond: bpf.JumpEqual, Val: open.nr, SkipFalse: 6},
 			bpf.LoadAbsolute{Off: seccompArgLow(open.flagsArg), Size: 4},
-			bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: oTmpfileBit, SkipTrue: 2},
-			bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: openWriteFlags, SkipFalse: 1},
+			bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: oTmpfileBit, SkipTrue: 3},
+			bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: openWriteFlags, SkipTrue: 1},
+			unreadOpen,
 			bpf.RetConstant{Val: notify},
 			bpf.RetConstant{Val: unix.SECCOMP_RET_ALLOW},
 		)
+	}
+	if reads {
+		for _, nr := range execSyscalls {
+			insts = append(insts,
+				bpf.JumpIf{Cond: bpf.JumpEqual, Val: nr, SkipFalse: 1},
+				bpf.RetConstant{Val: notify},
+			)
+		}
 	}
 	m := len(notifiedSyscalls)
 	for i, nr := range notifiedSyscalls {
@@ -242,8 +261,8 @@ const socketTypeMask = 0xf
 // runtime's preemption would otherwise restart a call already performed, and a
 // second unlink answers that the name is missing. The flag needs Linux 5.19,
 // below the oldest kernel LandlockABIFloor admits.
-func applySeccomp() (int, error) {
-	raw, err := seccompProgram()
+func applySeccomp(reads bool) (int, error) {
+	raw, err := seccompProgram(reads)
 	if err != nil {
 		return -1, fmt.Errorf("seccomp assemble: %w", err)
 	}

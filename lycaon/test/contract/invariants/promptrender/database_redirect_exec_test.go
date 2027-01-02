@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -242,7 +243,7 @@ func (h *redirectExecHarness) invokeWithOfferCheck(t *testing.T, exec DatabaseRe
 	if exec.Role == "worker" {
 		tc.Identity.ParentSessionID = "coord-parent-" + h.fixture.Session
 	}
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, h.fixture.Recorder, testdbseed.DefaultProjectID, h.fixture.Session, "", callID, exec.Tool, parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
@@ -273,7 +274,7 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 			return fmt.Errorf("command %q exited %d (stop=%s): stderr=%q raw=%s", exec.Command, out.Status, out.StopCode, out.Stderr, raw)
 		}
 		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount+1 {
-			return fmt.Errorf("ls listed %q, want %s and %d visible databases", out.Stdout, workspace.RecordsName, exec.VisibleCount)
+			return fmt.Errorf("ls listed %q, want %s and %d visible databases", out.Stdout, recordrelations.RecordsName, exec.VisibleCount)
 		}
 	case "python":
 		var resp portablepython.ToolResponse
@@ -485,7 +486,7 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 		if e.Tool != toolreach.LoaderTool {
 			continue
 		}
-		for _, cand := range []string{"web_search", "fetch_url", "python", "task", "write"} {
+		for _, cand := range []string{"web_search", "fetch_url", "python", "write"} {
 			if !s.Auth.Plan.Deferred(cand) && !slices.Contains(s.Auth.Offered, cand) {
 				loaderCell, loaderSpec, missingNeed = e, s, cand
 				break

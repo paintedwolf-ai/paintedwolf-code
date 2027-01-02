@@ -10,6 +10,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Message reads one stored message, or store.ErrMessageNotFound.
+func (m *Service) Message(ctx context.Context, sessionID, messageID string) (api.Message, error) {
+	return m.transcriptStore.GetMessage(ctx, sessionID, messageID)
+}
+
 func (m *Service) GetMessages(ctx context.Context, id string) ([]api.Message, error) {
 	msgs, err := m.transcriptStore.GetMessages(ctx, id)
 	if err != nil {

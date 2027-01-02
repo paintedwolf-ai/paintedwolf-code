@@ -37,15 +37,15 @@ func (g batch7StubApprovalGate) Evaluate(
 func (g batch7StubApprovalGate) GrantOffers(
 	hitl.ProposedAction,
 	*hitl.ApprovalResult,
-) []hitl.ApprovalGrantOffer {
-	return nil
+) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch7StubApprovalGate) AbsorbedGrantOffers(
 	hitl.ProposedAction,
 	*hitl.ApprovalResult,
-) []hitl.ApprovalGrantOffer {
-	return nil
+) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch7StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
@@ -291,10 +291,9 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	if nonHuman == nil || nonHuman.Data["approval_refused_automatically"] != true || nonHuman.Data["path"] != sockPath {
 		t.Fatalf("combined policy refusal = %+v", nonHuman)
 	}
-	combined := executionPackage + ".reviewPreInvokeApprovals"
+	combined := rejectinventory.Source{Function: executionPackage + ".reviewPreInvokeApprovals", Target: executionPackage + ".reviewedAccessReject"}
 	witnesses.record(t, "combined invocation capability non-human refusal", err, policycode.SandboxApprovalUnavailable.String(),
-		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
-		rejectinventory.Source{Function: combined, Target: executionPackage + ".approvalRefusalReject"})
+		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes), combined)
 
 	execCombinedHuman := newBatch7Executor(t)
 	execCombinedHuman.Approvals.SetCheckpointManager(
@@ -312,8 +311,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("combined human refusal = %+v", human)
 	}
 	witnesses.record(t, "combined invocation capability human refusal", err, policycode.SandboxSocketPathDenied.String(),
-		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
-		rejectinventory.Source{Function: combined, Target: executionPackage + ".isolationCheckpointReject"})
+		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes), combined)
 
 	execPkgEgress := newBatch7Executor(t)
 	execPkgEgress.Approvals.SetCheckpointManager(

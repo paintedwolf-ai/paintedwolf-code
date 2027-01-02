@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -272,10 +273,7 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 
 	t.Run("contradicting_delivered_line_never_grounds", func(t *testing.T) {
 		t.Parallel()
-		obs, err := evidence.ConfirmNumberedWindow("internal/delivered.go", "1\tpackage delivered\n2\tfunc A() {}\n3\tfunc B() {}", "resp-1", "deliv-1")
-		testutil.FailErr(t, "ConfirmNumberedWindow", err)
-		rec := obs.Record()
-		rec.Handle = "read#1"
+		rec := evidencetest.NumberedDelivery(t, "read#1", "internal/delivered.go", 1, "package delivered", "func A() {}", "func B() {}")
 		ev := evidence.AssembleLedger([]evidence.Record{rec})
 		for _, outOfRange := range []int{4, 15, 90, 999} {
 			res := evidence.ResolveObservation(roots, ev, "read#1", evidence.Triple{
@@ -288,7 +286,7 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 		}
 	})
 
-	t.Run("disagreeing_records_require_ambiguous_and_identical_bytes_stay_grounded_r02_04", func(t *testing.T) {
+	t.Run("an_observed_line_is_grounded_on_its_last_reading_r02_04", func(t *testing.T) {
 		t.Parallel()
 		rng := rand.New(rand.NewPCG(20261127, 0x204))
 		for i := range 16 {
@@ -311,7 +309,7 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 				}
 			}
 
-			// Differing bytes on two satisfying records => MUST be VerdictAmbiguous.
+			// Differing bytes: both readings observed the line, and the last one stands.
 			evDiff := evidence.AssembleLedger([]evidence.Record{
 				mkRec("read#1", sameBody),
 				mkRec("read#2", diffBody),
@@ -321,8 +319,8 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 				{Path: path, Line: line, Excerpt: prefix},
 			} {
 				res := evidence.Resolve(roots, triple, evDiff, "")
-				if res.Verdict != evidence.VerdictAmbiguous || res.Verdict.Grounded() || res.Handle != "" {
-					t.Errorf("case %d differing bytes triple=%+v got %+v, want ambiguous with empty handle", i, triple, res)
+				if !res.Verdict.Grounded() || res.Handle != "read#2" {
+					t.Errorf("case %d differing bytes triple=%+v got %+v, want grounded on read#2", i, triple, res)
 				}
 			}
 
@@ -336,14 +334,14 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 				{Path: path, Line: line, Excerpt: prefix},
 			} {
 				res := evidence.Resolve(roots, triple, evSame, "")
-				if !res.Verdict.Grounded() || res.Verdict == evidence.VerdictAmbiguous {
+				if !res.Verdict.Grounded() {
 					t.Errorf("case %d identical bytes re-read triple=%+v got %+v, want grounded", i, triple, res)
 				}
 			}
 		}
 	})
 
-	t.Run("bound_requires_unique_satisfying_record_r02_06", func(t *testing.T) {
+	t.Run("bound_names_the_last_satisfying_record_r02_06", func(t *testing.T) {
 		t.Parallel()
 		rng := rand.New(rand.NewPCG(20261127, 0x206))
 		for i := range 12 {
@@ -379,14 +377,14 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 				t.Errorf("case %d exact hint got %+v, want matched on read#1", i, exact)
 			}
 
-			// Stale handle hint + two disagreeing records => VerdictAmbiguous, never VerdictBound.
+			// Stale handle hint + two records that hold the excerpt => bound on the last.
 			rec2 := rec1
 			rec2.Handle = "read#2"
 			rec2.Body = []string{fmt.Sprintf("%d\t\t%s // mutated", line, excerpt)}
-			evAmbig := evidence.AssembleLedger([]evidence.Record{rec1, rec2})
-			ambig := evidence.Resolve(roots, triple, evAmbig, "read#99")
-			if ambig.Verdict != evidence.VerdictAmbiguous || ambig.Verdict.Grounded() {
-				t.Errorf("case %d stale hint with two disagreeing records got %+v, want ambiguous", i, ambig)
+			evTwo := evidence.AssembleLedger([]evidence.Record{rec1, rec2})
+			last := evidence.Resolve(roots, triple, evTwo, "read#99")
+			if last.Verdict != evidence.VerdictBound || last.Handle != "read#2" {
+				t.Errorf("case %d stale hint with two satisfying records got %+v, want bound on read#2", i, last)
 			}
 		}
 	})

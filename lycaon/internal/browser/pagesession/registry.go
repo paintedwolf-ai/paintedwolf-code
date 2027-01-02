@@ -49,7 +49,6 @@ type Entry struct {
 	ID             string
 	SessionID      string
 	Held           *browser.HeldPage
-	TargetURL      string
 	OpenedAt       time.Time
 	LastUsed       time.Time
 }
@@ -147,7 +146,7 @@ func (r *Registry) Open(ctx context.Context, sessionID string, held *browser.Hel
 	id := uuid.NewString()
 	e := &Entry{
 		ID: id, SessionID: sessionID, Held: held,
-		TargetURL: held.TargetURL, OpenedAt: now, LastUsed: now,
+		OpenedAt: now, LastUsed: now,
 	}
 	pages[id] = e
 	return e, nil
@@ -269,10 +268,10 @@ func (r *Registry) TargetURL(sessionID, pageID string) string {
 	if e == nil {
 		return ""
 	}
-	return e.TargetURL
+	return e.Held.CurrentURL()
 }
 
-// FindByTarget returns the oldest live page already showing target.
+// FindByTarget matches the address Reload will request, regardless of redirects.
 func (r *Registry) FindByTarget(sessionID string, target browser.PageTarget) (string, bool) {
 	if r == nil {
 		return "", false
@@ -288,7 +287,10 @@ func (r *Registry) FindByTarget(sessionID string, target browser.PageTarget) (st
 		oldest  time.Time
 	)
 	for id, e := range r.sessions[strings.TrimSpace(sessionID)] {
-		if e == nil || e.TargetURL != want || e.Held == nil || e.Held.RootDir != target.RootDir {
+		if e == nil || e.Held == nil || e.Held.RootDir != target.RootDir {
+			continue
+		}
+		if e.Held.TargetURL != want {
 			continue
 		}
 		if foundID == "" || e.OpenedAt.Before(oldest) {

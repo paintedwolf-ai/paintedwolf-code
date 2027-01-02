@@ -3,38 +3,62 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// SetChildSessionID records the child session for transcript drill-down.
+// SetChildSessionID records the child session for transcript drill-down and
+// binds its task start watermark in the same committing transaction.
 func (s *SQLStore) SetChildSessionID(ctx context.Context, jobID, childSessionID string) error {
 	jobID = strings.TrimSpace(jobID)
 	childSessionID = strings.TrimSpace(childSessionID)
 	if jobID == "" || childSessionID == "" {
 		return fmt.Errorf("job_id and child_session_id required")
 	}
-	return s.mutateInTx(ctx, jobID, func(q *db.Queries) error {
-		if err := q.SetWorkerJobChildSession(ctx, db.SetWorkerJobChildSessionParams{
-			ChildSessionID: db.NullString(childSessionID),
-			ID:             jobID,
-		}); err != nil {
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		if err := bindChatTx(ctx, tx, q, jobID, childSessionID); err != nil {
 			return err
 		}
-		_, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
-			ChildSessionID: db.NullString(childSessionID), UpdatedAt: timelayout.Format(time.Now().UTC()), JobID: jobID,
-		})
-		return err
+		return s.emitJobTx(ctx, tx, jobID)
 	})
 }
+
+func bindChatTx(ctx context.Context, tx *sql.Tx, q *db.Queries, jobID, chatID string) error {
+	if err := q.SetWorkerJobChildSession(ctx, db.SetWorkerJobChildSessionParams{ChildSessionID: db.NullString(chatID), ID: jobID}); err != nil {
+		return err
+	}
+	if _, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
+		ChildSessionID: db.NullString(chatID), UpdatedAt: timelayout.Format(time.Now().UTC()), JobID: jobID,
+	}); err != nil {
+		return err
+	}
+	return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", jobID)
+}
+
+// bindInterruptedChatTx gives a job that ends the chat that an interrupted start stored for it.
+func bindInterruptedChatTx(ctx context.Context, tx *sql.Tx, q *db.Queries, jobID string) error {
+	chatID := sessionstore.WorkerChatID(jobID)
+	unbound, err := q.JobHasUnboundChat(ctx, db.JobHasUnboundChatParams{JobID: jobID, ChatID: chatID})
+	if err != nil || unbound == 0 {
+		return err
+	}
+	return bindChatTx(ctx, tx, q, jobID, chatID)
+}
+
+// errRoundStartUnread leaves a round without its folder, so another attempt can
+// bind both.
+var errRoundStartUnread = errors.New("the state a worker round starts from could not be recorded")
 
 // SetWorkerWorkspace binds one branch snapshot and its exact baseline.
 func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baselinePath string) (bool, error) {
@@ -63,7 +87,7 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			}
 			id, err := workspace.RoundStart(ctx, stateRoot, root)
 			if err != nil {
-				return false, err
+				return false, fmt.Errorf("%w: %w", errRoundStartUnread, err)
 			}
 			start = sql.NullString{String: id, Valid: true}
 		} else if !db.IsNoRows(err) {
@@ -73,34 +97,53 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 		// A captured baseline already names the exact bytes at binding.
 		start.Valid = true
 	}
-	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
-		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start}); err != nil {
-			return 0, err
+	var won bool
+	err = s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start, PreparationRef: root}); err != nil {
+			return err
 		}
-		return q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
+		rows, err := q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
 			WorkspaceRelpath:    db.NullString(relpath),
 			WorkspaceBaselineID: db.NullString(baselineID),
 			ID:                  jobID,
 		})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return nil
+		}
+		won = true
+		if start.Valid && start.String != "" {
+			if err := s.saveWorkspaceChangesTx(ctx, tx, jobID, root); err != nil {
+				return err
+			}
+		}
+		return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
 	})
+	if err == nil && won {
+		s.notify()
+	}
+	return won, err
 }
 
 // PendingOverlay is a completed job whose overlay awaits promotion.
-type PendingOverlay struct {
+type LandableOverlay struct {
 	JobID string
 	// ParentSessionID is the session that dispatched the job.
 	ParentSessionID string
 }
 
-// ListPendingOverlays returns completed jobs whose overlays await promotion, oldest first.
-func (s *SQLStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, error) {
-	rows, err := s.queries.ListPendingOverlayWorkerJobs(ctx)
+// ListLandableOverlays returns finished write jobs whose overlays can still be
+// landed (including shelved results), oldest first.
+func (s *SQLStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {
+	rows, err := s.queries.ListLandableOverlayWorkerJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PendingOverlay, 0, len(rows))
+	out := make([]LandableOverlay, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, PendingOverlay{JobID: row.ID, ParentSessionID: strings.TrimSpace(row.ParentSessionID.String)})
+		out = append(out, LandableOverlay{JobID: row.ID, ParentSessionID: strings.TrimSpace(row.ParentSessionID.String)})
 	}
 	return out, nil
 }

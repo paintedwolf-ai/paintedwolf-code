@@ -75,20 +75,32 @@ func DocumentsFor(tctx tools.ToolContext, resolved projectpaths.Resolved) (tools
 // cannot authorize a filesystem write that would bypass an unknown draft.
 // The document is held to the file's access budget.
 func LoadText(ctx context.Context, tool string, access Access, tctx tools.ToolContext, resolved projectpaths.Resolved) (Text, error) {
-	return loadText(ctx, tool, access, tctx, resolved, OpenDocument)
-}
-
-// LoadPinnedDestination captures the editor revision before a launch can save it.
-func LoadPinnedDestination(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (Text, error) {
-	return loadText(ctx, "write", AccessMutate, tctx, resolved, OpenPinnedDocument)
-}
-
-func loadText(ctx context.Context, tool string, access Access, tctx tools.ToolContext, resolved projectpaths.Resolved, openDocument func(context.Context, tools.ToolContext, projectpaths.Resolved) (tools.EditorDocumentText, bool, error)) (Text, error) {
-	doc, open, err := openDocument(ctx, tctx, resolved)
+	doc, open, err := OpenDocument(ctx, tctx, resolved)
 	if err != nil {
 		return Text{}, err
 	}
+	return loadText(ctx, tool, access, tctx, resolved, doc, open)
+}
+
+// LoadPinnedDestination captures the editor revision before a launch can save
+// it, and for unsaved text the file its save writes.
+func LoadPinnedDestination(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (Text, []byte, error) {
+	file, open, err := openPinnedFile(ctx, tctx, resolved)
+	if err != nil {
+		return Text{}, nil, err
+	}
+	st, err := loadText(ctx, "write", AccessMutate, tctx, resolved, file.Document, open)
+	return st, file.Bytes, err
+}
+
+func loadText(ctx context.Context, tool string, access Access, tctx tools.ToolContext, resolved projectpaths.Resolved, doc tools.EditorDocumentText, open bool) (Text, error) {
 	if open {
+		// Unsaved text is read without opening the file it belongs to.
+		if access != AccessMutate {
+			if err := tctx.ReviewFileReads(ctx, resolved.Abs); err != nil {
+				return Text{}, err
+			}
+		}
 		if size := int64(len(doc.Text)); size > access.MaxBytes() {
 			return Text{}, access.SizeReject(tool, resolved.DisplayPath, size, access.MaxBytes())
 		}
@@ -99,7 +111,7 @@ func loadText(ctx context.Context, tool string, access Access, tctx tools.ToolCo
 		}
 		return st, nil
 	}
-	disk, stat, err := ReadTextDocumentWithStat(tool, access, resolved, tctx.Host.MaxToolSpillBytes)
+	disk, stat, err := ReadTextDocument(ctx, tool, access, tctx, resolved)
 	if err != nil {
 		return Text{}, err
 	}
@@ -165,46 +177,4 @@ func observeWorkerSourceRead(ctx context.Context, tctx tools.ToolContext, resolv
 		SHA256: sha, Size: size, ModTimeNS: st.Stat.ModTimeNS,
 		Ino: st.Stat.Ino, Dev: st.Stat.Dev, Complete: sha != "",
 	})
-}
-
-// DraftOverlay maps absolute paths to the unsaved text the person has
-// open for them, so a search over the tree reads what they see.
-type DraftOverlay map[string]string
-
-// DraftsFor loads the project's unsaved documents for one invocation.
-// Empty when the invocation is not reading the project tree.
-func DraftsFor(ctx context.Context, tctx tools.ToolContext) DraftOverlay {
-	documents, ok := tools.ProjectDocuments(tctx)
-	if !ok {
-		return nil
-	}
-	dirty, err := documents.DirtyDocuments(ctx, tctx.Identity.ProjectID, tctx.Source.ProjectSourceBranch)
-	if err != nil {
-		slog.WarnContext(ctx, "editor documents unavailable for search; searching files", "err", err)
-		return nil
-	}
-	if len(dirty) == 0 {
-		return nil
-	}
-	overlay := make(DraftOverlay, len(dirty))
-	for _, d := range dirty {
-		abs, root, err := projectroot.ResolveAbs(tctx.Source.Roots, d.RootID, d.Path)
-		if err != nil || root.ID != d.RootID {
-			continue
-		}
-		overlay[abs] = d.Text
-	}
-	return overlay
-}
-
-// lookup returns the unsaved text for an absolute path when the person has it open.
-func (o DraftOverlay) Lookup(abs string) ([]byte, bool) {
-	if len(o) == 0 {
-		return nil, false
-	}
-	text, ok := o[abs]
-	if !ok {
-		return nil, false
-	}
-	return []byte(text), true
 }

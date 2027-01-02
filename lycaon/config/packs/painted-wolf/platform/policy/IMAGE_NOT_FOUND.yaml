@@ -14,8 +14,8 @@ message: view_image found no file at the path
 what: '{{ tool }} found no file at {{ paintedwolf.path }}.'
 cause: The path resolved inside the read scope, but nothing exists there.
 why: An image is inspected from its bytes; a missing file has none.
-fix: Locate the image with an offered file search, then pass its exact path.
-instead: Branch on Code IMAGE_NOT_FOUND; correct the path
+fix: Find the image's exact path, then pass it.
+instead: Correct the path
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -11,13 +11,27 @@ import (
 type Kind int
 
 const (
-	// HeadMoved means a commit landed — committed history changed.
+	// HeadMoved means this checkout stands on another commit or branch, or may:
+	// its position could not be read. Other refs may have changed with it.
 	HeadMoved Kind = iota + 1
 	// WorktreeChanged means files changed in the working tree.
 	WorktreeChanged
 	// IndexChanged invalidates status without asserting a source or HEAD change.
 	IndexChanged
+	// RefsChanged means a tag, a remote branch or a branch of another checkout
+	// changed, as after a fetch, a push or a commit there. This checkout did not
+	// move.
+	RefsChanged
+
+	kindEnd
 )
+
+// Valid reports whether k is one of the kinds above.
+func (k Kind) Valid() bool { return k > 0 && k < kindEnd }
+
+// LeavesTree reports a change inside the repository that no file in the working
+// tree and no reader of HEAD can see.
+func (k Kind) LeavesTree() bool { return k == IndexChanged || k == RefsChanged }
 
 // ProducerCause is a bounded diagnostic enum identifying where a change signal originated.
 // It is strictly diagnostic and never authorizes skipping a required scan.
@@ -81,7 +95,7 @@ type Event struct {
 	// ProjectDir is the repo root (absolute) whose state changed.
 	ProjectDir string
 	Kind       Kind
-	// Paths are the changed paths for WorktreeChanged; empty for HeadMoved.
+	// Paths are the changed paths for WorktreeChanged; empty for the other kinds.
 	Paths []string
 	// Changes classifies WorktreeChanged paths from structured producer facts.
 	Changes []WorktreeChange

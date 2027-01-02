@@ -3,18 +3,20 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanexecution "github.com/lycaon/lycaon/internal/scan/execution"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,13 +53,19 @@ func (b *serveBuilder) wireWorkflows() error {
 }
 
 func (b *serveBuilder) wireWorkflowScanServices() error {
-	b.git.mgr = git.NewManager()
+	b.git.mgr = git.NewManagerAt(gitCommitRecords(b.storage.Directory))
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "git-commits", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		Run: func(ctx context.Context) error { b.git.mgr.SettleIndexLocks(ctx); return nil },
+	}); err != nil {
+		return err
+	}
 	b.git.status = git.NewStatusCache(b.git.mgr)
 	releaseGitStatus := b.git.status.RegisterRepochangeObserver()
-	b.startup.resources.Track("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
+	b.startup.resources.TrackInput("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
 	b.git.repoSets = git.NewRepoSetCache(git.DefaultStatusCacheTTL)
 	releaseRepoSets := b.git.repoSets.RegisterRepochangeObserver()
-	b.startup.resources.Track("git-repo-set-observer", 22, func(context.Context) error { releaseRepoSets(); return nil })
+	b.startup.resources.TrackInput("git-repo-set-observer", 22, func(context.Context) error { releaseRepoSets(); return nil })
 
 	snapshotStore := b.storage.SourceLedger.Snapshots
 
@@ -106,11 +114,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 			return nil
 		},
 		BindMovedFiles: func(ctx context.Context, completed api.CodeScan) error {
-			runs, lErr := b.workflows.Store.Runs.ListRunning(ctx)
-			if lErr != nil {
-				return lErr
-			}
-			return scanning.BindMovedFiles(ctx, b.scanning.Store, runs, completed)
+			return scanning.BindMovedFiles(ctx, b.scanning.Store, b.workflows.Store.Runs.ListRunning, completed)
 		},
 	})
 	if err != nil {
@@ -120,6 +124,14 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.workflows.Manager.Coverage.Inventory = workflowScanInventory{store: b.scanning.Store}
 	b.sessions.Manager.SetReportDocumentChecker(b.workflows.Manager.Reports)
 	b.sessions.Manager.Coordinator.Scans.Evidence = b.workflows.Manager.Coverage
+	b.sessions.Manager.Coordinator.Owed.Scan = b.scanning.Store.Reads.Get
+	b.sessions.Manager.Coordinator.Owed.CompareScan = func(ctx context.Context, scanID string) (*coordinatorcontrol.ScanComparison, error) {
+		return compareFinishedScan(ctx, b.scanning.Coordinator, scanID)
+	}
+	b.sessions.Manager.Coordinator.Owed.RunningScans = b.runningScans
+	b.sessions.Manager.Coordinator.Scans.OwedSessions = func(ctx context.Context, scanID string) ([]string, error) {
+		return owedresults.SessionsOwedScan(ctx, b.storage.Database, scanID)
+	}
 
 	b.events.BindWorkers(b.workerRuntime.Tasks)
 	b.workerRuntime.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: b.workflows.Manager.Policy, Tasks: b.workflows.Manager.Fanout})
@@ -140,12 +152,12 @@ func (b *serveBuilder) seedHostPowerWork() error {
 	for i := range openWorkers {
 		b.settings.Power.SetActive("worker:"+openWorkers[i].ID, true)
 	}
-	openScans, err := b.scanning.Store.Reads.ListOpen(b.startup.ctx)
+	openScans, err := b.scanning.Store.Reads.ListOpenIDs(b.startup.ctx)
 	if err != nil {
 		return fmt.Errorf("seed host power from scans: %w", err)
 	}
-	for i := range openScans {
-		b.settings.Power.SetActive("scan:"+openScans[i].ID, true)
+	for _, id := range openScans {
+		b.settings.Power.SetActive("scan:"+id, true)
 	}
 	return nil
 }
@@ -181,13 +193,15 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 
 	if b.settings.Service != nil && b.settings.Service.Review != nil {
 		contentApply := &toolhost.ContentApplyService{
-			Mgr:    b.sessions.Checkpoints,
-			Review: b.settings.Service.Review,
-			PhaseSrc: &workflow.PhaseContentReviewSource{
-				Runs: b.workflows.Manager.Policy,
-			},
+			Mgr:      b.sessions.Checkpoints,
+			Review:   b.settings.Service.Review,
+			Skips:    b.sessions.ReviewSkips,
+			Workflow: b.workflows.Manager.Policy,
 		}
 		b.execution.Host.Mutations.SetContentApply(contentApply)
+		if b.execution.Host.Executor != nil && b.execution.Host.Executor.Approvals != nil {
+			b.execution.Host.Executor.Approvals.SetContentReview(contentApply)
+		}
 	}
 	if b.execution.Host != nil && b.workflows.Manager != nil {
 		releaseBlueprintObserver := b.execution.Host.Mutations.SetBlueprintWriteObserver(b.workflows.Manager.Blueprints)
@@ -206,6 +220,9 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 	b.workflows.Manager.Verdicts.Evidence.EvidenceDigests = append(b.workflows.Manager.Verdicts.Evidence.EvidenceDigests, scan.WorkflowEvidenceDigest(b.scanning.Store.Reads))
 	return nil
 }
+
+// gitCommitRecords is the folder that names the commits being made.
+func gitCommitRecords(dataDir string) string { return filepath.Join(dataDir, "git-commits") }
 
 func forwardScanDelta(scans *coordinatorcontrol.Scans) func(context.Context, api.CodeScan, scanexecution.DeltaAttribution) {
 	return func(ctx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {

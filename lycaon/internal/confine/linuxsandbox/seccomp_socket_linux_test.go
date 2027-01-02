@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -41,10 +42,13 @@ func runFilteredChild(t *testing.T, env ...string) []byte {
 // fails closes it too, before the process ends.
 func filterOwnProcess(t *testing.T) (listener int, answered func()) {
 	t.Helper()
+	// The kernel takes a filter only from a thread that gave up new privileges.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		t.Fatalf("no new privileges: %v", err)
 	}
-	listener, err := applySeccomp()
+	listener, err := applySeccomp(false)
 	if err != nil {
 		t.Fatalf("apply production filter: %v", err)
 	}

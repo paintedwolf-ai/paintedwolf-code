@@ -4,7 +4,7 @@ import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { WorkersTab } from "./WorkersTab.tsx";
-import type { WorkerTask } from "../../api/types.ts";
+import type { BoardView, WorkerTask } from "../../api/types.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 
 const noop = () => {};
@@ -60,6 +60,24 @@ const failed: WorkerTask = {
 } as WorkerTask;
 
 describe("WorkersTab", () => {
+  it("shows damaged instructions on a live round and keeps cancellation available", () => {
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+    const board = {
+      workers: [{
+        worker_id: "record", latest_job_id: running.id, name: "fixer", state: "working",
+        agent_type: "implementer", reason: "instructions_unreadable", round: 2, unread_message_count: 0,
+      }],
+    } as BoardView;
+    render(() => (
+      <WorkersTab workers={[running]} board={board} selectedId={null} onSelect={onSelect} onCancel={onCancel} />
+    ));
+    fireEvent.click(screen.getByText(/history/i));
+    expect(onSelect).toHaveBeenCalledWith(running.id);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel implementer worker" }));
+    expect(onCancel).toHaveBeenCalledWith(running.id);
+  });
+
   it("shows the empty hint when there are no session workers", () => {
     render(() => (
       <WorkersTab workers={[]} selectedId={null} onSelect={noop} onCancel={noop} />
@@ -95,6 +113,15 @@ describe("WorkersTab", () => {
     expect(screen.getByTestId("workers-tab").textContent).toContain("sub-audit · started by audit");
     fireEvent.click(at(screen.getAllByRole("button", { pressed: false }), 0));
     expect(onSelect).toHaveBeenCalled();
+  });
+
+  it("marks a worker whose changes only its folder has, until they are saved", () => {
+    const [worker, setWorker] = createSignal<WorkerTask>({ ...failed, kept_workspace: "/data/workers/fixer.1" });
+    render(() => <WorkersTab workers={[worker()]} selectedId={null} onSelect={noop} onCancel={noop} />);
+    expect(screen.getByTestId("worker-kept-changes")).toBeTruthy();
+    setWorker({ ...failed, merge_status: "pending" });
+    flush();
+    expect(screen.queryByTestId("worker-kept-changes")).toBeNull();
   });
 
   it("shows pending child checkpoint status on the worker row", () => {

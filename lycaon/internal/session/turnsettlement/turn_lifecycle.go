@@ -3,6 +3,7 @@ package turnsettlement
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -16,11 +17,12 @@ import (
 const (
 	ReadFailureCode           = "COORDINATOR_STATE_READ_UNKNOWN"
 	ContinuationExhaustedCode = "COORDINATOR_CONTINUATION_EXHAUSTED"
+	WorkflowUnreadCode        = "WORKFLOW_STATE_UNREAD"
 )
 
 // NoticeCodes lists every settlement notice code.
 func NoticeCodes() []string {
-	return []string{ReadFailureCode, ContinuationExhaustedCode}
+	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode}
 }
 
 // SetNotices binds the copy of every settlement notice and refuses a catalog
@@ -54,6 +56,23 @@ func (m *Service) exhaustedSettlement() deferredTurnSettlement {
 		disposition:     api.SessionIdleDispositionCompleted,
 		closeoutBlocked: m.blockedNotice(ContinuationExhaustedCode),
 	}
+}
+
+// Hold settles a finished turn as held because its workflow could not be read.
+// The session goes idle with the notice and stays open to its next wake.
+func (m *Service) Hold(ctx context.Context, sessionID string) *promptresult.CloseoutBlocked {
+	blocked := m.blockedNotice(WorkflowUnreadCode)
+	stopping, err := m.gate.InProgress(ctx, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "read whether the chat of a held turn is stopping", "session_id", sessionID, "error", err)
+	}
+	if err != nil || !stopping {
+		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
+			disposition:     api.SessionIdleDispositionCompleted,
+			closeoutBlocked: blocked,
+		})
+	}
+	return blocked
 }
 
 type deferredTurnSettlement struct {
@@ -237,7 +256,14 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	// OnTurnComplete so wake/sleep admission observes the exact same
 	// disposition without reconstructing booleans.
 	eligibility := m.deferredTurnSettlement.peekEligibility(sessionID)
-	if m.gate.InProgress(hostCtx, sessionID) {
+	stopping, err := m.gate.InProgress(hostCtx, sessionID)
+	if err != nil {
+		slog.ErrorContext(hostCtx, "read whether the chat of a finished turn is stopping", "session_id", sessionID, "error", err)
+		m.deferredTurnSettlement.clearEligibility(sessionID)
+		m.deferredTurnSettlement.putEntry(sessionID, m.readFailureSettlement())
+		return nil
+	}
+	if stopping {
 		m.deferredTurnSettlement.remove(sessionID)
 		rt.CoordinatorLoop().Nudges.ClearPending(sessionID, api.WakeReasonTurnSettled)
 		rt.Kicks().ClearPending(sessionID)
@@ -359,26 +385,35 @@ func (m *Service) SettleBlocked(ctx context.Context, sessionID string, dispositi
 	if m == nil || m.store == nil {
 		return nil
 	}
-	if m.prompt != nil {
-		lock := m.prompt.Acquire(sessionID)
-		if !lock.TryLock() {
-			return nil
-		}
-		defer lock.Unlock()
-	}
-	if m.gate != nil && m.gate.InProgress(ctx, sessionID) {
+	entry := deferredTurnSettlement{disposition: disposition, closeoutBlocked: m.blockedNotice(code)}
+	lock := m.prompt.Acquire(sessionID)
+	if !lock.TryLock() {
 		return nil
 	}
-	if m.runtime != nil {
-		loop := m.runtime.CoordinatorLoop()
-		if loop.Admission.PromptExecutionActive(sessionID) || loop.Turns.Active(sessionID) {
-			return nil
-		}
+	waits, err := m.settleBlockedLocked(ctx, sessionID, entry)
+	lock.Unlock()
+	if waits {
+		return m.SettlePending(ctx, sessionID)
 	}
-	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{
-		disposition:     disposition,
-		closeoutBlocked: m.blockedNotice(code),
-	})
+	return err
+}
+
+// settleBlockedLocked leaves the settlement pending while it is not known
+// whether the chat is stopping.
+func (m *Service) settleBlockedLocked(ctx context.Context, sessionID string, entry deferredTurnSettlement) (waits bool, err error) {
+	loop := m.runtime.CoordinatorLoop()
+	if loop.Admission.PromptExecutionActive(sessionID) || loop.Turns.Active(sessionID) {
+		return false, nil
+	}
+	stopping, err := m.gate.InProgress(ctx, sessionID)
+	if err != nil {
+		m.deferredTurnSettlement.putEntry(sessionID, entry)
+		return true, err
+	}
+	if stopping {
+		return false, nil
+	}
+	return false, m.settleEntry(ctx, sessionID, entry)
 }
 
 func (m *Service) settleEntry(ctx context.Context, sessionID string, entry deferredTurnSettlement) error {
@@ -391,21 +426,21 @@ func (m *Service) settleEntry(ctx context.Context, sessionID string, entry defer
 			disposition = m.Disposition(true)
 		}
 	}
-	if err := m.store.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
+	if err := m.store.SetSessionIdle(ctx, sessionID, disposition); err != nil {
 		return fmt.Errorf("mark user turn idle: %w", err)
 	}
-	m.publishIdle(ctx, sessionID, disposition, entry.closeoutBlocked)
+	m.publishIdle(ctx, sessionID, entry.closeoutBlocked)
 	return nil
 }
 
-func (m *Service) publishIdle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, blocked *promptresult.CloseoutBlocked) {
+func (m *Service) publishIdle(ctx context.Context, sessionID string, blocked *promptresult.CloseoutBlocked) {
 	m.deferredTurnSettlement.remove(sessionID)
 	m.Clocks.SessionIdle(ctx, sessionID)
 	messageOverride := ""
 	if blocked != nil {
 		messageOverride = blocked.Notice
 	}
-	m.status.PublishIdleWithMessage(ctx, sessionID, disposition, messageOverride)
+	m.status.PublishIdleWithMessage(ctx, sessionID, messageOverride)
 	m.ReconcileSandbox(ctx, sessionID)
 }
 
@@ -417,6 +452,18 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 	// lock holder that is about to unlock cannot miss a quiescence notification.
 	m.deferredTurnSettlement.markRetry(sessionID)
 	return m.settlePendingLoop(ctx, sessionID)
+}
+
+// SettleAfterStop settles what waited because it was not known whether its own
+// chat was the one stopping.
+func (m *Service) SettleAfterStop(ctx context.Context) {
+	m.awaitingStopEnd.Range(func(key, _ any) bool {
+		sessionID := key.(string)
+		if err := m.SettlePending(ctx, sessionID); err != nil {
+			slog.ErrorContext(ctx, "settle a turn after a stop ended", "session_id", sessionID, "error", err)
+		}
+		return true
+	})
 }
 
 func (m *Service) settlePendingLoop(ctx context.Context, sessionID string) error {
@@ -431,7 +478,7 @@ func (m *Service) settlePendingLoop(ctx context.Context, sessionID string) error
 
 func (m *Service) settlePendingAfterUnlock(ctx context.Context, sessionID string, err error, keepChecking bool) error {
 	for {
-		if err != nil || !keepChecking || !m.deferredTurnSettlement.consumeRetry(sessionID) {
+		if !keepChecking || !m.deferredTurnSettlement.consumeRetry(sessionID) {
 			return err
 		}
 		lock := m.prompt.Acquire(sessionID)
@@ -445,7 +492,14 @@ func (m *Service) settlePendingAfterUnlock(ctx context.Context, sessionID string
 
 func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (err error, keepChecking bool) {
 	m.deferredTurnSettlement.consumeRetry(sessionID)
-	if m.gate.InProgress(ctx, sessionID) {
+	// Recorded before asking, so a stop that ends meanwhile settles this too.
+	m.awaitingStopEnd.Store(sessionID, struct{}{})
+	stopping, err := m.gate.InProgress(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("read whether the chat is stopping: %w", err), true
+	}
+	m.awaitingStopEnd.Delete(sessionID)
+	if stopping {
 		m.deferredTurnSettlement.remove(sessionID)
 		m.deferredWorkflowCompletions.Delete(sessionID)
 		return nil, false

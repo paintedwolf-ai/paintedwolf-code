@@ -85,7 +85,8 @@ async function expectLoadedPreview(card: Locator) {
   await expect(card.getByTestId("artifact-preview-unavailable")).toHaveCount(0);
 }
 
-async function expectToolResultResponse(
+// Injecting a question does not run a model turn. Resolution can precede delivery.
+async function expectResolvedAnswer(
   request: APIRequestContext,
   sessionId: string,
   phaseId: string,
@@ -113,7 +114,7 @@ async function expectToolResultResponse(
           body.present === true &&
           body.phase_id === phaseId &&
           body.response === response &&
-          body.source === "tool_result" &&
+          (body.source === "waiting" || body.source === "person_decision") &&
           (!responseType || body.response_type === responseType)
         );
       },
@@ -128,7 +129,7 @@ async function expectToolResultResponse(
  * choice, a visual compare, and a visual review.
  */
 webE2e(
-  "den:harness — ask_user dock answers resolve as tool results",
+  "den:harness — ask_user dock resolves answers",
   async ({ page, request }) => {
     test.setTimeout(180_000);
 
@@ -174,12 +175,12 @@ webE2e(
       if ((await activity.getAttribute("data-expanded")) === "false") {
         await activity.locator(":scope > .den-transcript-disclosure-header").click();
       }
-      // Append order keeps the marker after its ask_user chip.
+      // Append order keeps the marker after the row that asked.
       await expect
         .poll(async () =>
           page.evaluate((callId) => {
             const chip = document.querySelector(
-              `[data-tool="ask_user"][data-tool-call-id="${CSS.escape(callId)}"]`,
+              `[data-tool="command"][data-tool-call-id="${CSS.escape(callId)}"]`,
             );
             const marker = document.querySelector(
               '[data-testid="workflow-feedback-open-marker"]',
@@ -213,7 +214,7 @@ webE2e(
         "REST",
         { timeout: 15_000 },
       );
-      await expectToolResultResponse(request, sessionId, phaseId, "REST", 15_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "REST", 15_000);
     });
 
     await test.step("single choice arms Send and resolves the pick", async () => {
@@ -244,7 +245,7 @@ webE2e(
       await expect(dock.getByLabel("GraphQL", { exact: true })).toBeChecked();
       await send.click();
 
-      await expectToolResultResponse(request, sessionId, phaseId, "GraphQL", 30_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "GraphQL", 30_000);
       await expect(dock).toHaveCount(0);
     });
 
@@ -289,7 +290,7 @@ webE2e(
       await expect(dock.getByLabel("B", { exact: true })).toBeChecked();
       await send.click();
 
-      await expectToolResultResponse(request, sessionId, phaseId, "B", 15_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "B", 15_000);
       await expect
         .poll(
           async () =>
@@ -337,7 +338,7 @@ webE2e(
       await send.click();
       await expect(dock).toHaveCount(0);
 
-      await expectToolResultResponse(request, sessionId, phaseId, "Approve", 15_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "Approve", 15_000);
       await expect
         .poll(
           async () =>
@@ -393,7 +394,7 @@ webE2e(
         await expect(dock.getByLabel("B", { exact: true })).toBeChecked();
         await send.click();
 
-        await expectToolResultResponse(request, sessionId, phaseId, "B", 15_000);
+        await expectResolvedAnswer(request, sessionId, phaseId, "B", 15_000);
         await expect(dock).toHaveCount(0);
       } finally {
         await page.unroute(brokenUrl);
@@ -426,7 +427,7 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   await composer.press("Enter");
   await expect(dock).toHaveCount(0);
   await expect(composer).toHaveValue("");
-  await expectToolResultResponse(request, sessionId, phase, ordinaryAnswer, 30_000, "text");
+  await expectResolvedAnswer(request, sessionId, phase, ordinaryAnswer, 30_000, "text");
   await expect.poll(async () => (await sessionMessages(request, sessionId))?.some(
     (row) => row.workflow_feedback?.phase_id === phase && row.workflow_feedback.answer === ordinaryAnswer,
   )).toBe(true);
@@ -447,5 +448,5 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   const answered = page.locator(`[data-testid="workflow-feedback-chicklet"][data-phase-id="${secondPhase}"]`);
   await expect(answered).toHaveAttribute("data-card-state", "answered");
   await expect(answered).toContainText(secondAnswer);
-  await expectToolResultResponse(request, sessionId, secondPhase, secondAnswer, 30_000, "text");
+  await expectResolvedAnswer(request, sessionId, secondPhase, secondAnswer, 30_000, "text");
 });

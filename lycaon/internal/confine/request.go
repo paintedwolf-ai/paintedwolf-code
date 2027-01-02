@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -129,6 +130,11 @@ type Request struct {
 	ReadRoots        []string
 	// ReadDenyPaths are host-resolved per-action exclusions.
 	ReadDenyPaths []string
+	// PersonalPlaces follow the person's settings and answers as they are at
+	// launch, so an answer given since the review does not change what was reviewed.
+	PersonalPlaces PersonalPlaces `json:"-"`
+	// PathRules are the person's path rules, with what was approved in them.
+	PathRules []pathrule.Rule `json:",omitempty"`
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
 	// review and launch does not change what was reviewed.
 	View         ViewBoundary `json:"-"`
@@ -171,27 +177,25 @@ type preparedRequest struct {
 	// SessionScratchRoot is the session-owned scratch root for this execution.
 	SessionScratchRoot string
 	// Validate every granted write root at the confinement boundary.
-	GrantedWriteRoots     []string
-	GrantedWriteFiles     []string
-	GrantedReadRoots      []string
-	GrantedReadFiles      []string
-	ReadRoots             []string
-	ReadDenyPaths         []string
-	View                  ViewBoundary
-	SocketGrants          []SocketGrant
-	HostServicePaths      []string
-	Dropped               []SocketGrantDrop
-	ProtectedWrites       []ProtectedPathGrant
-	PolicyWrites          []ProtectedPathGrant
-	DroppedProtected      []ProtectedPathDrop
-	ProtectedReads        []ProtectedPathGrant
-	DroppedProtectedReads []ProtectedPathDrop
-	Egress                EgressRequest
-	DirectIPPermits       []DirectIPPermit
-	LocalListen           bool
-	LocalListenPorts      []uint16
-	LoopbackConnect       bool
-	LoopbackConnectPorts  []uint16
+	GrantedWriteRoots    []string
+	GrantedWriteFiles    []string
+	GrantedReadRoots     []string
+	GrantedReadFiles     []string
+	ReadRoots            []string
+	ReadDenyPaths        []string
+	View                 ViewBoundary
+	SocketGrants         []SocketGrant
+	HostServicePaths     []string
+	Dropped              DroppedGrants
+	ProtectedWrites      []ProtectedPathGrant
+	PolicyWrites         []ProtectedPathGrant
+	ProtectedReads       []ProtectedPathGrant
+	Egress               EgressRequest
+	DirectIPPermits      []DirectIPPermit
+	LocalListen          bool
+	LocalListenPorts     []uint16
+	LoopbackConnect      bool
+	LoopbackConnectPorts []uint16
 }
 
 // readOnlyScratchRoot checks the host-selected session directory. Within the
@@ -235,11 +239,11 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		return preparedRequest{}, err
 	}
 	grantedWriteRoots := normalizePathList(req.GrantedWriteRoots)
-	if err := ValidateGrantedWriteRoots(grantedWriteRoots); err != nil {
+	if err := ValidateGrantedWriteRoots(grantedWriteRoots, req.SessionScratchRoot); err != nil {
 		return preparedRequest{}, err
 	}
 	grantedWriteFiles := normalizePathList(req.GrantedWriteFiles)
-	if err := ValidateGrantedWriteRoots(grantedWriteFiles); err != nil {
+	if err := ValidateGrantedWriteRoots(grantedWriteFiles, req.SessionScratchRoot); err != nil {
 		return preparedRequest{}, err
 	}
 	grantedReadRoots := normalizePathList(req.GrantedReadRoots)
@@ -277,40 +281,38 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		permits, _ = ParseDirectIPPermits(req.DirectIPDeclared)
 	}
 	var sessionScratchRoot string
-	if trimmed := strings.TrimSpace(req.SessionScratchRoot); trimmed != "" {
-		sessionScratchRoot = filepath.Clean(trimmed)
+	if strings.TrimSpace(req.SessionScratchRoot) != "" {
+		sessionScratchRoot = filepath.Clean(req.SessionScratchRoot)
 		if req.ReadOnlyProject {
 			var err error
-			sessionScratchRoot, err = readOnlyScratchRoot(trimmed)
+			sessionScratchRoot, err = readOnlyScratchRoot(req.SessionScratchRoot)
 			if err != nil {
 				return preparedRequest{}, err
 			}
 		}
 	}
 	return preparedRequest{
-		Roots:                 roots,
-		SessionScratchRoot:    sessionScratchRoot,
-		GrantedWriteRoots:     grantedWriteRoots,
-		GrantedWriteFiles:     grantedWriteFiles,
-		GrantedReadRoots:      grantedReadRoots,
-		GrantedReadFiles:      grantedReadFiles,
-		ReadRoots:             readRoots,
-		ReadDenyPaths:         readDenyPaths,
-		View:                  req.View.normalized(),
-		SocketGrants:          applied,
-		HostServicePaths:      servicePaths,
-		Dropped:               dropped,
-		ProtectedWrites:       protected,
-		PolicyWrites:          policyWrites,
-		DroppedProtected:      droppedProtected,
-		ProtectedReads:        protectedReads,
-		DroppedProtectedReads: droppedReads,
-		Egress:                req.Egress,
-		DirectIPPermits:       permits,
-		LocalListen:           req.LocalListen,
-		LocalListenPorts:      normalizeListenPorts(req.LocalListenPorts),
-		LoopbackConnect:       req.LoopbackConnect,
-		LoopbackConnectPorts:  normalizeListenPorts(req.LoopbackConnectPorts),
+		Roots:                roots,
+		SessionScratchRoot:   sessionScratchRoot,
+		GrantedWriteRoots:    grantedWriteRoots,
+		GrantedWriteFiles:    grantedWriteFiles,
+		GrantedReadRoots:     grantedReadRoots,
+		GrantedReadFiles:     grantedReadFiles,
+		ReadRoots:            readRoots,
+		ReadDenyPaths:        readDenyPaths,
+		View:                 req.View.normalized(),
+		SocketGrants:         applied,
+		HostServicePaths:     servicePaths,
+		Dropped:              DroppedGrants{Sockets: dropped, ProtectedWrites: droppedProtected, ProtectedReads: droppedReads},
+		ProtectedWrites:      protected,
+		PolicyWrites:         policyWrites,
+		ProtectedReads:       protectedReads,
+		Egress:               req.Egress,
+		DirectIPPermits:      permits,
+		LocalListen:          req.LocalListen,
+		LocalListenPorts:     normalizeListenPorts(req.LocalListenPorts),
+		LoopbackConnect:      req.LoopbackConnect,
+		LoopbackConnectPorts: normalizeListenPorts(req.LoopbackConnectPorts),
 	}, nil
 }
 
@@ -342,8 +344,7 @@ func normalizePathList(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, p := range in {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		if strings.TrimSpace(p) == "" {
 			continue
 		}
 		if _, ok := seen[p]; ok {
@@ -363,9 +364,9 @@ func normalizeSocketGrantList(in []SocketGrant) ([]SocketGrant, error) {
 	byApproved := map[string]SocketGrant{}
 	order := make([]string, 0, len(in))
 	for _, g := range in {
-		approved := strings.TrimSpace(g.ApprovedPath)
-		resolved := strings.TrimSpace(g.ResolvedPath)
-		if approved == "" && resolved == "" {
+		approved := g.ApprovedPath
+		resolved := g.ResolvedPath
+		if strings.TrimSpace(approved) == "" && strings.TrimSpace(resolved) == "" {
 			continue
 		}
 		if prev, ok := byApproved[approved]; ok {

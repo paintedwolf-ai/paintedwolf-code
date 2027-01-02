@@ -23,11 +23,6 @@ x-paintedwolf-scenarios:
       cwd: README.md
       profile: implement
       tool: command
-  - id: verify
-    vars:
-      cwd: README.md
-      profile: implement
-      tool: verify
   - id: terminal_open
     vars:
       cwd: README.md

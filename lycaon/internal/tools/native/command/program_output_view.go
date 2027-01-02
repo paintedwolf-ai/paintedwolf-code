@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sort"
 	"strings"
@@ -9,21 +10,67 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type outputStreamClass struct {
-	topLevel         bool
-	piped            bool
-	redirectPath     string
-	redirectOperator string
+type originPipeWriter interface {
+	AddOrigins(held bool, urls []string)
 }
 
+type originPipeReader interface {
+	Origins() (bool, []string)
+}
+
+type outputStreamClass struct {
+	topLevel bool
+	pipe     originPipeWriter
+	redirect *trackedStagedOutput
+}
+
+// trackedStagedOutput gathers the origin of all that is written into one
+// redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	path     string
-	operator string
+	run     *programRun
+	file    evidence.OriginFile
+	mu      sync.Mutex
+	content evidence.ExternalContent
+}
+
+func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.content.Add(content)
+}
+
+func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
+	if !o.file.Named() {
+		return o.StagedOutput.Publish(ctx)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, seqs, err := o.run.storedCustody(ctx)
+	if err != nil {
+		return commandprogram.OutputPublished{}, errors.Join(unreadableOrigins(ctx, err), o.Abandon(context.WithoutCancel(ctx)))
+	}
+	if o.content.Held {
+		if err := o.run.journalOrigins(ctx, []evidence.FileOrigin{{
+			File: o.file, External: true, URLs: append([]string{}, o.content.URLs...),
+		}}); err != nil {
+			return commandprogram.OutputPublished{}, errors.Join(err, o.Abandon(context.WithoutCancel(ctx)))
+		}
+	}
+	published, err := o.StagedOutput.Publish(ctx)
+	switch {
+	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
+	case published.Appended:
+		o.run.provenance.origins.add(o.file, o.content, false)
+	default:
+		o.run.provenance.origins.replaceAt(o.file, o.content, false, seqs)
+	}
+	return published, err
 }
 
 type trackedOutputPublication struct {
@@ -55,14 +102,16 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	}
 	rawPath := destination.Target.Value
 	if p.paths != nil && rawPath != "" {
-		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Resolved.DisplayPath != "" {
+		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
+			return staged, nil // Nothing is kept there.
+		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
 		}
 	}
 	return &trackedStagedOutput{
 		StagedOutput: staged,
-		path:         p.run.normalizeProvenancePath("", rawPath),
-		operator:     destination.Redirect.Operator,
+		run:          p.run,
+		file:         p.run.originFile(rawPath),
 	}, nil
 }
 
@@ -70,11 +119,15 @@ type trackedInputRedirection struct {
 	inner commandprogram.InputRedirection
 	paths *projectpaths.ProgramPaths
 	run   *programRun
+	use   func(context.Context, commandprogram.InputDestination) toolcontract.ReadUse
 }
 
 func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
 	if err := in.run.checkFile(ctx, in.paths, "redirect", destination.Target.Value, false); err != nil {
 		return nil, err
+	}
+	if in.use != nil {
+		destination.Use = in.use(ctx, destination)
 	}
 	rc, err := in.inner.OpenInput(ctx, destination)
 	if err != nil || rc == nil {
@@ -90,7 +143,7 @@ func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination co
 		ReadCloser: rc,
 		run:        in.run,
 		tracker:    opTrackerFromContext(ctx),
-		path:       in.run.normalizeProvenancePath("", rawPath),
+		file:       in.run.originFile(rawPath),
 	}, nil
 }
 
@@ -98,13 +151,13 @@ type trackedInputReader struct {
 	io.ReadCloser
 	run     *programRun
 	tracker *opProvenanceTracker
-	path    string
+	file    evidence.OriginFile
 }
 
 func (r *trackedInputReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
-	if n > 0 && r.run != nil && r.path != "" {
-		r.run.noteInputRedirectRead(r.tracker, r.path)
+	if n > 0 && r.run != nil && r.file.Named() {
+		r.run.recordReadPath(context.Background(), r.tracker, r.file)
 	}
 	return n, err
 }
@@ -116,11 +169,21 @@ func (p *programPublication) wrapOutput(pub commandprogram.OutputPublication, pa
 	return &trackedOutputPublication{inner: pub, paths: paths, run: p.run}
 }
 
-func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
+func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths, use func(context.Context, commandprogram.InputDestination) toolcontract.ReadUse) commandprogram.InputRedirection {
 	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
+	return &trackedInputRedirection{inner: in, paths: paths, run: p.run, use: use}
+}
+
+// inputUse is what the command behind an input redirect does with it. Without
+// one known command it may do anything.
+func (d *ProgramDispatcher) inputUse(ctx context.Context, destination commandprogram.InputDestination) toolcontract.ReadUse {
+	if len(destination.Reader) == 0 {
+		return toolcontract.ReadUseOf(toolcontract.AllCommandEffects())
+	}
+	use := d.effects.commandsUse(ctx, [][]string{destination.Reader.Values()}, 0)
+	return toolcontract.ReadUseOf(use.effects | destination.ReaderStreams)
 }
 
 type scopedSource struct {
@@ -144,21 +207,46 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 		return outputStreamClass{topLevel: true}
 	}
 	if staged, ok := w.(*trackedStagedOutput); ok {
-		return outputStreamClass{redirectPath: staged.path, redirectOperator: staged.operator}
+		return outputStreamClass{redirect: staged}
 	}
-	return outputStreamClass{piped: true}
+	if pw, ok := locatedRoot(w).(originPipeWriter); ok {
+		return outputStreamClass{pipe: pw}
+	}
+	return outputStreamClass{}
 }
 
-// countingStreamWriter records whether a producer wrote to its stream and which
-// record:<relation>/<identity> mappings it projected onto that stream.
+func originPipeFromReader(r io.Reader) originPipeReader {
+	if r == nil {
+		return nil
+	}
+	if pr, ok := r.(originPipeReader); ok {
+		return pr
+	}
+	if tr, ok := r.(*trackedInputReader); ok {
+		return originPipeFromReader(tr.ReadCloser)
+	}
+	return nil
+}
+
+// countingStreamWriter records whether a producer wrote to its stream, which
+// record:<relation>/<identity> mappings it projected onto that stream, and
+// forwards read origins to an output pipe before bytes reach a concurrent
+// downstream stage.
 type countingStreamWriter struct {
 	w              io.Writer
 	bytes          atomic.Int64
+	pipe           originPipeWriter
+	tracker        *opProvenanceTracker
 	recordMu       sync.Mutex
 	recordMappings map[string]bool
 }
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
+		if content := c.tracker.contentOrigins(); content.Held {
+			c.pipe.AddOrigins(content.Held, content.URLs)
+		}
+	}
 	n, err := c.w.Write(p)
 	if n > 0 {
 		c.bytes.Add(int64(n))
@@ -217,8 +305,22 @@ func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSou
 }
 
 // countProducerStream returns the producer's writer over sink and its count.
-func countProducerStream(sink io.Writer) (io.Writer, *countingStreamWriter) {
-	counter := &countingStreamWriter{w: nonNilWriter(sink)}
+func (w *countingStreamWriter) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	if w == nil || w.w == nil {
+		return nil, false
+	}
+	if prod, ok := w.w.(commandprogram.TypedPipeProducer); ok {
+		return prod.NegotiateTypedProducer(ctx, spec)
+	}
+	return nil, false
+}
+
+func (w countingMappedWriter) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	return w.counter.NegotiateTypedProducer(ctx, spec)
+}
+
+func countProducerStream(sink io.Writer, pipe originPipeWriter, tracker *opProvenanceTracker) (io.Writer, *countingStreamWriter) {
+	counter := &countingStreamWriter{w: nonNilWriter(sink), pipe: pipe, tracker: tracker}
 	if mappings, ok := counter.w.(commandprogram.SourceMappingRecorder); ok {
 		return countingMappedWriter{counter: counter, mappings: mappings}, counter
 	}
@@ -251,6 +353,18 @@ func newChildStreamView(writer io.Writer) *childStreamView {
 	}
 	ctx, memory := source.MappingAdmission()
 	return &childStreamView{target: source, ctx: ctx, memory: memory}
+}
+
+// NegotiateTypedProducer forwards private-pipe typed stage negotiation to the
+// underlying BytePipe.
+func (v *childStreamView) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	if v == nil || v.target == nil {
+		return nil, false
+	}
+	if prod, ok := v.target.(commandprogram.TypedPipeProducer); ok {
+		return prod.NegotiateTypedProducer(ctx, spec)
+	}
+	return nil, false
 }
 
 // locatedRoot is the stream beneath any child views and counters.

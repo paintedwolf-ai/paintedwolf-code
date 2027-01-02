@@ -97,17 +97,22 @@ var refusalWatch = &refusalWatchT{
 // before the stream is live report an incomplete witness; a host that cannot
 // read the reports gives every action an unavailable one. Where each launch's
 // supervisor reports instead, the watch is live at once.
-func StartRefusalWatch(ctx context.Context, stateRoot string, track ProcessTracker) {
+func StartRefusalWatch(ctx context.Context, stateRoot string, custody ProcessCustody) {
 	if supervisedRefusalReports() {
 		refusalWatch.startSupervised()
 		return
 	}
-	refusalWatch.start(ctx, newRefusalSource(stateRoot, track))
+	refusalWatch.start(ctx, newRefusalSource(stateRoot, custody))
 }
 
-// ProcessTracker registers a child that must not outlive the engine, even when
-// the engine dies outright; the returned func forgets it once it has exited.
-type ProcessTracker func(pid int) (forget func())
+// ProcessCustody is what the executor does for a child of the watch.
+type ProcessCustody struct {
+	// Track registers a child that must not outlive the engine, even when the
+	// engine dies outright; the returned func forgets it once it has exited.
+	Track func(pid int) (forget func())
+	// End ends a child of an earlier engine and fails unless it has ended.
+	End func(osprocess.Incarnation) error
+}
 
 // startSupervised marks the watch live for launch-reported refusals.
 func (w *refusalWatchT) startSupervised() {
@@ -237,6 +242,13 @@ func (w *refusalWatchT) deliver(line streamLine) (becameLive bool) {
 			becameLive = w.state != watchLive
 			w.state = watchLive
 		}
+	case line.listen.Port != 0:
+		feed := w.feeds[line.listen.Tag]
+		w.mu.Unlock()
+		if feed != nil {
+			feed.listens(line.listen.Port)
+		}
+		return false
 	default:
 		if probe, ok := w.probes[line.refusal.Tag]; ok {
 			if !probe.reported {
@@ -250,7 +262,9 @@ func (w *refusalWatchT) deliver(line streamLine) (becameLive bool) {
 		if line.refusal.Tag == "" {
 			var known bool
 			if feed, known = w.feedOfProcess(line.refusal.PID); !known {
-				w.loseUnattributed(line.refusal.PID)
+				if line.refusal.Operation != forbiddenSandboxReinitOp {
+					w.loseUnattributed(line.refusal.PID)
+				}
 			}
 		}
 		if feed != nil {
@@ -407,24 +421,27 @@ type refusalFeed struct {
 	ownSockets map[string]string
 	folders    projectFolders
 	ledger     refusalLedger
-	listeners  []func()
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
+	// listening are the approved ports the action's processes began to listen
+	// on, closed ones included. onListen runs at each report.
+	listening []uint16
+	onListen  func()
 }
 
 func newRefusalFeed(rules FilesystemRules) *refusalFeed {
 	return &refusalFeed{rules: rules, folders: projectFoldersOf(rules), ledger: refusalLedger{SandboxRefusals: SandboxRefusals{Witness: WitnessKernel}}}
 }
 
-// record folds one report into the feed; listeners hear each new refusal.
+// record folds one report into the feed.
 func (f *refusalFeed) record(k kernelRefusal) {
 	if !k.Truncated && isHarmlessRefusal(k.Operation, k.Target) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !k.Truncated && f.ledger.repeat(refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}, k.Count) != nil {
-		f.mu.Unlock()
 		return
 	}
 	refusal := routeRefusal(f.rules, k.Operation, k.Target, k.Truncated)
@@ -448,20 +465,37 @@ func (f *refusalFeed) record(k kernelRefusal) {
 			refusal.OwnSocketReference = ref
 		}
 	}
-	f.addLocked(refusal)
+	f.ledger.add(refusal)
 }
 
-// addLocked records refusal, releases the feed's lock and tells the listeners
-// of one that is newly listed.
-func (f *refusalFeed) addLocked(refusal SandboxRefusal) {
-	var listeners []func()
-	if f.ledger.add(refusal) {
-		listeners = slices.Clone(f.listeners)
+// listens records that a process of the action began to listen on port.
+func (f *refusalFeed) listens(port uint16) {
+	f.mu.Lock()
+	if !slices.Contains(f.listening, port) {
+		f.listening = append(f.listening, port)
 	}
+	changed := f.onListen
 	f.mu.Unlock()
-	for _, listen := range listeners {
-		listen()
+	if changed != nil {
+		changed()
 	}
+}
+
+// onListening calls changed at each report of a listener, and at once if one came before.
+func (f *refusalFeed) onListening(changed func()) {
+	f.mu.Lock()
+	f.onListen = changed
+	before := len(f.listening) > 0
+	f.mu.Unlock()
+	if before {
+		changed()
+	}
+}
+
+func (f *refusalFeed) reportedListening(port uint16) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.listening, port)
 }
 
 // awaitReports waits, within the settle bound, for every launch's report pipe
@@ -501,12 +535,6 @@ func (f *refusalFeed) degrade(to RefusalWitness) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ledger.SandboxRefusals = f.ledger.Losing(to)
-}
-
-func (f *refusalFeed) listen(fn func()) {
-	f.mu.Lock()
-	f.listeners = append(f.listeners, fn)
-	f.mu.Unlock()
 }
 
 // harmlessRefusals maps an operation to the targets whose refusal a program ignores.

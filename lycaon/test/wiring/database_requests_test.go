@@ -1,8 +1,6 @@
 package wiring
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -60,7 +59,7 @@ func TestRequestsNameTheDatabasesOfHeldFolders(t *testing.T) {
 		req := requests[len(requests)-1]
 		current, err := h.Store.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "reload session", err)
-		if bad := oracle.check(t, req, h.Sessions.Manager.Profiles.ForSession(ctx, current)); len(bad) != 0 {
+		if bad := oracle.check(t, req, sessionToolProfiles(t, ctx, h, current)); len(bad) != 0 {
 			t.Errorf("the request names what it does not offer: %v", bad)
 		}
 		if slices.ContainsFunc(req.Tools, func(m tools.ToolMeta) bool { return m.Name == "python" }) {
@@ -74,12 +73,8 @@ func TestRequestsNameTheDatabasesOfHeldFolders(t *testing.T) {
 	if !strings.Contains(first, keptOperand) || !strings.Contains(first, takenOperand) || strings.Contains(first, "os.environ[") {
 		t.Fatalf("first request:\n%s", first)
 	}
-	req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/v1/projects/"+sess.ProjectID+"/roots/"+attached.ID, nil)
-	req.Header.Set("Authorization", "Bearer "+h.APIToken)
-	w := httptest.NewRecorder()
-	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("take the folder away: %d %s", w.Code, w.Body.String())
+	if got := contractfixture.RemoveRoot(t, h.Server, sess.ProjectID, attached.ID, false); got.RootState != "removed" {
+		t.Fatalf("take the folder away: %+v", got)
 	}
 	second := next()
 	if !strings.Contains(second, keptOperand) || strings.Contains(second, takenOperand) {

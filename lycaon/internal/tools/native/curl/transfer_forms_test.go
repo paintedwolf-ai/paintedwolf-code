@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -142,7 +143,7 @@ func TestCurlWriteOutVariables(t *testing.T) {
 		args       []string
 	}{
 		{"not followed", fmt.Sprintf("302|1.1|0|%s/target?x=1|text/plain|127.0.0.1|%s|0|%d|0", server.URL, port, len(redirectHeaders)), []string{server.URL + "/moved"}},
-		{"followed", fmt.Sprintf("200|1.1|1||application/json; charset=utf-8|127.0.0.1|%s|5|%d|0", port, len(redirectHeaders)+len(finalHeaders)), []string{"-L", "-d", "a=b&c", server.URL + "/moved"}},
+		{"followed", fmt.Sprintf("200|1.1|1||application/json; charset=utf-8|127.0.0.1|%s|0|%d|0", port, len(redirectHeaders)+len(finalHeaders)), []string{"-L", "-d", "a=b&c", server.URL + "/moved"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -175,5 +176,51 @@ func TestCurlWriteOutVariables(t *testing.T) {
 	}
 	if reject := toolrejection.AsToolReject(h.curl(t.Context(), "-w", "%{certs}", server.URL).err); reject == nil || reject.Code != policycode.CommandOperandInvalid {
 		t.Fatal("unsupported -w variable accepted")
+	}
+}
+
+// -w reports the body of the last request, as curl does. The host's record
+// counts every time the body was sent, and only what was sent.
+func TestCurlCountsTheBodyItSent(t *testing.T) {
+	server := fixedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/again":
+			_, _ = io.Copy(io.Discard, r.Body)
+			http.Redirect(w, r, "/kept", http.StatusTemporaryRedirect)
+		case "/dropped":
+			_, _ = io.Copy(io.Discard, r.Body)
+			http.Redirect(w, r, "/kept", http.StatusSeeOther)
+		case "/refused":
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		default:
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+	})
+	h := newHarness(t)
+	const large = 32 << 20
+	h.write("large.bin", strings.Repeat("x", large))
+	for _, tc := range []struct {
+		path, body, printed string
+		sent                int64
+	}{
+		{"/kept", "0123456789", "10", 10},
+		{"/again", "0123456789", "10", 20},
+		{"/dropped", "0123456789", "0", 10},
+		{"/refused", "@large.bin", "", -1},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			r := h.curl(t.Context(), "-s", "-L", "-w", "%{size_upload}", "--data-binary", tc.body, server.URL+tc.path)
+			testutil.FailErr(t, "send", r.err)
+			if tc.sent < 0 {
+				if r.transfer.SentBytes >= large || r.transfer.SentSHA256 != "" || contains(r.evidence.EvidenceRef, "sent:") {
+					t.Fatalf("a body refused half way was recorded as sent: %+v %q", r.transfer, r.evidence.EvidenceRef)
+				}
+				return
+			}
+			if r.stdout != tc.printed || r.transfer.SentBytes != tc.sent || r.transfer.SentSHA256 == "" {
+				t.Fatalf("printed %q, recorded %+v", r.stdout, r.transfer)
+			}
+		})
 	}
 }

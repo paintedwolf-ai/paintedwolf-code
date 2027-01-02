@@ -31,15 +31,23 @@ flowchart TD
     decision -->|"reject, stop, or expiry"| reject
 ```
 
-**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. Only what the call discovers while running, such as an unseen host, asks later.
+**One card per tool call.** Pre-run gates combine into one plan and ask once; a command program's declarations are reviewed once per call, not per step. Every card a call opens is answered before the agent sees that call's result; a background job whose call already returned settles without waiting.
+
+Before opening a card, the host records every reason, matched rule, and file (physical path, action, and current content). Later checks compare against that record, never against live state. The answer holds for the call, including prepared-change review. For mutating actions, a file repointed, rewritten, or replaced while the card is open asks again. Read-only actions allow a place, so a growing log or content written by the approved command itself does not ask again; content written by another program in the same call does.
+
+Before a program runs, only literal path operands are known. What only the running call can decide, such as an unseen host, a stage built from a variable, a glob or `~`, the directory `cd "$D"` leads to or the program `kill %%` names, asks when it is reached. That answer also covers the program's further stages the same rule asks about in this command, except stops and file changes, which are reviewed one by one. Multi-file removals or metadata changes ask for all operands together.
+
+**One card per commit of host records.** A row that starts or stops a worker is judged by the rules for that act. A saved rule that names `task` or `worker_cancel` still speaks of it, so writing SQL neither widens nor avoids it. A commit whose rows need an answer shows them all on one card and changes nothing until it is given. What changes while the card is open, such as a rule, the profile, the folders or the plan, is decided again before the commit is applied, and also after a wait for another commit. An answer still counts, so the person is asked again only about what became a question since. The call keeps the mode it started in.
 
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
+
+**One route for a file change.** Every prepared change to a file passes `ToolContext.ReviewFileChanges` just before it lands, whichever tool made it and whether the file is on disk or open in the editor. The route decides both the review and the progress check. All changes of a Python program are asked about before the first is made, so a refusal of one saves none of them, in files or in chat databases.
 
 ## Approval policy and leases
 
 A **policy rule**, from device settings, an admitted extension or a tighten-only project overlay, is an exact structured predicate with an `ask` or `deny` effect. A **grant** is revocable authority the host installs from the option a person chose.
 
-Deny wins before ask, across layers and whatever the breadth or order of the patterns. Project and extension policy may ask or deny; they never grant and never remove the host floor ([approvals overlay](project-overlay.md#approvalsyaml--additive-tightening)).
+Deny wins before ask, across layers and whatever the breadth or order of the patterns. A path rule covers the place it names and everything below it, for reading and writing, however the path is spelled and whether a built-in command, a page, Python or an installed program reaches it. A standing approval of a file or folder answers only the ask rules that its card named, so a rule added later asks again. A built-in command that takes several files settles the rules for all of them before it changes the first; what `find` runs with `-exec` is settled one at a time. Settings refuse a pattern that names no place, such as `/`; one that an older file holds stops programs in the sandbox, and outside it the approval card names it among the rules that do not hold. Project and extension policy may ask or deny; they never grant and never remove the host floor ([approvals overlay](project-overlay.md#approvalsyaml--additive-tightening)).
 
 A grant is not a fuzzy memory of consent. Reuse matches typed action identity, canonical paths and destinations, project and chat identity, expiry and the confinement witness in force when it was granted. Changed material facts ask again. Package operations are granted per package coordinate.
 
@@ -59,7 +67,7 @@ Posture chooses which eligible gates ask. **Light** keeps fewer judgement asks, 
 
 ### Approvals off
 
-Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context records the posture and grants.
+Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and a program that would leave the sandbox still asks while a path rule denies something, because that rule could not hold there. The sealed context records the posture and grants.
 
 ### Gates
 
@@ -67,7 +75,7 @@ A gate is a pure predicate over typed facts: containment, subject path, destinat
 
 ## Grants
 
-Authority beyond the project is a grant: a subject (a path, port, socket, direct network, host or capability), what it allows, a scope and an expiry. One store holds every grant, one matcher decides coverage, and one card asks once per tool call. A one-use permit is a grant with scope `once`, consumed by the action it was approved for.
+Authority beyond the project is a grant: a subject (a path, port, socket, direct network, host or capability), what it allows, a scope and an expiry. One store holds every grant, one matcher decides coverage, and one card asks once per tool call. A one-use permit is a grant with scope `once`, consumed by the action it was approved for. A read outside the project allowed once opens to later commands of the same program.
 
 An option installs one of four authority kinds: `current_action` continues exactly the held action; `grant` installs a capability grant whose subject says what it is; `ask_quiet` suppresses a matching ask for a bounded scope; `trust_destination` records a standing trust decision about a destination, such as a provider trusted with credentials.
 
@@ -75,9 +83,9 @@ A capability a tool declares that the platform cannot enforce fails at launch: a
 
 ### Path grants
 
-A file card's subject is exactly what was requested, in canonical spelling: the file for a redirect or a file tool, the folder for `mkdir` or a declared folder. Subjects come from structured requests, never from prose. When the agent spelled the path differently, the card shows "Requested as", because the grant must be what enforcement compares and the person must still recognise the request.
+A file card's subject is the canonical path from structured requests (never prose): the file for redirects or file tools, the folder for `mkdir` or declared folders. When the agent used another spelling, the card shows "Requested as". Reading a sensitive file by name asks inside the project too; sensitive names match files (not folders), excluding templates (`.env.example`) and public-key/certificate-only files. Allowing a folder for reading opens its contents (even once) but never unnamed sensitive entries: named and walked files are judged alike. Content walks (`grep -r`, `cp -r`, `tar`, `find -exec`, `git diff`, `git log -p`) skip entries that would ask or be refused, report what was omitted (excluding command-excluded files), and explain how to ask; incomplete copies or archives return their unreadable-file exit status (`cp` 1, `tar` 2, `zip` 18), while read-only commands keep their status. Name-only commands (`ls`, `find`, `tree`, `stat`, `git status`, `git diff --stat`) list files without asking and show protected folders without entering them, while still honoring user path rules. The command catalog declares `list` vs `read` per form; both apply inside the project. Only removals and moves take a place whole.
 
-The person widens from the card. Every ancestor of the requested path, up to `/`, is a rung; the requested path is preselected and the primary button names the chosen scope. Nothing is derived: no containing folder, no repository work tree, no automatic widening. After a sandbox refusal the host reports the refused paths themselves. The accepted cost is that a write to a sibling file asks again unless the person widened. Reaching outside the attached folders always has a route to a card at every posture; only the floors are refused without one.
+The person widens from the card. Every ancestor of the requested path, up to `/`, is a rung; the requested path is preselected and the primary button names the chosen scope. Nothing is derived: no containing folder, no repository work tree, no automatic widening. After a sandbox refusal the card names the refused paths themselves. The finished command does not resume: its result says which paths were approved, so the agent can run the remaining work again, or which were declined. A card that expires answers neither. Shared temporary folders follow the same rule as any other outside path. The accepted cost is that a write to a sibling file asks again unless the person widened. Reaching outside the attached folders always has a route to a card at every posture; only the floors are refused without one.
 
 - **No folder is refused as too broad.** The control-plane, key-material and credential-store floors stay closed inside every wider grant, including one on `/`.
 - **Key and credential paths are exact-only.** Only a grant on that exact path opens one; its card shows one rung and says why.
@@ -91,14 +99,14 @@ A path grant never becomes an attached root. Attaching a file or folder from out
 
 Local ports are one subject with a direction: listen, connect or both. Sockets, direct network and hosts use the same record. A socket grant names its socket; a call without one and a binding that does not resolve to the reviewed recipient are refused with distinct codes.
 
-Direct network, host execution, process control and OS credential store access are granted per capability, not per command, and each answers only its own reason. Secret releases use the same plan and option model ([Secrets](secrets.md)). A detection rule may add an ask over the exact action, and no general grant silences it; acknowledging the named rule quiets it for the chat while other gates still need their own answer ([Detection packs](detection-packs.md)).
+Direct network, host execution, process control and OS credential store access are granted per capability, not per command, and each answers only its own reason. The choice that grants one names everything it covers, not only how long it lasts. Secret releases use the same plan and option model ([Secrets](secrets.md)). A detection rule may add an ask over the exact action, and no general grant silences it; acknowledging the named rule quiets it for the chat while other gates still need their own answer ([Detection packs](detection-packs.md)).
 
 ## Scope discipline
 
 - **Chat** authority covers the root chat and its workers, survives Stop and restart, ends when the chat is deleted, and never reaches another chat.
 - **Project** authority binds stable project identity and expires.
 - **Device** authority exists only for subjects defined that way and expires.
-- **Once** authority binds a digest of the exact action and changes with any material argument.
+- **Once** authority binds a digest of the exact action and changes with any material argument. Reading outside the project is the exception inside a program: a yes holds for its later commands, for the places the card named, and ends with the call. It is never stored. A yes to one sensitive file opens exactly that file, for commands that only read; another file moved there asks. A rule, another sensitive file, a send and every write ask on their own. `cmd < file` asks like `cmd file`.
 
 **Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in src/"), its scope and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
 

@@ -3,17 +3,20 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,7 +54,15 @@ func (s *sqlSessions) CreateReserved(ctx context.Context, id string, req api.Cre
 	return createSession(ctx, s.core, sessionCreation{ID: parsed.String(), OwnerPersonID: owner.ID, Status: status, Commit: commit}, req, projectID)
 }
 
-// CreateChild stores a child session.
+var workerChatNamespace = uuid.MustParse("8f0d6a52-6c1b-4f0e-9a57-51e2b7c4d9a3")
+
+// WorkerChatID derives a worker chat's identity from the job that asks for it.
+func WorkerChatID(jobID string) string {
+	return uuid.NewSHA1(workerChatNamespace, []byte(jobID)).String()
+}
+
+// CreateChild stores a child session. A job has one chat: asking again for the same job returns the
+// chat that an interrupted start left.
 func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req api.SpawnChildRequest) (*api.Session, error) {
 	if parent == nil {
 		return nil, fmt.Errorf("parent session required")
@@ -59,6 +70,17 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 	child := NewChild(parent, req.AgentType)
 	if child.AgentType == "" {
 		return nil, fmt.Errorf("agent_type is required")
+	}
+	childID, jobID := uuid.NewString(), strings.TrimSpace(req.WorkerJobID)
+	if jobID != "" {
+		childID = WorkerChatID(jobID)
+		existing, err := s.Get(ctx, childID)
+		if err == nil && existing.ParentSessionID != child.ParentSessionID {
+			return nil, fmt.Errorf("the chat of worker job %s belongs to another session", jobID)
+		}
+		if !errors.Is(err, ErrSessionNotFound) {
+			return existing, err
+		}
 	}
 	childReq := api.CreateSessionRequest{
 		ProjectID:       child.ProjectID,
@@ -72,11 +94,11 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 		initialMessages = append(initialMessages, api.Message{
 			ID: uuid.NewString(), Role: api.MessageRoleUser, Content: req.Prompt,
 			Kind:     api.MessageKindWorkerAssignment,
-			WorkerID: strings.TrimSpace(req.WorkerJobID), CreatedAt: time.Now().UTC(),
+			WorkerID: jobID, CreatedAt: time.Now().UTC(),
 		})
 	}
 	return createSession(ctx, s.core, sessionCreation{
-		ID: uuid.NewString(), OwnerPersonID: child.OwnerPersonID, ParentID: child.ParentSessionID, AgentType: child.AgentType,
+		ID: childID, OwnerPersonID: child.OwnerPersonID, ParentID: child.ParentSessionID, AgentType: child.AgentType,
 		Status: api.SessionStatusIdle, InitialMessages: initialMessages,
 	}, childReq, child.ProjectID)
 }
@@ -293,15 +315,16 @@ func (s *sqlSessions) List(ctx context.Context) ([]*api.Session, error) {
 	return out, nil
 }
 
-// ListBusySessionIDs returns one recovery page without hydrating projections.
-func (s *sqlSessions) ListBusySessionIDs(ctx context.Context, limit int) ([]string, error) {
+// ListSessionsLeftBusy returns one page of the busy sessions after the given one of
+// which nothing runs in the record, without hydrating projections.
+func (s *sqlSessions) ListSessionsLeftBusy(ctx context.Context, after string, limit int) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
 		return []string{}, nil
 	}
-	return s.core.queries.ListBusySessionIDs(ctx, int64(limit))
+	return s.core.queries.ListSessionsLeftBusy(ctx, db.ListSessionsLeftBusyParams{After: after, PageSize: int64(limit)})
 }
 
 // ListPreparingSessionIDs returns chats whose workspace preparation has not finished.
@@ -326,31 +349,36 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := core.queries.WithTx(tx)
-	treeIDs, err := db.SessionTreeIDs(ctx, tx, id)
-	if err != nil {
-		return fmt.Errorf("list session tree: %w", err)
-	}
-	if len(treeIDs) == 0 {
-		return ErrSessionNotFound
-	}
-	deletedSessions := make([]*api.Session, 0, len(treeIDs))
-	for _, treeID := range treeIDs {
-		row, getErr := qtx.GetSession(ctx, treeID)
-		if getErr != nil {
-			return getErr
+	var (
+		deletedSessions []*api.Session
+		spillRefs       []messageSpillRef
+	)
+	now := time.Now().UTC()
+	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id, func(treeIDs []string) error {
+		deletedSessions = make([]*api.Session, 0, len(treeIDs))
+		for _, treeID := range treeIDs {
+			row, getErr := qtx.GetSession(ctx, treeID)
+			if getErr != nil {
+				return getErr
+			}
+			sess, mapErr := sessionFromRow(row)
+			if mapErr != nil {
+				return mapErr
+			}
+			deletedSessions = append(deletedSessions, sess)
 		}
-		sess, mapErr := sessionFromRow(row)
-		if mapErr != nil {
-			return mapErr
+		spillRows, spillErr := qtx.ListSessionTreeSpillRefs(ctx, id)
+		if spillErr != nil {
+			return fmt.Errorf("list session spill references: %w", spillErr)
 		}
-		deletedSessions = append(deletedSessions, sess)
-	}
-	spillRows, err := qtx.ListSessionTreeSpillRefs(ctx, id)
-	if err != nil {
-		return fmt.Errorf("list session spill references: %w", err)
-	}
-	spillRefs := spillRefsFromTreeRows(spillRows)
-	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
+		spillRefs = spillRefsFromTreeRows(spillRows)
+		for _, treeID := range treeIDs {
+			if closeErr := workerrecords.CloseForDeletedChat(ctx, qtx, treeID, now); closeErr != nil {
+				return fmt.Errorf("close the chat's worker: %w", closeErr)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -368,7 +396,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	// Logical delete and outbox events are durably committed; always run
 	// post-commit invalidation, spill reclaim, and outbox delivery before
 	// bounded physical reclamation.
-	for _, treeID := range treeIDs {
+	for _, treeID := range removed {
 		invalidateUntrusted(core, treeID)
 		invalidateSecretExposure(core, treeID)
 		evidence.ClearUncreditedRecords(treeID)

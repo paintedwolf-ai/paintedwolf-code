@@ -2,14 +2,18 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // writeHostRefusal adds the host's refusal to the stopped statement's stderr
@@ -40,6 +44,29 @@ func writeShellRefusal(w io.Writer, command, subject, code string, policyCopy ma
 	}
 	reason = strings.Join(strings.Fields(reason), " ")
 	_, _ = fmt.Fprintf(w, "%s: %s: %s [%s]\n", command, subject, strings.TrimSuffix(reason, "."), code)
+}
+
+// writeUncodedFailure reports a failure that has no policy code. Whoever ended
+// ctx reports that, as does a producer that ended early, and a consumer that has
+// read enough is no failure. A wait that ran out inside a running program is one.
+// A command told to be quiet about its failure stays quiet.
+func writeUncodedFailure(ctx context.Context, w io.Writer, command, subject string, cause error) {
+	if w == nil || cause == nil || ctx.Err() != nil ||
+		errors.Is(cause, commandprogram.ErrConsumerClosed) || errors.Is(cause, commandprogram.ErrStageIncomplete) {
+		return
+	}
+	if errornode.Direct[*commandprogram.QuietFailure](cause) != nil {
+		return
+	}
+	reason := strings.Join(strings.Fields(cause.Error()), " ")
+	var errno syscall.Errno
+	if errors.As(cause, &errno) {
+		reason = projectpaths.UtilityMessage(errno)
+	}
+	if subject != "" {
+		command += ": " + subject
+	}
+	_, _ = fmt.Fprintf(w, "%s: %s\n", command, reason)
 }
 
 func catalogShellReason(code, command string, facts map[string]any) string {

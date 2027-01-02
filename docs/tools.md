@@ -10,15 +10,15 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the single entry point for filesystem, search, structural edit, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
+`command` is the single entry point for filesystem, search, editing, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `write`, `delete` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, Python, scans and web research.
 
-Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then `command`.
+Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
 ### Native catalog
 
-`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration fails unless metadata, schema, contract and handler close over one name.
+`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration requires metadata, schema, contract and handler to share one name.
 
 A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-public-vocabulary)): a name is never reused for different behavior.
 
@@ -27,8 +27,9 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
-- Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
-- Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
+- Structured path fields, citations, and worker results take `$name/path`, `@label/path` (`scratch` and `output` are host-owned) or host paths.
+- Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text, so what the host writes to be used in either place, such as the scope of project guidance, is `$name/path`.
+- A leading `$name` no folder carries is a file name. `cwd` and Python `script` refuse it instead.
 - Absolute paths are accepted; prompts never print them.
 
 Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs ([path grants](authorization.md#path-grants)), and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).
@@ -42,6 +43,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 - **Stages receive exact bytes.** Secret screening runs when output is delivered to the model or retained for the transcript, never on bytes passed to another stage or written to a file.
 - **Opaque references are frozen before review.** Secret and socket references stay references through approval; only the executing owner receives resolved values.
 - **Writes are staged, then published.** Overwrite, append and in-place edits capture the target's revision, stage complete output and publish through the write door. A target that changed meanwhile refuses with `COMMAND_REVISION_CONFLICT`; nothing reruns.
+- **A structured edit changes only what the program changed.** `yq -i` rewrites the values that differ and [reads the text back](../lycaon/internal/tools/native/docedit/value.go) before it lands; a result the text cannot state is refused. Another format or layout prints the whole document.
 - **No state carries between calls.** Each call starts from its `cwd` and environment; a `cd` or `export` ends with the program.
 
 ### Portable command language version 1
@@ -91,23 +93,23 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what a role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and posture narrow it further; the effect boundary still decides each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one tool plan from the surface, profile, attached folders, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. A tool that starts a job, watch, terminal, page or worker brings its controls, so the prompt cache survives. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
-Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
+Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads. Each keeps its own receipt.
 
 ## Long-running work
 
 Programs and repository walks return handles after a bounded foreground wait.
 
-- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output; `command_stop` cancels the program and its host-launched jobs. Check `running` separately from `stop_requested`.
-- **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
-- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues; delivered matches earn citable `watch_match#N` receipts. One-shot timers select the earliest. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
+- **Command jobs.** A `running` program continues without replay. `command_output` reads retained output. `kill` targets only session jobs and their descendants.
+- **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
+- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. `subscribe` [watches a question](session.md#watching-a-question). One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated or valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and catch up only the newest instant within the shorter of one period or 24 hours.
 
 ### Interactive exec (PTY)
 
-`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority freezes at process start; a later need opens a new process.
+`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority freezes at process start.
 
 ## Evidence and provenance
 
@@ -115,33 +117,35 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. The design is in [Files live](files-live.md).
 
-Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract` (refusing members without contracts). OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state` or `handoff`). A tool belongs to a class only through its catalogued contract, so an uncatalogued tool, such as an MCP one, has none. File-changing tools are those declaring `file_change`.
+`native-tools.yaml` defines tool classes. OAR, workflows, guards, execution and prompts read the generated `internal/toolcontract` contracts. Uncatalogued tools have no class; members require contracts. Contract owners determine state and handoff classes. File changes require `file_change`.
 
 ### Source provenance
 
-The source ledger records every project change with its actor, read through one closed vocabulary: `you`, `agent`, `user`, `external`, `mixed`, `unknown`. Turn briefs, read receipts, edit rejects and `source_history` all state ledger facts. **Absence is unknown, never safe:** a failed lookup or an untracked path is stated as no record, never as unchanged. `restore_version` reverts a file to any retained version as a forward write.
+The source ledger records every project change with its actor, read through one closed vocabulary: `you`, `agent`, `user`, `external`, `mixed`, `unknown`. Turn briefs, read receipts, edit rejects and the `source_*` tables of a folder's database all state ledger facts. **Absence is unknown, never safe:** a failed lookup or an untracked path is stated as no record, never as unchanged. `restore_version` reverts a file to any retained version as a forward write.
 
-### Recall
+### Session records
 
-`recall` returns what a session and its worker legs already observed, as bounded, citable records ([Search](search.md#recall)). Scope derives from session topology, never from the agent's claim: a worker sees its own leg, and a root session may widen to the project. Partial results never prove absence.
+What a session and its workers already observed is read as relations of [`records.db`](host-records.md), as bounded, citable records; [`search`](search.md#search-in-records) ranks them by relevance. Scope derives from session topology, never from the agent's claim: a worker sees its own work, and a root session may widen to the project. Partial results never prove absence.
+
+The plan and shared findings are rows there too. The agent writes only what changes, and the answer says how many rows changed, or that none did.
 
 ### Worker scope coordination
 
-`task` starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
+A row inserted into `workers` starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it, to preview or drop. Dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence and conflicts of prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest holds the complete record, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). The coordinator reads `result_changes`, and decides by inserting a row: `landings` lands a result, `rejections` discards it and `shelvings` keeps it unlanded with a reason. A folder in `dropped_paths` covers everything below it; dropped paths stay as they are in the project. The row keeps the outcome.
 
-### Scan visibility (host inject)
+### Scans
 
-The host projects scan summary and freshness into the board and workflow; findings stay behind the scan tools, so prompts never grow with the repository ([Scan findings](scan-findings.md)).
+Workers receive [scan summaries](scan-findings.md) within their tool permissions.
 
 ## Authority declared up front
 
 ### Capability request
 
-Some authority cannot be inferred from a program: an outside write root, a listener, a direct IP route, a named socket, process control, the OS credential store or host execution. The call declares it in `capability_request` before anything starts. Declaring is not receiving: the host checks what the surface can provide, asks where needed and compiles the result into the boundary. A reusable grant matches typed facts, never similar prose or program names ([Authorization](authorization.md)).
+Some authority cannot be inferred from a program: outside write roots, listeners, direct IP routes, named sockets, process control, the OS credential store or host execution. The call declares it in `capability_request` up front. Declaring is not receiving: the host checks surface capability, asks where needed and compiles the grant into the boundary. Reusable grants match typed facts, never prose or program names ([Authorization](authorization.md)).
 
 ### Managed secret references
 
@@ -161,7 +165,7 @@ By dependency:
 - **Structured tool with a subsystem owner** only for host lifecycle (database state, journals, live resources, or a person in the loop).
 - **Confined MCP server** for external logic; the host confines it, advertises `roots` at launch, and applies caps, shaping, and the code bridge per call (remote servers get the per-call part). See the website's SDK MCP page.
 
-Every tool except worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only a catalog entry.
+Every tool except worker tools declares a label in `tool-presentation.yaml`.
 
 ### Safe-command envelope
 

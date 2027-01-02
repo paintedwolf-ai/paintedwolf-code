@@ -48,7 +48,7 @@ func TestCoordinatorFlowParity_ResolveTurnProfileMatchesExpectedSurface(t *testi
 		{"compose draft", api.CoordinatorRunContext{HasComposeDraft: true}, build, userTurn(), surface.ImplementSessionState{}, "workflow_compose", "compose"},
 		{"overlay pending", api.CoordinatorRunContext{}, build, hostWakeTurn(), overlay, "implement_overlay_promote", "implement-overlay-promote"},
 		{"overlay pending in vet", api.CoordinatorRunContext{}, vet, hostWakeTurn(), overlay, "observe_investigate", "observe-investigate"},
-		{"worker delivered", api.CoordinatorRunContext{}, build, hostWakeTurn(), surface.ImplementSessionState{WorkersDelivered: 1}, "implement_overlay_promote", "implement-overlay-promote"},
+		{"worker delivered", api.CoordinatorRunContext{}, build, hostWakeTurn(), surface.ImplementSessionState{WorkersDelivered: 1}, "implement_investigate", "implement-investigate"},
 		{"host-held phase answers the person", api.CoordinatorRunContext{PhaseHostHeld: true, PhaseCoordinatorSurface: "plan_research"}, build, userTurn(), surface.ImplementSessionState{}, "await_host", "await-host"},
 		{"manifest-bound plan research", api.CoordinatorRunContext{PhaseCoordinatorSurface: "plan_research"}, spec, nil, surface.ImplementSessionState{}, "plan_research", "plan-research"},
 		{"manifest-bound plan execute", api.CoordinatorRunContext{PhaseCoordinatorSurface: "plan_execute"}, spec, nil, surface.ImplementSessionState{}, "plan_execute", "plan-execute"},

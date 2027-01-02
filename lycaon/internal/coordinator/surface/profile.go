@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/prompts"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -97,15 +96,6 @@ func investigateHardBlockActive(
 	history []api.Message,
 	state ImplementSessionState,
 ) bool {
-	return investigateHardBlockActiveWithOpts(runCtx, history, state, false)
-}
-
-func investigateHardBlockActiveWithOpts(
-	runCtx api.CoordinatorRunContext,
-	history []api.Message,
-	state ImplementSessionState,
-	ignoreWorkerFinished bool,
-) bool {
 	if runCtx.HasComposeDraft {
 		return true
 	}
@@ -118,7 +108,7 @@ func investigateHardBlockActiveWithOpts(
 	if childSubroutineBlocksInvestigate(runCtx) {
 		return true
 	}
-	if state.WorkersInFlight > 0 || state.WorkerReadUnknown {
+	if state.WorkersInFlight > 0 || state.WorkersUnread != nil {
 		return true
 	}
 	// Visible user turns regain investigate after structural blocks clear.
@@ -131,40 +121,8 @@ func investigateHardBlockActiveWithOpts(
 	if batchPhaseBlocksInvestigateSurface(state.BatchPhase) {
 		return true
 	}
-	if !ignoreWorkerFinished && WorkerTaskFinishedTurn(history) && workerTaskFinishedBlocksInvestigate(runCtx, history, state) {
-		return true
-	}
-	if HostLoopWakeTurn(history) && !idleLoopWakeAllowsInvestigate(history) {
-		return true
-	}
-	return false
-}
-
-func workerTaskFinishedBlocksInvestigate(
-	runCtx api.CoordinatorRunContext,
-	history []api.Message,
-	state ImplementSessionState,
-) bool {
-	if mode := normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)); mode == surfacecatalog.ExecutionModeOrchestrate || mode == surfacecatalog.ExecutionModeWrapup {
-		return true
-	}
-	if len(state.PendingOverlayIDs) > 0 {
-		return true
-	}
-	if batchPhaseBlocksInvestigateSurface(state.BatchPhase) {
-		return true
-	}
-	capable, ok := prompts.AgentMutationCapable(LatestTerminalWorkerAgentType(history))
-	return ok && capable
-}
-
-// idleLoopWakeAllowsInvestigate rejects wakes after terminal worker completion.
-func idleLoopWakeAllowsInvestigate(history []api.Message) bool {
-	since := api.UserIntentBoundary(history)
-	if since == 0 {
-		return false
-	}
-	return !TerminalWorkerCompletionSince(history, since)
+	// A loop wake continues a person's request; without one it opens no work.
+	return HostLoopWakeTurn(history) && api.UserIntentBoundary(history) == 0
 }
 
 func batchPhaseBlocksInvestigateSurface(phase string) bool {
@@ -360,15 +318,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 				}
 			}
 		}
-		if profile.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator) {
-			if promoted, filterErr := FilterSurfaceToolsForRootCount([]string{"workflow_advance"}, rootCount); filterErr == nil && len(promoted) > 0 {
-				plan = plan.Promote(promoted...)
-			}
-		}
 		plan = applyAskCatalogCeiling(plan)
-		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
-		}
 	}
 	return plan, err
 }

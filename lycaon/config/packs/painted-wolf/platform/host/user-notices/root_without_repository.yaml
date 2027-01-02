@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+title: No Git repository
+message: >-
+  No Git repository could be read for this folder, so it has no commits or Git changes to show.
+suggested_action: Choose a folder that is under version control.
+scenarios:
+  - id: default
+    vars: {}

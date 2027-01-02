@@ -1,0 +1,33 @@
+# WatchQueryEnd: why a subscription to a query ended. Stored with the subscription.
+name: WatchQueryEnd
+go_package: lycaon/internal/watch/queryengine
+go_type: TerminalReason
+go_const_prefix: Terminal
+description: Why a subscription to a query ended.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/policy/WAIT_HANDLE_DRAINED.yaml
+values:
+  - id: completed
+    comment: is a subscription that told the one result that it was for.
+  - id: expired
+    comment: is a subscription that reached its time limit.
+  - id: canceled
+    comment: is a subscription that was stopped by its session.
+  - id: authority_lost
+    comment: is a subscription that may not be read any more.
+  - id: definition_changed
+    comment: is a subscription that reads a table or view that was defined anew.
+  - id: relation_removed
+    comment: is a subscription that reads a table or view that is gone.
+  - id: budget
+    comment: is a subscription that went over a limit when it looked.
+  - id: sql_error
+    go: SQLError
+    comment: is a subscription that has a query that fails.
+  - id: source_ended
+    comment: is a subscription that reads only commands that have ended, so its query can answer nothing else.
+  - id: session_stopped
+    comment: is a subscription that ended with the stop of its session by a person.
+  - id: stored_state_unreadable
+    go: Unreadable
+    comment: is a subscription that has a saved state that the host cannot read.

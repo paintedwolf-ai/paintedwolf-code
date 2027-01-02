@@ -45,7 +45,7 @@ func TestPatchCaptureFrameHandles(t *testing.T) {
 }
 
 func TestBuildEvidenceRecord_screenshotHasNoFrameIndex(t *testing.T) {
-	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://x"}, `{"log":["ok"],"snapshot":{}}`)
+	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://x"}, ToolOutput{Body: `{"log":["ok"],"snapshot":{}}`})
 	if rec.FrameIndex != 0 {
 		t.Fatalf("FrameIndex=%d want 0", rec.FrameIndex)
 	}

@@ -7,10 +7,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/test/commandconformance"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // contractCase is a program whose result the command language defines itself, so
 // it has an expected result rather than a reference userland.
+// caseTurn builds the steps of a case's turn. The last one runs the case's
+// program under the call ID that runTurn reads.
+type caseTurn func(t *testing.T, r *conformanceRunner, sessionID string, c commandconformance.Case) []wiring.CitableStep
+
 type contractCase struct {
 	commandconformance.Case
 	Status int
@@ -26,11 +31,13 @@ type contractCase struct {
 	External bool
 	// Prepare supplies local services and their captured input files.
 	Prepare func(*testing.T, commandconformance.Case) commandconformance.Case
+	// Turn supplies every step of the turn when the program needs earlier ones.
+	Turn caseTurn
 	// MutatesManagedSecrets requires the shared host's serial test slot.
 	MutatesManagedSecrets bool
 }
 
-var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts)
+var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts, verifyFormContracts, watchFormContracts)
 
 var baseContractCases = []contractCase{
 	{
@@ -47,7 +54,7 @@ var baseContractCases = []contractCase{
 			ID:          "run3-paths-and-scratch",
 			Description: "PWD and the scratch variables are usable absolute paths.",
 			Commands:    []string{"test", "printf", "pwd"},
-			Program:     `test "$PWD" = "$(pwd)" && test -d "$TMPDIR" && test -d "$SCRATCH_DIR" && printf 'paths-ok\n'`,
+			Program:     `test "$PWD" = "$(pwd)" && test -d "$TMPDIR" && test -d "$scratch" && printf 'paths-ok\n'`,
 		},
 		Stdout: "paths-ok\n",
 	},
@@ -64,6 +71,7 @@ var baseContractCases = []contractCase{
 	},
 	// The root's protected operand is a native session resource. The stock
 	// SQLite corpus owns stream parity, these cases own full catalog dispatch.
+	// The pattern leaves out records.db, which every session has.
 	{
 		Case: commandconformance.Case{
 			ID:          "query-sqlite-list",
@@ -110,39 +118,6 @@ var baseContractCases = []contractCase{
 	},
 	{
 		Case: commandconformance.Case{
-			ID:          "inspect-file-builtins",
-			Description: "The outline and summarize built-ins return typed results.",
-			Commands:    []string{"outline", "summarize"},
-			Forms:       []string{"outline:--path", "summarize:--path", "summarize:--focus"},
-			Program:     `outline --path code.go; summarize --path code.go --focus Alpha`,
-		},
-		Validate: verifyInspectFileOutputs,
-	},
-	{
-		// Each map repeats the workspace's absolute path, so the two maps are a
-		// program of their own: together with the file results they can pass
-		// the session's inline result size where that path is long.
-		Case: commandconformance.Case{
-			ID:          "inspect-tree-builtins",
-			Description: "The repo-map and survey-repo built-ins return typed results.",
-			Commands:    []string{"repo-map", "survey-repo"},
-			Forms:       []string{"repo-map:--path", "repo-map:--depth"},
-			Program:     `repo-map --path . --depth 2; survey-repo --path . --depth 1`,
-		},
-		Validate: verifyInspectTreeOutputs,
-	},
-	{
-		Case: commandconformance.Case{
-			ID:          "inspect-domain-tool-arguments",
-			Description: "Forms the summarize and survey_repo tools rely on return typed results.",
-			Commands:    []string{"repo-map", "summarize"},
-			Forms:       []string{"repo-map:--bundle", "summarize:--pattern", "summarize:--content"},
-			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Beta gamma' --focus Beta`,
-		},
-		Validate: verifyDomainToolArguments,
-	},
-	{
-		Case: commandconformance.Case{
 			ID:          "paths-native-path-conversion",
 			Description: "native_path converts a path with and without -0.",
 			Commands:    []string{"native_path"},
@@ -150,27 +125,6 @@ var baseContractCases = []contractCase{
 			Program:     `p=$(native_path -- sub/a.txt) && test -f "$p" && native_path -0 -- sub/a.txt >/dev/null && printf 'native-path-ok\n'`,
 		},
 		Stdout: "native-path-ok\n",
-	},
-	{
-		Case: commandconformance.Case{
-			ID:          "mutation-domain-builtins",
-			Description: "The edit, replace-lines, code-rewrite and jq-edit built-ins change files.",
-			Commands:    []string{"edit", "replace-lines", "code-rewrite", "jq-edit"},
-			Forms: []string{
-				"edit:--path", "edit:--old-string", "edit:--new-string", "edit:--replace-all",
-				"replace-lines:--path", "replace-lines:--start", "replace-lines:--end", "replace-lines:--content",
-				"code-rewrite:--pattern", "code-rewrite:--rewrite", "code-rewrite:--path", "code-rewrite:--dry-run", "code-rewrite:--lang", "code-rewrite:--syntax-override-reason",
-				"jq-edit:--path", "jq-edit:--query", "jq-edit:--format", "jq-edit:--arg",
-			},
-			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && code-rewrite --pattern 'OldName' --rewrite 'NewName' --path sub/nested/deep.go --lang go --syntax-override-reason fixture --dry-run >/dev/null && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
-			Tracked: []string{"sub/a.txt", "sub/b.txt", "config.json"},
-		},
-		ReadBefore: []string{"sub/a.txt", "sub/b.txt", "config.json"},
-		Files: map[string]string{
-			"sub/a.txt":   "EDITED\nsecond\n",
-			"sub/b.txt":   "REPLACED\nthird\n",
-			"config.json": "{\"enabled\":true,\"version\":1,\"items\":[\"a\",\"b\"]}\n",
-		},
 	},
 	{
 		Case: commandconformance.Case{
@@ -219,7 +173,7 @@ func TestCommandLanguageContracts(t *testing.T) {
 			if c.Prepare != nil {
 				input = c.Prepare(t, input)
 			}
-			verifyContract(t, c, runner.runCase(t, input, c.ReadBefore...))
+			verifyContract(t, c, runner.runContract(t, c, input))
 		})
 	}
 	t.Cleanup(func() {

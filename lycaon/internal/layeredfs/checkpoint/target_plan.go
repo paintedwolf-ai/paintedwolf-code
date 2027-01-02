@@ -18,7 +18,7 @@ import (
 )
 
 // ErrSharedTarget refuses two different changes to one place in the target.
-var ErrSharedTarget = errors.New("checkpoint: two different changes to one target")
+const ErrSharedTarget Error = "checkpoint: two different changes to one target"
 
 // SharedTarget is one place in the target that two different changes reach by two paths.
 type SharedTarget struct {
@@ -27,15 +27,22 @@ type SharedTarget struct {
 	Inside bool
 }
 
-// Messages explain a shared target to whoever decides which change lands: at its first path, given
-// the second, and at its second path, given the first.
-func (target SharedTarget) Messages(first, second string) (atFirst, atSecond string) {
+// SharedTargetSide is a shared target as one of its two paths meets it.
+type SharedTargetSide struct {
+	Path, Other layeredfs.QualifiedPath
+	Cause       ConflictCause
+}
+
+// Sides gives both paths of a shared target, each with its cause and the other path.
+func (target SharedTarget) Sides() [2]SharedTargetSide {
+	atFirst, atSecond := CauseSamePlace, CauseSamePlace
 	if target.Inside {
-		return fmt.Sprintf("this takes away the folder that %s is in, which the result also changes", filepath.ToSlash(second)),
-			fmt.Sprintf("this is in the folder that the result takes away with %s", filepath.ToSlash(first))
+		atFirst, atSecond = CauseTakesFolder, CauseInTakenFolder
 	}
-	const same = "in the project this is the same place as %s, which the result changes differently"
-	return fmt.Sprintf(same, filepath.ToSlash(second)), fmt.Sprintf(same, filepath.ToSlash(first))
+	return [2]SharedTargetSide{
+		{Path: target.First, Other: target.Second, Cause: atFirst},
+		{Path: target.Second, Other: target.First, Cause: atSecond},
+	}
 }
 
 // FindSharedTargets reports the changes a transaction over roots would refuse with ErrSharedTarget.

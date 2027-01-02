@@ -68,42 +68,8 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var programID, owner, operation string
-	var started bool
-	if err := tx.QueryRowContext(ctx, `SELECT program_id,owner,operation_id,owner_started FROM invocation_program_executions WHERE id=?`, executionID).Scan(&programID, &owner, &operation, &started); err != nil {
-		return err
-	}
-	result := in.Result
-	if result.Evidence.Owner != "" && result.Evidence.Owner != owner {
-		return fmt.Errorf("child settlement cannot replace subsystem owner")
-	}
-	if in.OwnerInvoked && !started {
-		return fmt.Errorf("invoked child lacks durable start marker")
-	}
-	if !in.OwnerInvoked && result.EffectCertainty == toolcontract.EffectCompleted {
-		return fmt.Errorf("uninvoked child cannot claim completed owner effects")
-	}
-	if started && !in.OwnerInvoked {
-		return fmt.Errorf("started child requires explicit owner outcome or recovery reconciliation")
-	}
-	evidence := result.Evidence
-	var conflict toolcontract.RevisionConflict
-	if in.Conflict != nil {
-		conflict = *in.Conflict
-	}
-	settleBytes := int64(len(result.Terminal) + len(result.StopCode.String()) + len(in.HostStopCode) + len(result.EffectCertainty) + len(evidence.Kind) + len(evidence.EvidenceRef) + len(evidence.OwnerRef) + len(evidence.RecoveryRef) + len(evidence.HeldVersionID) + len(in.AcceptedRevision) + len(in.PublishedRevision) + len(in.DetailReference) + len(in.JobHandle) + len(conflict.Path) + len(conflict.ExpectedRevision) + len(conflict.ObservedRevision) + 32)
-	settleBytes += int64(len(in.ConsumerClosedExecutions))
-	if err := chargeProgramTrace(ctx, tx, programID, 1, settleBytes, traceChargeChildSettlement); err != nil {
-		return err
-	}
-	if err := recordConsumerClosures(ctx, tx, programID, executionID, operation, in); err != nil {
-		return err
-	}
-	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, time.Now().UTC().Format(time.RFC3339Nano), executionID)
+	programID, err := settleChildTx(ctx, tx, executionID, in)
 	if err != nil {
-		return err
-	}
-	if err := oneProgramTransition(transition); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -111,6 +77,52 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 	}
 	notifyActivity(ctx, programID, executionID)
 	return nil
+}
+
+func settleChildTx(ctx context.Context, tx *sql.Tx, executionID string, in toolcontract.ProgramChildSettlement) (string, error) {
+	var programID, owner, operation string
+	var started bool
+	if err := tx.QueryRowContext(ctx, `SELECT program_id,owner,operation_id,owner_started FROM invocation_program_executions WHERE id=?`, executionID).Scan(&programID, &owner, &operation, &started); err != nil {
+		return "", err
+	}
+	result := in.Result
+	if result.Evidence.Owner != "" && result.Evidence.Owner != owner {
+		return "", fmt.Errorf("child settlement cannot replace subsystem owner")
+	}
+	if in.OwnerInvoked && !started {
+		return "", fmt.Errorf("invoked child lacks durable start marker")
+	}
+	if !in.OwnerInvoked && result.EffectCertainty == toolcontract.EffectCompleted {
+		return "", fmt.Errorf("uninvoked child cannot claim completed owner effects")
+	}
+	if started && !in.OwnerInvoked {
+		return "", fmt.Errorf("started child requires explicit owner outcome or recovery reconciliation")
+	}
+	evidence := result.Evidence
+	var conflict toolcontract.RevisionConflict
+	if in.Conflict != nil {
+		conflict = *in.Conflict
+	}
+	statements, err := toolcontract.EncodeDatabaseReads(result.DatabaseReads)
+	if err != nil {
+		return "", err
+	}
+	settleBytes := int64(len(result.Terminal) + len(result.StopCode.String()) + len(in.HostStopCode) + len(result.EffectCertainty) + len(evidence.Kind) + len(evidence.EvidenceRef) + len(evidence.OwnerRef) + len(evidence.RecoveryRef) + len(evidence.HeldVersionID) + len(in.AcceptedRevision) + len(in.PublishedRevision) + len(in.DetailReference) + len(in.JobHandle) + len(conflict.Path) + len(conflict.ExpectedRevision) + len(conflict.ObservedRevision) + len(statements) + 32)
+	settleBytes += int64(len(in.ConsumerClosedExecutions))
+	if err := chargeProgramTrace(ctx, tx, programID, 1, settleBytes, traceChargeChildSettlement); err != nil {
+		return "", err
+	}
+	if err := recordConsumerClosures(ctx, tx, programID, executionID, operation, in); err != nil {
+		return "", err
+	}
+	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, statements, time.Now().UTC().Format(time.RFC3339Nano), executionID)
+	if err != nil {
+		return "", err
+	}
+	if err := oneProgramTransition(transition); err != nil {
+		return "", err
+	}
+	return programID, nil
 }
 
 // recordConsumerClosures annotates the pipeline's settled child receipts in the same transaction.
@@ -154,7 +166,7 @@ func (r *SQLRecorder) SettleProgram(ctx context.Context, programID string, in to
 	defer func() { _ = tx.Rollback() }()
 	// Outstanding children require owner reconciliation before program settlement.
 	var count int
-	if err := tx.QueryRowContext(ctx, unsettledChildrenSQL, programID, programID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, unsettledChildrenSQL, programID).Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {

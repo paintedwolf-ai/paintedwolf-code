@@ -21,21 +21,33 @@ func (g *RuleApprovalGate) executionCapabilityCovers(action hitl.ProposedAction)
 	}
 	now := time.Now()
 	for _, capability := range capabilities {
-		if slices.Contains(action.Execution.AuthorizedExecutionCapabilities, capability) {
+		allowing := []string{capability}
+		if spec, ok := hitl.ExecutionCapabilitySpecFor(capability); ok && spec.Within != "" {
+			allowing = append(allowing, string(spec.Within))
+		}
+		if slices.ContainsFunc(action.Execution.AuthorizedExecutionCapabilities, func(authorized string) bool { return slices.Contains(allowing, authorized) }) {
 			continue
 		}
 		if !slices.ContainsFunc(live, func(grant hitl.ApprovalGrant) bool {
 			return grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability &&
-				grant.Predicate.Pattern == capability &&
+				slices.Contains(allowing, grant.Predicate.Pattern) &&
 				grant.Scope == hitl.ApprovalGrantScopeChat &&
 				grant.ProjectID == action.Scope.ProjectID &&
 				grant.ChatSessionID == action.Scope.ChatSession() &&
+				namesUnheldRules(grant, capability, action) &&
 				(grant.ExpiresAt == nil || grant.ExpiresAt.After(now))
 		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// namesUnheldRules reports whether the card of an approval to leave the sandbox
+// named every path rule that will not hold. A rule added later asks again.
+func namesUnheldRules(grant hitl.ApprovalGrant, capability string, action hitl.ProposedAction) bool {
+	return capability != string(hitl.ExecutionCapabilityHostExecution) ||
+		grant.Witness.NamesRules(action.Execution.Contained.UnheldPathRules)
 }
 
 func executionCapabilityDecision(result *hitl.ApprovalResult) bool {

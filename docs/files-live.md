@@ -43,7 +43,7 @@ A project has one trunk, a branch per registered worktree, and a branch per writ
 
 ### Command observation windows
 
-A host-mediated write records itself; an external program's writes can only be observed. Every `verify` call and every program that launches an external process opens a **window**. While one of its processes is live, plus a short settle period, observed drift is attributed to that command, including untracked files its start inventory did not hold, such as a regenerated lockfile. A detached job that outlives the program is not observed, and when windows from more than one session are active the drift is attributed to nobody. The window also compares the folders outside the project the command may write, before and after, and records each folder's coverage as complete, partial or not observed; results carry it as `source_window`.
+A host-mediated write records itself; an external program's writes can only be observed. Every program that launches an external process opens a **window**. While one of its processes is live, plus a short settle period, observed drift is attributed to that command, including untracked files its start inventory did not hold, such as a regenerated lockfile. A detached job that outlives the program is not observed, and when windows from more than one session are active the drift is attributed to nobody. The window also compares the folders outside the project the command may write, before and after, and records each folder's coverage as complete, partial or not observed; results carry it as `source_window`.
 
 A window is provenance, not authorship: its effects stay `external`. They still stage with the session's commit, because an edit without the lockfile its build regenerated is a broken commit ([Git](git.md#commit-scope-is-authorship-not-dirtiness)).
 
@@ -55,7 +55,7 @@ Payloads live in a device-wide, content-addressed store, published before the da
 
 Create, rename, move, duplicate and move to Trash form a bounded lifecycle history with Undo and Redo, separate from text undo. Locations are directory identities, so moving a folder changes one relationship without touching its descendants.
 
-- Moves are native renames; Undo moves the same entry back and refuses an occupied destination. A cross-filesystem move holds the original until a verified copy is published.
+- Moves are native renames; Undo moves the same entry back and refuses an occupied destination. The record of a move takes the open documents along in one transaction, whoever moved the file: a person, Undo or Redo, an agent, a worker's result or another program. A destination whose document holds unsaved text is occupied even without a file, so the host refuses its own moves there. When another program moves a file onto it, that text stays, and the moved file's document stays at the old path as absent; the event names it. A cross-filesystem move holds the original until a verified copy is published.
 - Deletion uses the system Trash (Foundation on macOS, the freedesktop.org layout on Linux), never permanent removal as a fallback.
 - An agent's removal inside an attached root moves the entry aside into `.paintedwolf/recovery/` as one undoable action, under a bounded quota. Only the recorded action can clear its copy.
 - Requests are journaled by operation id. Disconnecting does not cancel one, and startup never replays a deletion that had not started.
@@ -74,7 +74,7 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **What is on screen has its own notice.** The open file and the open folders among the rows a Files pane shows are also followed one by one through the kernel (kqueue on macOS, inotify on Linux), which reports each change to them even when file events are lost ([`internal/pathnotice`](../lycaon/internal/pathnotice)). Up to 512 are followed at once; beyond that, a path depends on file events alone.
 
-**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch.
+**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch. All open checkouts of a repository share one watch of its branches, tags and remote branches. What no watch covers is compared whenever Git status is read. Refs in Git's `reftable` format are not followed.
 
 Worker workspaces refresh only on typed triggers: disclosure, a worker change event, a finished round or a new incarnation. Reading a worker's files never renews its retention or rebuilds it.
 
@@ -104,6 +104,9 @@ A file the person has open is its editor document, for the agent as for the pers
 
 - **Acceptance and publication are separate.** A publication that fails after the document accepted an edit leaves the edit in the document and retained as a version, and the receipt says the file was not written.
 - **Writes apply to what the chat read.** An edit rebases from the last read delivered to that chat; an overlap with newer text asks the agent to read again.
+- **Command output is the finished file.** Output from a command or Python program lands byte for byte, as in a closed file, and the document adopts its text, encoding, and line endings. Bytes that are not text, and UTF-16 without a byte order mark, are refused while the document is open.
+- **Unsaved text is read as its file.** Commands and Python programs receive the bytes a save would write; search matches the text whatever its encoding or line endings.
+- **Undo restores encoding and line endings.** An undone change gives back its encoding and line endings unless a later change that stays replaced them. Undo is refused when that history is missing; a save then uses the file's commonest ending.
 - **Agent action saves the person's draft first.** A command that changes a path, or launches a program, first publishes the person's drafts with their authorship. A draft that cannot be saved is reported, never a reason to refuse the launch.
 - **Chat diffs come from the write record**, so the transcript shows exactly what the document accepted.
 - **A worker on its private branch never sees documents.**
@@ -112,8 +115,8 @@ Tool contract: [tools.md § The open document is the file](tools.md#the-open-doc
 
 ### Live buffers
 
-There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. While no file is at the path, an agent reads and appends to an absent document's unsaved text; without such text the path has no file for the agent. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
 
 ### Document residency and recovery
 
-Pending edits are durable in a local outbox before the host acknowledges them, and closing waits for that write, not for the network. Pending records are never evicted; only synchronized checkpoints are cache, so a window can suspend idle documents within its memory budget. When the host refuses an update, the window returns to accepted text and keeps the refused text one undo away with the reason.
+Pending edits are durable in a local outbox before the host acknowledges them, and closing waits for that write, not for the network. Pending records are never evicted; only synchronized checkpoints are cache, so a window can suspend idle documents within its memory budget. When the host refuses an update, the window returns to accepted text and keeps the refused text one undo away with the reason. When the document itself ends first, as when another file moves to its path, the pending edit goes to the document now on that path if it fits there; otherwise it stays in the outbox until a tab opens that file, and is one undo away in that tab. The host opens a file outside the project only by its own identity, so an edit there also waits for a tab on the file that took the path, and then follows the same rule.

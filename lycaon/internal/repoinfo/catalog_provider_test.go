@@ -62,7 +62,7 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "pkg", "main.go"), []byte("package pkg\n"), 0o644))
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	_, _, err := catalog.ObserveWithin(context.Background(), "p1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Minute)
+	_, err := catalog.Snapshot(context.Background(), "p1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "warm catalog", err)
 	warmedStatus, err := catalog.Trees.IndexStatus(t.Context(), "p1", sourcecatalog.Root{ID: "r1", Path: root})
 	testutil.FailErr(t, "start the shared index", err)

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -54,15 +53,6 @@ func TestNoFolderCoordinatorToolsSubsetOfAllowlist(t *testing.T) {
 }
 
 // Visibility and denial share the no-folder catalog.
-func noFolderToolArgs(tool string) map[string]any {
-	allowed, _ := toolcontract.RootlessCallArgs(tool)
-	args := make(map[string]any, len(allowed))
-	for _, arg := range allowed {
-		args[arg] = "value"
-	}
-	return args
-}
-
 func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
 	t.Parallel()
 	allow, err := toolscope.NoFolderAllowlist()
@@ -72,7 +62,7 @@ func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
 	contractcheck.FailErr(t, "RegisterProjectToolConditions", conditions.RegisterProjectToolConditions(reg))
 	requiresRoots := func(tool string) bool {
 		got, evalErr := reg.Evaluate("tool_requires_project_roots",
-			conditions.EvalContext{ToolName: tool, ToolArgs: noFolderToolArgs(tool), ProjectRootCount: 0})
+			conditions.EvalContext{ToolName: tool, ProjectRootCount: 0})
 		contractcheck.FailErr(t, "evaluate tool_requires_project_roots", evalErr)
 		return got
 	}
@@ -83,7 +73,7 @@ func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
 		}
 	}
 	// Host-effect tools require a project root.
-	for _, name := range []string{"command", "verify", "terminal_open", "read", "write", "grep", "git_status"} {
+	for _, name := range []string{"python", "terminal_open", "read", "write", "grep", "git_status"} {
 		if !requiresRoots(name) {
 			t.Errorf("%q reaches a project at 0 roots — the deny rule must refuse it", name)
 		}

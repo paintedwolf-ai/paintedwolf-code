@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // MatchCommandPattern reports whether command matches an authored deny/ask
@@ -85,54 +87,31 @@ func commandUnitsFromArgs(args map[string]any) []string {
 		}
 	}
 
-	stages := pipelineStageTexts(args)
-	if len(stages) > 0 {
-		add(strings.Join(stages, " | "))
-		for _, stage := range stages {
-			add(stage)
-		}
-	}
 	return units
-}
-
-// pipelineStageTexts normalizes each accepted pipeline shape.
-func pipelineStageTexts(args map[string]any) []string {
-	var raw []any
-	switch v := args["pipeline"].(type) {
-	case []any:
-		raw = v
-	case []string:
-		for _, s := range v {
-			raw = append(raw, s)
-		}
-	default:
-		return nil
-	}
-	var stages []string
-	for _, item := range raw {
-		line, ok := item.(string)
-		if !ok {
-			continue
-		}
-		env, name, cmdArgs, err := argv.SplitCommandLine(line)
-		if err != nil {
-			// Preserve unparseable text for exact deny rules.
-			stages = append(stages, strings.TrimSpace(line))
-			continue
-		}
-		stages = append(stages, argv.JoinCommandLine(env, name, cmdArgs))
-	}
-	return stages
 }
 
 func commandUnitsForAction(action hitl.ProposedAction) []string {
 	if action.Invocation.BoundStages != nil {
-		return action.Invocation.BoundCommands()
+		return append(action.Invocation.BoundCommands(), startedCommands(action.Invocation)...)
 	}
 	if !IsCommandToolName(action.Invocation.Tool) {
 		return nil
 	}
 	return commandUnitsFromArgs(action.Invocation.Args)
+}
+
+// startedCommands are the commands that the programs of an external launch start.
+func startedCommands(invocation hitl.ActionInvocation) []string {
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) {
+		return nil
+	}
+	var commands []string
+	for _, stage := range invocation.BoundStages {
+		for _, words := range commandprogram.InstalledCommands(stage.Argv).Started {
+			commands = append(commands, argv.JoinCommandLine(nil, words[0], words[1:]))
+		}
+	}
+	return commands
 }
 
 func commandTextForAction(action hitl.ProposedAction) string {

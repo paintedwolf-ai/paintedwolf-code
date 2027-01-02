@@ -4,7 +4,7 @@ import "testing"
 
 func TestBuildEvidenceRecordCapturePageSetsDOMSurface(t *testing.T) {
 	body := `{"state":{"url":"/"},"snapshot":{"role":"document"},"log":[]}`
-	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://127.0.0.1/"}, body)
+	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://127.0.0.1/"}, ToolOutput{Body: body})
 	if rec.Kind != "page" {
 		t.Fatalf("kind = %q want page", rec.Kind)
 	}
@@ -21,7 +21,7 @@ func TestBuildEvidenceRecordCapturePageSetsDOMSurface(t *testing.T) {
 
 func TestBuildEvidenceRecordTerminalSnapshotSetsTUISurface(t *testing.T) {
 	body := `{"surface":"tui","state":{"cols":80,"rows":24},"snapshot":{"lines":["TITLE"]},"log":[]}`
-	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "terminal_snapshot", map[string]any{"id": "pty-1"}, body)
+	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "terminal_snapshot", map[string]any{"id": "pty-1"}, ToolOutput{Body: body})
 	if rec.Kind != "terminal_session" {
 		t.Fatalf("kind = %q want terminal_session", rec.Kind)
 	}
@@ -38,7 +38,7 @@ func TestBuildEvidenceRecordTerminalSnapshotSetsTUISurface(t *testing.T) {
 
 func TestBuildEvidenceRecordCommandTerminalCaptureSetsTUISurface(t *testing.T) {
 	body := `{"ok":true,"stages":[{"command":"./ntphealth","exit_code":0}],"terminal_capture":{"surface":"tui","state":{"cols":80,"rows":24},"snapshot":{"lines":["4 succeeded"]}}}`
-	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "command", map[string]any{"terminal_capture": map[string]any{}}, body)
+	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "command", map[string]any{"terminal_capture": map[string]any{}}, ToolOutput{Body: body})
 	if rec.Kind != "tui" {
 		t.Fatalf("kind = %q want tui", rec.Kind)
 	}
@@ -59,7 +59,7 @@ func TestBuildEvidenceRecordCommandTerminalCaptureSetsTUISurface(t *testing.T) {
 
 func TestBuildEvidenceRecordMeasurePageSetsPageGeometry(t *testing.T) {
 	body := `{"units":"css_px","elements":[{"selector":"#box-a","rect":{"width":120}}]}`
-	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "measure_page", map[string]any{"selectors": []any{"#box-a"}}, body)
+	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "measure_page", map[string]any{"selectors": []any{"#box-a"}}, ToolOutput{Body: body})
 	if rec.Kind != "page_geometry" {
 		t.Fatalf("kind = %q want page_geometry", rec.Kind)
 	}
@@ -73,8 +73,8 @@ func TestBuildEvidenceRecordMeasurePageSetsPageGeometry(t *testing.T) {
 }
 
 func TestRenderDoesNotSatisfySurfaceAltitude(t *testing.T) {
-	render := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "render_view", nil, `{"ok":true}`)
-	page := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://x"}, `{"log":["ok"],"snapshot":{}}`)
+	render := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "render_view", nil, ToolOutput{Body: `{"ok":true}`})
+	page := BuildEvidenceRecord(CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://x"}, ToolOutput{Body: `{"log":["ok"],"snapshot":{}}`})
 	ev := Ledger{Handles: map[string]Record{
 		"render#1": render,
 		"page#1":   page,

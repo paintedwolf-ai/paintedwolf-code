@@ -44,9 +44,9 @@ func TestAmbientGroundingCheckTurnCases(t *testing.T) {
 	}{
 		{"no jobs grounded", AmbientGroundingInput{}, true, ""},
 		{"complete job without summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}}, false, policycode.AmbientUngroundedCompletion.String()},
+		{"damaged job cannot deliver a summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete, WorkspaceKind: api.WorkerWorkspaceKindUnreadable}}}, true, ""},
 		{"task exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"task"}}, true, ""},
 		{"instruct_worker exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"instruct_worker"}}, true, ""},
-		{"wait exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"wait"}}, true, ""},
 		{"running job grounded", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusRunning}}}, true, ""},
 		{"summary tag grounded", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, SummaryTags: []grounding.WorkerSummaryTag{{JobID: "job-1"}}}, true, ""},
 		{"no worker ungrounded audit", AmbientGroundingInput{LastAuditUngrounded: true, LastAuditCode: "SYNTH_HANDLE_NOT_IN_LEGS"}, false, "SYNTH_HANDLE_NOT_IN_LEGS"},

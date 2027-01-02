@@ -8,13 +8,12 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-const (
-	MaxRootBytes = 128 << 20
-	hostCapacity = 256 << 20
-)
+// MaxRootBytes bounds the working memory of one reader's root.
+const MaxRootBytes = 128 << 20
 
-// budget bounds aggregate retained and in-flight allocations even if a caller
-// supplies a larger process-wide budget shared with SQL.
+// budget keeps two accounts apart. What the cache retains belongs to no reader
+// and has the one limit of external. What a reader works with is charged to
+// that reader, so no other reader's work or cached files can refuse it.
 type budget struct {
 	mu          sync.Mutex
 	external    relation.Budget
@@ -22,18 +21,48 @@ type budget struct {
 	bytes, peak int64
 }
 
-func (b *budget) reserve(ctx context.Context, root string, n int64, external relation.Budget) (func(), error) {
+func (b *budget) add(n int64) {
+	b.bytes += n
+	b.peak = max(b.peak, b.bytes)
+}
+
+func (b *budget) retain(ctx context.Context, n int64) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if n < 0 {
+		return nil, ErrLimit
+	}
+	done := func() {}
+	if b.external != nil {
+		var err error
+		if done, err = b.external.Reserve(ctx, "", n); err != nil {
+			return nil, err
+		}
+	}
 	b.mu.Lock()
-	if n < 0 || n > MaxRootBytes-b.roots[root] || n > hostCapacity-b.bytes {
+	defer b.mu.Unlock()
+	b.add(n)
+	return func() {
+		done()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.bytes -= n
+	}, nil
+}
+
+func (c *Cache) reserveTransient(ctx context.Context, root string, n int64, reader relation.Budget) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	b := &c.memory
+	b.mu.Lock()
+	if n < 0 || n > MaxRootBytes-b.roots[root] {
 		b.mu.Unlock()
 		return nil, ErrLimit
 	}
 	b.roots[root] += n
-	b.bytes += n
-	b.peak = max(b.peak, b.bytes)
+	b.add(n)
 	b.mu.Unlock()
 	release := func() {
 		b.mu.Lock()
@@ -44,25 +73,10 @@ func (b *budget) reserve(ctx context.Context, root string, n int64, external rel
 			delete(b.roots, root)
 		}
 	}
-	if external == nil {
+	if reader == nil {
 		return release, nil
 	}
-	done, err := external.Reserve(ctx, root, n)
-	if err != nil {
-		release()
-		return nil, err
-	}
-	return func() { done(); release() }, nil
-}
-
-// Eviction can free retained memory, but cannot help a separate invocation
-// account. Keep hot summaries intact on SQL or parser scratch denial.
-func (c *Cache) reserveTransient(ctx context.Context, root string, n int64, external relation.Budget) (func(), error) {
-	release, err := c.reserve(ctx, root, n, nil)
-	if err != nil || external == nil {
-		return release, err
-	}
-	done, err := external.Reserve(ctx, root, n)
+	done, err := reader.Reserve(ctx, root, n)
 	if err != nil {
 		release()
 		if errors.Is(err, ErrLimit) {
@@ -73,19 +87,16 @@ func (c *Cache) reserveTransient(ctx context.Context, root string, n int64, exte
 	return func() { done(); release() }, nil
 }
 
-func (c *Cache) reserve(ctx context.Context, root string, n int64, external relation.Budget) (func(), error) {
+// retain charges what stays after its reader is done and makes room by
+// dropping the entries used least recently.
+func (c *Cache) retain(ctx context.Context, n int64) (func(), error) {
 	for {
-		done, err := c.memory.reserve(ctx, root, n, external)
+		done, err := c.memory.retain(ctx, n)
 		if !errors.Is(err, ErrLimit) {
 			return done, err
 		}
 		c.mu.Lock()
 		back := c.lru.Back()
-		if back == nil && c.compact.Back() != nil {
-			c.dropModule(c.compact.Back())
-			c.mu.Unlock()
-			continue
-		}
 		if back == nil {
 			c.mu.Unlock()
 			return nil, err
@@ -103,10 +114,6 @@ func parseBytes(size int64) int64 {
 
 func scratchBytes(size int64, nodes int) int64 {
 	return 65536 + 4*size + int64(nodes)*nodeBytes
-}
-
-func (c *Cache) reserveResult(ctx context.Context, root string, u *unit) (func(), error) {
-	return c.reserve(ctx, root, u.bytes(), c.memory.external)
 }
 
 const nodeBytes = 160
@@ -146,13 +153,22 @@ func AdmitSyntax(ctx context.Context, count int) error {
 	return nil
 }
 
-func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget) (*arena, func(), error) {
+// A file that cannot be parsed is not read. Reading takes no more than parsing
+// does, so read runs in the room the parse was given, before the parse takes
+// it: whether a view kept the bytes or has to read them again changes nothing.
+func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget, read func() error) (*arena, func(), error) {
 	select {
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	case c.slots <- struct{}{}:
 	}
 	free, err := c.reserveTransient(ctx, root, parseBytes(size), transient)
+	if err == nil && read != nil {
+		free()
+		if err = read(); err == nil {
+			free, err = c.reserveTransient(ctx, root, parseBytes(size), transient)
+		}
+	}
 	if err != nil {
 		<-c.slots
 		return nil, nil, err

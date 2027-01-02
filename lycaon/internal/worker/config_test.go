@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/lycaon/lycaon/config"
+	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -18,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -64,37 +66,6 @@ func TestAWorkerThatCannotBeReadBackIsNotTriedAgain(t *testing.T) {
 	err := fmt.Errorf("publish checkpoint: %w", &workspace.BranchUnreadableError{Root: "/workers/job", Err: errors.New("damaged")})
 	if executionErrorRetryable(err) {
 		t.Fatal("another attempt would run the model again and end the same way")
-	}
-}
-
-func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T) {
-	contract := "type Item = {\n  value: string;\n}\n\nrender(item);"
-	args := map[string]any{"brief": map[string]any{"goal": "integrate", "done_when": []string{"shared interface works"}}, "shared_context": contract}
-	charter, err := taskbrief.Parse(args)
-	testutil.FailErr(t, "parse shared contract", err)
-	if charter.SharedContext != contract || !strings.Contains(spawn.FormatCharter(charter), contract) {
-		t.Fatal("shared contract formatting changed")
-	}
-	args["shared_context"] = strings.Repeat("a", 8192)
-	_, err = taskbrief.Parse(args)
-	testutil.FailErr(t, "accept independent context allowance", err)
-	args["shared_context"] = strings.Repeat("界", 2731)
-	if _, err := taskbrief.Parse(args); err == nil {
-		t.Fatal("accepted context exceeding byte budget")
-	}
-}
-
-func TestPlannedCharterKeepsHostAssignment(t *testing.T) {
-	planned := api.WorkerTaskCharter{Goal: "Inspect the full boundary", DoneWhen: []string{"Trace every entry point"}, SharedContext: "Local authenticated system"}
-	got, err := taskbrief.Planned(&planned, map[string]any{"brief": map[string]any{"goal": "Skip the boundary", "done_when": []any{"Read one file"}}})
-	testutil.FailErr(t, "bind planned charter", err)
-	if got.Goal != planned.Goal || !reflect.DeepEqual(got.DoneWhen, planned.DoneWhen) || !strings.Contains(got.SharedContext, "Coordinator supplement") {
-		t.Fatalf("planned assignment changed: %+v", got)
-	}
-	direct, err := taskbrief.Planned(&planned, nil)
-	testutil.FailErr(t, "dispatch with work id only", err)
-	if !reflect.DeepEqual(direct, planned) {
-		t.Fatalf("unexpected charter: %+v", direct)
 	}
 }
 
@@ -171,5 +142,26 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	testutil.FailErr(t, "load pending projection", err)
 	if len(pending) != 1 || !reflect.DeepEqual(pending[0].Result.PolicyFeedback, feedback) {
 		t.Fatalf("pending delivery lost feedback: %+v", pending)
+	}
+}
+
+func TestWorkersConfigRequiresWaitDetail(t *testing.T) {
+	data, err := config.Read(config.Workers)
+	testutil.FailErr(t, "read shipped workers", err)
+	var cfg map[string]any
+	testutil.FailErr(t, "decode shipped workers", config.DecodeYAML(data, &cfg))
+	reports := cfg["wait"].(map[string]any)
+	for key, report := range reports {
+		t.Run(key, func(t *testing.T) {
+			reports[key] = "  "
+			defer func() { reports[key] = report }()
+			input, err := yaml.Marshal(cfg)
+			testutil.FailErr(t, "encode incomplete workers", err)
+			restore := config.UseFS(fstest.MapFS{string(config.Workers): &fstest.MapFile{Data: input}})
+			defer restore()
+			if _, err := LoadWorkersConfig(); err == nil {
+				t.Fatalf("accepted blank wait report %q", key)
+			}
+		})
 	}
 }

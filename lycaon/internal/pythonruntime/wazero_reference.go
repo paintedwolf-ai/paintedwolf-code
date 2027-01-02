@@ -538,6 +538,8 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		Backend:      r.Info().Backend,
 		OutsidePaths: outsideRecorder.Summary(),
 		GuestStderr:  stderrCapture.String(),
+		StdoutCut:    sealedStdout.DroppedBytes() > 0,
+		StderrCut:    sealedStderr.DroppedBytes() > 0,
 		Usage: ResourceUsage{
 			GuestWork:       meter.GuestWork(),
 			HostWork:        meter.HostWork(),
@@ -568,7 +570,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
+	settlePythonWorkspace(ctx, inv.Workspace, res, latch)
 
 	return res, nil
 }
@@ -680,17 +682,13 @@ func (r *WazeroRuntime) buildModuleConfig(
 	}
 
 	fsCfg := wazero.NewFSConfig()
-	var refusingRoot *refusingRootFS
-	var activeMounts []string
 	if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 		if !hasSlashMount(docMounts, inv.ExtraSysMounts) {
-			refusingRoot = newRefusingRootFS(outsideRecorder)
-			fsCfg = sysCfg.WithSysFSMount(refusingRoot, "/")
+			fsCfg = sysCfg.WithSysFSMount(newRefusingRootFS(outsideRecorder), "/")
 		}
 	}
 	if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 		fsCfg = sysCfg.WithSysFSMount(NullDeviceFS{}, "/dev")
-		activeMounts = append(activeMounts, "/dev")
 	}
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
@@ -698,40 +696,31 @@ func (r *WazeroRuntime) buildModuleConfig(
 			if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok && r.extensionMount != "" {
 				fsCfg = sysCfg.WithSysFSMount(extensionDirectory(), r.extensionMount)
 			}
-			activeMounts = append(activeMounts, stdlibMount)
-			if r.extensionMount != "" {
-				activeMounts = append(activeMounts, r.extensionMount)
-			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {
 				fsCfg = fsCfg.WithReadOnlyDirMount(pkgAbs, DefaultGuestPackagesMount)
-				activeMounts = append(activeMounts, DefaultGuestPackagesMount)
 			}
 		}
 	}
 	if inv.TempHostFS != nil && tempGuestPath != "" {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(inv.TempHostFS, tempGuestPath)
-			activeMounts = append(activeMounts, tempGuestPath)
 		}
 	} else if privateTempFS != nil && tempGuestPath != "" {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(privateTempFS, tempGuestPath)
-			activeMounts = append(activeMounts, tempGuestPath)
 		}
 	}
 	for _, dm := range docMounts {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(dm.fs, dm.guestPath)
-			activeMounts = append(activeMounts, dm.guestPath)
 		}
 	}
 	httpBridgeFS := inv.ExtraSysMounts[GuestControlBridgeMount]
 	if gate != nil || httpBridgeFS != nil {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
-			fsCfg = sysCfg.WithSysFSMount(newControlBridgeFS(gate, httpBridgeFS, latch), GuestControlBridgeMount)
-			activeMounts = append(activeMounts, GuestControlBridgeMount)
+			fsCfg = sysCfg.WithSysFSMount(newControlBridgeFS(gate, outsideRecorder, httpBridgeFS, latch), GuestControlBridgeMount)
 		}
 	}
 	if len(inv.ExtraSysMounts) > 0 {
@@ -747,13 +736,9 @@ func (r *WazeroRuntime) buildModuleConfig(
 			if fsys := inv.ExtraSysMounts[m]; fsys != nil {
 				if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 					fsCfg = sysCfg.WithSysFSMount(fsys, m)
-					activeMounts = append(activeMounts, m)
 				}
 			}
 		}
-	}
-	if refusingRoot != nil {
-		refusingRoot.setActiveMounts(activeMounts)
 	}
 	return cfg.WithFSConfig(fsCfg), nil
 }

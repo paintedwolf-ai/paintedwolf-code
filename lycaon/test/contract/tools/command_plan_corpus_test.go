@@ -36,7 +36,7 @@ select 3;
 SQL
 `}},
 		{name: "managed cwd", args: map[string]any{"cwd": "@db", "command": `sqlite3 root.db 'select 4'`}},
-		{name: "managed pipeline", args: map[string]any{"pipeline": []any{`printf 'select 5;'`, `sqlite3 "$db/root.db"`, "cat"}}},
+		{name: "managed pipeline", args: map[string]any{"command": `printf 'select 5;' | sqlite3 "$db/root.db" | cat`}},
 		{name: "managed glob", args: map[string]any{"command": `sqlite3 "$db"/roo*.db 'select 6' > out.txt`}, output: "out.txt"},
 		{name: "managed sequence", args: map[string]any{"command": `sqlite3 "$db/root.db" 'select 7' && sqlite3 "$db/root.db" 'select 8'`}},
 		{name: "managed quoted address", args: map[string]any{"command": `sqlite3 "$db/dir space.db" 'select 9'`}},
@@ -49,7 +49,6 @@ SQL
 		{name: "stdin redirect", args: map[string]any{"command": `cat < in.txt`}, tail: "in\n", reads: []string{"in.txt"}},
 		{name: "pipe", args: map[string]any{"command": `printf '<%s>\n' *.log | cat`}},
 		{name: "sequence", args: map[string]any{"command": `printf '<%s>\n' a.log && printf '<%s>\n' sub/*.txt`}},
-		{name: "pipeline arg", args: map[string]any{"pipeline": []any{`printf '<%s>\n' *.log`, "cat"}}},
 		{name: "cwd glob redirect", args: map[string]any{"command": `printf '<%s>\n' *.txt > out.txt`, "cwd": "sub"}, output: "sub/out.txt"},
 		{name: "scratch operand", args: map[string]any{"command": `printf '<%s>\n' @scratch/notes.md '@scratch/literal'`}},
 	}
@@ -100,6 +99,14 @@ type recordingGate struct {
 	actions []hitl.ProposedAction
 }
 
+func (*recordingGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (*recordingGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *recordingGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -125,12 +132,12 @@ func (g *recordingGate) reset() {
 	g.actions = nil
 }
 
-func (*recordingGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*recordingGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (*recordingGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*recordingGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (*recordingGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
 func (*recordingGate) GrantCovers(hitl.ProposedAction) bool                { return false }

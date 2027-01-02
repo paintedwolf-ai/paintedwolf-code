@@ -66,7 +66,7 @@ func (c *postTurnCalls) Emit(_ context.Context, _ string, id anchor.ID, _ anchor
 	c.lastID = id
 }
 func (c *postTurnCalls) QueueAdvisories(context.Context, string, []guidance.GuidanceNudge) {}
-func (c *postTurnCalls) TakePolicy(context.Context, string) ([]api.Message, error) {
+func (c *postTurnCalls) TakeTurnPolicy(context.Context, string, string) ([]api.Message, error) {
 	c.takes++
 	c.takeLast = c.audited
 	return nil, c.takeErr
@@ -80,15 +80,17 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 		calls     *postTurnCalls
 		grounded  bool
 		phaseExit bool
+		parked    bool
 		wantErr   error
 	}{
-		"audit passes":        {calls: &postTurnCalls{}, grounded: true},
-		"audit escalates":     {calls: &postTurnCalls{audit: escalated}, grounded: true, wantErr: escalated},
-		"audit nudges":        {calls: &postTurnCalls{audit: &guidance.ErrGroundingNudge{}}, grounded: true},
-		"audit errors":        {calls: &postTurnCalls{audit: errors.New("audit failed")}, grounded: true},
-		"no audit":            {calls: &postTurnCalls{}},
-		"commit fails":        {calls: &postTurnCalls{takeErr: errors.New("store unavailable")}, grounded: true},
-		"workflow phase exit": {calls: &postTurnCalls{}, grounded: true, phaseExit: true},
+		"audit passes":          {calls: &postTurnCalls{}, grounded: true},
+		"audit escalates":       {calls: &postTurnCalls{audit: escalated}, grounded: true, wantErr: escalated},
+		"audit nudges":          {calls: &postTurnCalls{audit: &guidance.ErrGroundingNudge{}}, grounded: true},
+		"audit errors":          {calls: &postTurnCalls{audit: errors.New("audit failed")}, grounded: true},
+		"no audit":              {calls: &postTurnCalls{}},
+		"commit fails":          {calls: &postTurnCalls{takeErr: errors.New("store unavailable")}, grounded: true},
+		"a wait holds the turn": {calls: &postTurnCalls{audit: escalated}, grounded: true, parked: true},
+		"workflow phase exit":   {calls: &postTurnCalls{}, grounded: true, phaseExit: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := New(tc.calls, tc.calls, tc.calls)
@@ -98,7 +100,7 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 			if tc.phaseExit {
 				m.SetFrame(phaseExitFrameSource{})
 			}
-			err := m.After(t.Context(), "coordinator", "coordinator", nil)
+			err := m.After(t.Context(), Ended{SessionID: "coordinator", ProfileID: "coordinator", Parked: tc.parked})
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -114,6 +116,12 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 				}
 				return
 			}
+			if tc.parked {
+				if tc.calls.audited {
+					t.Fatal("a turn that goes on later was checked as ended")
+				}
+				return
+			}
 			if tc.grounded && !tc.calls.takeLast {
 				t.Fatal("feedback committed before the audit that produces it")
 			}
@@ -124,7 +132,7 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 // A worker's turn has no next user message, and its feedback stays for its own loop.
 func TestWorkerPostTurnLeavesFeedbackStaged(t *testing.T) {
 	calls := &postTurnCalls{worker: true}
-	testutil.FailErr(t, "after", New(calls, calls, calls).After(t.Context(), "worker", "implementer", nil))
+	testutil.FailErr(t, "after", New(calls, calls, calls).After(t.Context(), Ended{SessionID: "worker", ProfileID: "implementer"}))
 	if calls.takes != 0 {
 		t.Fatalf("feedback commits = %d, want 0", calls.takes)
 	}
@@ -180,7 +188,7 @@ func TestAfterLogsUnhandledGroundingError(t *testing.T) {
 	svc := New(calls, calls, calls)
 	svc.SetGrounding(calls)
 
-	if err := svc.After(t.Context(), "coordinator", "coordinator", nil); err != nil {
+	if err := svc.After(t.Context(), Ended{SessionID: "coordinator", ProfileID: "coordinator"}); err != nil {
 		t.Fatalf("After returned %v, want nil for non-escalation grounding error", err)
 	}
 

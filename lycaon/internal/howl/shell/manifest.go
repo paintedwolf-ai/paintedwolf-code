@@ -161,7 +161,7 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 			// Either the host's or one with a record of its evidence.
 			views[name] = true
 		}
-		if (kind != "table" && kind != "view" && kind != "index") || kind != "view" && s.policy.Reserved(admit.Fold(name)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
+		if (kind != "table" && kind != "view" && kind != "index" && kind != "trigger") || kind != "view" && s.policy.Reserved(admit.Fold(name)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
 			return fail(Recovery, "invalid workspace declaration")
 		}
 		users[name] = kind

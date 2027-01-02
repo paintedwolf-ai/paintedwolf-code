@@ -14,13 +14,13 @@ func TestReviewedHTTPHandoffDoesNotAskAgainForItsConnection(t *testing.T) {
 	if verdict != Silent {
 		t.Fatalf("reviewed handoff raised a connection prompt: %v", verdict)
 	}
-	facts.UserRule = &UserRule{Category: "network", Pattern: "service.test"}
+	facts.UserRules = []UserRule{{Category: "network", Pattern: "service.test"}}
 	verdict, decision := Evaluate(facts, PostureStrict)
 	if verdict != Ask || decision.Primary != api.GateUserRule {
 		t.Fatal("handoff consent suppressed a user rule")
 	}
-	facts.UserRule = nil
-	facts.Detection = &Match{PackID: "pack", RuleID: "rule", Level: "critical", External: true, Unrecoverable: true}
+	facts.UserRules = nil
+	facts.Detections = []Match{{PackID: "pack", RuleID: "rule", Level: "critical", External: true, Unrecoverable: true}}
 	verdict, decision = Evaluate(facts, PostureBalanced)
 	if verdict != Ask || decision.Primary != api.GateAuthorityMisuse {
 		t.Fatal("handoff consent suppressed detection")

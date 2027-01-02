@@ -3,20 +3,18 @@ package loopwake
 import (
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // An idle settlement whose version check cannot read state, before or after the
-// sleep registers, goes to bounded read recovery instead of being treated as a
+// sleep registers, is held instead of being treated as a
 // version change, and leaves no idle sleep behind.
-func TestIdleSettlementReadFailureTakesReadRecovery(t *testing.T) {
+func TestIdleSettlementReadFailureIsHeld(t *testing.T) {
 	for _, phase := range []string{"before_tx_verify", "after_register"} {
 		t.Run(phase, func(t *testing.T) {
 			h := newWholeSetHarness(t, "sess-idle-unreadable-"+phase)
-			h.loop.Nudges.retryBaseDelay = time.Hour
 			h.setReading(workeroutcomes.ParentReading{Known: true, Generation: 0}, nil)
 			_, err := h.db.ExecContext(t.Context(),
 				`INSERT INTO session_progress(session_id, workflow_run_id, updated_at, document_version, next_item_seq)
@@ -41,8 +39,8 @@ func TestIdleSettlementReadFailureTakesReadRecovery(t *testing.T) {
 				ProgressVersion:    1,
 				HasProgressVersion: true,
 			})
-			if cont != UserTurnSettleOnQuiescence || !h.loop.Nudges.readRetryArmed(h.sessionID) {
-				t.Fatalf("continuation = %v, read retry armed = %v; want bounded read recovery", cont, h.loop.Nudges.readRetryArmed(h.sessionID))
+			if cont != UserTurnSettleOnQuiescence || !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+				t.Fatalf("continuation = %v, held = %v; want it held", cont, h.loop.Nudges.HasPendingLoopWakes(h.sessionID))
 			}
 			if h.loop.Waits.IsSleeping(h.sessionID) {
 				rec, _ := h.loop.Waits.ActiveSleepRecord(h.sessionID)

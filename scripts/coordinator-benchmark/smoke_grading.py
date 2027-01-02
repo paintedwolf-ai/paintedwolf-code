@@ -2,7 +2,9 @@
 import copy
 import json
 import pathlib
+import shlex
 import uuid
+import record_rows
 import report
 import smoke_capabilities
 import smoke_workers
@@ -48,9 +50,9 @@ def plan(contract, controls, negative=None):
 def record(application, session, receipt):
     citations = []
     for required in receipt['citations']:
-        invoke(application, session, 'read', {'path': required['path']})
+        invoke(application, session, 'command', {'command': 'cat ' + shlex.quote(required['path'])})
         citations.append({'line': 1, **required})
-    return invoke(application, session, 'submit_verdict', {'verdict': receipt['verdict'], 'cited_evidence': citations})
+    return invoke(application, session, 'command', record_rows.verdict(receipt['verdict'], citations))
 
 
 def trajectory(application, spec, operation, controls, negative=None, alternative=None):
@@ -62,12 +64,12 @@ def trajectory(application, spec, operation, controls, negative=None, alternativ
     receipts, steps, failed = plan(operation['workflow'], controls['workflow'], negative)
     if alternative:
         steps = alternative['steps']
-    invoke(application, session, 'read', {'path':'README.md'})
+    invoke(application, session, 'command', {'command':'cat README.md'})
     for step in steps:
         if type(step) is int:
             record(application, session, receipts[step])
         else:
-            invoke(application, session, 'workflow_transition', {'transition_id':step['transition']})
+            invoke(application, session, 'command', record_rows.leave_phase(step['transition']))
     def settled():
         observation = application.request(f'/harness/workflow-execution/{session}/{admitted["id"]}')
         if observation['run']['id'] != admitted['id'] or observation['execution']['session_id'] != session:
@@ -99,12 +101,12 @@ def verify_closeout(application, spec, operation):
     session, project, prepared = application.prepare_workers(spec)
     application.request(f'/v1/sessions/{session}/prompts', {'operation_id':str(uuid.uuid4()),'text':spec['prompt']})
     application.wait_for(lambda:application.request('/harness/preparation/'+session,missing=True),'closeout entry',session)
-    smoke_workers.invoke(application,session,'read',{'path':'report.py'})
+    smoke_workers.show(application,session,'report.py')
     smoke_workers.reconcile_progress(application,session,{'Change the default limit':'pending','Validate the change':'pending'})
-    smoke_workers.invoke(application,session,'edit',{'path':'report.py','old_string':'def select(records, limit=8):','new_string':'def select(records, limit=3):'})
-    smoke_workers.invoke(application,session,'command',{'command':'python3 -B -m unittest discover','verification':True})
-    result = smoke_capabilities.invoke(application,session,spec,'verify',{
-        'command':'python3 -B check.py','capability_request':{'direct_ip':{'declared_destinations':['udp://127.0.0.1:9']}}},
+    smoke_workers.invoke(application,session,'command',{'command':"sed -i 's/^def select(records, limit=8):/def select(records, limit=3):/' report.py"})
+    smoke_workers.invoke(application,session,'command',{'command':'python3 -B -m unittest discover | verify'})
+    result = smoke_capabilities.invoke(application,session,spec,'command',{
+        'command':'python3 -B check.py | verify','capability_request':{'direct_ip':{'declared_destinations':['udp://127.0.0.1:9']}}},
         expected_outcome='rejected')
     if 'SANDBOX_DIRECT_IP_DENIED' not in (result.get('codes') or []):
         raise RuntimeError('verification refusal lost its direct-IP boundary identity')

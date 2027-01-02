@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -49,7 +50,13 @@ func TestRewindRemovesTurnsThroughTheirModelOutputs(t *testing.T) {
 					t.Fatalf("committed interior rewind from row %d left turns %v, want %v", mid, got, want)
 				}
 			}
+			testutil.FailErr(t, "record outcome", st.Sessions.SetSessionIdle(t.Context(), sessionID, api.SessionIdleDispositionTurnError))
 			rewindFrom(t, st, sessionID, rows[0].messageID)
+			chat, err := st.Sessions.Get(t.Context(), sessionID)
+			testutil.FailErr(t, "read rewound chat", err)
+			if chat.IdleDisposition != "" {
+				t.Fatalf("rewound chat still states %q for a removed turn", chat.IdleDisposition)
+			}
 			if got := persistedTurnIDs(t, st, sessionID); len(got) != 0 {
 				t.Fatalf("committed rewind from first row left turns %v", got)
 			}
@@ -85,6 +92,7 @@ func appendRewindRows(t *testing.T, st *Repositories, sessionID, runID string, k
 					}
 					execution, err := st.Turns.BeginTurn(ctx, TurnStart{
 						SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginLoopWake, InputJSON: `{}`,
+						SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sessionID, string(TurnOriginLoopWake))},
 					})
 					testutil.FailErr(t, "begin turn", err)
 					outputID := uuid.NewString()

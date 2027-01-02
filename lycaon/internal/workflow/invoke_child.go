@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -167,6 +168,18 @@ func (m *Children) readParentForChildStart(ctx context.Context, parentRunID stri
 	return parent, parentVars, nil
 }
 
+// storeChildStart reads the parent's variables again under the lock they are written under.
+func (m *Children) storeChildStart(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
+	unlockVars := m.Vars.Lock(parent.ID)
+	defer unlockVars()
+	vars, err := m.Runs.GetScaffoldVars(ctx, parent.ID)
+	if err != nil {
+		return fmt.Errorf("read parent workflow vars: %w", err)
+	}
+	mutation.ParentVars = SetChildRunIDVar(vars, child.ID)
+	return m.Starts.StartChild(ctx, parent, child, mutation)
+}
+
 func phaseEntryPermitted(vars map[string]any, activatingInitial bool) bool {
 	switch runstate.PhaseEntryStatus(vars) {
 	case runstate.PhaseEntryAllowed:
@@ -264,19 +277,17 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
-	if childManifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
-	}
 	if childManifest.Request != nil {
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
-	terminalSink := false
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok {
-		terminalSink = runstate.CompleteTerminalPhaseEntry(childRun, def, now)
-		if terminalSink {
-			childRun.UpdatedAt = now
-		}
+	def, err := childManifest.CurrentPhase(childRun)
+	if err != nil {
+		return nil, err
+	}
+	terminalSink := runstate.CompleteTerminalPhaseEntry(childRun, def, now)
+	if terminalSink {
+		childRun.UpdatedAt = now
 	}
 	projectDir := sess.WorkspacePath
 	parent.Status = api.WorkflowRunStatusPausedOnChild
@@ -304,11 +315,10 @@ func (m *Children) invokeChild(
 			WakeOwed: wakeOwed,
 		})
 	}
-	parentVars = SetChildRunIDVar(parentVars, childRun.ID)
-	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, ParentVars: parentVars, Messages: messages,
+	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, Messages: messages,
 		Posture:           runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase)),
 		ClearsWaitingPlan: spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != ""}
-	if err := m.Starts.StartChild(ctx, parent, childRun, mutation); err != nil {
+	if err := m.storeChildStart(ctx, parent, childRun, mutation); err != nil {
 		if phaseEnterDef != nil && errors.Is(err, runstate.ErrRevisionConflict) {
 			current, currentVars, readErr := m.readParentForChildStart(ctx, parentRunID)
 			if readErr == nil && !phaseEnterInvokePending(current, *phaseEnterDef, currentVars, activatingInitial) {
@@ -331,7 +341,11 @@ func (m *Children) finishChildStart(
 	phaseEnterDef *workflowdef.PhaseDef,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
+	if !terminalSink {
+		def, err := childManifest.CurrentPhase(childRun)
+		if err != nil {
+			return nil, err
+		}
 		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
 		if childEntryID <= 0 {
 			childEntryID = 1

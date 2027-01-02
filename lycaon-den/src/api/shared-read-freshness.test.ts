@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLycaonClient } from "./client-impl.ts";
 import { subscribeEvents } from "./events.ts";
-import { lycaonJson } from "./http.ts";
+import { lycaonFetch, lycaonJson } from "./http.ts";
 import { wireProject } from "./mocks/project-fixture.ts";
 import { observeSourceOperationCompletion } from "./source-operation-completion.ts";
 import { createAppStore } from "../store/app-state.ts";
@@ -75,8 +75,11 @@ describe("connection-scoped shared read freshness", () => {
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/removals" && init?.method === "POST") {
+        return new Response(JSON.stringify({ operation_id: "op-1", outcome: "completed", root_id: "r1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
     });
@@ -95,7 +98,7 @@ describe("connection-scoped shared read freshness", () => {
     await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
 
     onEvent?.({ id: "p1", action: "updated", project: afterDetach });
-    await clientB.detachProjectRoot("p1", "r1");
+    await clientB.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1", assessment_token: "tok", remove_extensions: [], force: false });
     const refreshing = store.refreshProject("p1");
 
     await refreshing;
@@ -235,7 +238,7 @@ describe("connection-scoped shared read freshness", () => {
     let getCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && init?.method === "DELETE") {
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/removals" && init?.method === "POST") {
         return new Promise<Response>((resolve) => { releaseDelete = resolve; });
       }
       if (url === "http://127.0.0.1:8787/v1/projects/p1" && (init?.method ?? "GET") === "GET") {
@@ -259,14 +262,17 @@ describe("connection-scoped shared read freshness", () => {
     const client = createLycaonClient(conn);
 
     // Start mutation, then start a GET while the mutation is in flight.
-    const deleting = client.detachProjectRoot("p1", "r1");
+    const deleting = client.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1", assessment_token: "tok", remove_extensions: [], force: false });
     await vi.waitFor(() => expect(releaseDelete).toBeTypeOf("function"));
 
     const midMutationGet = client.getProject("p1");
     await vi.waitFor(() => expect(releaseDuringGet).toBeTypeOf("function"));
 
     // Mutation finishes -> mid-mutation GET must be evicted.
-    releaseDelete(new Response(null, { status: 204 }));
+    releaseDelete(new Response(JSON.stringify({ operation_id: "op-1", outcome: "completed", root_id: "r1" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
     await deleting;
 
     // Post-mutation GET starts replacement flight #2.
@@ -316,11 +322,17 @@ describe("connection-scoped shared read freshness", () => {
         getP1BCalls++;
         return new Promise<Response>((resolve) => { releaseP1B = resolve; });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p2/roots/r2" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (url === "http://127.0.0.1:8787/v1/projects/p2/removals" && init?.method === "POST") {
+        return new Response(JSON.stringify({ operation_id: "op-2", outcome: "completed", root_id: "r2" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/removals" && init?.method === "POST") {
+        return new Response(JSON.stringify({ operation_id: "op-1", outcome: "completed", root_id: "r1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
     });
@@ -340,12 +352,12 @@ describe("connection-scoped shared read freshness", () => {
     expect(getP1ACalls).toBe(1);
 
     // Any write on connA evicts all running reads on connA, even across resources.
-    await clientA.detachProjectRoot("p2", "r2");
+    await clientA.createProjectRemoval("p2", { operation_id: "op-2", root_id: "r2", assessment_token: "tok", remove_extensions: [], force: false });
     const readA2 = clientA.getProject("p1");
     expect(getP1ACalls).toBe(2);
 
     // Writes on connA do not evict running reads on connB.
-    await clientA.detachProjectRoot("p1", "r1");
+    await clientA.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1", assessment_token: "tok", remove_extensions: [], force: false });
     const readB2 = clientB.getProject("p1");
     expect(getP1BCalls).toBe(1);
 
@@ -812,7 +824,7 @@ describe("connection-scoped shared read freshness", () => {
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && method === "DELETE") {
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/promotion" && method === "DELETE") {
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected ${method} ${url}`);
@@ -828,7 +840,7 @@ describe("connection-scoped shared read freshness", () => {
     await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
     expect(getCalls).toBe(1);
 
-    await client.detachProjectRoot("p1", "r1");
+    await client.cancelProjectPromotion("p1");
 
     // Pre-write response arrives; lycaonJson repeats the read before answering waiters.
     releaseFirstGet(new Response(JSON.stringify(before), {
@@ -850,7 +862,7 @@ describe("connection-scoped shared read freshness", () => {
         boundedCalls++;
         return new Promise<Response>((resolve) => { boundedResolvers.push(resolve); });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p2/roots/r1" && method === "DELETE") {
+      if (url === "http://127.0.0.1:8787/v1/projects/p2/promotion" && method === "DELETE") {
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected ${method} ${url}`);
@@ -859,7 +871,7 @@ describe("connection-scoped shared read freshness", () => {
     const boundedRead = client.getProject("p2");
     for (let attempt = 1; attempt <= 3; attempt++) {
       await vi.waitFor(() => expect(boundedResolvers).toHaveLength(attempt));
-      await client.detachProjectRoot("p2", "r1");
+      await client.cancelProjectPromotion("p2");
       boundedResolvers[attempt - 1]!(new Response(
         JSON.stringify(makeProject("p2", [], null, attempt)),
         { status: 200, headers: { "Content-Type": "application/json" } },
@@ -978,7 +990,7 @@ describe("connection-scoped shared read freshness", () => {
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && method === "DELETE") {
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/promotion" && method === "DELETE") {
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected ${method} ${url}`);
@@ -991,7 +1003,7 @@ describe("connection-scoped shared read freshness", () => {
     const signaledRead = lycaonJson<Project>(conn, "/v1/projects/p1", { signal: ac.signal });
     await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
 
-    await client.detachProjectRoot("p1", "r1");
+    await client.cancelProjectPromotion("p1");
     releaseFirst(new Response(JSON.stringify(before), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -1000,6 +1012,29 @@ describe("connection-scoped shared read freshness", () => {
     const result = await signaledRead;
     expect(getCalls).toBe(2);
     expect(result.roots).toEqual([]);
+  });
+
+  it.each([
+    { during: "a query sent as POST", read: "/v1/projects/p1", method: "POST", path: "/v1/projects/p1/findings/query", reads: 1 },
+    { during: "the release of a reading lease", read: "/v1/projects/p1", method: "DELETE", path: "/v1/projects/p1/source/views/v1/interests/i1", reads: 1 },
+    { during: "a write", read: "/v1/projects/p1", method: "DELETE", path: "/v1/projects/p1/promotion", reads: 2 },
+    { during: "a write, when it reads an immutable presentation", read: "/v1/projects/p1/source/views/v1/presentations/r1/rows?offset=0&limit=200", method: "DELETE", path: "/v1/projects/p1/promotion", reads: 1 },
+  ])("sends a read $reads time(s) during $during", async ({ read, method, path, reads }) => {
+    let releaseFirst!: (res: Response) => void;
+    let getCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") !== "GET") return new Response(null, { status: 204 });
+      getCalls++;
+      if (getCalls === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+      return Response.json({ answer: getCalls });
+    }));
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const pending = lycaonJson<{ answer: number }>(conn, read, { signal: new AbortController().signal });
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
+    await lycaonFetch(conn, path, { method, body: method === "POST" ? "{}" : undefined });
+    releaseFirst(Response.json({ answer: 1 }));
+    expect(await pending).toEqual({ answer: reads });
+    expect(getCalls).toBe(reads);
   });
 
   it("fires one-time effects only once per connection across two subscriptions", async () => {

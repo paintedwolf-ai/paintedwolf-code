@@ -1,6 +1,9 @@
 package gotreesitter
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // buildIdentNumberWSDFA builds a DFA that recognizes:
 //   - identifiers: [a-z]+  (Symbol 1)
@@ -625,4 +628,75 @@ func TestRejectsAccidentalZeroWidthVisibleAccept(t *testing.T) {
 	if tok.Symbol != 2 || tok.StartByte != 0 || tok.EndByte != 1 {
 		t.Fatalf("got token sym=%d %d-%d, want ':' token 0-1", tok.Symbol, tok.StartByte, tok.EndByte)
 	}
+}
+
+// blankDFA reads identifiers. It skips blanks into a state of their own, tabs
+// back to its start, and reads line breaks as the begin of "\n\n@".
+func blankDFA() []LexState {
+	ident := LexTransition{Lo: 'a', Hi: 'a', NextState: 1}
+	line := LexTransition{Lo: '\n', Hi: '\n', NextState: 3}
+	return []LexState{
+		{Default: -1, EOF: -1, Transitions: []LexTransition{ident, {Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, {Lo: '\t', Hi: '\t', NextState: 0, Skip: true}, line}},
+		{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []LexTransition{ident, line}},
+		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, line}},
+		{Default: -1, EOF: -1, Transitions: []LexTransition{line, {Lo: '@', Hi: '@', NextState: 4}}},
+		{AcceptToken: 2, Default: -1, EOF: -1},
+	}
+}
+
+// eachBlankText calls read for each text of a few pieces, among them runs of
+// blanks long enough to be remembered, and for the same text in two ranges.
+func eachBlankText(read func(source []byte, ranges []Range)) {
+	blanks := func(blank string) string { return strings.Repeat(blank, minLexRun+3) }
+	pieces := []string{"a", "@", "!", " \t", "\n", blanks(" "), blanks("\t"), blanks("\n")}
+	for n := range len(pieces) * len(pieces) * len(pieces) * len(pieces) {
+		text := ""
+		for range 4 {
+			text += pieces[n%len(pieces)]
+			n /= len(pieces)
+		}
+		source := []byte(text)
+		read(source, nil)
+		cut := len(source) / 2
+		read(source, []Range{
+			{EndByte: uint32(cut), EndPoint: pointAt(source, cut)},
+			{StartByte: uint32(cut + 1), EndByte: uint32(len(source)), StartPoint: pointAt(source, cut+1), EndPoint: pointAt(source, len(source))},
+		})
+	}
+}
+
+func pointAt(source []byte, pos int) Point {
+	before := string(source[:pos])
+	return Point{Row: uint32(strings.Count(before, "\n")), Column: uint32(pos - strings.LastIndexByte(before, '\n') - 1)}
+}
+
+// left returns the places where a scan leaves its lexer.
+func left(l *Lexer) [2]includedLexerCursor {
+	return [2]includedLexerCursor{
+		{pos: l.pos, row: l.row, col: l.col, rangeIdx: l.includedRangeIdx},
+		{pos: l.failTokenStartPos, row: l.failTokenStartRow, col: l.failTokenStartCol, rangeIdx: l.failTokenStartRangeIdx},
+	}
+}
+
+// What earlier scans found changes no scan, in whatever order they come.
+func TestKnownRunsChangeNoScan(t *testing.T) {
+	eachBlankText(func(source []byte, ranges []Range) {
+		var runs lexRuns
+		informed, fresh := NewLexer(blankDFA(), source), NewLexer(blankDFA(), source)
+		informed.setIncludedRanges(ranges)
+		fresh.setIncludedRanges(ranges)
+		for !fresh.atLogicalEOF() {
+			at := *fresh
+			for state := range uint32(len(blankDFA())) {
+				*fresh, *informed = at, at
+				want, wantOK := fresh.scan(state, at.pos, at.row, at.col)
+				got, ok := informed.scanKnowing(&runs, state, at.pos, at.row, at.col)
+				if ok != wantOK || got != want || left(informed) != left(fresh) {
+					t.Fatalf("%q in %v from state %d at %d: %+v %t, want %+v %t", source, ranges, state, at.pos, got, ok, want, wantOK)
+				}
+			}
+			*fresh = at
+			fresh.skipOneRune()
+		}
+	})
 }

@@ -6,12 +6,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -123,6 +126,13 @@ func TestComposedProgramIdiomsHaveExactBytesAndStatuses(t *testing.T) {
 	}
 }
 
+func TestCommandArrayAssignmentsSurviveTheHostEntry(t *testing.T) {
+	out := callComposedProgram(t, newComposedProgramFixture(t), `arr=(alpha "beta gamma" delta); arr[1]="BETA GAMMA"; echo "${arr[0]}:${arr[1]}:${#arr[@]}"`)
+	if out.State != "completed" || out.Status != 0 || out.Stdout != "alpha:BETA GAMMA:3\n" {
+		t.Fatalf("array assignment outcome = %+v", out)
+	}
+}
+
 func TestComposedProgramArrayOverflowRendersTypedRefusal(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	outcome := callComposedProgram(t, f, `printf 'before\n'; a[9223372036854775807]=last; a+=(more); printf 'unreached\n'`)
@@ -188,4 +198,15 @@ func TestComposedProgramReadsDiscoveryAndGitInspection(t *testing.T) {
 			t.Fatalf("git outcome: %+v", outcome)
 		}
 	})
+}
+
+// A device that never ends gives a count of bytes and no more.
+func TestHeadReadsOnlyItsCountFromADevice(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: "/dev/zero", Access: pathgrant.AccessRead}}
+	}
+	if got := callComposedProgram(t, f, `head -c 70000 /dev/zero | wc -c; head -c 0 /dev/zero; head -q -c 3 /dev/zero /dev/null | od -An -tx1`); got.Status != 0 || strings.Join(strings.Fields(got.Stdout), " ") != "70000 00 00 00" {
+		t.Fatalf("outcome %+v", got)
+	}
 }

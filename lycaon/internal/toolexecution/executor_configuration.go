@@ -40,9 +40,6 @@ type SessionHostLedger interface {
 
 // SetApprovalExplainer wires reviewed explanation copy for tool_approval checkpoints.
 
-// SetBackgroundCommandResolver wires exact host-recorded process detail into
-// command_stop approval cards without exposing the handle as the action summary.
-
 // SetAuthzRecorder wires tamper-evident tool_denied recording.
 
 // SetApprovalOutcomeRenderer wires agent-facing copy for checkpoints that resolve

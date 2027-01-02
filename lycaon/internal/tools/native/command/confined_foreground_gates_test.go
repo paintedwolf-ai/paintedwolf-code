@@ -19,7 +19,7 @@ func TestCommandDiagnosticProseDoesNotAssertBoundaryRefusal(t *testing.T) {
 	} {
 		t.Run(diagnostic, func(t *testing.T) {
 			result := &hostcmd.Result{ExitCode: 1, OK: false, Tail: diagnostic}
-			appendBoundaryNotes("verify", "sess", RunOutcome{
+			appendBoundaryNotes("command", "sess", RunOutcome{
 				Boundary: confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
 			}, result)
 			if result.Tail != diagnostic || result.ExitCode != 1 {
@@ -41,7 +41,7 @@ func TestBrokerDenialSurvivesSilentCommandExit(t *testing.T) {
 			ExitCode: exitCode, OK: exitCode == 0,
 			Network: []confine.EgressHost{{Host: "blocked.test", Allowed: false}},
 		}
-		appendBoundaryNotes("verify", "sess", RunOutcome{
+		appendBoundaryNotes("command", "sess", RunOutcome{
 			Boundary: confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
 		}, result)
 		if result.BoundaryRefusal != string(confine.AttributionSubject) || len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0].String() != policycode.SandboxBoundaryRefused.String() {
@@ -54,7 +54,7 @@ func TestBrokerDenialSurvivesSilentCommandExit(t *testing.T) {
 }
 
 func TestForegroundBoundaryPreservesTerminationWithoutChangingVerdict(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		for _, termination := range []string{"timed_out", "stopped", "exited", "", "future_reason"} {
 			for _, diagnostic := range []string{"process exited successfully", "timed out", "stopped", "permission denied"} {
 				result := &hostcmd.Result{ExitCode: 1, TerminationReason: termination, Tail: diagnostic}

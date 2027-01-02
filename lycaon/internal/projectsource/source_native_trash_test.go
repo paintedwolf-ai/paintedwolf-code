@@ -3,12 +3,14 @@ package projectsource
 import (
 	"bytes"
 	"errors"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sourceblob"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,7 +41,7 @@ func TestNativeTrashRestoresReceiptAcrossRestartAndRedo(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("native trash captured %d entries", count)
 	}
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	installTestTrash(t, restarted)
 	undoHistoryHead(t, restarted, p, id)
 	restored, err := ledger.History.ResolveHead(t.Context(), p.ID, sourcebranch.Trunk, p.Roots[0].ID, "tree/large")
@@ -83,7 +85,7 @@ func TestNativeTrashRefusesMissingOrReplacedReceipt(t *testing.T) {
 			if availability != "unavailable" {
 				t.Fatalf("availability = %q", availability)
 			}
-			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+			restarted := restartSourceMutations(t, service)
 			installTestTrash(t, restarted)
 			undoHistoryHead(t, restarted, p, older)
 			if replace {
@@ -159,7 +161,7 @@ func TestNativeTrashUnavailableRedoDoesNotBlockLaterHistory(t *testing.T) {
 	if !errors.Is(err, ErrSourceTrashUnavailable) {
 		t.Fatalf("unavailable redo = %v", err)
 	}
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	installTestTrash(t, restarted)
 	redoHistoryHead(t, restarted, p, second)
 }

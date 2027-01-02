@@ -102,7 +102,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 	}
 	switch ev.MergeStatus {
 	case api.WorkerMergeStatusPending:
-		if ev.Status == api.WorkerStatusComplete {
+		if ev.Status.IsTerminal() {
 			t.completeDrafts(ctx, chat, job)
 		}
 	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:

@@ -50,7 +50,7 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 			if err != nil || journal.LastPublishedCheckpointID == "" {
 				t.Fatalf("missing publication: %+v, %v", journal, err)
 			}
-			service := chats.New(store.NewSQL(f.database).Sessions, nil, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{})
+			service := chats.New(store.NewSQL(f.database).Sessions, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{})
 			service.SetWorkers(f.engine.Cancel)
 			testutil.FailErr(t, "delete chat", service.Delete(ctx, "parent"))
 			engine := f.boot()
@@ -95,6 +95,7 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 			}
 			other, err := engine.Workspace.CreateWorkerWorkspace(ctx, t.TempDir(), "unpublished")
 			testutil.FailErr(t, "prepare unused copy", err)
+			testutil.FailErr(t, "record the folder no worker took", engine.Records.ReserveFolder(ctx, "unpublished"))
 			for _, want := range []int{1, 0} {
 				removed, err := engine.ReconcileWorkerSandboxes(ctx, roots)
 				if err != nil || removed != want {

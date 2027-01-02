@@ -41,7 +41,6 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 			SourceRevision:   sourceRevision,
 			SourceRootDigest: sourceRootDigest,
 			SettledCheckIds:  []string{settledCheckID},
-			MutationTools:    []string{"edit_file"},
 			SurveyTools:      []string{"read_file"},
 			ReceiptCount:     2,
 			DiffStat:         []api.WorkerDiffStat{{Path: "pkg/sample.go", Insertions: 4, Deletions: 1}},
@@ -109,7 +108,6 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 		decoded.Result.Response != durableResult.Response ||
 		!slices.Equal(cr.ChangedPaths, []string{"pkg/sample.go"}) ||
 		!cr.WorkspaceDirty ||
-		!slices.Equal(cr.MutationTools, []string{"edit_file"}) ||
 		!slices.Equal(cr.SurveyTools, []string{"read_file"}) ||
 		cr.ReceiptCount != 2 ||
 		len(cr.DiffStat) != 1 || cr.DiffStat[0].Insertions != 4 || cr.DiffStat[0].Deletions != 1 {

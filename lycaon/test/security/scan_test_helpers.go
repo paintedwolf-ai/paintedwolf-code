@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/api"
@@ -27,7 +28,6 @@ import (
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -37,10 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/wiring"
 )
-
-const BundledScannerWaitBudget = 5 * time.Minute
 
 // BackgroundSettleBudget bounds background drains after project attachment or
 // removal. The behavior suite runs alongside dozens of parallel package tests
@@ -67,7 +64,7 @@ func commitSecurityLanding(t *testing.T, sqlDB db.Handle, projectDir, delegation
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
 		ParentSessionID: "sess-closeout",
 		DelegationID:    delegationID, AgentType: "implementer", ExecutionTarget: wire.ExecutionTargetLocal,
-		Status: wire.WorkerStatusComplete,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}, Status: wire.WorkerStatusComplete,
 	}))
 	branch := enginepaths.JobBranchDir(enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, sqlDB)), projectDir, jobID)
 	bound, err := workerStore.SetWorkerWorkspace(t.Context(), jobID, branch, testbaseline.Durable(t, "root", sqlDB, jobID, t.TempDir()))
@@ -75,7 +72,7 @@ func commitSecurityLanding(t *testing.T, sqlDB db.Handle, projectDir, delegation
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on a fresh job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatus(t.Context(), jobID, wire.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, wire.WorkerMergeStatusPending)
 	token, claimed, err := workerStore.BeginMergeApply(t.Context(), jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !claimed {
@@ -199,77 +196,6 @@ func SecurityToolContext(sessionID, dir, agent string) tools.ToolContext {
 	}
 }
 
-// ProjectToolContext returns a ToolContext bound to the registered project and
-// attached root for projectDir, creating the project if it is not yet attached.
-func ProjectToolContext(t *testing.T, h *wiring.Harness, projectDir, sessionID, agent string) tools.ToolContext {
-	t.Helper()
-	wantCanon, err := scan.CanonicalPath(projectDir)
-	testutil.FailErr(t, "canonical project dir", err)
-
-	var (
-		projectID string
-		roots     []projectroot.RootRef
-		activeID  string
-	)
-	if h.Server != nil && h.Server.Admin.Scan.Projects != nil {
-		projects, err := h.Server.Admin.Scan.Projects.List(t.Context())
-		testutil.FailErr(t, "list projects", err)
-		for _, p := range projects {
-			for _, r := range p.Roots {
-				if r.ID == "" || r.Kind == "outside" {
-					continue
-				}
-				canon, cErr := scan.CanonicalPath(r.Path)
-				if cErr == nil && canon == wantCanon {
-					projectID = p.ID
-					activeID = r.ID
-					for _, pr := range p.Roots {
-						if pr.ID == "" || pr.Kind == "outside" {
-							continue
-						}
-						roots = append(roots, projectroot.RootRef{
-							ID: pr.ID, Label: pr.Label, Path: pr.Path, IsPrimary: pr.IsPrimary,
-						})
-					}
-					break
-				}
-			}
-			if projectID != "" {
-				break
-			}
-		}
-	}
-	if projectID == "" {
-		proj := CreateProjectHTTP(t, h.Server, projectDir)
-		projectID = proj.ID
-		for _, r := range proj.Roots {
-			if r.ID == "" || r.Kind == "outside" {
-				continue
-			}
-			roots = append(roots, projectroot.RootRef{
-				ID: r.ID, Label: r.Label, Path: r.Path, IsPrimary: r.IsPrimary,
-			})
-			if activeID == "" || r.IsPrimary {
-				activeID = r.ID
-			}
-		}
-	}
-	if projectID == "" || activeID == "" {
-		t.Fatalf("could not resolve registered project root for %s", projectDir)
-	}
-	return tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			ProjectID: projectID,
-			SessionID: sessionID,
-			Agent:     agent,
-		},
-		Source: tools.InvocationSource{
-			Roots:        roots,
-			ActiveRootID: activeID,
-		},
-	}
-}
-
 // projectScan is a scan together with the project that addresses it.
 type projectScan struct {
 	ProjectID string
@@ -291,25 +217,7 @@ func EnqueueSingleScanner(t *testing.T, srv *api.Server, projectID string, categ
 	ctx, cancel := context.WithTimeout(t.Context(), BackgroundSettleBudget)
 	defer cancel()
 	testutil.FailErr(t, "settle project attachment", srv.WaitForBackground(ctx))
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, AuthedRequest(t, http.MethodGet, "/v1/projects/"+projectID+"/security", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET security status = %d body=%s", w.Code, w.Body.String())
-	}
-	var overview wire.SecurityOverview
-	testutil.FailErr(t, "decode security overview", json.Unmarshal(w.Body.Bytes(), &overview))
-	var scannerIDs []string
-	for _, scanner := range overview.Scanners {
-		matches := true
-		for _, category := range categories {
-			if !slices.Contains(scanner.Categories, category) {
-				matches = false
-			}
-		}
-		if matches {
-			scannerIDs = append(scannerIDs, scanner.ID)
-		}
-	}
+	scannerIDs := scannersCovering(securityOverview(t, srv, projectID), categories)
 	if len(scannerIDs) != 1 {
 		t.Fatalf("scanner selection for %v = %v, want one scanner", categories, scannerIDs)
 	}
@@ -317,7 +225,7 @@ func EnqueueSingleScanner(t *testing.T, srv *api.Server, projectID string, categ
 	testutil.FailErr(t, "marshal full scan request", err)
 	req := AuthedRequest(t, http.MethodPost, "/v1/projects/"+projectID+"/scans", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("POST /v1/projects/%s/scans status = %d body=%s", projectID, w.Code, w.Body.String())
@@ -351,13 +259,7 @@ func waitFullPassMemberScan(t *testing.T, srv *api.Server, projectID string, pas
 			t.Fatalf("pass %s member %s left the pass before starting", pass.AssessmentID, member.ScannerID)
 		case wire.FullPassMemberWaitingForScanner, wire.FullPassMemberWaitingForPass:
 		}
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, AuthedRequest(t, http.MethodGet, "/v1/projects/"+projectID+"/security", nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("GET security status = %d body=%s", w.Code, w.Body.String())
-		}
-		var overview wire.SecurityOverview
-		testutil.FailErr(t, "decode security overview", json.Unmarshal(w.Body.Bytes(), &overview))
+		overview := securityOverview(t, srv, projectID)
 		for _, candidate := range []*wire.SecurityFullPass{overview.Running, overview.LastFull} {
 			if candidate != nil && candidate.AssessmentID == pass.AssessmentID && len(candidate.Members) == 1 {
 				member = candidate.Members[0]
@@ -392,26 +294,70 @@ func WaitScanComplete(t *testing.T, srv *api.Server, projectID, scanID string) w
 	return got
 }
 
-func WaitScanPackComplete(t *testing.T, h *wiring.Harness, projectDir string, categories []any, timeout time.Duration) scantoolapi.ScanPackToolResult {
+// RunFullScan runs the scanners of the categories on the project's folder, or
+// every scanner without one, and returns their finished scans.
+func RunFullScan(t *testing.T, srv *api.Server, projectID string, categories ...wire.ScanCategory) []wire.CodeScan {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	settle, cancel := context.WithTimeout(t.Context(), BackgroundSettleBudget)
 	defer cancel()
-	args := map[string]any{"completion": "summary", "timeout_ms": timeout.Milliseconds()}
-	if len(categories) > 0 {
-		args["categories"] = categories
+	testutil.FailErr(t, "settle project attachment", srv.WaitForBackground(settle))
+	scannerIDs := scannersCovering(securityOverview(t, srv, projectID), categories)
+	if len(categories) == 0 {
+		scannerIDs = nil
 	}
-	raw, err := h.ToolRegistry.Run(ctx, "scan_pack", args, ProjectToolContext(t, h, projectDir, "", "coordinator"))
-	testutil.FailErr(t, "wait for scan_pack completion", err)
-	var result scantoolapi.ScanPackToolResult
-	testutil.FailErr(t, "decode scan_pack summary", json.Unmarshal([]byte(raw), &result))
-	switch result.Status {
-	case wire.CodeScanStatusComplete, wire.CodeScanStatusFailed, wire.CodeScanStatusTimedOut,
-		wire.CodeScanStatusCanceled, wire.CodeScanStatusSuperseded:
-		return result
-	default:
-		t.Fatalf("scan pack did not finish within %s: status=%s error=%s scans=%+v", timeout, result.Status, result.Error, result.PerScan)
-		return result
+	body, err := json.Marshal(wire.FullScanRequest{ScannerIDs: scannerIDs})
+	testutil.FailErr(t, "marshal full scan request", err)
+	req := AuthedRequest(t, http.MethodPost, "/v1/projects/"+projectID+"/scans", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("POST /v1/projects/%s/scans status = %d body=%s", projectID, w.Code, w.Body.String())
 	}
+	var created wire.FullScanResponse
+	testutil.FailErr(t, "decode full scan response", json.Unmarshal(w.Body.Bytes(), &created))
+	if len(created.Passes) != 1 {
+		t.Fatalf("full scan response = %+v, want one pass", created)
+	}
+	var scans []wire.CodeScan
+	testutil.WaitFor(t, "the pass finishes", func() bool {
+		overview := securityOverview(t, srv, projectID)
+		pass := overview.LastFull
+		if pass == nil || pass.AssessmentID != created.Passes[0].AssessmentID || pass.CompletedAt == nil {
+			return false
+		}
+		for _, member := range pass.Members {
+			if member.Scan == nil {
+				t.Fatalf("pass %s finished without a scan of %s", pass.AssessmentID, member.ScannerID)
+			}
+			scans = append(scans, GetCodeScan(t, srv, projectID, member.Scan.ID))
+		}
+		return true
+	})
+	return scans
+}
+
+func securityOverview(t *testing.T, srv *api.Server, projectID string) wire.SecurityOverview {
+	t.Helper()
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, AuthedRequest(t, http.MethodGet, "/v1/projects/"+projectID+"/security", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET security status = %d body=%s", w.Code, w.Body.String())
+	}
+	var overview wire.SecurityOverview
+	testutil.FailErr(t, "decode security overview", json.Unmarshal(w.Body.Bytes(), &overview))
+	return overview
+}
+
+// scannersCovering names the scanners that cover every one of the categories.
+func scannersCovering(overview wire.SecurityOverview, categories []wire.ScanCategory) []string {
+	var ids []string
+	for _, scanner := range overview.Scanners {
+		if !slices.ContainsFunc(categories, func(c wire.ScanCategory) bool { return !slices.Contains(scanner.Categories, c) }) {
+			ids = append(ids, scanner.ID)
+		}
+	}
+	return ids
 }
 
 func GetCodeScan(t *testing.T, srv *api.Server, projectID, scanID string) wire.CodeScan {
@@ -429,23 +375,19 @@ func GetCodeScan(t *testing.T, srv *api.Server, projectID, scanID string) wire.C
 	return got
 }
 
-func AssertScanPackPerEngine(t *testing.T, srv *api.Server, projectID string, payload scantoolapi.ScanPackToolResult, wantEngines map[string]EngineScanExpect) {
+func AssertScansPerEngine(t *testing.T, scans []wire.CodeScan, wantEngines map[string]EngineScanExpect) {
 	t.Helper()
-	if len(payload.ScanIDs) != len(wantEngines) {
-		t.Fatalf("scan_ids count = %d, want %d (%v)", len(payload.ScanIDs), len(wantEngines), payload.ScanIDs)
+	if len(scans) != len(wantEngines) {
+		t.Fatalf("%d scans ran, want %d (%+v)", len(scans), len(wantEngines), scans)
 	}
 	seen := map[string]wire.CodeScan{}
-	for _, id := range payload.ScanIDs {
-		rec := GetCodeScan(t, srv, projectID, id)
-		if rec.ScannerID == "" {
-			t.Fatalf("scan %s missing scanner_id", id)
-		}
+	for _, rec := range scans {
 		seen[rec.ScannerID] = rec
 	}
 	for scannerID, expect := range wantEngines {
 		rec, ok := seen[scannerID]
 		if !ok {
-			t.Fatalf("missing scan row for engine %q (scan_ids=%v)", scannerID, payload.ScanIDs)
+			t.Fatalf("no scan of engine %q (%+v)", scannerID, scans)
 		}
 		AssertScanFindings(t, rec, expect.WantFile, expect.MinFindings)
 	}

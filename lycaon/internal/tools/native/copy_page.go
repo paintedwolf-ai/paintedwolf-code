@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,7 +51,7 @@ func newCopyPage(ctx context.Context, tc tools.ToolContext, operation *CopyOpera
 }
 
 func (p *copyPage) Add(pair FilePair, maximum int64) error {
-	from, err := assertMutationFileSource(p.ctx, p.operation.tool.Boundary, p.tc, pair.From, p.tc.ProfileID(), "copy", policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
+	from, err := assertMutationFileSource(p.ctx, p.operation.tool.Boundary, p.tc, pair.From, p.tc.ProfileID(), "copy", policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopySourcePath)
 	if err != nil {
 		return err
 	}
@@ -131,8 +132,14 @@ func (p *copyPage) Flush() error {
 		return err
 	}
 	streams := make([]*agentStreamStage, len(p.entries))
+	writes := make([]evidence.FileChange, len(p.entries))
 	for i, entry := range p.entries {
 		streams[i] = entry.stage
+		writes[i] = evidence.FileChange{Kind: evidence.FileWritten, Path: entry.to.Abs, From: []string{entry.source}}
+	}
+	record, err := evidence.BeginFileChanges(p.ctx, writes...)
+	if err != nil {
+		return err
 	}
 	completions, pending, err := publishAgentStreams(p.ctx, p.tc, p.operation.memory, streams)
 	if pending != nil {
@@ -152,6 +159,7 @@ func (p *copyPage) Flush() error {
 		if !completion.Result.Publication.Committed() {
 			continue
 		}
+		record(writes[i])
 		p.result.Effects++
 		entry := p.entries[i]
 		toSlash := filepath.ToSlash(entry.pair.To)

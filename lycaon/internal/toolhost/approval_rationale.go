@@ -27,11 +27,6 @@ type ProgressSnapshotLoader interface {
 	Snapshot(ctx context.Context, sessionID string) (progress.Snapshot, error)
 }
 
-// RootSessionResolver walks parent_session_id to the coordinator root.
-type RootSessionResolver interface {
-	RootSessionID(ctx context.Context, sessionID string) string
-}
-
 // CheckpointPins keeps a record for as long as its checkpoint exists.
 type CheckpointPins interface {
 	PinCheckpoint(ctx context.Context, projectID, checkpointID, recordID string) error
@@ -43,7 +38,6 @@ type ApprovalRationaleDeps struct {
 	Cause       briefing.CausalReader
 	Workers     WorkerTaskLoader
 	Progress    ProgressSnapshotLoader
-	Root        RootSessionResolver
 	Engine      *briefing.Engine
 	Router      *briefing.Router
 	Pins        CheckpointPins
@@ -170,9 +164,9 @@ func (a *approvalRationaleAttacher) evidence(ctx context.Context, req toolapprov
 		if err == nil {
 			briefing.ApplyCause(&ev, read)
 		}
-		if a.deps.Progress != nil && a.deps.Root != nil {
-			if snapshot, err := a.deps.Progress.Snapshot(ctx, a.deps.Root.RootSessionID(ctx, identity.SessionID)); err == nil {
-				for _, step := range snapshot.Derive(progress.DefaultProgressCap).Items {
+		if root := strings.TrimSpace(identity.RootSessionID); a.deps.Progress != nil && root != "" {
+			if snapshot, err := a.deps.Progress.Snapshot(ctx, root); err == nil {
+				for _, step := range snapshot.VisibleSteps() {
 					ev.Plan.Steps = append(ev.Plan.Steps, briefing.PlanStep{Label: step.Label, State: step.State})
 				}
 			}

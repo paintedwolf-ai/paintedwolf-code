@@ -16,19 +16,22 @@ func (e *Boundary) preInvokePolicyContext(
 	confReq confine.Request,
 ) platform.PolicyContext {
 	policyEval := platform.PolicyContext{
+		Row:                             tc.Invocation.Row,
 		NativeInputs:                    tc.Invocation.NativeInputs,
 		ProfileID:                       profileID,
 		ToolAccess:                      tc.Turn.ToolAccess,
 		ToolName:                        tool,
 		ToolArgs:                        args,
 		PathArguments:                   tc.Invocation.PathArguments,
+		EntryFiles:                      EntryApprovalFiles(tool, args, tc),
 		ResolvedFiles:                   ResolvedApprovalFiles(tool, args, tc),
-		NativePathTargets:               nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
+		NativePathTargets:               invocationTargets(tool, args, tc.Invocation),
 		ApprovedFileAccess:              append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 		HostResources:                   append([]string(nil), tc.Host.HostResources...),
 		HostResourceFamilies:            append([]string(nil), tc.Host.HostResourceFamilies...),
 		ProjectID:                       tc.Identity.ProjectID,
 		ProjectDir:                      tc.ActiveRootPath(),
+		Folders:                         tc.RuleFolders(),
 		SessionID:                       tc.Identity.SessionID,
 		ActionID:                        tc.EffectActionID(),
 		ParentSessionID:                 tc.Identity.ParentSessionID,
@@ -39,16 +42,18 @@ func (e *Boundary) preInvokePolicyContext(
 		AuthorizedSocketDigests:         append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),
-		AuthorizedDirectIP:              tc.Direct.DirectIPAuthorized,
-		DirectIPRequested:               tc.Direct.DirectIPRequested,
-		DirectIPVisibility:              directIPVisibility(tc.Direct.DirectIPRequested),
-		DeclaredDestinations:            append([]string(nil), tc.Direct.DirectIPDeclared...),
-		PackageExecution:                tc.Files.PackageExecution,
+		DirectIP: platform.PolicyDirectIP{
+			Authorized:           tc.Direct.DirectIPAuthorized,
+			Requested:            tc.Direct.DirectIPRequested,
+			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
+			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
+		},
+		PackageExecution: tc.Files.PackageExecution,
 	}
 	if tc.Invocation.NativeOperation != nil {
 		policyEval.NativeOperation = tc.Invocation.NativeOperation
 		policyEval.BoundStages = tc.Invocation.NativeStages
-		policyEval.EntryTool = tc.Invocation.EntryTool
+		policyEval.ActionEntry = tc.Invocation.ActionEntry
 	}
 	if e.Metadata.registry != nil {
 		if meta, ok := e.Metadata.registry.Meta(tool); ok {

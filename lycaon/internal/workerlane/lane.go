@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -27,7 +31,42 @@ var (
 	ErrNotPrepared = errors.New("worker has no prepared lane")
 	// ErrClosed reports a worker that was closed before its lane switched.
 	ErrClosed = errors.New("worker is closed")
+	// ErrWorkspaceMismatch reports a lane that holds unsettled work for
+	// different folders than the requested round.
+	ErrWorkspaceMismatch = errors.New("lane workspace does not match requested folders")
 )
+
+// WorkspaceMismatchError names the folder an unsettled lane belongs to when
+// admission requests a different workspace, or reports unreadable lane folder
+// metadata. LaneRoot is empty when the request only adds RequestedPath to the
+// lane's folders.
+type WorkspaceMismatchError struct {
+	LaneRoot      projectroot.RootRef
+	RequestedPath string
+	BaseResultID  string
+	Err           error
+}
+
+func (e *WorkspaceMismatchError) Error() string {
+	if e.Err != nil {
+		if e.BaseResultID != "" {
+			return fmt.Sprintf("result %q workspace folders unknown or unreadable: %v", e.BaseResultID, e.Err)
+		}
+		return fmt.Sprintf("lane %q workspace metadata unreadable: %v", e.LaneRoot.Path, e.Err)
+	}
+	if e.LaneRoot.Path == "" {
+		return fmt.Sprintf("lane was prepared without %q", e.RequestedPath)
+	}
+	if e.BaseResultID != "" {
+		return fmt.Sprintf("lane belongs to %q (builds on unlanded base result %q), requested workspace is %q", e.LaneRoot.Path, e.BaseResultID, e.RequestedPath)
+	}
+	if e.RequestedPath != "" {
+		return fmt.Sprintf("lane belongs to %q, requested workspace is %q", e.LaneRoot.Path, e.RequestedPath)
+	}
+	return fmt.Sprintf("lane belongs to %q", e.LaneRoot.Path)
+}
+
+func (e *WorkspaceMismatchError) Unwrap() error { return ErrWorkspaceMismatch }
 
 // HoldError names the hold that refused admission.
 type HoldError struct{ Reason HoldReason }
@@ -50,6 +89,7 @@ type SourceSnapshotter func(ctx context.Context, projectID string) (*workspaceba
 type Service struct {
 	workspaces  Workspaces
 	records     *workerrecords.Store
+	jobs        workerrecords.Jobs
 	snapshotter SourceSnapshotter
 	locks       sync.Map
 	// afterBranchCreated is an optional test hook invoked after workspace
@@ -59,7 +99,10 @@ type Service struct {
 
 // New returns a lane service.
 func New(workspaces Workspaces, records *workerrecords.Store) *Service {
-	return &Service{workspaces: workspaces, records: records}
+	if workspaces == nil || (reflect.ValueOf(workspaces).Kind() == reflect.Pointer && reflect.ValueOf(workspaces).IsNil()) {
+		panic("workerlane: New requires workspaces")
+	}
+	return &Service{workspaces: workspaces, records: records, jobs: workerrecords.JobsOf(records)}
 }
 
 // SetSnapshotter installs the trunk source-snapshot provider invoked before
@@ -105,20 +148,53 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		return Binding{}, &HoldError{Reason: sel.Hold}
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
-	case ActionSubject, ActionKeep:
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID, nil)
+	case ActionSubject:
+		// A review runs in the folders of its subject; an existing view in
+		// those same folders is kept across rounds.
+		targetRoots := req.Roots
+		if len(req.Roots) > 0 && sel.FromCheckpoint != "" {
+			subjectRoots, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
+			if err != nil {
+				return Binding{}, err
+			}
+			targetRoots = subjectRoots
+		}
+		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
-		if ok {
-			return Binding{Root: current.PreparationRef, Generation: current.BindingGeneration, Action: sel.Action}, nil
+		if ok && !req.Facts.lost(current) {
+			matched, _, err := LaneMatchesRoots(current.PreparationRef, targetRoots)
+			if err != nil {
+				return Binding{}, workspaceMismatchForReadErr(current.PreparationRef, targetRoots, err)
+			}
+			if matched {
+				return Binding{Root: current.PreparationRef, Generation: current.BindingGeneration, Action: ActionSubject}, nil
+			}
 		}
-		if sel.Action == ActionKeep {
-			return Binding{}, ErrNotPrepared
-		}
-		// A reviewer follows the sealed subject, never a prior result.
+		// The view follows the subject, never one of the reviewer's results.
 		req.Facts.LastResultID = ""
 		return s.switchLane(ctx, req, sel)
+	case ActionKeep:
+		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
+		if err != nil {
+			return Binding{}, err
+		}
+		if !ok || req.Facts.lost(current) {
+			return Binding{}, ErrNotPrepared
+		}
+		matched, laneRoots, err := LaneMatchesRoots(current.PreparationRef, req.Roots)
+		if err != nil {
+			return Binding{}, workspaceMismatchForReadErr(current.PreparationRef, req.Roots, err)
+		}
+		if !matched {
+			if !req.Facts.HoldsOpenWork() {
+				req.Facts.LastResultID = ""
+				return s.switchLane(ctx, req, Selection{Action: ActionRefresh})
+			}
+			return Binding{}, workspaceMismatchForFacts(laneRoots, req.Roots, req.Facts)
+		}
+		return Binding{Root: current.PreparationRef, Generation: current.BindingGeneration, Action: ActionKeep}, nil
 	case ActionPrepare, ActionRefresh, ActionReset:
 		return s.switchLane(ctx, req, sel)
 	}
@@ -166,23 +242,53 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 // preparation succeeds. The prior record keeps its address until
 // reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
-	source := req.Facts.LastResultID
-	latest, replayed, err := s.current(ctx, req.Actor, req.WorkerID, &replay{source: source, since: req.Facts.UndoneAt})
+	latest, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 	if err != nil {
 		return Binding{}, err
 	}
-	if replayed {
-		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
+	prepBaseResultID := ""
+	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
+		prepBaseResultID = req.Facts.BaseResultID
+	}
+	targetRoots := req.Roots
+	targetActiveRootID := req.ActiveRootID
+	if sel.FromCheckpoint != "" && len(req.Roots) > 0 {
+		if sel.Action == ActionSubject {
+			subjectRoots, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
+			if err != nil {
+				return Binding{}, err
+			}
+			targetRoots = subjectRoots
+			targetActiveRootID = primaryRootID(subjectRoots)
+		} else if err := s.checkCheckpointWorkspace(ctx, sel.FromCheckpoint, req.Facts.BaseResultID, req.Roots); err != nil {
+			return Binding{}, err
+		}
+	}
+	if ok && latest.BindingGeneration != req.Facts.Generation {
+		// Another switch won. Its lane serves when it is for the same folders.
+		matched, priorRoots, err := LaneMatchesRoots(latest.PreparationRef, targetRoots)
+		if err != nil {
+			return Binding{}, workspaceMismatchForReadErr(latest.PreparationRef, targetRoots, err)
+		}
+		if matched {
+			return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
+		}
+		if req.Facts.HoldsOpenWork() {
+			return Binding{}, workspaceMismatchForFacts(priorRoots, targetRoots, req.Facts)
+		}
 	}
 	generation := latest.BindingGeneration + 1
 	// A generation advances at commit. A failed attempt must never name
 	// the next one's files, even when its view remains in custody.
 	prep := Preparation{
-		ViewID: uuid.NewString(), ProjectID: req.ProjectID, Roots: req.Roots,
-		ActiveRootID: req.ActiveRootID, Checkpoint: sel.FromCheckpoint, Snapshot: s.snapshotter,
+		ViewID: uuid.NewString(), ProjectID: req.ProjectID, Roots: targetRoots,
+		ActiveRootID: targetActiveRootID, Checkpoint: sel.FromCheckpoint, Snapshot: s.snapshotter,
 	}
 	discard := func(ctx context.Context, binding *workspace.Binding) error {
 		return s.workspaces.DestroyWorkerWorkspace(ctx, binding)
+	}
+	if err := s.records.ReserveFolder(ctx, prep.ViewID); err != nil {
+		return Binding{}, fmt.Errorf("reserve the folder of lane generation %d: %w", generation, err)
 	}
 	var root string
 	err = prep.Publish(ctx, s.workspaces, discard, func(binding *workspace.Binding, _ workspace.SandboxLayout, _ *workspacebaseline.SourceSnapshot) error {
@@ -196,7 +302,8 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			return errors.Join(ErrClosed, discard(context.WithoutCancel(ctx), binding))
 		}
 		_, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-			SourceResultID: source, PreparationRef: root, BindingGeneration: generation,
+			SourceResultID: req.Facts.LastResultID, BaseResultID: prepBaseResultID, PreparationRef: root, BindingGeneration: generation,
+			StartLeftOut: req.Facts.StartLeftOut,
 		})
 		return err
 	})
@@ -206,22 +313,125 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
 
-// replay names the switch a recorded preparation already made: one for the
-// source result, no older than since.
-type replay struct{ source, since string }
+// lost reports a lane whose tree the facts found gone. A lane recorded since
+// they were read is not.
+func (f Facts) lost(lane workerrecords.PreparationRecord) bool {
+	return f.LaneLost && lane.BindingGeneration == f.Generation
+}
 
 // current checks the folder before handing out a recorded preparation.
-// A switch only needs the previous generation unless it replays a commit.
-func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *replay) (workerrecords.PreparationRecord, bool, error) {
+// Replace only the generation we observed. When another switch won,
+// validate its folder before handing it out, even when both lack a result.
+func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.PreparationRecord, bool, error) {
 	prep, ok, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil || !ok {
 		return workerrecords.PreparationRecord{}, false, err
 	}
-	if replayOf != nil && (replayOf.source == "" || prep.SourceResultID != replayOf.source || prep.CreatedAt < replayOf.since) {
-		return workerrecords.PreparationRecord{BindingGeneration: prep.BindingGeneration}, false, nil
+	if prep.PreparationRef == "" {
+		return workerrecords.PreparationRecord{}, false, fmt.Errorf("worker %s has an empty folder record", workerID)
 	}
 	if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
 		return workerrecords.PreparationRecord{}, false, err
 	}
 	return prep, true, nil
+}
+
+// CheckNextRoundWorkspace verifies that a worker's existing lane can accept a
+// write round in requested folders without losing open work or silently
+// reusing a damaged lane record.
+func (s *Service) CheckNextRoundWorkspace(
+	ctx context.Context,
+	state LaneState,
+	lineage *resultlineage.Lineage,
+	checkpoints Checkpoints,
+	actor workerrecords.Actor,
+	workerID string,
+	requested []projectroot.RootRef,
+) error {
+	if len(requested) == 0 {
+		return nil
+	}
+	current, ok, err := s.current(ctx, actor, workerID)
+	if err != nil || !ok || strings.TrimSpace(current.PreparationRef) == "" {
+		return err
+	}
+	matched, laneRoots, err := LaneMatchesRoots(current.PreparationRef, requested)
+	if err != nil {
+		return workspaceMismatchForReadErr(current.PreparationRef, requested, err)
+	}
+	if matched {
+		return nil
+	}
+	facts, err := s.FactsFor(ctx, state, lineage, checkpoints, actor, workerID, Assignment{Write: true})
+	if err != nil {
+		return err
+	}
+	if !facts.HoldsOpenWork() {
+		return nil
+	}
+	return workspaceMismatchForFacts(laneRoots, requested, facts)
+}
+
+// CheckResultWorkspace verifies that a worker in the requested folders can
+// build on the result of a job.
+func (s *Service) CheckResultWorkspace(
+	ctx context.Context,
+	jobID, resultID string,
+	requested []projectroot.RootRef,
+) error {
+	if len(requested) == 0 || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	src, ok, err := s.jobs.JobFolderSource(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	resID := strings.TrimSpace(resultID)
+	if resID == "" {
+		resID = strings.TrimSpace(src.ResultID)
+	}
+	if !ok {
+		return workspaceMismatchForCheckpointErr(resID, requested, fmt.Errorf("job %q not found", jobID))
+	}
+	return checkBaseFolders(src, resID, requested)
+}
+
+func (s *Service) checkCheckpointWorkspace(
+	ctx context.Context,
+	checkpointID, fallbackResultID string,
+	requested []projectroot.RootRef,
+) error {
+	src, ok, err := s.jobs.CheckpointFolderSource(ctx, checkpointID)
+	if err != nil {
+		return err
+	}
+	resID := strings.TrimSpace(src.ResultID)
+	if resID == "" {
+		resID = strings.TrimSpace(fallbackResultID)
+	}
+	if !ok {
+		return workspaceMismatchForCheckpointErr(resID, requested, fmt.Errorf("checkpoint %q folders are unknown", checkpointID))
+	}
+	return checkBaseFolders(src, resID, requested)
+}
+
+func (s *Service) resolveSubjectCheckpointRoots(
+	ctx context.Context,
+	checkpointID string,
+) ([]projectroot.RootRef, error) {
+	src, ok, err := s.jobs.CheckpointFolderSource(ctx, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("review subject checkpoint %q workspace folders are unknown", checkpointID)
+	}
+	cpRoots, rErr := resolveFolderSource(src)
+	if rErr != nil {
+		return nil, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, rErr)
+	}
+	if _, err := CheckFolders(cpRoots); err != nil {
+		return nil, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, err)
+	}
+	return cpRoots, nil
 }

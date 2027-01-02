@@ -16,28 +16,28 @@ import (
 )
 
 // CompileMachine builds one turn's host-resource snapshot, gated skills, and prompt surface.
-func (m *Service) CompileMachine(ctx context.Context, sess *api.Session, profileID string) inject.Machine {
+func (m *Service) CompileMachine(ctx context.Context, sess *api.Session, profileID string) (inject.Machine, error) {
 	return m.compileMachine(ctx, sess, profileID, true)
 }
 
 // ProjectMachine reads the prompt surface without delivering posture changes.
-func (m *Service) ProjectMachine(ctx context.Context, sess *api.Session, profileID string) inject.Machine {
+func (m *Service) ProjectMachine(ctx context.Context, sess *api.Session, profileID string) (inject.Machine, error) {
 	return m.compileMachine(ctx, sess, profileID, false)
 }
 
-func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profileID string, observe bool) inject.Machine {
+func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profileID string, observe bool) (inject.Machine, error) {
 	if m == nil || sess == nil {
-		return inject.Machine{}
+		return inject.Machine{}, nil
 	}
 	profileID = strings.TrimSpace(profileID)
 	roots, err := m.workspace.Paths(ctx, sess)
 	if err != nil {
-		return inject.Machine{ProfileID: profileID}
+		return inject.Machine{}, err
 	}
-	projectDir, _ := m.workspace.ActivePath(ctx, sess)
-	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
-	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
-	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
+	snapshot, reach, err := m.HostResources(ctx, sess, profileID)
+	if err != nil {
+		return inject.Machine{}, err
+	}
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
 	return inject.Machine{
@@ -45,7 +45,23 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 		SkillCount: len(loaded),
 		Surface:    m.promptSurface(ctx, sess, loaded, snapshot, reach, m.MutationCapable(ctx, sess, profileID), observe),
 		ReadRoots:  SkillReadRoots(loaded),
+	}, nil
+}
+
+// HostResources is the host-resource snapshot of a session and what its
+// profile can do with it.
+func (m *Service) HostResources(ctx context.Context, sess *api.Session, profileID string) (hostresources.Snapshot, hostresources.Reach, error) {
+	projectDir, err := m.workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
 	}
+	overlayRoots, err := m.workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
+	}
+	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
+	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
+	return snapshot, m.hostResourceReach(ctx, sess, profileID, snapshot.Routes), nil
 }
 
 func (m *Service) hostResourceSnapshot(
@@ -79,7 +95,11 @@ func (m *Service) EffectiveSkillsForProfile(
 	project := hostresources.ProjectContext{ID: projectID, Dir: projectDir}
 	var overlayRoots []string
 	if sess != nil {
-		overlayRoots = m.workspace.SettingsRoots(ctx, sess)
+		var err error
+		overlayRoots, err = m.workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return nil, nil
+		}
 	}
 	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
 	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
@@ -95,17 +115,6 @@ func SkillReadRoots(loaded []skills.Skill) []string {
 		}
 	}
 	return dirs
-}
-
-func (m *Service) PromptSurface(
-	ctx context.Context,
-	sess *api.Session,
-	loaded []skills.Skill,
-	snapshot hostresources.Snapshot,
-	reach hostresources.Reach,
-	mutationCapable bool,
-) prompts.AgentPromptSurface {
-	return m.promptSurface(ctx, sess, loaded, snapshot, reach, mutationCapable, true)
 }
 
 func (m *Service) promptSurface(ctx context.Context, sess *api.Session, loaded []skills.Skill, snapshot hostresources.Snapshot, reach hostresources.Reach, mutationCapable, observe bool) prompts.AgentPromptSurface {
@@ -129,6 +138,7 @@ func (m *Service) promptSurface(ctx context.Context, sess *api.Session, loaded [
 			m.externalObserver(ctx, sess.ID, out.Posture, out.CommandExternalHidden)
 		}
 	}
+	out.ClosedPersonalPlaces = m.ClosedPersonalPlaces(ctx, sess)
 	out.Fingerprint = out.CacheFingerprint()
 	return out
 }
@@ -172,7 +182,9 @@ func (m *Service) effectiveApprovalPosture(ctx context.Context, sess *api.Sessio
 func agentSkillViews(loaded []skills.Skill) []prompts.AgentSkillView {
 	out := make([]prompts.AgentSkillView, 0, len(loaded))
 	for _, sk := range loaded {
-		out = append(out, prompts.AgentSkillView{Name: sk.Name, Description: strings.TrimSpace(sk.Description)})
+		out = append(out, prompts.AgentSkillView{
+			Name: sk.Name, Description: strings.TrimSpace(sk.Description), UserProvided: sk.UserProvided, Metadata: sk.Metadata,
+		})
 	}
 	return out
 }

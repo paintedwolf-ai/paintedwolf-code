@@ -4,12 +4,35 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var processLifetime = []invariants.Invariant{{
+	Name:    "prepared-services-end-at-the-typed-door",
+	Claim:   "A package that starts a service with StartPrepared reaps it with WaitPrepared. The process may be a relay, whose own exit status is not the service's.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "StartPrepared"), invariants.Func("internal/exec", "WaitPrepared")},
+	Check: func(r *invariants.Run) {
+		starters := map[string]bool{}
+		files := r.GoFiles(invariants.Production, "internal")
+		for _, f := range files {
+			r.RefsTo(f, f.Syntax(), func(invariants.Reference) { starters[f.Dir] = true },
+				invariants.Identity{Pkg: internalExecPkg, Name: "StartPrepared"}, invariants.Identity{Pkg: internalExecPkg, Name: "StartPreparedWith"})
+		}
+		delete(starters, "internal/exec")
+		r.Expect(len(starters), "packages that start a prepared service")
+		for _, f := range files {
+			if !starters[f.Dir] {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "the exit of a prepared service is read from its process; use exec.WaitPrepared")
+			}, invariants.Identity{Pkg: "os/exec", Recv: "Cmd", Name: "Wait"})
+		}
+	},
+}, {
 	Name:    "stream-producer-sends-stay-cancelable",
 	Claim:   "A collector may abandon a stream on its error path, so every hand-off send in the streaming path selects on ctx.Done(); a bare send strands the producer and holds the response body with it.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/llm/modelcall", "StreamChunk")},
@@ -258,6 +281,121 @@ var workerViews = []invariants.Invariant{{
 		}
 		r.Expect(writes, "typed writes to api.Message.WorkerSummary")
 	},
+}, {
+	// A worker's folder can hold the only copy of its work. The removal deletes a
+	// folder that is present only for a proof carrying that folder's identity, so
+	// each place that makes such a proof is named here with what it checked.
+	// worker-folder-references names the callers of the removal.
+	Name:  "worker-branches-are-removed-with-consent",
+	Claim: "Only a place that has checked a worker's folder makes the proof that lets the folder be removed.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/workspace", "verifiedTree"),
+		invariants.Func("internal/workspace", "verifiedTree.validate"),
+		invariants.Func("internal/workspace", "removeVerifiedTree"),
+	},
+	Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:accountBranchFiles", Reason: "accounted for every file in the folder and saved that as its release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree", Reason: "compares the folder with its saved release or inspects it before the removal"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*Manager).createBranchSkeleton", Reason: "names the folder this call has just made, which is removed only while it is empty"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:evictTree", Reason: "finishes an eviction whose folder has already moved, under its saved release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Manager).rebuildWorkerWorkspace", Reason: "finishes an eviction whose folder has already moved, under its saved release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Binding).withdrawReplacement", Reason: "names the replacement this rebuild made, which is removed only while it is empty"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/unfinished.go:(*Manager).DiscardUnboundBranch", Reason: "checks that an unfinished preparation still has the folder it recorded"},
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, "internal/workspace") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if name, ok := lit.Type.(*ast.Ident); ok && name.Name == "verifiedTree" && namesFolder(lit) {
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "makes the proof that lets a worker's folder be removed; take it from InspectBranch")
+				}
+				return true
+			})
+		}
+	},
+}, {
+	Name:  "worker-result-facts-built-in-one-place",
+	Claim: "workerstate.ResultFacts is constructed in one production function (workerops.Reader.resultFactsForRound) so no caller can drift on the facts that govern result operations.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/workerstate", "ResultFacts"),
+		invariants.Func("internal/workerops", "Reader.resultFactsForRound"),
+	},
+	Check: func(r *invariants.Run) {
+		const (
+			ownerPkg = "github.com/lycaon/lycaon/internal/workerops"
+			ownerFn  = "resultFactsForRound"
+			factPkg  = "github.com/lycaon/lycaon/internal/workerstate"
+		)
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				if f.IsTest {
+					continue
+				}
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body == nil {
+						return
+					}
+					if pkg.Path == ownerPkg && fn.Name.Name == ownerFn {
+						return
+					}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						lit, ok := n.(*ast.CompositeLit)
+						if !ok || len(lit.Elts) == 0 {
+							return true
+						}
+						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+							named.Obj().Pkg().Path() == factPkg && named.Obj().Name() == "ResultFacts" {
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
+						}
+						return true
+					})
+				})
+			}
+		}
+	},
+}, {
+	Name:  "worker-result-rounds-grouped-in-one-place",
+	Claim: "overlayplan.LatestResult is constructed in one production function (workerroster.Source.LatestResults) so the merge plan and a promotion preview agree on the rounds that land with a result.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/overlayplan", "LatestResult"),
+		invariants.Func("internal/workerroster", "Source.LatestResults"),
+	},
+	Check: func(r *invariants.Run) {
+		const (
+			ownerPkg = "github.com/lycaon/lycaon/internal/workerroster"
+			ownerFn  = "LatestResults"
+			planPkg  = "github.com/lycaon/lycaon/internal/overlayplan"
+		)
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				if f.IsTest {
+					continue
+				}
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body == nil {
+						return
+					}
+					if pkg.Path == ownerPkg && fn.Name.Name == ownerFn {
+						return
+					}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						lit, ok := n.(*ast.CompositeLit)
+						if !ok || len(lit.Elts) == 0 {
+							return true
+						}
+						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+							named.Obj().Pkg().Path() == planPkg && named.Obj().Name() == "LatestResult" {
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "constructs overlayplan.LatestResult outside workerroster.Source.LatestResults")
+						}
+						return true
+					})
+				})
+			}
+		}
+	},
 }}
 
 func inspectWorkerSummaryWrites(info *types.Info, file *ast.File, onWrite func(pos token.Pos, owner string)) {
@@ -373,4 +511,17 @@ func commandLikeName(x ast.Expr) bool {
 	}
 	name := strings.ToLower(id.Name)
 	return name == "c" || strings.Contains(name, "cmd") || strings.Contains(name, "command") || strings.Contains(name, "proc") || name == "final"
+}
+
+// namesFolder reports whether a verifiedTree literal carries an identity.
+// Without one it cannot remove a folder that is present.
+func namesFolder(lit *ast.CompositeLit) bool {
+	return slices.ContainsFunc(lit.Elts, func(elt ast.Expr) bool {
+		field, keyed := elt.(*ast.KeyValueExpr)
+		if !keyed {
+			return true
+		}
+		name, ok := field.Key.(*ast.Ident)
+		return ok && name.Name == "identity"
+	})
 }

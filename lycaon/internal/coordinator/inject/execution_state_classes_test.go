@@ -30,9 +30,9 @@ func TestRejectedChangeFollowsFileChangeCapability(t *testing.T) {
 }
 
 // For every policy code, a rejected call that changes no files counts as a
-// rejected change exactly when the code declares update_progress as its
-// prerequisite, and a later completed call of the declared tool is noted on a
-// rejected change's row.
+// rejected change exactly when the code names a record as its prerequisite, and
+// a later call that changed that record, or completed the declared tool, is noted
+// on the row.
 func TestPrerequisitesFollowPolicyDeclarations(t *testing.T) {
 	entries, err := hintregistry.ListEffective()
 	if err != nil {
@@ -40,17 +40,23 @@ func TestPrerequisitesFollowPolicyDeclarations(t *testing.T) {
 	}
 	for _, entry := range entries {
 		code, props := entry.Code, entry.Properties
-		gated := executionReceipt(toolcontract.ToolVerify, "gated", api.InvocationStatusRejected, code)
-		if got, want := rejectedChange(gated.ToolResult), props.PrerequisiteTool == toolcontract.ToolUpdateProgress; got != want {
-			t.Errorf("%s: rejected change = %v, declares update_progress = %v", code, got, want)
+		gated := executionReceipt("verify", "gated", api.InvocationStatusRejected, code)
+		if got, want := rejectedChange(gated.ToolResult), props.PrerequisiteRecord != ""; got != want {
+			t.Errorf("%s: rejected change = %v, names a record = %v", code, got, want)
 		}
-		for _, tool := range []string{toolcontract.ToolUpdateProgress, toolcontract.ToolRequestTools} {
+		for _, clears := range []struct{ tool, record string }{
+			{toolcontract.ToolCommand, "plan"}, {toolcontract.ToolCommand, "result_acknowledgements"}, {toolcontract.ToolRequestTools, ""},
+		} {
 			rejected := executionReceipt(toolcontract.ToolWrite, "rejected", api.InvocationStatusRejected, code)
-			later := executionReceipt(tool, "later", api.InvocationStatusCompleted, "")
-			ops := projectExecutionState([]api.Message{rejected, later}, "").Operations
-			noted := len(ops) > 0 && (ops[0].ChecklistAfter || ops[0].ToolRequestAfter)
-			if want := props.PrerequisiteTool == tool; noted != want {
-				t.Errorf("%s then %s: prerequisite noted = %v, declared %q", code, tool, noted, props.PrerequisiteTool)
+			later := executionReceipt(clears.tool, "later", api.InvocationStatusCompleted, "")
+			want := props.PrerequisiteTool == clears.tool
+			if clears.record != "" {
+				later.ToolResult.RecordsChanged = []string{clears.record}
+				want = props.PrerequisiteRecord == clears.record
+			}
+			ops := projectExecutionState(t.Context(), []api.Message{rejected, later}, ExecutionStateScope{}).Operations
+			if noted := len(ops) > 0 && (ops[0].RecordAfter || ops[0].ToolRequestAfter); noted != want {
+				t.Errorf("%s then %+v: prerequisite noted = %v, want %v", code, clears, noted, want)
 			}
 		}
 	}

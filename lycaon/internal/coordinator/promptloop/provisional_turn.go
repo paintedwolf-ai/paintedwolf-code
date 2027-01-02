@@ -36,25 +36,28 @@ func (l *turnProjection) keepUnansweredInternal(ctx context.Context, sessionID s
 	return msg, nil
 }
 
-// commitProvisionalAssistantTurnWithGuard promotes a guarded assistant row to
-// the user transcript, optionally enforcing promoGuard inside the SQLite write
-// transaction.
-func (l *turnProjection) commitProvisionalAssistantTurnWithGuard(ctx context.Context, sessionID string, msg api.Message, promoGuard *store.PromotionVersionGuard) (api.Message, error) {
-	if l == nil || (l.Deps.UpdateMessage == nil && (promoGuard == nil || l.Deps.PromoteMessageIfCurrent == nil)) {
+// publishStep publishes a row whose turn goes on.
+func (l *turnProjection) publishStep(ctx context.Context, sessionID string, msg api.Message) (api.Message, error) {
+	if l == nil || l.Deps.UpdateMessage == nil {
 		return api.Message{}, fmt.Errorf("update message not configured")
 	}
-	patch := msg
-	patch.Visibility = api.MessageVisibilityTranscript
-	if promoGuard != nil && l.Deps.PromoteMessageIfCurrent != nil {
-		if err := l.Deps.PromoteMessageIfCurrent(ctx, sessionID, msg.ID, patch, *promoGuard); err != nil {
-			return api.Message{}, err
-		}
-		return patch, nil
-	}
-	if err := l.Deps.UpdateMessage(ctx, sessionID, msg.ID, patch); err != nil {
+	msg.Visibility = api.MessageVisibilityTranscript
+	if err := l.Deps.UpdateMessage(ctx, sessionID, msg.ID, msg); err != nil {
 		return api.Message{}, err
 	}
-	return patch, nil
+	return msg, nil
+}
+
+// publishAnswer publishes the row that ends the turn.
+func (l *turnProjection) publishAnswer(ctx context.Context, sessionID string, msg api.Message, guard *store.PromotionVersionGuard) (api.Message, error) {
+	if l == nil || l.Deps.StoreAnswer == nil {
+		return l.publishStep(ctx, sessionID, msg)
+	}
+	msg.Visibility = api.MessageVisibilityTranscript
+	if err := l.Deps.StoreAnswer(ctx, sessionID, msg.ID, msg, guard); err != nil {
+		return api.Message{}, err
+	}
+	return msg, nil
 }
 
 // commitGuardedAssistantTurn publishes a guarded row.
@@ -126,8 +129,18 @@ func (l *turnProjection) commitGuardedAssistantTurnWithCheck(
 			return api.Message{}, err
 		}
 	}
-	committed, err := l.commitProvisionalAssistantTurnWithGuard(ctx, sessionID, msg, promoGuard)
-	if err == nil && len(committed.ToolCalls) == 0 && strings.TrimSpace(committed.Content) != "" {
+	if len(msg.ToolCalls) > 0 || strings.TrimSpace(msg.Content) == "" {
+		return l.publishStep(ctx, sessionID, msg)
+	}
+	var committed api.Message
+	var err error
+	if coordinatorSession {
+		committed, err = l.publishAnswer(ctx, sessionID, msg, promoGuard)
+	} else {
+		// A worker's round ends with its report, not with text.
+		committed, err = l.publishStep(ctx, sessionID, msg)
+	}
+	if err == nil {
 		trainingcapture.TurnCommitted(ctx, sessionID, committed.ID)
 	}
 	return committed, err

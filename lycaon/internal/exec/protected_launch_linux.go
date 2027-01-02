@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,7 +188,8 @@ func detectProtectedLaunch(read func() (userNamespaceFacts, error), named string
 
 // relayThroughBroker turns a command into its broker relay when this engine
 // runs inside the protected launch. The relay receives the broker as its last
-// descriptor; everything else is the command's or its supervisor's.
+// descriptor; everything else is the command's or its supervisor's. A service's
+// exit report follows it at the start.
 func relayThroughBroker(cmd *exec.Cmd) error { return relayThrough(cmd, protectedState()) }
 
 func relayThrough(cmd *exec.Cmd, state protectedLaunch) error {
@@ -259,17 +261,26 @@ func validFileLayout(layout string) bool {
 	return true
 }
 
-// relayedExecutable checks a program the broker will start. Inside the
-// protected launch's module view the caller's programs sit on noexec mounts, so
-// asking the kernel whether this process may execute them always answers no;
-// the broker starts them outside, where the caller's own authority decides.
-// Here a regular file with an execute bit is a program.
+// The module view marks the caller's mounts noexec. Only the broker sees
+// the execute permissions the program will actually have.
 func relayedExecutable(path string) (string, error) {
-	info, err := os.Stat(path) // #nosec G703 -- the caller's program path; only its mode is read before the broker starts it outside the module view
+	state := protectedState()
+	if state.err != nil {
+		return "", state.err
+	}
+	candidate := path
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		candidate = cwd + "/" + path
+	}
+	ok, err := launchbroker.Executable(state.broker, candidate)
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+	if !ok {
 		return "", &os.PathError{Op: "lookpath", Path: path, Err: fs.ErrPermission}
 	}
 	return path, nil

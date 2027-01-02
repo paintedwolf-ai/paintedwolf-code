@@ -40,6 +40,9 @@ type entry struct {
 	tracked bool
 	// disposalOnly runs only when the scope is disposed, not on each release.
 	disposalOnly bool
+	// input brings the scope events from outside it, such as an observer or a
+	// folder watch. Nothing in the scope depends on it.
+	input bool
 }
 
 type scopeState struct {
@@ -91,7 +94,17 @@ func (r *Registry) register(kind ScopeKind, rule entry) error {
 
 // Track records one resource under an exact scope.
 func (r *Registry) Track(scope Scope, name string, order int, cleanup Cleanup) error {
-	if r == nil || strings.TrimSpace(string(scope.Kind)) == "" || strings.TrimSpace(scope.ID) == "" || strings.TrimSpace(name) == "" || cleanup == nil {
+	return r.track(scope, entry{name: name, order: order, cleanup: cleanup, tracked: true})
+}
+
+// TrackInput records a resource that brings scope events from outside it.
+// Disconnect can release it ahead of the order.
+func (r *Registry) TrackInput(scope Scope, name string, order int, cleanup Cleanup) error {
+	return r.track(scope, entry{name: name, order: order, cleanup: cleanup, tracked: true, input: true})
+}
+
+func (r *Registry) track(scope Scope, resource entry) error {
+	if r == nil || strings.TrimSpace(string(scope.Kind)) == "" || strings.TrimSpace(scope.ID) == "" || strings.TrimSpace(resource.name) == "" || resource.cleanup == nil {
 		return fmt.Errorf("tracked resource needs scope, name, and function")
 	}
 	state := r.acquireScope(scope)
@@ -105,10 +118,42 @@ func (r *Registry) Track(scope Scope, name string, order int, cleanup Cleanup) e
 	if state.tracked == nil {
 		state.tracked = make(map[string]entry)
 	}
-	state.tracked[name] = entry{name: name, order: order, cleanup: cleanup, tracked: true}
+	state.tracked[resource.name] = resource
 	state.gate.Unlock()
 	r.releaseScope(scope, state, false)
 	return nil
+}
+
+// Disconnect releases only the inputs tracked on scope, each of them even when
+// ctx has ended: a scope that cannot be released yet hears nothing more. An
+// input that fails stays tracked for the next release.
+func (r *Registry) Disconnect(ctx context.Context, scope Scope) error {
+	if r == nil {
+		return nil
+	}
+	state := r.acquireScope(scope)
+	state.gate.Lock()
+	defer func() {
+		removable := state.forgotten || (!state.disposed && len(state.tracked) == 0)
+		state.gate.Unlock()
+		r.releaseScope(scope, state, removable)
+	}()
+	var inputs []entry
+	for _, candidate := range state.tracked {
+		if candidate.input {
+			inputs = append(inputs, candidate)
+		}
+	}
+	sortEntries(inputs)
+	var errs []error
+	for _, input := range inputs {
+		if err := input.cleanup(ctx, scope); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", input.name, err))
+			continue
+		}
+		delete(state.tracked, input.name)
+	}
+	return errors.Join(errs...)
 }
 
 // Tracked lists the resources tracked on scope, in release order.
@@ -144,12 +189,19 @@ func sortEntries(entries []entry) {
 
 // Release runs cleanup rules while leaving the scope reusable.
 func (r *Registry) Release(ctx context.Context, scope Scope) error {
-	return r.release(ctx, scope, false)
+	return r.release(ctx, scope, false, false)
+}
+
+// Reset runs every cleanup rule, including disposal-only rules, while leaving
+// the scope open for reuse (for example, between rounds of a worker child
+// session). Only Dispose closes the scope permanently.
+func (r *Registry) Reset(ctx context.Context, scope Scope) error {
+	return r.release(ctx, scope, true, false)
 }
 
 // Dispose runs cleanup rules and permanently closes the scope.
 func (r *Registry) Dispose(ctx context.Context, scope Scope) error {
-	return r.release(ctx, scope, true)
+	return r.release(ctx, scope, true, true)
 }
 
 // ForgetDisposed releases a tombstone after its durable parent is deleted.
@@ -171,7 +223,7 @@ func (r *Registry) ForgetDisposed(scope Scope) error {
 	return nil
 }
 
-func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) error {
+func (r *Registry) release(ctx context.Context, scope Scope, includeDisposal, terminal bool) error {
 	if r == nil {
 		return nil
 	}
@@ -185,7 +237,7 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 	r.mu.Lock()
 	entries := make([]entry, 0, len(r.kinds[scope.Kind])+len(state.tracked))
 	for _, candidate := range r.kinds[scope.Kind] {
-		if candidate.disposalOnly && !terminal {
+		if candidate.disposalOnly && !includeDisposal {
 			continue
 		}
 		entries = append(entries, candidate)

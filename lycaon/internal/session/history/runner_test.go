@@ -46,7 +46,7 @@ func TestRunnerSingleFlight(t *testing.T) {
 		}
 
 		close(firstRelease)
-		r.Wait()
+		_ = r.WaitContext(t.Context())
 		if got := maxActive.Load(); got != 1 {
 			t.Fatalf("max concurrent runs for same session = %d, want 1", got)
 		}
@@ -72,7 +72,7 @@ func TestRunnerSurvivesCallerCancel(t *testing.T) {
 	cancel()
 	close(canceled)
 	testutil.AwaitClosed(t, "the background pass finishes", done)
-	r.Wait()
+	waitForBaseline(t, r)
 }
 
 func TestRunnerCancelSessionJoinsWorkAndDropsPending(t *testing.T) {
@@ -165,7 +165,7 @@ func TestCompactionExecutionSerializesManualAndBackground(t *testing.T) {
 		if err := <-manualDone; err != nil {
 			t.Fatalf("manual execution: %v", err)
 		}
-		r.Wait()
+		_ = r.WaitContext(t.Context())
 		select {
 		case <-backgroundDone:
 		default:
@@ -220,7 +220,7 @@ func TestCompactionExecutionCancellationJoinsManual(t *testing.T) {
 		if err := r.Execute(t.Context(), "session", func(context.Context) error { return nil }); err != nil {
 			t.Fatalf("execute after cancellation: %v", err)
 		}
-		r.Wait()
+		_ = r.WaitContext(t.Context())
 	})
 }
 
@@ -285,7 +285,7 @@ func TestRunnerWaitContextDrainsQueuedSynthesisReplacementAndRescheduledWork(t *
 		})
 
 		// Baseline Wait must not block on optional synthesis latency.
-		r.Wait()
+		waitForBaseline(t, r)
 
 		drained := make(chan error, 1)
 		go func() { drained <- r.WaitContext(t.Context()) }()
@@ -364,6 +364,6 @@ func TestRunnerWaitContextHonorsCancellationDuringRescheduledWork(t *testing.T) 
 			t.Fatalf("WaitContext after cancel = %v, want context.Canceled", err)
 		}
 		close(followupRelease)
-		r.Wait()
+		waitForBaseline(t, r)
 	})
 }

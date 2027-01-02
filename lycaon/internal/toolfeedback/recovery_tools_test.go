@@ -145,6 +145,12 @@ func TestUnmatchedToolDiscoveryUsesCurrentPageFacts(t *testing.T) {
 	}
 }
 
+// restates reports a flag for the one next_action or class of a refusal. It
+// never varies apart from that value.
+func restates(fact string) bool {
+	return strings.HasPrefix(fact, "paintedwolf.purpose_") || strings.HasPrefix(fact, "paintedwolf.denied_")
+}
+
 // Exercise each intrinsic rejection's declared tool-availability dimensions,
 // including the short remedy that accompanies its detailed fix.
 func TestRecoveryCatalogueUsesOnlyOfferedRemedies(t *testing.T) {
@@ -167,8 +173,7 @@ func TestRecoveryCatalogueUsesOnlyOfferedRemedies(t *testing.T) {
 		for _, fact := range entry.RequiresFacts {
 			if name, ok := strings.CutPrefix(fact, "paintedwolf.can_"); ok {
 				names = append(names, name)
-			} else if boolFacts[fact] && !strings.HasPrefix(fact, "paintedwolf.purpose_") {
-				// Purpose flags come from the scenario's single next_action.
+			} else if boolFacts[fact] && !restates(fact) {
 				states = append(states, strings.TrimPrefix(fact, "paintedwolf."))
 			}
 		}

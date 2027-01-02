@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Emits a failing secret-scanner report containing its matched value.
+# Emits an unreadable secret-scanner report containing its matched value.
 cat <<'EOF'
 {
   "version": "2.1.0",
@@ -26,7 +26,6 @@ cat <<'EOF'
       ]
     }
   ]
-}
 EOF
 echo "fakeleaks: leaked ghp_A9fK2mQ7zX4bR1nT6yW8pL3vC5dH0jS2gU7e in creds.yaml" >&2
 exit 7

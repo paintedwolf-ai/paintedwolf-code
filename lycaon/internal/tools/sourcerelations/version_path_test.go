@@ -1,16 +1,19 @@
 package sourcerelations_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -172,18 +175,7 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 
 		// Asking for "a.txt " when only "a.txt" exists must not resolve to "a.txt".
 		missingArg := "@output/versions/" + vPlain.VersionID + "/app/a.txt "
-		argvMissing, cleanupMissing, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", missingArg})
-		testutil.FailErr(t, "stage missing trailing-space name", err)
-		defer cleanupMissing()
-		if argvMissing[1] == missingArg {
-			t.Fatalf("valid version address %q was not rewritten to staged path", missingArg)
-		}
-		if !strings.HasPrefix(argvMissing[1], filepath.Clean(outputDir)+string(os.PathSeparator)) {
-			t.Fatalf("staged missing path %q escaped output dir %q", argvMissing[1], outputDir)
-		}
-		if _, statErr := os.Stat(argvMissing[1]); !os.IsNotExist(statErr) {
-			t.Fatalf("stat(%q) = %v, want os.ErrNotExist", argvMissing[1], statErr)
-		}
+		requireVersionNotFound(t, allowAll, tctx, missingArg)
 
 		// Asking for "b.txt " when "b.txt " exists must stage its exact bytes.
 		presentArg := "@output/versions/" + vSpaced.VersionID + "/app/b.txt "
@@ -197,16 +189,17 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 		}
 	})
 
-	t.Run("missing version inside versions still gives nonexistent staged path", func(t *testing.T) {
-		arg := "@output/versions/" + vPlain.VersionID + "/app/does-not-exist.txt"
-		argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", arg})
-		testutil.FailErr(t, "stage missing version", err)
-		defer cleanup()
-		if argv[1] == arg {
-			t.Fatalf("missing version address %q was not rewritten", arg)
-		}
-		if _, statErr := os.Stat(argv[1]); !os.IsNotExist(statErr) {
-			t.Fatalf("stat(%q) = %v, want os.ErrNotExist", argv[1], statErr)
-		}
+	t.Run("a version that does not exist is reported", func(t *testing.T) {
+		requireVersionNotFound(t, allowAll, tctx, "@output/versions/"+vPlain.VersionID+"/app/does-not-exist.txt")
 	})
+}
+
+func requireVersionNotFound(t *testing.T, boundary staticBoundary, tctx tools.ToolContext, arg string) {
+	t.Helper()
+	_, cleanup, err := sourcerelations.StageExternalVersionArgs(t.Context(), boundary, tctx, []string{"cat", arg})
+	cleanup()
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.ReadPathNotFound {
+		t.Fatalf("staging %q = %v, want %s", arg, err, policycode.ReadPathNotFound)
+	}
 }

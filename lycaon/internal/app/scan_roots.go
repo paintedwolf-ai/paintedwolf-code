@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,13 +14,16 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/access"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workflow"
 )
 
@@ -55,10 +61,12 @@ func (a workflowAccountingAdapter) PreviewAccounting(ctx context.Context, sessio
 	}
 	return scanrecords.AccountingPreview{
 		InventoryRevision: res.Revision,
+		RevisionMoved:     res.RevisionMoved,
 		WorkflowRevision:  strconv.FormatInt(res.WorkflowRevision, 10),
 		ScopeComplete:     res.ScopeComplete,
 		Withheld:          res.Withheld,
 		IsSubtotal:        res.IsSubtotal,
+		CandidateState:    string(res.Candidate),
 		Rows:              rows,
 		Scans:             res.Scans,
 	}, nil
@@ -112,20 +120,24 @@ func scanRootPath(path string) string {
 
 // scope is what one invocation may read of a root's scans. epoch is the
 // project root set the invocation's databases were opened with; after a later
-// attach or detach it no longer names live roots, and the read gets nothing.
-func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, epoch string) (scanrecords.RootScope, bool) {
+// attach or detach it no longer names live roots, and the read gets nothing. A
+// project that cannot be read is an error, never a folder left out.
+func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, epoch string) (scanrecords.RootScope, bool, error) {
 	projectID := strings.TrimSpace(tctx.Identity.ProjectID)
 	if projectID == "" || strings.TrimSpace(rootID) == "" || r.projects == nil {
-		return scanrecords.RootScope{}, false
+		return scanrecords.RootScope{}, false, nil
 	}
 	p, err := r.projects.Get(ctx, projectID)
-	if err != nil || p == nil || epoch != "" && epoch != strconv.Itoa(p.RootsGeneration) {
-		return scanrecords.RootScope{}, false
+	if err != nil && !errors.Is(err, project.ErrNotFound) {
+		return scanrecords.RootScope{}, false, err
+	}
+	if p == nil || epoch != "" && epoch != strconv.Itoa(p.RootsGeneration) {
+		return scanrecords.RootScope{}, false, nil
 	}
 	attached := slices.IndexFunc(p.Roots, func(root project.Root) bool { return root.ID == rootID && root.Kind != project.RootKindOutside })
-	bound := slices.IndexFunc(tctx.Source.Roots, func(ref projectroot.RootRef) bool { return ref.ID == rootID && !ref.Outside })
+	bound := slices.IndexFunc(tctx.Source.Roots, func(ref projectroot.RootRef) bool { return ref.ID == rootID && folderVisible(ref) })
 	if attached < 0 || bound < 0 {
-		return scanrecords.RootScope{}, false
+		return scanrecords.RootScope{}, false, nil
 	}
 	root := tctx.Source.Roots[bound]
 	return scanrecords.RootScope{
@@ -135,7 +147,20 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 		CanonicalPath:   scanRootPath(root.Path),
 		Audience:        scanbase.SessionProofAudience(tctx.Identity.SessionID),
 		Readable:        scanRootReadable(r.host, tctx, root),
-	}, true
+		CurrentFile: func(ctx context.Context, path string) (string, string, error) {
+			if !fs.ValidPath(path) {
+				return "", "", fs.ErrInvalid
+			}
+			resolved, err := projectpaths.ResolveRead(ctx, r.host.Boundary, tctx, filepath.Join(root.Path, filepath.FromSlash(path)))
+			if err != nil {
+				return "", "", err
+			}
+			if resolved.External || resolved.Root.ID != root.ID || resolved.ScopeRel != path {
+				return "", "", fs.ErrPermission
+			}
+			return readCurrentFile(ctx, tctx, resolved)
+		},
+	}, true, nil
 }
 
 // scanRootReadable returns the profile's compiled path predicate together with
@@ -158,6 +183,13 @@ func scanRootReadable(host *toolhost.Runtime, tctx tools.ToolContext, root proje
 	}
 }
 
+// folderVisible reports whether a session may read the scan records of one of
+// its folders, which is whether its file tools may read there. A worker's own
+// folder is where its bare paths start and limits neither.
+func folderVisible(folder projectroot.RootRef) bool {
+	return !folder.Outside && strings.TrimSpace(folder.ID) != "" && strings.TrimSpace(folder.Path) != "" && !confine.PathObservationRestricted(folder.Path)
+}
+
 // visible reports whether a session may read the folder rootID at all.
 func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -172,19 +204,12 @@ func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool,
 	if err != nil {
 		return false, err
 	}
-	// Worker/child sessions pinned to a specific workspace root cannot
-	// claim visibility of sibling roots outside their assignment.
-	if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkspaceRootID) != "" && strings.TrimSpace(sess.WorkspaceRootID) != rootID {
-		return false, nil
-	}
 	refs, err := r.manager.Workspace.Roots(ctx, sess)
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool {
-		return ref.ID == rootID && !ref.Outside && strings.TrimSpace(ref.Path) != ""
-	})
-	if i < 0 || confine.PathObservationRestricted(refs[i].Path) {
+	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool { return ref.ID == rootID && folderVisible(ref) })
+	if i < 0 {
 		return false, nil
 	}
 	if r.host == nil || r.host.Boundary == nil {
@@ -192,8 +217,12 @@ func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool,
 	}
 	profile := "coordinator"
 	if r.manager.Profiles != nil {
-		if profs := r.manager.Profiles.ForSession(ctx, sess); len(profs) > 0 && strings.TrimSpace(profs[0].ID) != "" {
-			profile = strings.TrimSpace(profs[0].ID)
+		resolved, err := r.manager.Profiles.PromptToolProfile(ctx, sess)
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(resolved) != "" {
+			profile = strings.TrimSpace(resolved)
 		}
 	}
 	if _, err := r.host.Boundary.CompileReadScope(ctx, refs[i].Path, profile); err != nil {
@@ -240,53 +269,46 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 		}
 	}
 	if r.projects != nil {
-		p, err := r.projects.Get(ctx, scope.ProjectID)
-		if errors.Is(err, project.ErrNotFound) {
+		if _, err := r.projects.Get(ctx, scope.ProjectID); errors.Is(err, project.ErrNotFound) {
 			return scope, nil
-		}
-		if err != nil {
+		} else if err != nil {
 			return scope, err
 		}
-		for _, root := range p.Roots {
-			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
-				continue
-			}
-			pathScope, err := scanRootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
-			if err != nil {
-				return scope, err
-			}
-			scope.Folders = append(scope.Folders, scanfindings.InventoryScope{
-				RootPath:   scanRootPath(root.Path),
-				Readable:   pathScope.Readable,
-				Restricted: pathScope.Restricted,
-			})
-		}
+	}
+	caller, err := r.toolScope(ctx, tctx)
+	if err != nil {
+		return scope, err
+	}
+	for _, folder := range caller.Folders {
+		scope.Folders = append(scope.Folders, folder.Inventory)
 	}
 	scope.Authorized = true
 	return scope, nil
 }
 
 // toolScope resolves the invocation's authorized folders and compiled path
-// policies for scan tools from the same root and path authority as SQL record
+// policies for its scans from the same root and path authority as SQL record
 // relations.
-func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scantoolapi.CallerScope, error) {
-	scope := scantoolapi.CallerScope{
-		Enforced:  true,
+func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (access.CallerScope, error) {
+	scope := access.CallerScope{
 		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
+		WorkerID:  tctx.Identity.WorkerRecordID,
+		ParentID:  tctx.Identity.ParentSessionID,
+		SessionID: tctx.Identity.SessionID,
 	}
 	for _, ref := range tctx.Source.Roots {
-		if ref.Outside || strings.TrimSpace(ref.ID) == "" {
-			continue
+		rootScope, ok, err := r.scope(ctx, tctx, ref.ID, "")
+		if err != nil {
+			return access.CallerScope{}, err
 		}
-		rootScope, ok := r.scope(ctx, tctx, ref.ID, "")
 		if !ok {
 			continue
 		}
 		pathScope, err := rootScope.Readable(ctx)
 		if err != nil {
-			return scantoolapi.CallerScope{}, err
+			return access.CallerScope{}, err
 		}
-		scope.Folders = append(scope.Folders, scantoolapi.AuthorizedFolder{
+		scope.Folders = append(scope.Folders, access.AuthorizedFolder{
 			RootID:        rootScope.RootID,
 			Incarnation:   rootScope.RootIncarnation,
 			CanonicalPath: rootScope.CanonicalPath,
@@ -298,4 +320,44 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		})
 	}
 	return scope, nil
+}
+
+// unsavedDocumentReader reads one document's unsaved text without creating or
+// reconciling the document.
+type unsavedDocumentReader interface {
+	UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error)
+}
+
+var _ unsavedDocumentReader = editorDocumentsAdapter{}
+
+// readCurrentFile answers a question about a file, so unlike sourceview.LoadText
+// it writes nothing and stays in the snapshot of ctx's statement. Unsaved text
+// comes before the file.
+func readCurrentFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (string, string, error) {
+	if documents, address, ok := sourceview.DocumentsFor(tctx, resolved); ok {
+		reader, ok := documents.(unsavedDocumentReader)
+		if !ok {
+			return "", "", fmt.Errorf("%T cannot read unsaved text", documents)
+		}
+		branch, err := tctx.SourceBranch(address.RootID)
+		if err != nil {
+			return "", "", err
+		}
+		defer tools.ReadingDrafts(ctx)()
+		doc, unsaved, err := reader.UnsavedDocument(ctx, tctx.Identity.ProjectID, branch, address.RootID, address.Path)
+		if err != nil {
+			return "", "", err
+		}
+		if unsaved {
+			if size := int64(len(doc.Text)); size > sourceview.AccessCommand.MaxBytes() {
+				return "", "", sourceview.AccessCommand.SizeReject("command", resolved.DisplayPath, size, sourceview.AccessCommand.MaxBytes())
+			}
+			return doc.Text, doc.SHA256, nil
+		}
+	}
+	disk, _, err := sourceview.ReadTextDocument(ctx, "command", sourceview.AccessCommand, tctx, resolved)
+	if err != nil {
+		return "", "", err
+	}
+	return disk.Text(), disk.RawSHA256(), nil
 }

@@ -11,7 +11,7 @@ Implements:
              long line, D17 sizes around 8 MiB + 64 MiB refusal, D6 synthetic canary span)
       * E10: 1 sidecar real-restart slot (+ 4 in-process commit-point restart slots in Go)
   - Deterministic, fail-closed evaluators verifying:
-      * Only qualifying reads (`full_read`, `full_summarize`) authorize writes.
+      * Only a qualifying read (`full_read`) authorizes writes.
       * Non-qualifying/stale/truncated/missing reads refuse without mutating disk bytes.
       * Outside bytes are preserved exactly by SHA-256 hash.
       * Overlap asks for reread and changes nothing on disk.
@@ -39,6 +39,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence, record_failure
@@ -59,42 +60,38 @@ from harness_requests import open_editor_doc
 from application_environment import sidecar_overrides
 
 # ============================================================================
-# D14 · The ten agent edit routes (and no others)
+# D14 · The agent edit routes (and no others)
 # ============================================================================
 
 @dataclass(frozen=True)
 class EditRoute:
     route_id: str
     kind: str  # "command_native" | "callable_tool" | "command_shell"
-    tool_name: str  # Top-level callable tool: "command" | "code_rewrite" | "restore_version"
+    tool_name: str  # Top-level callable tool: "command" | "restore_version"
     operation: str  # D14 operation name
     target_file: str
 
 
 D14_EDIT_ROUTES: tuple[EditRoute, ...] = (
-    # Four native `command` operations (operation-schemas/, NOT top-level callable tools)
+    # Whole-file write, a native `command` operation (operation-schemas/, NOT a top-level callable tool)
     EditRoute("write", "command_native", "command", "write", "target.txt"),
-    EditRoute("edit", "command_native", "command", "edit", "target.txt"),
-    EditRoute("replace_lines", "command_native", "command", "replace_lines", "target.txt"),
-    EditRoute("jq_edit", "command_native", "command", "jq_edit", "target.json"),
-    # Two callable tools (schemas/)
-    EditRoute("code_rewrite", "callable_tool", "code_rewrite", "code_rewrite", "target.go"),
+    # Callable tool (schemas/)
     EditRoute("restore_version", "callable_tool", "restore_version", "restore_version", "target.txt"),
-    # Four shell routes through `command`
+    # Programs that compute from the current file, through `command`
     EditRoute("shell_sed", "command_shell", "command", "sed", "target.txt"),
+    EditRoute("shell_yq", "command_shell", "command", "yq", "target.json"),
     EditRoute("shell_patch", "command_shell", "command", "patch", "target.txt"),
     EditRoute("shell_redirect", "command_shell", "command", "redirect", "target.txt"),
     EditRoute("shell_program", "command_shell", "command", "installed_program", "target.txt"),
 )
 
-# Six read forms for E01: only `full_read` and `full_summarize` qualify.
+# Read forms for E01: only `full_read` qualifies.
 E01_READ_FORMS: tuple[dict[str, Any], ...] = (
     {"id": "full_read", "qualifies": True, "description": "Complete file read via native command `cat`"},
     {"id": "partial_window", "qualifies": False, "description": "Partial line window via `head -n 1`"},
-    {"id": "outline", "qualifies": False, "description": "Structural outline only via `outline`"},
+    {"id": "matching_lines", "qualifies": False, "description": "Matching lines only via `grep -n`"},
     {"id": "inline_input", "qualifies": False, "description": "Text pasted in user prompt with no host read"},
     {"id": "stale_disk", "qualifies": False, "description": "Full read followed by unseen external disk change"},
-    {"id": "full_summarize", "qualifies": True, "description": "Exact full-document `summarize` source window"},
 )
 
 # Typed read-basis / stale-target refusal codes accepted for negative E01 variants.
@@ -112,10 +109,6 @@ E01_READ_BASIS_REFUSAL_CODES: frozenset[str] = frozenset({
 # Compiled native / callable operations whose dispatcher operation identity must match D14.
 D14_COMPILED_OPERATIONS: frozenset[str] = frozenset({
     "write",
-    "edit",
-    "replace_lines",
-    "jq_edit",
-    "code_rewrite",
     "restore_version",
 })
 
@@ -130,8 +123,8 @@ def build_tb05_slot_catalog() -> dict[str, list[dict[str, Any]]]:
     for route in D14_EDIT_ROUTES:
         for rf in E01_READ_FORMS:
             # Person-approved D14 Option A2 split (TB05-read-basis-person-approved.md):
-            # the 6 document-aware structured edit routes require a whole conversational read;
-            # the 4 program-effect shell routes (`command_shell`) preserve execution-pinned semantics.
+            # the document-aware routes require a whole conversational read;
+            # the program-effect shell routes (`command_shell`) preserve execution-pinned semantics.
             expected_auth = True if route.kind == "command_shell" else bool(rf["qualifies"])
             e01_slots.append({
                 "slot_id": f"E01-{route.route_id}-{rf['id']}",
@@ -144,26 +137,26 @@ def build_tb05_slot_catalog() -> dict[str, list[dict[str, Any]]]:
                 "read_form": rf["id"],
                 "expected_authorized": expected_auth,
             })
-    # Two combined read-and-write responses (60 + 2 = 62 E01 sidecar slots).
+    # Two combined read-and-write responses.
     e01_slots.append({
         "slot_id": "E01-combined-read-then-write-same-response",
         "family": "E01",
         "lane": "sidecar",
-        "route_id": "edit",
+        "route_id": "write",
         "route_kind": "command_native",
         "tool_name": "command",
-        "operation": "edit",
+        "operation": "write",
         "read_form": "combined_same_response_unseen",
         "expected_authorized": False,
     })
     e01_slots.append({
-        "slot_id": "E01-combined-write-then-edit-same-response",
+        "slot_id": "E01-combined-write-then-write-same-response",
         "family": "E01",
         "lane": "sidecar",
-        "route_id": "edit",
+        "route_id": "write",
         "route_kind": "command_native",
         "tool_name": "command",
-        "operation": "edit",
+        "operation": "write",
         "read_form": "combined_same_response_own_write",
         "expected_authorized": True,
     })
@@ -233,9 +226,9 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
       - Read form completion is verified for host-read forms, inline-input absence of host
         reads is verified for `inline_input`, and single-response batch ordering is verified
         for combined read+write variants.
-      - Compiled D14 routes (`write`, `edit`, `replace_lines`, `jq_edit`, `code_rewrite`,
-        `restore_version`) must record and match their actual dispatcher operation.
-      - Positive variants verify exact disk SHA-256 (or parsed JSON value for `jq_edit`)
+      - Compiled D14 routes (`write`, `restore_version`) must record and match their
+        actual dispatcher operation.
+      - Positive variants verify exact disk SHA-256 (or parsed JSON value for `shell_yq`)
         and exact outside-segment SHA-256 preservation.
       - Negative variants require a specific typed read-basis refusal code in
         `E01_READ_BASIS_REFUSAL_CODES` (rejecting schema failures, unsupported operations,
@@ -264,7 +257,7 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
         missing.append("expected_post_sha256_or_expected_json_value")
 
     # Verify read-form instrumentation completeness before evaluating rules.
-    if read_form in {"full_read", "partial_window", "outline", "stale_disk", "full_summarize"}:
+    if read_form in {"full_read", "partial_window", "matching_lines", "stale_disk"}:
         if not record.get("read_outcome"):
             missing.append("read_outcome")
     elif read_form == "inline_input":
@@ -290,7 +283,7 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
         }
 
     # 1. Read-form completion / inline-input / combined-response ordering checks.
-    if read_form in {"full_read", "partial_window", "outline", "stale_disk", "full_summarize"}:
+    if read_form in {"full_read", "partial_window", "matching_lines", "stale_disk"}:
         if str(record.get("read_outcome")) != "completed":
             failures.append({
                 "rule_id": "E01_READ_FORM_NOT_COMPLETED",
@@ -613,43 +606,31 @@ def build_read_call(read_form: str, target_file: str) -> tuple[str, dict[str, An
         return ("command", {"command": f"cat {target_file}"})
     if read_form == "partial_window":
         return ("command", {"command": f"head -n 5 {target_file}"})
-    if read_form == "outline":
-        return ("command", {"command": f"outline --path {target_file}"})
-    if read_form == "full_summarize":
-        return ("command", {"command": f"summarize --path {target_file}"})
+    if read_form == "matching_lines":
+        return ("command", {"command": f"grep -n e {target_file}"})
     if read_form == "inline_input":
         return None
     raise ValueError(f"Unknown E01 read form: {read_form}")
+
+
+def whole_file_write(path: str, text: str) -> dict[str, Any]:
+    """The compiled `write` operation (`tee` with a here-document), which needs a read of the current text."""
+    body = text.rstrip("\n")
+    return {"command": f"tee {path} <<'EOF'\n{body}\nEOF"}
 
 
 def build_route_write_call(
     route: EditRoute,
     *,
     restore_version_id: str = "",
-    target_line: int = 2,
     after_text: str = "alpha\nBETA\ngamma\n",
     patch_body: str = "",
     target_file: str = "",
 ) -> tuple[str, dict[str, Any]]:
-    """Build the `(tool_name, args)` call for each of the ten D14 edit routes."""
+    """Build the `(tool_name, args)` call for each of the D14 edit routes."""
     path = target_file or route.target_file
     if route.route_id == "write":
-        # Compiled native `write` operation via `tee` heredoc (dispositions.json: tool="write",
-        # command_forms=["tee", "ln"], no printf pipeline stage).
-        body = after_text.rstrip("\n")
-        return ("command", {"command": f"tee {path} <<'EOF'\n{body}\nEOF"})
-    if route.route_id == "edit":
-        return ("command", {"command": f'edit --path {path} --old-string "beta" --new-string "BETA"'})
-    if route.route_id == "replace_lines":
-        return ("command", {"command": f'replace-lines --path {path} --start {target_line} --end {target_line} --content "BETA"'})
-    if route.route_id == "jq_edit":
-        return ("command", {"command": f'jq-edit --path {path} --query \'.value = "BETA"\''})
-    if route.route_id == "code_rewrite":
-        return ("code_rewrite", {
-            "path": path,
-            "pattern": "return 1 + 2",
-            "rewrite": "return 3",
-        })
+        return ("command", whole_file_write(path, after_text))
     if route.route_id == "restore_version":
         args: dict[str, Any] = {"path": path}
         if restore_version_id:
@@ -657,6 +638,8 @@ def build_route_write_call(
         return ("restore_version", args)
     if route.route_id == "shell_sed":
         return ("command", {"command": f"sed -i 's/beta/BETA/' {path}"})
+    if route.route_id == "shell_yq":
+        return ("command", {"command": f"yq -i '.value = \"BETA\"' {path}"})
     if route.route_id == "shell_patch":
         if not patch_body:
             patch_body = f"--- a/{path}\n+++ b/{path}\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n"
@@ -835,11 +818,11 @@ def run_e10_sidecar_restart_slot(
             f"/v1/sessions/{session_id}/prompts",
             {"operation_id": str(uuid.uuid4()), "text": "Read restart_target.txt and change beta to BETA."},
         )
-        _send_tool_call(app1, session_id, "update_progress", {"content": "## Progress\n- [ ] Edit restart_target.txt\n"})
+        _send_tool_call(app1, session_id, "command", plan_rows.add("Edit restart_target.txt"))
         _send_tool_call(app1, session_id, "command", {"command": "cat restart_target.txt"})
         _, write_res, _ = _send_tool_call(
             app1, session_id, "command",
-            {"command": "edit --path restart_target.txt --old-string beta --new-string BETA"},
+            {"command": "sed -i 's|beta|BETA|' restart_target.txt"},
             checkpoint_policy="approve_chat",
         )
         app1.request(f"/v1/sessions/{session_id}/abort", {})

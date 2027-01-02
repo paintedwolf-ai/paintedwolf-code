@@ -22,7 +22,7 @@ func (e *turnContextAssembler) appendExecutionState(ctx context.Context, sess *a
 			return out
 		}
 	}
-	message := inject.RenderExecutionStateMessage(ctx, e.deps.Injects, sess.ID, window, state.VerifyCommand)
+	message := inject.RenderExecutionStateMessage(ctx, e.deps.Injects, sess.ID, window, inject.ExecutionStateScope{Check: state.VerifyCommand, RootID: sess.WorkspaceRootID})
 	if len(message.ContentParts) > 0 {
 		out = append(out, message)
 	}

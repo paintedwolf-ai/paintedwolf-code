@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, source, destination projectpaths.Resolved) bool {
@@ -43,6 +46,10 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if rel, err := filepath.Rel(source.Abs, destination.Abs); err == nil && filepath.IsLocal(rel) {
 		return fmt.Errorf("copy %s: destination is inside the source directory", filepath.ToSlash(pair.To))
 	}
+	if tc, err = reviewRuledTree(ctx, tc, memory, api.SourceChangeOpCreate, source, destination.Abs); err != nil {
+		return err
+	}
+	op.reads.SetClosedPlaces(tc.Files.ClosedPlaces)
 	_, destStatErr := os.Lstat(destination.Abs)
 	destExisted := !os.IsNotExist(destStatErr)
 	fastResolve := canFastResolveCopyTree(ctx, t.Boundary, tc, source, destination)
@@ -53,6 +60,10 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	defer func() { _ = root.Close() }()
 	base := source.EffectLocation().Rel
 	files, bytes := used.Files, used.Bytes
+	var leave func(string, bool) bool
+	if !in.Moves {
+		leave = leftOutOfCopy(sandbox.LeftOutFilesFrom(ctx), source.Abs)
+	}
 	inspect := func(rel string, info os.FileInfo) error {
 		if info.IsDir() {
 			toResolved, err := assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.To, rel), tc.ProfileID())
@@ -64,7 +75,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 					fastResolve = false
 				}
 			}
-			_, err = assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.From, rel), tc.ProfileID())
+			_, err = assertCopySourcePath(ctx, t.Boundary, tc, filepath.Join(pair.From, rel), tc.ProfileID())
 			return err
 		}
 		if fastResolve && info.Mode().IsRegular() {
@@ -75,7 +86,6 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 				bytes += info.Size()
 				if err := copyTreeWithinCaps(files, bytes, caps, filepath.ToSlash(pair.From)); err != nil {
 					projectpaths.RecordResolvedMutation(ctx, tc, toChild)
-					projectpaths.RecordResolvedMutation(ctx, tc, fromChild)
 					return err
 				}
 				return nil
@@ -84,7 +94,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		if _, err := assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.To, rel), tc.ProfileID()); err != nil {
 			return err
 		}
-		from, err := assertMutationFileSource(ctx, t.Boundary, tc, filepath.Join(pair.From, rel), tc.ProfileID(), "copy", policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
+		from, err := assertMutationFileSource(ctx, t.Boundary, tc, filepath.Join(pair.From, rel), tc.ProfileID(), "copy", policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopySourcePath)
 		if err != nil {
 			return err
 		}
@@ -106,12 +116,23 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		bytes += observed.Size()
 		return copyTreeWithinCaps(files, bytes, caps, filepath.ToSlash(pair.From))
 	}
-	if err := walkMutationTree(ctx, root, base, ".", nil, inspect, nil, memory); err != nil {
+	if err := walkMutationTree(ctx, root, base, ".", nil, leave, nil, inspect, nil, memory); err != nil {
 		return err
 	}
-	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), nil)
-	result.Effects += created
-	if err != nil {
+	makeFolder := func(rel string, target projectpaths.Resolved) error {
+		change := evidence.FileChange{Kind: evidence.FileWritten, Folder: true, Path: target.Abs, From: []string{filepath.Join(source.Abs, rel)}}
+		record, err := evidence.BeginFileChanges(ctx, change)
+		if err != nil {
+			return err
+		}
+		created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
+		result.Effects += created
+		if created > 0 {
+			record(change)
+		}
+		return err
+	}
+	if err := makeFolder(".", destination); err != nil {
 		return err
 	}
 	page, err := newCopyPage(ctx, tc, op, result)
@@ -126,18 +147,14 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 				toChild := projectpaths.ChildResolved(tc, destination, rel)
 				if !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
 					projectpaths.RecordResolvedMutation(ctx, tc, toChild)
-					created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(toChild), nil)
-					result.Effects += created
-					return err
+					return makeFolder(rel, toChild)
 				}
 			}
 			target, err := assertCopyWritePath(ctx, t.Boundary, tc, to, tc.ProfileID())
 			if err != nil {
 				return err
 			}
-			created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
-			result.Effects += created
-			return err
+			return makeFolder(rel, target)
 		}
 		used.Files++
 		if err := copyTreeWithinCaps(used.Files, used.Bytes, caps, filepath.ToSlash(pair.From)); err != nil {
@@ -152,7 +169,6 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 			fromChild := projectpaths.ChildResolved(tc, source, rel)
 			toChild := projectpaths.ChildResolved(tc, destination, rel)
 			if !projectpaths.IsSpecialMutationRel(fromChild.ScopeRel) && !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
-				projectpaths.RecordResolvedMutation(ctx, tc, fromChild)
 				projectpaths.RecordResolvedMutation(ctx, tc, toChild)
 				return page.AddResolved(filePair, fromChild, toChild, remaining, !destExisted)
 			}
@@ -172,9 +188,22 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		}
 		return preserveMetadata(ctx, tc, filepath.Join(pair.From, rel), resolvedMutationTarget(target))
 	}
-	err = walkMutationTree(ctx, root, base, ".", nil, copyEntry, finishDir, memory)
+	err = walkMutationTree(ctx, root, base, ".", nil, leave, nil, copyEntry, finishDir, memory)
 	err = errors.Join(err, page.Flush())
 	return err
+}
+
+// leftOutOfCopy judges an entry of source by its place and a link also by the
+// file it points at, which is what the copy reads. The tree's own review has
+// settled the files of path rules.
+func leftOutOfCopy(files sandbox.LeftOutFiles, source string) func(string, bool) bool {
+	if files == nil {
+		return nil
+	}
+	return func(rel string, link bool) bool {
+		path := filepath.Join(source, rel)
+		return files.LeaveUnruled(path) || link && files.LeaveUnruled(fspath.CanonicalPath(path))
+	}
 }
 
 func copyTreeWithinCaps(files, bytes int64, caps RecursiveCaps, path string) error {

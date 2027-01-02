@@ -32,7 +32,7 @@ type frontier struct {
 	byURL         map[string]int
 	candidates    []indexCandidate
 	probed        map[string]struct{}
-	robotsBlocked map[string]struct{}
+	unasked       map[string]struct{}
 	lateFallbacks []indexCandidate
 	hits          []WebHit
 	// Thin hits retain their crawl score for final ordering.
@@ -47,13 +47,13 @@ type frontier struct {
 
 func newFrontier(maxResults, perHostCap int) *frontier {
 	return &frontier{
-		byURL:         make(map[string]int),
-		probed:        make(map[string]struct{}),
-		robotsBlocked: make(map[string]struct{}),
-		rankAt:        make(map[string]float64),
-		budget:        frontierProbeBudget(maxResults),
-		maxResults:    maxResults,
-		perHostCap:    perHostCap,
+		byURL:      make(map[string]int),
+		probed:     make(map[string]struct{}),
+		unasked:    make(map[string]struct{}),
+		rankAt:     make(map[string]float64),
+		budget:     frontierProbeBudget(maxResults),
+		maxResults: maxResults,
+		perHostCap: perHostCap,
 	}
 }
 
@@ -110,8 +110,8 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 	for _, c := range cs {
 		key := canonicalURL(c.URL)
 		if _, done := f.probed[key]; done {
-			if _, blocked := f.robotsBlocked[key]; blocked && apiSnippetFallbackEligible(c) {
-				delete(f.robotsBlocked, key)
+			if _, blocked := f.unasked[key]; blocked && apiSnippetFallbackEligible(c) {
+				delete(f.unasked, key)
 				f.lateFallbacks = append(f.lateFallbacks, c)
 			}
 			continue
@@ -147,7 +147,7 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 func (f *frontier) strongHits() int {
 	n := 0
 	for _, h := range f.hits {
-		if !strings.Contains(h.Snippet, thinContentNote) {
+		if !h.thin {
 			n++
 		}
 	}
@@ -174,7 +174,7 @@ func (f *frontier) finalHits() []WebHit {
 	strong := make([]WebHit, 0, len(f.hits))
 	thin := make([]WebHit, 0, len(f.hits))
 	for _, h := range f.hits {
-		if strings.Contains(h.Snippet, thinContentNote) {
+		if h.thin {
 			thin = append(thin, h)
 		} else {
 			strong = append(strong, h)
@@ -216,17 +216,17 @@ func (f *frontier) round(ctx context.Context, d *directDiscoverer, scorer *query
 	perHostCap := f.perHostCap
 	f.mu.Unlock()
 
-	newHits, expand, dead, robotsBlocked := d.discovery.crawler.verifyHitsWithDetails(ctx, batch, scorer, need, perHostCap)
+	newHits, expand, dead, unasked := d.discovery.crawler.verifyHitsWithDetails(ctx, batch, scorer, need, perHostCap)
 
 	f.mu.Lock()
 	f.spent += len(batch)
 	f.rounds++
-	for _, key := range robotsBlocked {
+	for _, key := range unasked {
 		if idx, ok := f.byURL[key]; ok && apiSnippetFallbackEligible(f.candidates[idx]) {
 			newHits = append(newHits, apiSnippetFallbackHit(f.candidates[idx], scorer))
 			continue
 		}
-		f.robotsBlocked[key] = struct{}{}
+		f.unasked[key] = struct{}{}
 	}
 	for _, c := range batch {
 		key := canonicalURL(c.URL)
@@ -332,8 +332,8 @@ func (f *frontier) hasProbeableMemory(keys map[string]struct{}, scorer *querySco
 			continue
 		}
 		if _, done := f.probed[key]; done {
-			if _, blocked := f.robotsBlocked[key]; blocked && apiSnippetFallbackEligible(c) {
-				delete(f.robotsBlocked, key)
+			if _, blocked := f.unasked[key]; blocked && apiSnippetFallbackEligible(c) {
+				delete(f.unasked, key)
 				f.lateFallbacks = append(f.lateFallbacks, c)
 			}
 			continue

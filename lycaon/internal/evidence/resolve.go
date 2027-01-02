@@ -16,7 +16,7 @@ const (
 	VerdictUnverifiable Verdict = "unverifiable"
 	// VerdictBound is a unique host recovery of a loose citation.
 	VerdictBound Verdict = "bound"
-	// VerdictAmbiguous matches multiple ledger records.
+	// VerdictAmbiguous is a quote without a path that several places hold.
 	VerdictAmbiguous Verdict = "ambiguous"
 )
 
@@ -74,21 +74,23 @@ func Resolve(
 		out.Verdict = VerdictUnverifiable
 		return out
 	}
-
-	matchedHandle, ambiguous := matchedHandleForPath(ev, path, line, excerpt, handleHint)
-	if ambiguous {
-		out.Verdict = VerdictAmbiguous
+	if line <= 0 && excerpt == "" {
+		out.Handle = observationOfPath(ev, path)
+		out.Verdict = VerdictUnverifiable
+		if out.Handle != "" {
+			out.Verdict = VerdictTraced
+		}
 		return out
 	}
-	if matchedHandle != "" {
+
+	if matchedHandle := matchedHandleForPath(ev, path, line, excerpt, handleHint); matchedHandle != "" {
 		out.Handle = matchedHandle
 		out.Verdict = VerdictMatched
 		// Only a verified excerpt is exact: without one the line was seen, not checked.
 		if excerpt == "" {
 			out.Verdict = VerdictTraced
 		}
-		// A path-only observation cannot prove that a stale hint binds to a claim.
-		if hint := strings.TrimSpace(handleHint); (line > 0 || excerpt != "") && hint != "" && hint != matchedHandle {
+		if hint := strings.TrimSpace(handleHint); hint != "" && hint != matchedHandle {
 			out.Verdict = VerdictBound
 		}
 		return out
@@ -134,6 +136,25 @@ func Resolve(
 	return out
 }
 
+// observationOfPath is the record behind a citation that names a file and nothing in
+// it: the first record of the file that observed its content, otherwise the first that
+// only listed it. Records of different parts of a file do not compete, because no
+// line says which one is meant. A check that names the file observed nothing in it.
+func observationOfPath(ev Ledger, path string) string {
+	listed := ""
+	for _, handle := range HandlesForPath(ev, path) {
+		rec := ev.Handles[handle]
+		switch {
+		case rec.IsGate():
+		case !rec.Survey:
+			return handle
+		case listed == "":
+			listed = handle
+		}
+	}
+	return listed
+}
+
 // NormalizeResolvePath spells a citation path token as the ledger writer keys
 // it (CustodyKey), whether or not any ledger holds it. Parent traversal has no
 // spelling.
@@ -145,75 +166,46 @@ func NormalizeResolvePath(roots CitationRoots, raw string) string {
 	return CustodyKey(roots, token)
 }
 
-// recordCitedLineBytes extracts the delivered content at the cited line(s) for
-// ambiguity comparison across current records (never prose), reusing the host's
-// numbered-line grammar via lineContentIndex (hostmarker.ParseNumberedLine).
-func recordCitedLineBytes(rec Record, claimPath string, line int) (string, bool) {
+// placeSupport ranks how a record stands behind a cited place: 3 when it holds the
+// quoted text at that line, 2 when it shows the line, 1 when it changed the file without reporting lines, 0 when it says
+// nothing about the place.
+func placeSupport(rec Record, path string, line int, excerpt string) int {
+	if HoldsTextAt(rec, path, line, excerpt) {
+		return 3
+	}
 	if line <= 0 {
-		if len(rec.Body) == 0 {
-			return "", false
-		}
-		return strings.Join(rec.Body, "\n"), true
+		return min(len(rec.Body), 1)
 	}
-	if idx := lineContentIndex(rec, claimPath); idx != nil {
-		if text, ok := idx[line]; ok {
-			return text, true
-		}
+	switch CoordinateSupport(rec, path, line, line) {
+	case CoordinateObserved, CoordinateDelivered:
+		return 2
+	case CoordinateOnMutatedPath:
+		return 1
+	default:
+		return 0
 	}
-	if len(rec.LineRanges) == 1 {
-		idx := line - rec.LineRanges[0].Start
-		if idx >= 0 && idx < len(rec.Body) {
-			return rec.Body[idx], true
-		}
-	}
-	return "", false
 }
 
-func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) (string, bool) {
+// matchedHandleForPath is the record behind a citation that names a place in a file.
+// Several current records can match it, even with different text at that place,
+// because the file changed between them or a worker read its own copy. The citation
+// stands on the one that says most about the place: one that holds the quotation at
+// that line, then a reading that shows the line, then a change of the file, then any other match. Among equals it is the first in
+// the order of HandlesForPath.
+func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) string {
 	if handleHint != "" && ExcerptMatchesHandle(ev, handleHint, path, line, excerpt) {
-		return handleHint, false
+		return handleHint
 	}
-	var matches []string
-	for _, handle := range ev.ByPath[path] {
-		if ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
-			matches = append(matches, handle)
-		}
-	}
-	if len(matches) == 0 {
-		return "", false
-	}
-	if len(matches) == 1 {
-		return matches[0], false
-	}
-	// Multiple current records match every supplied field. Compare their delivered
-	// bytes at the cited coordinate: differing bytes are VerdictAmbiguous;
-	// identical delivered bytes stay grounded on the newest matching record for
-	// determinism; when fewer than two candidates carry delivered bytes at the
-	// coordinate (e.g. mutations or surveys), preserve existing ByPath order.
-	var refBytes string
-	refCount := 0
-	var newestWithBytes string
-	for _, h := range matches {
-		rec, ok := ev.Handles[h]
-		if !ok {
+	best, bestSupport := "", -1
+	for _, handle := range HandlesForPath(ev, path) {
+		if !ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 			continue
 		}
-		b, ok := recordCitedLineBytes(rec, path, line)
-		if !ok {
-			continue
+		if support := placeSupport(ev.Handles[handle], path, line, excerpt); support > bestSupport {
+			best, bestSupport = handle, support
 		}
-		if refCount == 0 {
-			refBytes = b
-		} else if b != refBytes {
-			return "", true
-		}
-		refCount++
-		newestWithBytes = h
 	}
-	if refCount >= 2 {
-		return newestWithBytes, false
-	}
-	return matches[0], false
+	return best
 }
 
 func excerptMatchesOtherPath(ev Ledger, citedPath string, line int, excerpt string) bool {
@@ -238,22 +230,14 @@ func bestHandleForPath(ev Ledger, path string, line int, handleHint string) stri
 	if hint := validHandleHintForPath(ev, path, handleHint); hint != "" {
 		return hint
 	}
-	handles := ev.ByPath[path]
-	for i := len(handles) - 1; i >= 0; i-- {
-		handle := handles[i]
-		rec, ok := ev.Handles[handle]
-		if !ok {
-			continue
-		}
-		if line > 0 && len(rec.LineRanges) > 0 && !LineInRanges(line, rec.LineRanges) {
+	for _, handle := range HandlesForPath(ev, path) {
+		if ranges := ev.Handles[handle].LineRanges; line > 0 && len(ranges) > 0 && !LineInRanges(line, ranges) {
 			continue
 		}
 		return handle
 	}
-	if handle, ok := HandleForPath(ev, path); ok {
-		return handle
-	}
-	return ""
+	handle, _ := HandleForPath(ev, path)
+	return handle
 }
 
 func validHandleHintForPath(ev Ledger, path, handleHint string) string {

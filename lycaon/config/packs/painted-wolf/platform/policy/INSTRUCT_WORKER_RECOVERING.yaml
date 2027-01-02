@@ -2,22 +2,54 @@ spec_version: "1.0"
 id: INSTRUCT_WORKER_RECOVERING
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - instruct_worker
-requires_facts: [paintedwolf.rejection_code]
+selector: {}
+requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.unaccounted_handles, paintedwolf.worker, paintedwolf.worker_cancels_round, paintedwolf.worker_instructions_unreadable, paintedwolf.worker_result_unreadable, paintedwolf.worker_round_unreadable, paintedwolf.worker_workspace_unreadable]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_RECOVERING"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:instruct_worker
-message: 'The worker''s workspace needs recovery first.'
-what: 'The worker''s workspace needs recovery first.'
-cause: Settlement, landing or workspace preparation left a blocker that must be resolved.
-why: A new round on an unrecovered workspace could lose or mix work.
-fix: Resolve the recovery the roster names, then instruct the worker.
-instead: Branch on Code INSTRUCT_WORKER_RECOVERING; do not retry the same call
+x-paintedwolf-emit: guard:tool
+message: 'The worker cannot take a new round now.'
+what: '{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}A saved result of worker `{{ paintedwolf.worker }}` cannot be read and cannot be named.{% endif %}{% else %}{% if paintedwolf.worker_round_unreadable %}The saved record of the unfinished round of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}{% endif %}'
+cause: '{% if paintedwolf.worker_result_unreadable %}The saved record is damaged.{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved record is damaged.{% else %}{% if paintedwolf.worker_round_unreadable %}The saved record is damaged.{% else %}{% if paintedwolf.worker_workspace_unreadable %}The worker workspace record could not be read.{% else %}Settlement, landing or workspace preparation is unfinished.{% endif %}{% endif %}{% endif %}{% endif %}'
+why: '{% if paintedwolf.worker_result_unreadable %}A new round builds on what the worker was told and delivered.{% else %}{% if paintedwolf.worker_instructions_unreadable %}A new round builds on what the worker was told and delivered.{% else %}{% if paintedwolf.worker_round_unreadable %}A new round builds on what the worker was told and delivered.{% else %}A new round on an unrecovered workspace could lose or mix work.{% endif %}{% endif %}{% endif %}'
+fix: '{% if paintedwolf.worker_result_unreadable %}{{ paintedwolf.next_steps }}{% else %}{% if paintedwolf.worker_instructions_unreadable %}{{ paintedwolf.next_steps }}{% else %}{% if paintedwolf.worker_round_unreadable %}{{ paintedwolf.next_steps }}{% else %}{% if paintedwolf.worker_workspace_unreadable %}Leave the folder as it is. Do not start a replacement worker on those files. Tell the person they need to make the worker workspace record readable or restore it from backup. Once it is readable, check the same worker again.{% else %}Resolve the pending recovery shown on the roster, then instruct the same worker.{% endif %}{% endif %}{% endif %}{% endif %}'
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: instruct_worker
+      tool: command
+      worker: parser-fix
+      worker_workspace_unreadable: false
+  - id: unreadable_record
+    vars:
+      session_role: coordinator
+      tool: command
+      worker: parser-fix
+      worker_workspace_unreadable: true
+  - id: unreadable_instructions
+    vars:
+      session_role: coordinator
+      tool: command
+      worker: parser-fix
+      worker_instructions_unreadable: true
+  - id: unreadable_earlier_result
+    vars:
+      session_role: coordinator
+      tool: command
+      worker: parser-fix
+      worker_result_unreadable: true
+      unaccounted_handles: [result-1]
+  - id: unreadable_latest_result
+    vars:
+      session_role: coordinator
+      tool: command
+      worker: parser-fix
+      worker_result_unreadable: true
+  - id: unreadable_queued_round
+    vars:
+      session_role: coordinator
+      tool: command
+      worker: parser-fix
+      worker_round_unreadable: true
+      worker_cancels_round: true

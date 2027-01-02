@@ -3,6 +3,8 @@ package checkpoint
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +46,7 @@ const (
 var errAppliedTwice = errors.New("checkpoint: promotion transaction has its changes already")
 
 // ErrTransactionUnfinished refuses to start over a promotion recovery has not settled.
-var ErrTransactionUnfinished = errors.New("checkpoint: unfinished promotion transaction requires recovery")
+const ErrTransactionUnfinished Error = "checkpoint: unfinished promotion transaction requires recovery"
 
 // AuthorizedGitDir binds one root's exact verified Git metadata directories
 // (gitdir and common dir), preventing cross-root authorization and prefix widening.
@@ -61,22 +63,26 @@ type TransactionConfig struct {
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
 	// ReadLanded observes the written contents before the final permissions can block reads.
 	ReadLanded func(map[string]LandedChange) error
-	Reached    func(step TransactionStep, path string) error
-	RetainLink func(fseffect.HardLinkRequest) error
+	// DeferPermissions keeps targets accessible through the caller's last checks.
+	// FinishLanding must succeed before recording a successful promotion.
+	DeferPermissions bool
+	Reached          func(step TransactionStep, path string) error
+	RetainLink       func(fseffect.HardLinkRequest) error
 }
 
 // Transaction is the one promotion transaction. Every target effect has a durable undo before it
 // happens, a failed promotion restores the original target before it returns, and a crash leaves a
 // record that recovery rolls back. Nothing waits on a retry to complete a partial promotion.
 type Transaction struct {
-	requested     map[layeredfs.QualifiedPath]string
-	cfg           TransactionConfig
-	dir           string
-	targets       *promotionTargets
-	journal       transactionJournal
-	index         map[layeredfs.QualifiedPath]int
-	keepOriginals bool
-	closed        bool
+	requested          map[layeredfs.QualifiedPath]placedChange
+	permissionsPending bool
+	cfg                TransactionConfig
+	dir                string
+	targets            *promotionTargets
+	journal            transactionJournal
+	index              map[layeredfs.QualifiedPath]int
+	keepOriginals      bool
+	closed             bool
 
 	// respelled are the targets that have another target's place in another spelling. Such a target
 	// exists only while the project lists it in its own spelling.
@@ -128,9 +134,11 @@ type targetImage struct {
 	HardLinkSource *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`
 	HardLinkGroup  string                   `json:"hard_link_group,omitempty"`
 	RetainedSlot   string                   `json:"retained_slot,omitempty"`
-	body           []byte
-	identity       string
-	links          uint64
+	// entries is what a folder about to be taken away held when it was last looked at.
+	entries  map[string]targetImage
+	body     []byte
+	identity string
+	links    uint64
 }
 
 type refUndo struct {
@@ -209,12 +217,55 @@ func RecoverTransaction(ctx context.Context, cfg TransactionConfig) (found bool,
 	return true, newTransaction(cfg, journal).rollback(ctx)
 }
 
+// TransactionRemains is what an interrupted promotion left in its targets.
+type TransactionRemains struct {
+	// Blocked says why rollback would refuse. It is nil when rollback can run.
+	Blocked error
+	// Changed holds the absolute paths of files that are not known to be in
+	// their state from before the promotion.
+	Changed []string
+}
+
+// InspectTransaction reports on the promotion a crash left in cfg.Dir and
+// changes nothing.
+func InspectTransaction(cfg TransactionConfig) TransactionRemains {
+	journal, found, err := newTransaction(cfg, transactionJournal{}).loadJournal()
+	if !found || (err == nil && journal.Phase == transactionPhasePrepared) {
+		return TransactionRemains{Blocked: err}
+	}
+	txn := newTransaction(cfg, journal)
+	defer txn.targets.releaseRoots()
+	if err == nil {
+		err = txn.validateTargets(journal)
+	}
+	remains := TransactionRemains{Blocked: err}
+	for _, target := range journal.Targets {
+		current, err := txn.captureTarget(target.Path)
+		// A directory where one was, or where nothing was, took no file away. One in
+		// place of a file or symlink did.
+		directoryOnly := current.Kind == layeredfs.EntryDirectory && (target.Before.Kind == layeredfs.EntryDirectory || target.Before.Kind == layeredfs.EntryAbsent)
+		if err == nil && (directoryOnly || sameTarget(current, target.Before)) {
+			continue
+		}
+		remains.Changed = append(remains.Changed, filepath.Join(journal.Roots[target.Path.RootID].Path, target.Path.Rel))
+	}
+	return remains
+}
+
 // ReadTransactionID names the promotion recorded in dir, for settlement against its commit fact.
 func ReadTransactionID(dir string) (string, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, transactionJournalName))
+	path := filepath.Join(dir, transactionJournalName)
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, ErrInvalidManifest
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", false, err
 	}
@@ -296,17 +347,21 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		if err := txn.verifyRecorded(change); err != nil {
+		current, err := txn.verifyRecorded(change)
+		if err != nil {
 			return err
 		}
 		if idx, ok := txn.index[change.Path]; ok {
 			after := txn.journal.Targets[idx].After
 			change.Mode = after.workingMode()
 			if change.Action == ActionWriteRegular || change.Action == ActionReplaceDirWithRegular {
-				change.MergedBytes = after.body
+				change.MergedSHA256 = after.SHA256
+				if after.body != nil {
+					change.MergedBytes = after.body
+				}
 			}
 		}
-		if err := txn.targets.applyPlannedChange(change); err != nil {
+		if err := txn.targets.applyPlannedChange(change, current); err != nil {
 			return err
 		}
 		if err := txn.reach(StepTargetMutated, pathKey(change.Path)); err != nil {
@@ -321,30 +376,67 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
-	if err := txn.observeLanding(); err != nil {
+	if err := observeLanding(ctx, txn, txn.cfg.ReadLanded, true); err != nil {
 		return err
+	}
+	if txn.cfg.DeferPermissions {
+		txn.permissionsPending = true
+		return nil
 	}
 	return txn.finishPermissions()
 }
 
-// verifyRecorded refuses a target another program changed after it was recorded. A directory an
-// earlier change made implicitly has no meaningful recorded state until its own change runs.
-func (txn *Transaction) verifyRecorded(change PlannedChange) error {
+// verifyRecorded returns what the target holds and refuses one that another program changed after
+// it was recorded. A directory an earlier change made implicitly has no meaningful recorded state
+// until its own change runs.
+func (txn *Transaction) verifyRecorded(change PlannedChange) (targetImage, error) {
 	if change.Action == ActionNoop || change.Action == ActionMkdir {
-		return nil
+		return targetImage{}, nil
 	}
-	current, err := txn.captureTarget(change.Path)
+	if _, known := txn.index[change.Path]; !known {
+		return targetImage{}, fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
+	}
+	return txn.lookAtRecorded(change.Path, removesTree(change.Action))
+}
+
+// lookAtRecorded returns what path holds, with everything beneath it when tree is set. Another
+// program's change or addition is refused.
+func (txn *Transaction) lookAtRecorded(path layeredfs.QualifiedPath, tree bool) (targetImage, error) {
+	current, err := txn.captureTarget(path)
 	if err != nil {
-		return err
+		return current, err
 	}
-	idx, known := txn.index[change.Path]
-	if !known {
-		return fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
+	if idx, known := txn.index[path]; !known || !txn.journal.Targets[idx].holds(current) {
+		return current, fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(path))
 	}
-	if !txn.journal.Targets[idx].holds(current) {
-		return fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(change.Path))
+	if !tree || current.Kind != layeredfs.EntryDirectory {
+		return current, nil
 	}
-	return nil
+	children, err := txn.folderEntries(path)
+	if err != nil {
+		return current, err
+	}
+	current.entries = make(map[string]targetImage, len(children))
+	for _, child := range children {
+		if current.entries[filepath.Base(child.Rel)], err = txn.lookAtRecorded(child, true); err != nil {
+			return current, err
+		}
+	}
+	return current, nil
+}
+
+// occupant is the image as the publication of its replacement compares it.
+func (image targetImage) occupant() fseffect.Occupant {
+	switch image.Kind {
+	case layeredfs.EntryRegular:
+		return fseffect.Occupant{Exists: true, SHA256: image.SHA256}
+	case layeredfs.EntrySymlink:
+		digest := sha256.Sum256([]byte(image.LinkTarget))
+		return fseffect.Occupant{Exists: true, Type: os.ModeSymlink, SHA256: hex.EncodeToString(digest[:])}
+	case layeredfs.EntryDirectory:
+		return fseffect.Occupant{Exists: true, Type: os.ModeDir}
+	}
+	return fseffect.Occupant{}
 }
 
 func (target targetUndo) holds(current targetImage) bool {
@@ -373,6 +465,9 @@ func (txn *Transaction) JoinRecords(paths ...string) error {
 
 // Commit settles a promotion whose commit fact is durable, leaving its effects in place.
 func (txn *Transaction) Commit() error {
+	if txn.permissionsPending && !txn.closed {
+		return ErrTransactionUnfinished
+	}
 	if txn.closed {
 		return nil
 	}
@@ -483,7 +578,7 @@ func (txn *Transaction) loadJournal() (transactionJournal, bool, error) {
 	if err := decodeStrict(raw, &journal); err != nil {
 		return journal, true, err
 	}
-	if err := txn.validateJournal(journal); err != nil {
+	if err := validateJournal(journal); err != nil {
 		return journal, true, err
 	}
 	return journal, true, nil
@@ -541,10 +636,9 @@ func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChan
 	for _, path := range respelled {
 		txn.respelled[path] = true
 	}
-	txn.requested = make(map[layeredfs.QualifiedPath]string, len(plan.placed))
+	txn.requested = make(map[layeredfs.QualifiedPath]placedChange, len(plan.placed))
 	for _, placement := range plan.placed {
-		asked := placement.asked
-		txn.requested[placement.change.Path] = filepath.Join(txn.targets.roots[asked.RootID], asked.Rel)
+		txn.requested[placement.change.Path] = placement
 	}
 	return placed, plan.names, nil
 }

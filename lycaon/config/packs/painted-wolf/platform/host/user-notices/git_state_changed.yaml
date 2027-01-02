@@ -6,6 +6,11 @@ context_schema:
     - completed_step
     - status
     - conflicts
+    - stash_step
+    - observation
+    - put_back
+    - not_put_back
+    - restore
 title: Checkout changed
 message: >-
   {% if action == "pop" and completed_step == "apply" -%}

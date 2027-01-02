@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -28,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -61,20 +61,20 @@ func (s stubState) ForSessionWithReading(ctx context.Context, sess *api.Session)
 func readingFromImplementState(state surface.ImplementSessionState) workeroutcomes.ParentReading {
 	reading := workeroutcomes.ParentReading{
 		Generation:         state.WorkerGeneration,
-		Known:              !state.WorkerReadUnknown,
+		Known:              state.WorkersUnread == nil,
 		PendingOverlayJobs: append([]string(nil), state.PendingOverlayIDs...),
 	}
 	for i := 0; i < state.WorkersInFlight; i++ {
 		id := fmt.Sprintf("worker-%d", i+1)
 		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
 			Key:   workeroutcomes.WorkerRoundKey{WorkerID: id, Ordinal: 1, JobID: "job-" + id},
-			State: workerstate.Working,
+			State: api.WorkerStateWorking,
 		})
 	}
 	for _, jobID := range state.DeliveredJobIDs {
 		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
 			Key:         workeroutcomes.WorkerRoundKey{WorkerID: "delivered-" + jobID, Ordinal: 1, JobID: jobID},
-			State:       workerstate.Delivered,
+			State:       api.WorkerStateDelivered,
 			Unaccounted: true,
 		})
 	}
@@ -83,10 +83,11 @@ func readingFromImplementState(state surface.ImplementSessionState) workeroutcom
 
 type stubProgress struct {
 	snap progress.Snapshot
+	err  error
 }
 
 func (s *stubProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
-	return s.snap, nil
+	return s.snap, s.err
 }
 
 type stubSessions struct {
@@ -114,7 +115,8 @@ func (stubFeedback) DeliverPostToolResult(_ context.Context, _ string, output st
 	return output, guidance.ToolResultFacts{}
 }
 
-func TestBeforeToolObservesWaitVisibility(t *testing.T) {
+func preInvokeService(t *testing.T, state State) *Service {
+	t.Helper()
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "..", "schemas"))
 	testutil.FailErr(t, "oar.NewLoader", err)
@@ -127,18 +129,35 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	policy.SetSources(nil, nil, nil, stubFeedback{}, nil)
 	policy.SetPipeline(pipeline)
 
-	svc := New(nil, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(nil, nil, policy, nil, nil, state, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetSurface(stubSurface{})
+	return svc
+}
 
+// No worker goes out while it is unknown whether the run waits for a person.
+func TestAWorkerRowWaitsWhileItsWorkflowIsUnread(t *testing.T) {
+	unread := errors.New("run cannot be read")
+	svc := preInvokeService(t, stubState{state: surface.ImplementSessionState{WorkflowUnread: unread}})
+	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
+	svc.store = stubSessions{sess: sess}
+	if err := svc.BeforeWorkerRow(t.Context(), sess.ID, map[string]any{
+		"agent_type": "path-explorer", "brief": map[string]any{"goal": "work", "done_when": []any{"done"}},
+	}, nil); !errors.Is(err, unread) {
+		t.Fatalf("a worker row while the workflow is unread = %v", err)
+	}
+}
+
+func TestBeforeToolObservesWaitVisibility(t *testing.T) {
+	svc := preInvokeService(t, stubState{})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	history := []api.Message{{
 		Role:      api.MessageRoleAssistant,
 		Content:   "Still running",
-		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "wait"}},
+		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "command"}},
 	}}
 
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"wait"}))
-	_, _, err = svc.BeforeTool(ctx, sess, history, "wait", map[string]any{"timeout_ms": 60000})
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
+	_, _, err := svc.BeforeTool(ctx, sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`})
 	refusal, rejected := guidance.RefusalFromError(err)
 	if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
 		t.Fatalf("expected %s refusal, got %v", policycode.WaitHiddenText, err)
@@ -187,7 +206,7 @@ func TestBeforeFinishSkipsHostNoToolTurnWhenInvokeDisallowed(t *testing.T) {
 
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	state := stubState{state: surface.ImplementSessionState{WorkersInFlight: 1}}
-	svc := New(stubSessions{sess: sess}, policy, nil, nil, state, nil, nil, nil, nil, closeouts.New(stubSessions{sess: sess}), nil, nil)
+	svc := New(stubSessions{sess: sess}, nil, policy, nil, nil, state, nil, nil, nil, nil, closeouts.New(stubSessions{sess: sess}), nil, nil)
 
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, nil, "Final summary.", guidance.CloseoutDraft{}, surface.SurfaceImplementDispatch, false, nil, false,
@@ -225,7 +244,7 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 		},
 		progress: progressStore,
 	}
-	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(progressStore)
 
 	history := []api.Message{
@@ -295,16 +314,23 @@ type stubPlanCloseout struct {
 	err     error
 }
 
-func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string, string) (workerplan.CloseoutVerdict, error) {
+func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string) (workerplan.CloseoutVerdict, error) {
 	return s.verdict, s.err
 }
 
 type stubWorkspace struct{ path string }
 
 func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error) { return w.path, nil }
-func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
-func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
-func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
+func (w stubWorkspace) SettingsPath(context.Context, *api.Session) (string, error) {
+	return w.path, nil
+}
+func (w stubWorkspace) RootCount(context.Context, *api.Session) (int, error) { return 1, nil }
+func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) ([]string, error) {
+	return []string{w.path}, nil
+}
+func (w stubWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
+	return nil, nil
+}
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())
@@ -322,7 +348,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	sess := &api.Session{ID: "coord-plan", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	store := stubSessions{sess: sess}
 	state := stubState{state: surface.ImplementSessionState{}}
-	svc := New(store, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
 
 	svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{OK: true}})
 	if reject, blocked := svc.PlanCloseout(t.Context(), sess, true, true); blocked || reject != nil {

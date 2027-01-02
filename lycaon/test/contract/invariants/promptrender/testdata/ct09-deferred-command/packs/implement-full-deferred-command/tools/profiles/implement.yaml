@@ -1,0 +1,35 @@
+id: implement
+description: Implementer — stock implement surface with deferred command
+command_effects: [read_only, mutation, external_exec, network_egress]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
+record_write_operations:
+  - notes.insert
+  - deliveries.insert
+  - shared_findings.insert
+  - decision_requests.insert
+tools:
+  restore_version: sticky
+  web_search: true
+  fetch_url: true
+  command: true
+  python: sticky
+  skills_read: sticky
+  secret_generate: true
+  secret_list: true
+  secret_revoke: true
+  render_view: true
+  view_image: true
+  view_video: true
+  capture_page: true
+  measure_page: true
+  page_open: true
+  page_act: true
+  page_snapshot: true
+  page_close: true
+  terminal_open: sticky
+  terminal_send: true
+  terminal_read: true
+  terminal_snapshot: true
+  terminal_close: sticky
+deny_tools:
+  - state_*

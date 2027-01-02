@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,23 +30,25 @@ const (
 
 // publishMidTurnText decides the fate of a carrier's text before its first tool
 // runs. It never stops the tools: only a storage failure on a note it means to
-// publish ends the batch, because claiming publication would be false.
+// publish ends the batch, because claiming publication would be false. starting holds
+// the calls about to run: none in a batch that cannot start, where no wait goes ahead.
+// The returned function is due after the calls: whether a wait among them was
+// refused decides if the model still has to be told that the text cites nothing.
 func (l *toolBatch) publishMidTurnText(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID string,
 	history []api.Message,
 	carrierID, surfaceID string,
-	toolCalls []api.ToolCall,
+	starting []api.ToolCall,
 	lastToolTS *time.Time,
 	st *promptLoopTurnState,
-) ([]api.Message, error) {
+) ([]api.Message, func(after []api.Message), error) {
 	carrierID = strings.TrimSpace(carrierID)
 	if sess == nil || sess.IsWorkerChild() || carrierID == "" || !surface.PublishesMidTurnText(surfaceID) {
-		return history, nil
+		return history, nil, nil
 	}
-	res := l.auditCarrierWithBoundary(ctx, sess, sessionID, history, carrierID, surfaceID)
-	audit := res.audit
+	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID, st != nil && st.carrierRepairs)
 	if audit.Outcome == guidance.MidTurnPublish {
 		note := api.Message{
 			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
@@ -57,22 +58,17 @@ func (l *toolBatch) publishMidTurnText(
 		}
 		var err error
 		if history, err = l.commitMidTurnNote(ctx, sessionID, history, note, lastToolTS, st); err != nil {
-			return history, err
-		}
-		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-			return history, err
+			return history, nil, err
 		}
 	}
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
-		l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
+		_, _ = l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
-	hasWait := slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait })
-	waitVis := guard.DeriveWaitVisibility(history)
-	if hasWait && waitVis.NeedsFallback() {
-		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-			return history, err
-		}
-		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
+	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return guard.MayParkOnHostCondition(ctx, call.Name, call.Args) })
+	visibility := guard.DeriveWaitVisibility(ctx, history)
+	if hasWait && visibility.NeedsFallback() {
+		settled, err := l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st, audit)
+		return settled, nil, err
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
 		if audit.Code == policycode.MidTurnNoteHandleUnground.String() {
@@ -83,12 +79,25 @@ func (l *toolBatch) publishMidTurnText(
 			roots := l.Context.citationRoots(ctx, sess)
 			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
 		}
-		if audit.Code == policycode.MidTurnNoteUngrounded.String() && !(hasWait && waitVis.Pending()) {
-			l.recordPendingMidTurnNoteRepair(ctx, sessionID, history, carrierID, surfaceID, res, &audit, st)
+		audit.UncitedTold = guidance.UncitedTextTold(history)
+		if hasWait && audit.Code == policycode.MidTurnNoteUngrounded.String() && !visibility.CitationAttempted {
+			return history, func(after []api.Message) {
+				if !waitRefusedOver(after, starting) {
+					l.notifyMidTurnWithheld(context.WithoutCancel(ctx), sess, sessionID, surfaceID, audit)
+				}
+			}, nil
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
-	return history, nil
+	return history, nil, nil
+}
+
+// waitRefusedOver reports that the result of one of calls refused a wait over the
+// text beside it, and so told the model about that text.
+func waitRefusedOver(history []api.Message, calls []api.ToolCall) bool {
+	return slices.ContainsFunc(history, func(msg api.Message) bool {
+		return guard.RefusedForVisibility(msg) && slices.ContainsFunc(calls, func(call api.ToolCall) bool { return call.ID == msg.ToolResult.ToolCallID })
+	})
 }
 
 func modelSourceContext(st *promptLoopTurnState) *api.SourceContext {
@@ -108,21 +117,14 @@ func (c *turnCloseout) midTurnNoteSourceContext(ctx context.Context, sessionID, 
 	return sourceref.MentionedWithAreas(modelSourceContext(st), content, areas)
 }
 
-type midTurnCarrierAudit struct {
-	audit        guidance.MidTurnNoteAudit
-	screenedText string
-	evidence     guidance.CloseoutEvidence
-	presentable  []string
-}
-
-// auditCarrierWithBoundary returns both the audit decision and the pre-dispatch
-// screened text and evidence snapshot for optional citation-only repair.
-func (l *toolBatch) auditCarrierWithBoundary(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) midTurnCarrierAudit {
+// auditCarrier judges the carrier's screened text against the evidence observed
+// before its tools run.
+func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string, repairs bool) guidance.MidTurnNoteAudit {
 	noteID := api.MidTurnNoteID(carrierID)
 	text := ""
 	for _, msg := range history {
 		if msg.ID == noteID {
-			return midTurnCarrierAudit{audit: guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}}
+			return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 		}
 		if msg.ID == carrierID {
 			// History may hold the raw overlay of a redacted carrier.
@@ -130,85 +132,27 @@ func (l *toolBatch) auditCarrierWithBoundary(ctx context.Context, sess *api.Sess
 			text = hostmarker.StripParrotedTransportMarkers(screened.Content)
 		}
 	}
+	if repairs {
+		// The directives answer the repair request; only the words beside them are an update.
+		text, _ = guidance.SplitRepairDirectives(text)
+	}
 	if strings.TrimSpace(text) == "" {
-		return midTurnCarrierAudit{audit: guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}}
+		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 	}
 	ev, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
 	if err != nil {
 		slog.WarnContext(ctx, "mid-turn note evidence unavailable; text stays unpublished", "session_id", sessionID, "error", err)
-		return midTurnCarrierAudit{audit: guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: policycode.MidTurnNoteEvidenceUnreadable.String()}}
+		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: policycode.MidTurnNoteEvidenceUnreadable.String()}
 	}
-	presentable := guidance.SessionPresentableArtifactIDs(history)
-	audit := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
+	return guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
 		Text:              text,
 		Roots:             l.Context.citationRoots(ctx, sess),
 		SurfaceID:         surfaceID,
 		Evidence:          ev,
-		Presentable:       presentable,
+		Presentable:       guidance.SessionPresentableArtifactIDs(history),
 		CitationsRequired: guidance.IntentWindowHasObservations(history, ev) && guidance.CloseoutLedgerHasCitableEvidence(ev),
 		RecentHandles:     guidance.IntentWindowHandles(history, midTurnHandleSample),
 	})
-	return midTurnCarrierAudit{
-		audit:        audit,
-		screenedText: text,
-		evidence:     ev,
-		presentable:  presentable,
-	}
-}
-
-func (l *toolBatch) recordPendingMidTurnNoteRepair(
-	ctx context.Context,
-	sessionID string,
-	history []api.Message,
-	carrierID, surfaceID string,
-	res midTurnCarrierAudit,
-	audit *guidance.MidTurnNoteAudit,
-	st *promptLoopTurnState,
-) {
-	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil || audit == nil {
-		return
-	}
-	boundaryJSON, err := guidance.CaptureMidTurnEvidenceBoundary(res.evidence, res.presentable)
-	if err != nil {
-		slog.WarnContext(ctx, "capture mid-turn note evidence boundary", "session_id", sessionID, "carrier_id", carrierID, "error", err)
-		return
-	}
-	created, err := l.Closeout.Deps.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
-		SessionID:            sessionID,
-		CarrierID:            carrierID,
-		IntentID:             currentUserIntentID(history),
-		SurfaceID:            surfaceID,
-		ScreenedDraftRef:     carrierID,
-		ScreenedDraftText:    res.screenedText,
-		EvidenceBoundaryJSON: boundaryJSON,
-	})
-	if err != nil {
-		slog.WarnContext(ctx, "persist pending mid-turn note repair", "session_id", sessionID, "carrier_id", carrierID, "error", err)
-		return
-	}
-	if st != nil {
-		st.midTurnRepairPending = true
-	}
-	if audit.Data == nil {
-		audit.Data = map[string]any{}
-	}
-	audit.Data["mid_turn_repair_token"] = created.Token
-}
-
-func (l *toolBatch) retirePendingMidTurnNoteRepair(ctx context.Context, sessionID string, st *promptLoopTurnState) error {
-	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil {
-		return nil
-	}
-	if st != nil && !st.midTurnRepairPending {
-		return nil
-	}
-	if err := l.Closeout.Deps.MidTurnNoteRepairs.RetirePendingMidTurnNoteRepair(ctx, sessionID); err != nil {
-		return err
-	}
-	if st != nil {
-		st.midTurnRepairPending = false
-	}
-	return nil
 }
 
 // commitMidTurnNote persists through the storage-safe path. A duplicate means an
@@ -225,18 +169,19 @@ func (l *toolBatch) commitMidTurnNote(ctx context.Context, sessionID string, his
 // settleExhaustedVisibility ends visibility repair for a wait, once per debt. The
 // host reports worker state at most once per intent, so a model that never cites
 // cannot turn repair into a stream of host speech; otherwise the wait goes ahead
-// silently. Either way the draft stays unpublished and the model is told.
-func (l *toolBatch) settleExhaustedVisibility(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string, lastToolTS *time.Time, st *promptLoopTurnState) ([]api.Message, error) {
+// silently. Either way the draft stays unpublished and the model is told once, with
+// what was wrong with this response's text if it was withheld.
+func (l *toolBatch) settleExhaustedVisibility(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string, lastToolTS *time.Time, st *promptLoopTurnState, audit guidance.MidTurnNoteAudit) ([]api.Message, error) {
 	body := ""
 	if !hostProgressPublished(history) {
-		body = l.midTurnHostProgress(ctx, history, st)
+		body = l.midTurnHostProgress(ctx, sess, st)
 	}
 	if body != "" {
 		note := api.Message{
 			ID: hostProgressNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
 			Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
 			Visibility: api.MessageVisibilityTranscript, Content: body,
-			// Structured worker facts in the host's words: nothing to trace or cite.
+			// A count of workers in the host's words: nothing to trace or cite.
 			Grounding: &api.CitationGrounding{Traced: true, EvidenceOptional: true},
 		}
 		var err error
@@ -245,7 +190,13 @@ func (l *toolBatch) settleExhaustedVisibility(ctx context.Context, sess *api.Ses
 		}
 	}
 	slog.InfoContext(ctx, "mid-turn visibility repair exhausted", "session_id", sessionID, "surface", surfaceID)
-	l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteAudit{Code: policycode.MidTurnNoteWaitFallback.String()})
+	var told guidance.MidTurnNoteAudit
+	if audit.Outcome == guidance.MidTurnWithhold {
+		told = audit
+		told.EvidenceUnreadable = audit.Code == policycode.MidTurnNoteEvidenceUnreadable.String()
+	}
+	told.Code = policycode.MidTurnNoteWaitFallback.String()
+	l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, told)
 	return history, nil
 }
 
@@ -270,10 +221,10 @@ func hostProgressPublished(history []api.Message) bool {
 	})
 }
 
-// midTurnHostProgress renders only structured dispatch and result facts.
-func (l *toolBatch) midTurnHostProgress(ctx context.Context, history []api.Message, st *promptLoopTurnState) string {
-	workers := guidance.IntentWindowWorkerFacts(history)
-	if len(workers) == 0 || l.Closeout.Deps.RenderHostKick == nil {
+// midTurnHostProgress states how many of the chat's workers run.
+func (l *toolBatch) midTurnHostProgress(ctx context.Context, sess *api.Session, st *promptLoopTurnState) string {
+	running := l.Context.orchestrateSessionState(ctx, sess).WorkersInFlight
+	if running == 0 || l.Closeout.Deps.RenderHostKick == nil {
 		return ""
 	}
 	reader := turnReader(st)
@@ -281,7 +232,7 @@ func (l *toolBatch) midTurnHostProgress(ctx context.Context, history []api.Messa
 		slog.WarnContext(ctx, "mid-turn host progress has no request reader")
 		return ""
 	}
-	body, err := l.Closeout.Deps.RenderHostKick(ctx, reader, midTurnHostProgressKick, map[string]any{"workers": workers})
+	body, err := l.Closeout.Deps.RenderHostKick(ctx, reader, midTurnHostProgressKick, map[string]any{"workers_in_flight": running})
 	if err != nil {
 		slog.WarnContext(ctx, "render mid-turn host progress", "error", err)
 		return ""
@@ -300,6 +251,9 @@ func (l *toolBatch) notifyMidTurnWithheld(ctx context.Context, sess *api.Session
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
 	gc.Session.MidTurnCitationsRequired = audit.CitationsRequired
 	gc.Session.MidTurnCitationAttempted = audit.Attempted
+	gc.Session.MidTurnUncitedTold = audit.UncitedTold
+	gc.Session.MidTurnRepairMoot = audit.RepairMoot
+	gc.Session.MidTurnEvidenceUnreadable = audit.EvidenceUnreadable
 	gc.Rejection.RejectObservation = guidance.MidTurnObservation(audit.Code)
 	gc.PutRejectData(audit.Code, audit.Data)
 	if err := l.Closeout.Deps.EvaluateMidTurnNote(ctx, sess, gc); err != nil {

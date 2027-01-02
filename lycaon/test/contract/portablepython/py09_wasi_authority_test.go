@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -417,17 +418,17 @@ print(json.dumps(res, sort_keys=True))
 type py09RevisionEditorBridge struct {
 	mu      sync.Mutex
 	drafts  map[string]pythondocuments.EditorDraft
-	history map[string][]string
+	history map[string][]int64
 }
 
 func newPY09RevisionEditorBridge() *py09RevisionEditorBridge {
 	return &py09RevisionEditorBridge{
 		drafts:  make(map[string]pythondocuments.EditorDraft),
-		history: make(map[string][]string),
+		history: make(map[string][]int64),
 	}
 }
 
-func (e *py09RevisionEditorBridge) SetDraft(rootID, relPath, docID, rev string, data []byte, baseSHA string) {
+func (e *py09RevisionEditorBridge) SetDraft(rootID, relPath, docID string, rev int64, data []byte, baseSHA string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	key := rootID + ":" + relPath
@@ -436,19 +437,23 @@ func (e *py09RevisionEditorBridge) SetDraft(rootID, relPath, docID, rev string, 
 		Revision:   rev,
 		Bytes:      append([]byte(nil), data...),
 		BaseSHA256: baseSHA,
-		Dirty:      true,
+		Unsaved:    true,
 	}
 	e.history[key] = append(e.history[key], rev)
 }
 
-func (e *py09RevisionEditorBridge) Snapshot(rootID, relPath string) (pythondocuments.EditorDraft, []string) {
+func (e *py09RevisionEditorBridge) Snapshot(rootID, relPath string) (pythondocuments.EditorDraft, []int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	key := rootID + ":" + relPath
 	d := e.drafts[key]
 	d.Bytes = append([]byte(nil), d.Bytes...)
-	h := append([]string(nil), e.history[key]...)
+	h := append([]int64(nil), e.history[key]...)
 	return d, h
+}
+
+func (e *py09RevisionEditorBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	return e.CaptureDraft(ctx, rootID, branch, relPath)
 }
 
 func (e *py09RevisionEditorBridge) CaptureDraft(_ context.Context, rootID, _, relPath string) (pythondocuments.EditorDraft, bool, error) {
@@ -462,8 +467,12 @@ func (e *py09RevisionEditorBridge) CaptureDraft(_ context.Context, rootID, _, re
 	return d, true, nil
 }
 
+func (*py09RevisionEditorBridge) UnreadVersion(_ context.Context, _ string, current int64) (int64, error) {
+	return current, nil
+}
+
 func (e *py09RevisionEditorBridge) PublishDraft(
-	_ context.Context, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte,
+	_ context.Context, _, rootID, branch, relPath string, base pythondocuments.DocumentVersion, data []byte, begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -472,23 +481,24 @@ func (e *py09RevisionEditorBridge) PublishDraft(
 	if !ok {
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
-	if baseRev.DocumentRevision != "" && d.Revision != baseRev.DocumentRevision {
+	if d.Revision != base.Revision() {
 		return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
 			Conflict: pythonruntime.RevisionConflict{
 				Target:           pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: rootID, Branch: branch, RelPath: relPath},
-				ExpectedRevision: baseRev.DocumentRevision,
-				ActualRevision:   d.Revision,
+				ExpectedRevision: fmt.Sprint(base.Revision()),
+				ActualRevision:   fmt.Sprint(d.Revision),
 			},
 		}
 	}
-	nextRev := d.Revision + "+1"
+	begin()
+	nextRev := d.Revision + 1
 	d.Bytes = append([]byte(nil), data...)
 	d.Revision = nextRev
 	e.drafts[key] = d
 	e.history[key] = append(e.history[key], nextRev)
 	return pythondocuments.DocumentRevision{
 		RootID: rootID, Branch: branch, DocumentID: d.DocumentID,
-		DocumentRevision: d.Revision, DiskSHA256: d.BaseSHA256, UnsavedDraft: true,
+		Version: d.Revision, DiskSHA256: d.BaseSHA256, UnsavedDraft: true,
 	}, true, nil
 }
 
@@ -519,7 +529,7 @@ func TestPY09_HostAuthorityEditorDiskSiblingBoundaries(t *testing.T) {
 			{ID: "ws2", Dir: ws2},
 		}
 		editor = newPY09RevisionEditorBridge()
-		editor.SetDraft("ws", "shared/doc.txt", "doc-shared-1", "ed-1", []byte("EDITOR_DRAFT_BYTES_V1\n"), pythondocuments.SHA256Hex(disk1))
+		editor.SetDraft("ws", "shared/doc.txt", "doc-shared-1", 1, []byte("EDITOR_DRAFT_BYTES_V1\n"), pythondocuments.SHA256Hex(disk1))
 		door = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 		return ws1, ws2, roots, editor, door
 	}
@@ -577,7 +587,7 @@ print("CAUGHT_PUBLICATION_OK")
 		if string(edDraft.Bytes) != "EDITOR_UPDATED_AFTER_CAUGHT\n" {
 			t.Fatalf("editor draft bytes=%q want updated", string(edDraft.Bytes))
 		}
-		if len(edHist) != 2 || edHist[0] != "ed-1" || edHist[1] != "ed-1+1" {
+		if len(edHist) != 2 || edHist[0] != 1 || edHist[1] != 2 {
 			t.Fatalf("unexpected editor revision history: %v", edHist)
 		}
 		disk1, _ := os.ReadFile(filepath.Join(ws1, "shared", "doc.txt"))
@@ -640,7 +650,7 @@ print("CAUGHT_PUBLICATION_OK")
 			if op.Family == pythonruntime.EffectFilesystemWrite && strings.HasSuffix(op.Target.RelPath, "shared/doc.txt") {
 				mutatedOnce.Do(func() {
 					disk1, _ := os.ReadFile(filepath.Join(ws1, "shared", "doc.txt"))
-					editor.SetDraft("ws", "shared/doc.txt", "doc-shared-1", "ed-concurrent-2", []byte("CONCURRENT_USER_EDIT_V2\n"), pythondocuments.SHA256Hex(disk1))
+					editor.SetDraft("ws", "shared/doc.txt", "doc-shared-1", 2, []byte("CONCURRENT_USER_EDIT_V2\n"), pythondocuments.SHA256Hex(disk1))
 				})
 			}
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
@@ -679,10 +689,10 @@ pathlib.Path("shared/doc.txt").write_text("STALE_AGENT_WRITE\n", encoding="utf-8
 
 		// Independent verification: concurrent user edit & disk files preserved intact.
 		edDraft, edHist := editor.Snapshot("ws", "shared/doc.txt")
-		if string(edDraft.Bytes) != "CONCURRENT_USER_EDIT_V2\n" || edDraft.Revision != "ed-concurrent-2" {
-			t.Fatalf("editor draft corrupted on conflict: rev=%q bytes=%q", edDraft.Revision, string(edDraft.Bytes))
+		if string(edDraft.Bytes) != "CONCURRENT_USER_EDIT_V2\n" || edDraft.Revision != 2 {
+			t.Fatalf("editor draft corrupted on conflict: rev=%d bytes=%q", edDraft.Revision, string(edDraft.Bytes))
 		}
-		if len(edHist) != 2 || edHist[0] != "ed-1" || edHist[1] != "ed-concurrent-2" {
+		if len(edHist) != 2 || edHist[0] != 1 || edHist[1] != 2 {
 			t.Fatalf("unexpected conflict revision history: %v", edHist)
 		}
 		disk1, _ := os.ReadFile(filepath.Join(ws1, "shared", "doc.txt"))

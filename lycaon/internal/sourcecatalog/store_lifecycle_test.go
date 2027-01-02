@@ -21,15 +21,12 @@ func TestTreeUnwatchedChangesReconcileAfterReuseWindow(t *testing.T) {
 	advance := controlCatalogClock(c)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "first.go", "first")
-	scope := TreeScope{Key: "unwatched"}
-	first := readySummary(t, c, root, scope)
+	first := readyIndex(t, c, root)
 	writeTreeTestFile(t, root.Path, "unreported.go", "added without an event")
 	advance(repochange.CoverageRevalidationInterval + time.Minute)
-	next := readySummary(t, c, root, scope)
-	node, err := next.Node(t.Context(), "unreported.go")
-	testutil.FailErr(t, "reconcile unobserved change", err)
-	if node.Path != "unreported.go" || next.Status.Revision <= first.Status.Revision {
-		t.Fatalf("unwatched generation did not refresh: node=%+v status=%+v", node, next.Status)
+	next := readyIndex(t, c, root)
+	if files := indexedFileCount(t, next); files != 2 || next.Status.Revision <= first.Status.Revision {
+		t.Fatalf("unwatched generation did not refresh: files=%d status=%+v", files, next.Status)
 	}
 }
 
@@ -47,28 +44,31 @@ func TestTreeReconcilesChangesArrivingDuringDiscovery(t *testing.T) {
 	c := treeTestCatalog(t)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "a.go", "original")
-	entered, resume := make(chan struct{}), make(chan struct{})
-	var once, release sync.Once
-	defer release.Do(func() { close(resume) })
-	scope := TreeScope{Key: "interleaved", Filter: func(_ string, _ bool) bool {
-		once.Do(func() { close(entered); <-resume })
-		return true
-	}}
-	_, _, err := c.Trees.OpenSummary(t.Context(), "project", root, scope, 0)
+	store := projectIndex(t, c, root)
+	// Discovery takes its pending work, then waits for the writer held here.
+	release, err := store.writer.Write(t.Context(), store.writable)
+	testutil.FailErr(t, "hold the index writer", err)
+	release = sync.OnceFunc(release)
+	defer release()
+	_, _, err = c.Trees.OpenIndex(t.Context(), "project", root, 0)
 	testutil.FailErr(t, "start discovery", err)
-	select {
-	case <-entered:
-	case <-t.Context().Done():
-		t.Fatal("discovery did not enter read scope")
-	}
+	testutil.WaitFor(t, "discovery takes its work", func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return store.building && !store.full
+	})
 	writeTreeTestFile(t, root.Path, "a.go", "updated material")
 	c.InvalidateRoot(root.Path, "a.go")
-	release.Do(func() { close(resume) })
-	r := readySummary(t, c, root, scope)
-	n, err := r.Node(t.Context(), ".")
-	testutil.FailErr(t, "reconciled root", err)
-	if n.Files != 1 || n.Bytes != int64(len("updated material")) || r.Status.Refreshing {
-		t.Fatalf("discovery lost concurrent edit: node=%+v status=%+v", n, r.Status)
+	release()
+	testutil.WaitFor(t, "discovery settles", func() bool {
+		status, err := openStore(t.Context(), store, time.Second, c.Trees)
+		testutil.FailErr(t, "read index status", err)
+		return status.Complete && !status.Refreshing
+	})
+	entries, err := readyIndex(t, c, root).FilePage(t.Context(), FileScope{}, "", TreeFilePageLimit)
+	testutil.FailErr(t, "reconciled files", err)
+	if len(entries) != 1 || entries[0].Size != int64(len("updated material")) {
+		t.Fatalf("discovery lost concurrent edit: %+v", entries)
 	}
 }
 
@@ -76,11 +76,11 @@ func TestTreeColdReadDoesNotWaitForIndexer(t *testing.T) {
 	c := treeTestCatalog(t)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "a.go", "package source")
-	c.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceMetadata: {Total: 1, PerLane: 1}})
-	release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: "hold", Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	c.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceDirectory: {Total: 1, PerLane: 1}})
+	release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: "hold", Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}})
 	testutil.FailErr(t, "hold indexing lane", err)
 	defer release()
-	r, status, err := c.Trees.OpenSummary(t.Context(), "project", root, TreeScope{Key: "all"}, 0)
+	r, status, err := c.Trees.OpenIndex(t.Context(), "project", root, 0)
 	testutil.FailErr(t, "cold nonblocking read", err)
 	if r != nil || status.State != StateWarming || !status.Refreshing {
 		t.Fatalf("cold status=%+v reader=%v", status, r)
@@ -92,49 +92,45 @@ func TestTreeRestartServesPersistedGenerationDuringReconciliation(t *testing.T) 
 	c := treeTestCatalog(t)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "a.go", "package source")
-	first := readySummary(t, c, root, TreeScope{Key: "all"})
+	first := readyIndex(t, c, root)
 	// The first engine exits before the second opens its file.
 	testutil.FailErr(t, "stop first engine", c.Drain(t.Context()))
 	restarted := treeTestCatalog(t)
 	restarted.Trees.treeDir = c.Trees.treeDir
-	restarted.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceMetadata: {Total: 1, PerLane: 1}})
-	release, err := restarted.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: "hold", Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	restarted.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceDirectory: {Total: 1, PerLane: 1}})
+	release, err := restarted.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: "hold", Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}})
 	testutil.FailErr(t, "hold startup reconciliation", err)
 	defer release()
-	r, status, err := restarted.Trees.OpenSummary(t.Context(), "project", root, TreeScope{Key: "all"}, 0)
+	r, status, err := restarted.Trees.OpenIndex(t.Context(), "project", root, 0)
 	testutil.FailErr(t, "reopen persisted view", err)
 	if r == nil {
 		t.Fatalf("persisted view unavailable: %+v", status)
 	}
 	defer func() { _ = r.Close() }()
-	n, err := r.Node(t.Context(), ".")
-	testutil.FailErr(t, "persisted totals", err)
-	if n.Files != 1 || status.Revision != first.Status.Revision || !status.Refreshing {
-		t.Fatalf("persisted node=%+v status=%+v", n, status)
+	if files := indexedFileCount(t, r); files != 1 || status.Revision != first.Status.Revision || !status.Refreshing {
+		t.Fatalf("persisted files=%d status=%+v", files, status)
 	}
 	testutil.FailErr(t, "drain startup refresh", restarted.Drain(context.Background()))
 }
 
-func TestTreeScopedInvalidationRebasesParentEvents(t *testing.T) {
+func TestScopedRootInvalidationRebasesParentEvents(t *testing.T) {
 	c := treeTestCatalog(t)
 	parent := t.TempDir()
 	writeTreeTestFile(t, parent, "nested/old.go", "old")
 	root := Root{ID: "nested", Path: parent + "/nested", Within: parent}
-	_ = readySummary(t, c, root, TreeScope{Key: "all"})
+	_ = readyIndex(t, c, root)
 	writeTreeTestFile(t, parent, "nested/new.go", "new")
 	c.InvalidateRoot(parent, "nested/new.go")
-	r := readySummary(t, c, root, TreeScope{Key: "all"})
-	n, err := r.Node(t.Context(), ".")
-	testutil.FailErr(t, "scoped totals", err)
-	if n.Files != 2 {
-		t.Fatalf("scoped node=%+v", n)
+	r := readyIndex(t, c, root)
+	if files := indexedFileCount(t, r); files != 2 {
+		t.Fatalf("scoped index holds %d files", files)
 	}
 }
 
 func TestTreeReadTransactionIsReadOnly(t *testing.T) {
 	c := treeTestCatalog(t)
 	root := Root{ID: "root", Path: t.TempDir()}
-	r := readySummary(t, c, root, TreeScope{Key: "all"})
+	r := readyIndex(t, c, root)
 	ctx := t.Context()
 	if _, err := r.tx.ExecContext(ctx, "DELETE FROM nodes"); err == nil {
 		t.Fatal("read generation allowed mutation")
@@ -145,7 +141,7 @@ func TestSuspendProjectStoresRetiresInMemoryProjection(t *testing.T) {
 	c := treeTestCatalog(t)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "main.go", "package main")
-	r := readySummary(t, c, root, TreeScope{Key: "all"})
+	r := readyIndex(t, c, root)
 	_ = r.Close()
 
 	c.Trees.mu.Lock()
@@ -164,11 +160,9 @@ func TestSuspendProjectStoresRetiresInMemoryProjection(t *testing.T) {
 		t.Fatalf("expected 0 stores after suspend, got %d", afterCount)
 	}
 
-	reopened := readySummary(t, c, root, TreeScope{Key: "all"})
-	n, err := reopened.Node(t.Context(), ".")
-	testutil.FailErr(t, "reopen from disk", err)
-	if n.Files != 1 {
-		t.Fatalf("expected 1 file after disk reload, got %d", n.Files)
+	reopened := readyIndex(t, c, root)
+	if files := indexedFileCount(t, reopened); files != 1 {
+		t.Fatalf("expected 1 file after disk reload, got %d", files)
 	}
 }
 
@@ -243,7 +237,6 @@ func TestTreeStoreLocksAreHeldOverNoFilesystemCall(t *testing.T) {
 	stop := trackTreeLockHolds(t)
 	for _, root := range roots[:3] {
 		_ = readyIndex(t, c, root).Close()
-		_ = readySummary(t, c, root, TreeScope{Key: "all"}).Close()
 	}
 	_ = readyIndex(t, c, roots[0]).Close()
 	var opens sync.WaitGroup
@@ -264,7 +257,7 @@ func TestTreeStoreLocksAreHeldOverNoFilesystemCall(t *testing.T) {
 	testutil.FailErr(t, "fence binding", err)
 	resume()
 	testutil.FailErr(t, "release root", c.Trees.ReleaseTreeRoot(t.Context(), roots[2].Path))
-	_, err = c.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: time.Nanosecond})
+	_, err = c.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: time.Nanosecond})
 	testutil.FailErr(t, "reconcile retention", err)
 	_ = readyIndex(t, c, roots[0]).Close()
 	testutil.FailErr(t, "drain", c.Trees.Drain(t.Context()))

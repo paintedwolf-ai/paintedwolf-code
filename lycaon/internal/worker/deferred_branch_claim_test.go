@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -25,7 +23,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -289,7 +290,7 @@ func TestReadTaskCarriesRunningPreparationForOwnFolderJobs(t *testing.T) {
 		t.Fatal("withWorkspacePreparation attached reporter for project-reading job")
 	}
 	q.Branches.mu.Lock()
-	q.Branches.preparations[id] = &api.WorkspacePreparation{Strategy: api.WorkspaceProvisionStrategy("copy"), Stage: "copying", Files: 3, Bytes: 120}
+	q.Branches.preparations[id] = api.WorkspacePreparation{Strategy: api.WorkspaceProvisionStrategy("copy"), Stage: "copying", Files: 3, Bytes: 120}
 	q.Branches.mu.Unlock()
 
 	live, ok, err := q.reads.ReadTask(t.Context(), id)
@@ -302,52 +303,6 @@ func TestReadTaskCarriesRunningPreparationForOwnFolderJobs(t *testing.T) {
 	testutil.FailErr(t, "ReadTask after stop", err)
 	if !ok || after == nil || after.WorkspacePreparation != nil {
 		t.Fatalf("ReadTask after stop still had preparation: %+v", after)
-	}
-}
-
-func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
-	scope := project.ProjectScope{ProjectID: "proj-1", WorkspacePath: t.TempDir()}
-	cases := []struct {
-		name string
-		task api.WorkerTask
-		want string
-	}{
-		{
-			name: "project",
-			task: api.WorkerTask{ID: "j1", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindProject},
-			want: "primary",
-		},
-		{
-			name: "write own folder",
-			task: api.WorkerTask{ID: "j2", AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
-			want: "private_snapshot",
-		},
-		{
-			name: "isolated read-only own folder",
-			task: api.WorkerTask{ID: "j3", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
-			want: "private_snapshot",
-		},
-		{
-			name: "reviewed state",
-			task: api.WorkerTask{ID: "j4", AgentType: "reviewer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, ReviewOf: "res-1", WorkspaceKind: api.WorkerWorkspaceKindReviewedState},
-			want: "reviewed_state",
-		},
-		{
-			name: "unreadable",
-			task: api.WorkerTask{ID: "j5", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
-			want: "unreadable",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1")
-			testutil.FailErr(t, "taskEnqueueOutput", err)
-			var receipt map[string]any
-			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))
-			if receipt["workspace_kind"] != tc.want {
-				t.Fatalf("workspace_kind = %v, want %q", receipt["workspace_kind"], tc.want)
-			}
-		})
 	}
 }
 
@@ -385,7 +340,7 @@ func testDamagedRound(t *testing.T, damage string) {
 					t.Fatal("completed with invalid scope")
 				}
 			case "report":
-				result := hostCancellationResult(t.Context(), *task, ChangeReportDeps{})
+				result := hostCancellationResult(t.Context(), *task, "", ChangeReportDeps{})
 				requireUnknownRound(t, result.ChangeReport)
 			case "retention":
 				kept := q.Branches.keepChanges(t.Context(), task, true)
@@ -415,7 +370,7 @@ func testDamagedRound(t *testing.T, damage string) {
 						t.Errorf("receipt count: %d", report.ReceiptCount)
 					}
 				}
-				released, err := q.store.releaseBranch(t.Context(), task.ID, true, f.manager)
+				released, err := branchDisposal{store: q.store, workspaces: f.manager}.releaseBranch(t.Context(), task.ID, true)
 				if path != "cancel with edits" {
 					if err != nil || !released {
 						t.Fatalf("clean aborted job: %v %v", released, err)
@@ -534,7 +489,7 @@ func TestDamagedPrerequisiteBlocksOnlyItsConsumer(t *testing.T) {
 			testutil.FailErr(t, "enqueue dependent", err)
 			_, err = q.store.db.ExecContext(ctx, `INSERT INTO worker_prerequisites(worker_job_id,prerequisite_id) VALUES(?,?)`, consumer, id)
 			testutil.FailErr(t, "bind prerequisite", err)
-			if waiting, ok, err := q.store.readTask(ctx, consumer); err != nil || !ok || waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
+			if waiting, ok, err := q.store.readTask(ctx, consumer); err != nil || !ok || waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 || waiting.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
 				t.Fatalf("missing dependency refusal: %+v %v", waiting, err)
 			}
 			if _, err := claim(); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
@@ -605,6 +560,88 @@ func TestClaimRefusesUnprovenFolderFormat(t *testing.T) {
 				t.Fatalf("unexpected workspace binding: task=%+v found=%v err=%v", row, ok, err)
 			}
 			assertFileHolds(t, filepath.Join(b.root, "main.go"), "package main\n")
+		})
+	}
+}
+
+// Inspect the live projection after the manager has reported progress but
+// before the lane can commit its preparation.
+type observedLaneCreation struct {
+	workerlane.Workspaces
+	created func() error
+}
+
+func (o observedLaneCreation) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+	binding, layout, err := o.Workspaces.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
+	if err == nil {
+		err = o.created()
+	}
+	return binding, layout, err
+}
+
+func TestRosterShowsOnlyTheLiveLanePreparation(t *testing.T) {
+	for _, name := range []string{"finished", "failed"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			var check func(api.WorkerRosterWorkspaceState)
+			observed := false
+			var failure error
+			if name == "failed" {
+				failure = errors.New("cannot finish lane creation")
+			}
+			lane := newAdmittedLane(t, func() error {
+				observed = true
+				check(api.WorkerRosterWorkspaceStatePreparing)
+				return failure
+			})
+			q := lane.queue
+			source := func(queue *SQLQueue) workerroster.Source {
+				return workerroster.Source{
+					Reader:      workerops.NewReader(lane.records, queue.reads, nil, nil, nil),
+					Preparation: queue.Branches.WorkspacePreparation,
+					Shown:       workerroster.NewShownQuestions(),
+				}
+			}
+			roster := source(q)
+			task, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim first round", err)
+			if task == nil || task.ID != "job-1" {
+				t.Fatalf("first round task = %+v", task)
+			}
+			check = func(want api.WorkerRosterWorkspaceState) {
+				t.Helper()
+				job, found := q.reads.Get(task.ID)
+				if !found || (job.WorkspacePreparation != nil) != (want == api.WorkerRosterWorkspaceStatePreparing) {
+					t.Fatalf("job = %+v, want workspace %s", job, want)
+				}
+				if progress := job.WorkspacePreparation; progress != nil {
+					progress.Stage = "changed by reader"
+					list, err := q.reads.ListBySession(ctx, testdbseed.DefaultProjectID, "coord")
+					testutil.FailErr(t, "list jobs", err)
+					if len(list) != 1 || list[0].WorkspacePreparation == nil || list[0].WorkspacePreparation.Stage == progress.Stage {
+						t.Fatalf("preparation was shared with a reader: %+v", list)
+					}
+					reopened := source(NewSQLServices(q.store.db, 4).Queue)
+					stored, err := reopened.Board(ctx, "coord")
+					testutil.FailErr(t, "read stored board", err)
+					if len(stored) != 1 || stored[0].WorkspaceState == api.WorkerRosterWorkspaceStatePreparing {
+						t.Fatalf("stored worker retained live progress: %+v", stored)
+					}
+				}
+				board, err := roster.Board(ctx, "coord")
+				testutil.FailErr(t, "read board", err)
+				rows, _, err := roster.Template(ctx, "coord")
+				testutil.FailErr(t, "read roster", err)
+				if len(board) != 1 || board[0].LatestJobID != task.ID || board[0].WorkspaceState != want ||
+					len(rows) != 1 || rows[0]["workspace_state"] != string(want) {
+					t.Errorf("board = %+v, roster = %+v, want workspace %s", board, rows, want)
+				}
+			}
+			_, err = q.Branches.ClaimWorkerBranch(ctx, task.ID)
+			if !observed || !errors.Is(err, failure) {
+				t.Fatalf("observed preparation = %v, claim error = %v, want %v", observed, err, failure)
+			}
+			check(api.WorkerRosterWorkspaceStateRetained)
 		})
 	}
 }

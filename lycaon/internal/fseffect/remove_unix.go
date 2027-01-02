@@ -9,13 +9,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Remove unlinks a file or empty directory without following symlinks.
 func Remove(req RemoveRequest) (PublicationState, error) {
-	parent, err := openParent(req.Location, false, 0)
+	parent, err := openParent(req.Location, existingParent, 0)
 	if err != nil {
 		return PublicationNotCommitted, err
 	}
@@ -30,8 +31,8 @@ func Remove(req RemoveRequest) (PublicationState, error) {
 		if err := unix.Unlinkat(parent.fd, parent.name, unix.AT_REMOVEDIR); err != nil {
 			return PublicationNotCommitted, err
 		}
-		if err := fsyncFD(parent.fd); err != nil {
-			return PublicationReplaced, afterRename(err)
+		if err := syncParentFD(parent.fd); err != nil {
+			return PublicationReplaced, WithOutcome(Made, afterRename(err))
 		}
 		return PublicationDurable, nil
 	default:
@@ -127,19 +128,19 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
 		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
-			return PublicationUnknown, errors.Join(err, restoreErr)
+			return PublicationUnknown, WithOutcome(PerhapsMade, errors.Join(err, restoreErr))
 		}
 		return PublicationNotCommitted, err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
 		commitErr := fmt.Errorf("commit removal: %w", err)
 		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
-			return PublicationUnknown, errors.Join(commitErr, restoreErr)
+			return PublicationUnknown, WithOutcome(PerhapsMade, errors.Join(commitErr, restoreErr))
 		}
 		return PublicationNotCommitted, commitErr
 	}
-	if err := fsyncFD(parentFD); err != nil {
-		return PublicationReplaced, afterRename(err)
+	if err := syncParentFD(parentFD); err != nil {
+		return PublicationReplaced, WithOutcome(Made, afterRename(err))
 	}
 	return PublicationDurable, nil
 }
@@ -159,7 +160,7 @@ func restoreStagedEntry(parent *openedParent, quarantine string) error {
 		if restoreErr := renameNoReplace(parentFD, quarantine, parentFD, name); restoreErr != nil {
 			return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, restoreErr)
 		}
-		return fsyncFD(parentFD)
+		return syncParentFD(parentFD)
 	}
 	// A hard-link restore cannot replace a concurrent writer's entry.
 	if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, name, 0); restoreErr != nil {
@@ -168,7 +169,7 @@ func restoreStagedEntry(parent *openedParent, quarantine string) error {
 	if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
 		return fmt.Errorf("finish refused removal restore of %q at %q: %w", dest, quarantine, unlinkErr)
 	}
-	return fsyncFD(parentFD)
+	return syncParentFD(parentFD)
 }
 
 func unusedRemoveName(parent *openedParent) (string, error) {

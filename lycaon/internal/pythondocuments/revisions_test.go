@@ -77,7 +77,7 @@ func TestRereadCannotRefreshStalePin(t *testing.T) {
 	}
 
 	// 5. Settlement MUST reject with COMMAND_REVISION_CONFLICT and preserve human edit!
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("Settle err = %v, want ErrRevisionConflict", err)
 	}
@@ -120,7 +120,7 @@ func TestChangedThenRestoredValueStillConflicts(t *testing.T) {
 	_, _ = w.Write([]byte("agent-update"))
 	_ = w.Close()
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict when bytes returned to original value under new revision, got %v", err)
 	}
@@ -129,73 +129,6 @@ func TestChangedThenRestoredValueStillConflicts(t *testing.T) {
 	}
 	if eff, _ := store.EffectiveBytes("root-main", "", "val.txt"); string(eff) != "same" {
 		t.Fatalf("host content mutated on conflict: got %q", string(eff))
-	}
-}
-
-func TestSecondWriteAfterCommitAndInterveningHumanEdit(t *testing.T) {
-	ctx := context.Background()
-	store := NewMemoryDocumentStore()
-	store.SetSaved("root-main", "", "state.txt", []byte("v0"), 0o644)
-
-	adapter := NewOverlayAdapter(OverlayConfig{
-		Store: store,
-		Roots: []RootSpec{{ID: "root-main", Label: "main", Default: true}},
-	})
-
-	// Write 1 + clean commit advances pin to authoritative committed revision.
-	w1, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "state.txt",
-		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
-	})
-	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open w1: %s", errno)
-	}
-	_, _ = w1.Write([]byte("v1"))
-	_ = w1.Close()
-	rep1, err := adapter.Settle(ctx, true)
-	testutil.FailErr(t, "Settle 1", err)
-	if len(rep1.Published) != 1 {
-		t.Fatalf("Settle 1 published %d changes, want 1", len(rep1.Published))
-	}
-
-	// Write 2 with NO intervening human edit succeeds using advanced pin.
-	w2, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "state.txt",
-		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
-	})
-	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open w2: %s", errno)
-	}
-	_, _ = w2.Write([]byte("v2"))
-	_ = w2.Close()
-	rep2, err := adapter.Settle(ctx, true)
-	testutil.FailErr(t, "Settle 2", err)
-	if len(rep2.Published) != 1 {
-		t.Fatalf("Settle 2 published %d changes, want 1", len(rep2.Published))
-	}
-	if saved, _ := store.SavedBytes("root-main", "", "state.txt"); string(saved) != "v2" {
-		t.Fatalf("after commit 2, disk = %q, want %q", string(saved), "v2")
-	}
-
-	// Now a human edits state.txt BEFORE Write 3 (no reread).
-	store.SimulateHumanEdit("root-main", "", "state.txt", []byte("human-v3"))
-
-	w3, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "state.txt",
-		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
-	})
-	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open w3: %s", errno)
-	}
-	_, _ = w3.Write([]byte("agent-v3"))
-	_ = w3.Close()
-
-	_, err = adapter.Settle(ctx, true)
-	if !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("Write 3 after intervening human edit err = %v, want ErrRevisionConflict", err)
-	}
-	if eff, _ := store.EffectiveBytes("root-main", "", "state.txt"); string(eff) != "human-v3" {
-		t.Fatalf("human-v3 overwritten! got %q", string(eff))
 	}
 }
 
@@ -254,7 +187,7 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 	}
 	_, _ = wB.Write([]byte("root=b-updated"))
 	_ = wB.Close()
-	_, err := adapter.Settle(ctx, true)
+	_, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle /beta", err)
 	if saved, _ := store.SavedBytes("root-b", "", "config.toml"); string(saved) != "root=b-updated" {
 		t.Fatalf("/beta/config.toml = %q, want %q", string(saved), "root=b-updated")
@@ -270,7 +203,7 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 	}
 	_, _ = wA.Write([]byte("root=a-stale"))
 	_ = wA.Close()
-	if _, err := adapter.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := publishChanges(ctx, adapter); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected conflict on /alpha/config.toml via symlink pin, got %v", err)
 	}
 }
@@ -305,7 +238,7 @@ func TestReplacementByNewObjectConflicts(t *testing.T) {
 	_, _ = w.Write([]byte("new-bytes"))
 	_ = w.Close()
 
-	if _, err := adapter.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := publishChanges(ctx, adapter); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict after object replacement, got %v", err)
 	}
 }

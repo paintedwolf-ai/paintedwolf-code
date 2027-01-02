@@ -48,7 +48,7 @@ func checkPlacementOwnership(r *invariants.Run) {
 		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, nil},
 		{invariants.Identity{Pkg: "os", Name: "OpenRoot"}, []string{
 			"visitBranchBases", "openBranchProject", "RefuseMountedBranch", "removeBranchMetadata",
-			"PlanTreeExact", "CopyTreeExact", "FlushTree", "TreeSHA256", "OverlaySurveyReadDir",
+			"PlanTreeExact", "CopyTreeExact", "FlushTree", "TreeSHA256",
 		}},
 		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"}, []string{
 			"Manager.reopenMaterializedBranch", "removeBranchMetadata",

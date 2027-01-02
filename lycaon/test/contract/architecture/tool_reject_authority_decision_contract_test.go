@@ -92,7 +92,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	}
 	readOp := loadOp("read")
 	writeOp := loadOp("write")
-	rewriteOp := loadOp("code_rewrite")
+	commitOp := loadOp("git_commit")
 	inv := toolcontract.OperationInvocation{
 		Kind:          toolcontract.ProgramChildInvocation,
 		Identity:      toolcontract.ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"},
@@ -106,15 +106,15 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	surface, err := exec.Metadata.FreezeProgramSurface(
 		t.Context(),
 		platform.ToolFilter{ProfileID: "explore_readonly", ProjectRootCount: 1},
-		[]toolcontract.OperationDefinition{readOp, writeOp, rewriteOp},
+		[]toolcontract.OperationDefinition{readOp, writeOp, commitOp},
 	)
 	contractcheck.FailErr(t, "freeze explore_readonly program surface", err)
 
 	readCmd := readOp.Facts().Commands[0].Name
 	writeCmd := writeOp.Facts().Commands[0].Name
 	writeMode := writeOp.Facts().Commands[0].Effects[0].Mode
-	rewriteCmd := rewriteOp.Facts().Commands[0].Name
-	rewriteMode := rewriteOp.Facts().Commands[0].Effects[0].Mode
+	commitCmd := commitOp.Facts().Commands[0].Name
+	commitMode := commitOp.Facts().Commands[0].Effects[0].Mode
 
 	recordReject := func(state, wantCode, decision string, err error, sources ...rejectinventory.Source) {
 		t.Helper()
@@ -161,26 +161,26 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	recordReject(
 		"validate_operation_effect_denied",
 		"COMMAND_EFFECT_NOT_ALLOWED",
-		rejectinventory.MethodIdentity(toolcontract.CommandEffects(0), "Allows"),
+		"(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).admitEffects",
 		readOnlyImplSurface.ValidateOperation(writeBound),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
-	// ValidateBound & ValidateOperation: denied operation (code_rewrite on
+	// ValidateBound & ValidateOperation: denied operation (git_commit on
 	// explore_readonly) -> COMMAND_OPERATION_NOT_ALLOWED.
 	recordReject(
 		"validate_bound_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
-		surface.ValidateBound(rewriteOp, inv, rewriteCmd, rewriteMode, nil),
+		surface.ValidateBound(commitOp, inv, commitCmd, commitMode, nil),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateBound", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).profileReject"},
 	)
-	rewriteBound, err := toolcontract.BindOperation(rewriteOp, inv, rewriteCmd, rewriteMode, nil)
-	contractcheck.FailErr(t, "bind code_rewrite operation", err)
+	commitBound, err := toolcontract.BindOperation(commitOp, inv, commitCmd, commitMode, nil)
+	contractcheck.FailErr(t, "bind git_commit operation", err)
 	recordReject(
 		"validate_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
-		surface.ValidateOperation(rewriteBound),
+		surface.ValidateOperation(commitBound),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
 
@@ -268,6 +268,8 @@ func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 		{"direct network", collectBatch7AuthorityWitnesses},
 		{"execution boundary", collectBatch8AuthorityWitnesses},
 		{"socket authorization", collectBatch9AuthorityWitnesses},
+		{"scan paths", collectScanPathAuthorityWitnesses},
+		{"command program", collectCommandProgramWitnesses},
 	} {
 		t.Run(suite.name, func(t *testing.T) {
 			observed := suite.run(t)

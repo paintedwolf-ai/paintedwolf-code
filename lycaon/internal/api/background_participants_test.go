@@ -154,7 +154,7 @@ type stubAdmissionSubmissions struct {
 	queued []sessionstore.PromptSubmission
 }
 
-func (s *stubAdmissionSubmissions) ListQueuedUserPromptSubmissions(context.Context, string) ([]sessionstore.PromptSubmission, error) {
+func (s *stubAdmissionSubmissions) ListRunnablePromptSubmissions(context.Context, string) ([]sessionstore.PromptSubmission, error) {
 	return s.queued, nil
 }
 
@@ -251,6 +251,10 @@ func (b *blockingRepoCatalog) OpenIndex(context.Context, string, sourcecatalog.R
 	b.once.Do(func() { close(b.entered) })
 	<-b.release
 	return nil, sourcecatalog.TreeStatus{}, context.Canceled
+}
+
+func (*blockingRepoCatalog) PeekIndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, bool) {
+	return sourcecatalog.TreeStatus{}, false
 }
 
 func (*blockingRepoCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {

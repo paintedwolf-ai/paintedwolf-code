@@ -41,18 +41,6 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, tool+" batch_policy without approval_reversibility")
 		}
 	}
-	for tool, arg := range c.BatchOptInArg {
-		batch, ok := c.BatchPolicy[tool]
-		switch {
-		case !ok:
-			faults = append(faults, tool+" batch_opt_in_arg without batch_policy")
-		case batch != BatchSameTool:
-			faults = append(faults, tool+" batch_opt_in_arg requires same_tool batch_policy")
-		}
-		if strings.TrimSpace(arg) == "" {
-			faults = append(faults, tool+" has empty batch_opt_in_arg")
-		}
-	}
 	for tool, limit := range c.BatchConcurrencyLimit {
 		batch, ok := c.BatchPolicy[tool]
 		switch {
@@ -65,36 +53,20 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, fmt.Sprintf("%s batch_concurrency_limit=%d", tool, limit))
 		}
 	}
-	for tool, arg := range c.BatchSerialWhenArg {
-		batch, ok := c.BatchPolicy[tool]
-		if !ok {
-			faults = append(faults, tool+" batch_serial_when_arg without batch_policy")
-		} else if batch != BatchSameTool {
-			faults = append(faults, tool+" batch_serial_when_arg requires same_tool batch_policy")
+	for tool, arg := range c.FileChanges.WhenArg {
+		if _, ok := c.Reversibility(tool); !ok {
+			faults = append(faults, tool+" file_changes.when_arg without approval_reversibility")
 		}
-		arg = strings.TrimSpace(arg)
-		if arg == "" {
-			faults = append(faults, tool+" has empty batch_serial_when_arg")
+		if strings.TrimSpace(arg) == "" {
+			faults = append(faults, tool+" has empty file_changes.when_arg")
 		}
-		if arg == strings.TrimSpace(c.BatchOptInArg[tool]) {
-			faults = append(faults, fmt.Sprintf("%s batch_serial_when_arg equals opt-in arg %q", tool, arg))
-		}
-	}
-	for tool, batch := range c.BatchPolicy {
-		if batch == BatchSameTool && c.BatchConcurrencyLimit[tool] < 2 {
-			faults = append(faults, tool+" same_tool batch_policy missing batch_concurrency_limit")
+		if slices.Contains(c.ExecutionCapabilities[tool], "file_change") {
+			faults = append(faults, tool+" file_changes.when_arg on a tool whose every call changes files")
 		}
 	}
 	for tool := range c.Lifecycle {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" lifecycle without approval_reversibility")
-		}
-	}
-	for tool, order := range c.TurnOrder {
-		if _, ok := c.Reversibility(tool); !ok {
-			faults = append(faults, tool+" turn_order without approval_reversibility")
-		} else if !validTurnOrder(order) {
-			faults = append(faults, fmt.Sprintf("%s turn_order=%q", tool, order))
 		}
 	}
 	for tool, capabilities := range c.ExecutionCapabilities {
@@ -161,10 +133,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 	for _, tool := range c.SurveyNeutral {
 		neutral[strings.TrimSpace(tool)] = true
 	}
-	detach := make(map[string]bool, len(c.DetachAfterBudget))
-	for _, tool := range c.DetachAfterBudget {
-		detach[strings.TrimSpace(tool)] = true
-	}
 	bounded := make(map[string]bool, len(c.BoundedInProcess))
 	for _, tool := range c.BoundedInProcess {
 		bounded[strings.TrimSpace(tool)] = true
@@ -178,27 +146,23 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Owner:                 c.Owner[tool],
 			Reversibility:         tier,
 			Batch:                 c.BatchPolicy[tool],
-			BatchOptInArg:         strings.TrimSpace(c.BatchOptInArg[tool]),
 			BatchConcurrencyLimit: c.BatchConcurrencyLimit[tool],
-			BatchSerialWhenArg:    strings.TrimSpace(c.BatchSerialWhenArg[tool]),
-			TurnOrder:             c.TurnOrder[tool],
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
+			FileChangeWhenArg:     strings.TrimSpace(c.FileChanges.WhenArg[tool]),
 
-			ChunkablePayload:  chunkable[tool],
-			SurveyNeutral:     neutral[tool],
-			DetachAfterBudget: detach[tool],
-			SessionScope:      strings.TrimSpace(c.SessionScope[tool]),
-			SocketArg:         strings.TrimSpace(c.SocketArg[tool]),
-			BoundedInProcess:  bounded[tool],
+			ChunkablePayload: chunkable[tool],
+			SurveyNeutral:    neutral[tool],
+			SessionScope:     strings.TrimSpace(c.SessionScope[tool]),
+			SocketArg:        strings.TrimSpace(c.SocketArg[tool]),
+			BoundedInProcess: bounded[tool],
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
 			PaginatedArguments:     append([]string(nil), c.Properties.PaginatedArguments[tool]...),
 			KeystrokeArg:           strings.TrimSpace(c.Properties.KeystrokeArg[tool]),
 			DisplayOnlyArgs:        append([]string(nil), c.Properties.DisplayOnlyArgs[tool]...),
-			ProgramResultVersion:   c.Properties.ProgramResultVersion[tool],
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })
@@ -211,21 +175,17 @@ type ToolContractRow struct {
 	Owner         string
 	Reversibility string
 	Batch         string
-	BatchOptInArg string
 	// BatchConcurrencyLimit caps a concurrent run below the host ceiling.
 	BatchConcurrencyLimit int
-	// BatchSerialWhenArg disables sibling execution when this argument is present.
-	BatchSerialWhenArg string
-	TurnOrder          string
-	Lifecycle          string
-	AskAllowed         bool
-	Capabilities       []string
+	Lifecycle             string
+	AskAllowed            bool
+	Capabilities          []string
+	// FileChangeWhenArg names the argument whose presence makes a call change files.
+	FileChangeWhenArg string
 	// ChunkablePayload marks a tool whose arguments can be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral marks a bookkeeping tool that neither observes nor acts.
 	SurveyNeutral bool
-	// DetachAfterBudget marks a read-only tool whose call may outlive its foreground wait.
-	DetachAfterBudget bool
 	// SessionScope is the session shape this tool belongs to, empty for either.
 	SessionScope string
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself.
@@ -242,8 +202,6 @@ type ToolContractRow struct {
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
 	DisplayOnlyArgs []string
-	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
-	ProgramResultVersion int
 }
 
 // ValidateToolClasses checks each tool_classes list: a snake_case class name
@@ -253,7 +211,7 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		if !snakeCaseName(class) {
 			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
 		}
-		if len(c.ToolClasses[class]) == 0 {
+		if len(c.ToolClasses[class]) == 0 && !hasMember(c.RetiredToolClasses, class) && !hasMember(c.RowOperationClasses, class) {
 			return fmt.Errorf("tool_classes: class %s lists no tools", class)
 		}
 		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
@@ -261,6 +219,31 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		}
 	}
 	return c.validateExecutionReceipts()
+}
+
+func hasMember(declared map[string][]string, class string) bool {
+	for _, classes := range declared {
+		if slices.Contains(classes, class) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateRowOperationClasses requires each row_operation_classes entry to name
+// a declared write operation and declared classes.
+func (c Config) ValidateRowOperationClasses(operation func(string) bool) error {
+	for op, classes := range c.RowOperationClasses {
+		if !operation(op) {
+			return fmt.Errorf("row_operation_classes: %s is not a record write operation", op)
+		}
+		for _, class := range classes {
+			if _, ok := c.ToolClasses[class]; !ok {
+				return fmt.Errorf("row_operation_classes.%s: unknown class %q", op, class)
+			}
+		}
+	}
+	return nil
 }
 
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name

@@ -1,11 +1,13 @@
 package main
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -39,9 +41,14 @@ func TestBundledPresentationValidates(t *testing.T) {
 
 func TestBundledPresentationCoversEverySchemaTool(t *testing.T) {
 	cfg, schemas, _ := loadBundled(t)
-	if len(cfg.Tools) != len(schemas.Tools) {
-		t.Fatalf("tool-presentation.yaml has %d tools, tools/schemas has %d — they must stay 1:1",
-			len(cfg.Tools), len(schemas.Tools))
+	operations := 0
+	for _, entry := range schemas.Tools {
+		if !entry.ColumnsOnly {
+			operations++
+		}
+	}
+	if len(cfg.Tools) != operations {
+		t.Fatalf("tool-presentation.yaml has %d tools, the schemas have %d — they must stay 1:1", len(cfg.Tools), operations)
 	}
 }
 
@@ -196,7 +203,7 @@ func TestSurveyToolsStayGenericKind(t *testing.T) {
 	}
 	for tool, want := range map[string]Kind{
 		"read": KindRead, "grep": KindRead,
-		"write": KindWrite, "edit": KindWrite,
+		"write":   KindWrite,
 		"command": KindCommand,
 	} {
 		if kinds[tool] != want {
@@ -227,8 +234,8 @@ func TestVisibilityClassMembership(t *testing.T) {
 		vis  Visibility
 		want []string
 	}{
-		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
-		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "summarize", "survey_repo", "task", "verify", "wait"}},
+		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "update_progress"}},
+		{VisibilityLongRunning, []string{"command", "delegate_dispatch", "python", "task", "wait", "workers_insert"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
@@ -265,8 +272,8 @@ func TestValidateRejectsTitleKeyThatCannotProduceAString(t *testing.T) {
 		key      string
 		contains string
 	}{
-		{"object", "submit_verdict", "verdict", "an object"},
-		{"integer", "wait", "timeout_ms", "an integer"},
+		{"object", "command", "secret_use", "an object"},
+		{"integer", "terminal_read", "timeout_ms", "an integer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -303,11 +310,9 @@ func TestValidateRejectsClosedEnumTitleKey(t *testing.T) {
 
 func TestValidateAcceptsPrintableTitleKeyShapes(t *testing.T) {
 	for _, tc := range []struct{ tool, key string }{
-		{"copy", "copies"},             // array of {from,to}
-		{"update_progress", "replace"}, // array of {label}
-		{"update_progress", "update"},  // array of {id}
-		{"stat", "paths"},              // array of strings
-		{"read", "path"},               // plain string
+		{"copy", "copies"}, // array of {from,to}
+		{"stat", "paths"},  // array of strings
+		{"read", "path"},   // plain string
 	} {
 		cfg, schemas, retirements := loadBundled(t)
 		entry := cfg.Tools[tc.tool]
@@ -385,15 +390,15 @@ func TestActivityPresentationWeights(t *testing.T) {
 		"update_progress": {headline: "coordinating", weight: 0},
 		"read":            {headline: "reading files", weight: 1},
 		"command":         {headline: "running commands", weight: 3},
-		"edit":            {headline: "editing files", weight: 6},
+		"write":           {headline: "editing files", weight: 6},
 	} {
 		activity := activities[tool]
 		if activity.Headline != want.headline || activity.Weight() != want.weight {
 			t.Errorf("activity for %q = %+v (weight %d), want %+v", tool, activity, activity.Weight(), want)
 		}
 	}
-	if len(activities) != len(cfg.Tools)+len(cfg.RetiredTools) {
-		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.Tools)+len(cfg.RetiredTools))
+	if len(activities) != len(cfg.allEntries()) {
+		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.allEntries()))
 	}
 }
 
@@ -414,15 +419,15 @@ func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
 	read := cfg.Tools["read"]
 	read.Label = ""
 	cfg.Tools["read"] = read
-	task := cfg.Tools["task"]
-	task.Label = ""
-	cfg.Tools["task"] = task
+	python := cfg.Tools["python"]
+	python.Label = ""
+	cfg.Tools["python"] = python
 
 	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected missing labels to fail validation")
 	}
-	for _, want := range []string{`tool "read": label is required`, `tool "task": label is required`} {
+	for _, want := range []string{`tool "read": label is required`, `tool "python": label is required`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error should contain %q, got: %v", want, err)
 		}
@@ -435,24 +440,43 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		successors := cfg.RetiredSuccessors(retirements)
 		for name, retirement := range retirements {
 			_, live := cfg.Tools[name]
+			_, declared := cfg.RetiredTools[name]
 			got, mapped := successors[name]
 			switch {
 			case live:
 				if mapped {
 					t.Errorf("live tool %q should keep its own entry, not map to %q", name, got)
 				}
-			case len(retirement.Successors) > 0:
-				if !mapped || got != retirement.Successors[0] {
-					t.Errorf("retired tool %q mapped to %q (ok=%v), want %q", name, got, mapped, retirement.Successors[0])
+			case !declared:
+				if !mapped || len(retirement.Successors) == 0 || got != retirement.Successors[0] {
+					t.Errorf("retired tool %q mapped to %q (ok=%v), want %v", name, got, mapped, retirement.Successors)
 				}
 			default:
 				if mapped {
-					t.Errorf("successor-less retired tool %q should not map in RetiredSuccessors, got %q", name, got)
-				}
-				if _, declared := cfg.RetiredTools[name]; !declared {
-					t.Errorf("successor-less retired tool %q missing from retired_tools", name)
+					t.Errorf("retired tool %q with its own entry should not map in RetiredSuccessors, got %q", name, got)
 				}
 			}
+		}
+	})
+
+	t.Run("a retired tool's own entry wins over its successor", func(t *testing.T) {
+		cfg, schemas, retirements := loadBundled(t)
+		const name = "delegate_status"
+		if cfg.RetiredSuccessors(retirements)[name] == "" {
+			t.Fatalf("control: %q is not presented as a successor", name)
+		}
+		cfg.RetiredTools[name] = cfg.RetiredTools["surface_note"]
+		if err := cfg.Validate(schemas, retirements); err != nil {
+			testutil.FailErr(t, "cfg.Validate failed", err)
+		}
+		if successor, mapped := cfg.RetiredSuccessors(retirements)[name]; mapped {
+			t.Errorf("%q keeps its own entry but is presented as %q", name, successor)
+		}
+		entry := cfg.RetiredTools[name]
+		entry.Label = ""
+		cfg.RetiredTools[name] = entry
+		if err := cfg.Validate(schemas, retirements); err == nil {
+			t.Error("an entry without a label was accepted")
 		}
 	})
 
@@ -464,11 +488,10 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects retired_tools entry for live or successor-backed or unknown tool", func(t *testing.T) {
+	t.Run("rejects retired_tools entry for live or unknown tool", func(t *testing.T) {
 		for name, key := range map[string]string{
-			"live tool":        "read",
-			"successor-backed": "delegate_dispatch",
-			"not retired":      "not_a_retired_tool",
+			"live tool":   "read",
+			"not retired": "not_a_retired_tool",
 		} {
 			t.Run(name, func(t *testing.T) {
 				cfg, schemas, retirements := loadBundled(t)
@@ -480,18 +503,17 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects invalid program_activity, watch_role, and title_format", func(t *testing.T) {
+	t.Run("rejects invalid program_activity and title_format", func(t *testing.T) {
 		cfg, schemas, retirements := loadBundled(t)
 		cmd := cfg.Tools["command"]
 		cmd.ProgramActivity = "invalid"
-		cmd.WatchRole = "invalid"
 		cmd.TitleFormat = "invalid"
 		cfg.Tools["command"] = cmd
 		err := cfg.Validate(schemas, retirements)
 		if err == nil {
 			t.Fatal("expected invalid property values to fail validation")
 		}
-		for _, want := range []string{"program_activity", "watch_role", "title_format"} {
+		for _, want := range []string{"program_activity", "title_format"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error should mention %q, got: %v", want, err)
 			}
@@ -510,9 +532,11 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 	})
 }
 
-func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
-	cfg, schemas, _ := loadBundled(t)
-	kinds := toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)
+func TestWaitPresentationCoversExactlyTheReleasedKindsInPriorityOrder(t *testing.T) {
+	cfg, _, _ := loadBundled(t)
+	declared, err := toolschema.LoadConditionKinds()
+	testutil.FailErr(t, "load condition kinds", err)
+	kinds := releasedWaitKinds(declared)
 	if len(kinds) == 0 || len(cfg.WaitConditions) != len(kinds) {
 		t.Fatalf("wait conditions: %v, presentation: %v", kinds, cfg.WaitConditions)
 	}
@@ -581,23 +605,13 @@ func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *tes
 	}
 }
 
-func TestValidateWorkerDispatchTools_RejectsInvalidAndDuplicateNames(t *testing.T) {
+func TestWorkerDispatchToolsAreTheRetiredOnesThatCanBeShown(t *testing.T) {
 	cfg, _, _ := loadBundled(t)
-	got, err := cfg.ValidateWorkerDispatchTools([]string{"task"})
-	if err != nil || len(got) != 1 || got[0] != "task" {
-		t.Fatalf("ValidateWorkerDispatchTools([task]) = (%v, %v), want ([task], nil)", got, err)
+	got, err := cfg.WorkerDispatchTools(map[string][]string{"task": {"task_dispatch"}, "no_such_tool": {"other"}})
+	if err != nil || !slices.Equal(got, []string{"task"}) {
+		t.Fatalf("dispatch tools = %v, %v", got, err)
 	}
-	for name, raw := range map[string][]string{
-		"empty":      nil,
-		"blank":      {" "},
-		"whitespace": {" task "},
-		"duplicate":  {"task", "task"},
-		"unknown":    {"no_such_tool"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := cfg.ValidateWorkerDispatchTools(raw); err == nil {
-				t.Fatalf("ValidateWorkerDispatchTools(%v) unexpectedly succeeded", raw)
-			}
-		})
+	if got, err := cfg.WorkerDispatchTools(map[string][]string{"no_such_tool": {"task_dispatch"}}); err == nil {
+		t.Fatalf("a tool that cannot be shown was accepted: %v", got)
 	}
 }

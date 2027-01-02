@@ -38,12 +38,20 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			}
 			keep := func(name string, dir bool) bool { return name != "hidden.py" }
 			count := 0
-			var seenOID git.BlobID
-			err = tree.Walk(t.Context(), 10, keep, func(name string, oid git.BlobID, raw []byte) error {
+			var seenOID string
+			err = tree.Walk(t.Context(), 10, keep, func(name, blob string) error {
+				raw, err := tree.Blob(blob)
+				testutil.FailErr(t, "read "+name, err)
+				if size, err := tree.BlobSize(blob); err != nil || size != int64(len(raw)) {
+					t.Fatalf("size of %s: %d, %v", name, size, err)
+				}
 				if name != "a.py" || string(raw) != "old" {
 					t.Fatalf("unexpected entry %s=%q", name, raw)
 				}
-				seenOID = oid
+				if again, err := tree.Blob(blob); err != nil || string(again) != string(raw) {
+					t.Fatalf("read %s again: %q, %v", name, again, err)
+				}
+				seenOID = blob
 				count++
 				return nil
 			})
@@ -54,7 +62,10 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			// Including the oversized file must report ErrBlobTooLarge, proving
 			// the excluded walk above never opened hidden.py.
 			all := func(string, bool) bool { return true }
-			if err := tree.Walk(t.Context(), 10, all, func(string, git.BlobID, []byte) error { return nil }); !errors.Is(err, git.ErrBlobTooLarge) {
+			if err := tree.Walk(t.Context(), 10, all, func(_, blob string) error {
+				_, err := tree.Blob(blob)
+				return err
+			}); !errors.Is(err, git.ErrBlobTooLarge) {
 				t.Fatalf("walk including oversized hidden.py = %v, want ErrBlobTooLarge", err)
 			}
 			gotBlob, err := tree.Blob(seenOID)
@@ -130,12 +141,12 @@ func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
 	testutil.FailErr(t, "open", err)
 	all := func(string, bool) bool { return true }
 	visited := 0
-	if err := tree.Walk(t.Context(), 2, all, func(string, git.BlobID, []byte) error { visited++; return nil }); err == nil || visited != 2 {
+	if err := tree.Walk(t.Context(), 2, all, func(string, string) error { visited++; return nil }); err == nil || visited != 2 {
 		t.Fatalf("walk past its entry bound: %d visited, %v", visited, err)
 	}
 	stop := errors.New("stop")
 	visited = 0
-	if err := tree.Walk(t.Context(), 10, all, func(string, git.BlobID, []byte) error { visited++; return stop }); !errors.Is(err, stop) || visited != 1 {
+	if err := tree.Walk(t.Context(), 10, all, func(string, string) error { visited++; return stop }); !errors.Is(err, stop) || visited != 1 {
 		t.Fatalf("visit error not returned at once: %d visited, %v", visited, err)
 	}
 	_ = tree.Close()

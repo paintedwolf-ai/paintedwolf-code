@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -94,29 +95,38 @@ func (sum *CartesianSummary) addDatabaseRedirectCall(exec DatabaseRedirectExecut
 func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	widest := databaseRecoveryFacts(toolrejection.DatabaseVisibleCap+3, true, true, true)
 	classes := map[string]bool{}
-	for _, cell := range cells {
+	crossed := make([]bool, len(cells))
+	for i, cell := range cells {
 		key := databaseRecoveryClass(ctx, cell, widest)
-		crossed := !classes[key]
+		crossed[i] = !classes[key]
 		classes[key] = true
-		recipient := cell.RefusalRecipient()
-		for _, redirect := range databaseRedirects() {
-			if !crossed {
-				if err := observeDatabaseRedirect(ctx, s, h, cell, recipient, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
-					return err
-				}
-				continue
+	}
+	return runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
+		return observeDatabaseRedirects(ctx, s, h, cell, crossed[i], widest, part)
+	})
+}
+
+// observeDatabaseRedirects delivers every redirect to one recipient, with
+// every combination of recovery facts when crossed.
+func observeDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, crossed bool, widest toolrejection.DatabaseRecovery, sum *CartesianSummary) error {
+	recipient := cell.RefusalRecipient()
+	for _, redirect := range databaseRedirects() {
+		if !crossed {
+			if err := observeDatabaseRedirect(ctx, s, h, cell, recipient, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
+				return err
 			}
-			for _, save := range []bool{false, true} {
-				for _, writable := range []bool{false, true} {
-					for _, count := range databaseVisibleCounts {
-						pythons := []bool{false}
-						if redirect.tool == "python" || redirect.access == projectpaths.DatabaseRawRead {
-							pythons = append(pythons, true)
-						}
-						for _, python := range pythons {
-							if err := observeDatabaseRedirect(ctx, s, h, cell, recipient, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
-								return err
-							}
+			continue
+		}
+		for _, save := range []bool{false, true} {
+			for _, writable := range []bool{false, true} {
+				for _, count := range databaseVisibleCounts {
+					pythons := []bool{false}
+					if redirect.tool == "python" || redirect.access == projectpaths.DatabaseRawRead {
+						pythons = append(pythons, true)
+					}
+					for _, python := range pythons {
+						if err := observeDatabaseRedirect(ctx, s, h, cell, recipient, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
+							return err
 						}
 					}
 				}
@@ -136,7 +146,7 @@ func databaseRecoveryClass(ctx context.Context, cell oarproducers.AuthCell, fact
 }
 
 func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, recipient oarproducers.RefusalRecipient, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, visibleCount int, sum *CartesianSummary) error {
-	hidden := workspace.QuotedOperand("db", "hidden-label.db")
+	hidden := recordrelations.QuotedOperand("db", "hidden-label.db")
 	rejection := &toolrejection.ToolReject{Code: redirect.code, NoFallback: true, Data: map[string]any{"path": "@db/hidden-label.db", "database_discovery": hidden}}
 	if redirect.access != "" {
 		rejection.Data[string(redirect.access)] = true
@@ -213,7 +223,7 @@ func databaseRecoveryFacts(count int, save, writable, python bool) toolrejection
 		Python:    python && count > 0,
 	}
 	for i := range count {
-		operand := workspace.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
+		operand := recordrelations.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
 		if i == 0 {
 			operand = visibleDatabase
 		}
@@ -257,7 +267,7 @@ func checkDatabaseRedirect(ctx context.Context, cell oarproducers.AuthCell, redi
 	for _, call := range obs.NextCalls {
 		switch {
 		case call.Tool == toolreach.LoaderTool:
-		case call.Tool == "command" && databaseDiscovery(ctx, call.Args["command"], ".tables"):
+		case call.Tool == "command" && databaseDiscovery(ctx, call.Args["command"], visibleDatabase, ".tables"):
 			discovery++
 		case call.Tool == "command" && call.Args["command"] == "ls "+facts.Namespace:
 			listing++

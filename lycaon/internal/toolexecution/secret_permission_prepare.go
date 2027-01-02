@@ -77,8 +77,7 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 		// card never treats an HTTP recipient as local.
 		destination, label = secretmatch.HTTPDestination(target)
 	case declared == toolcontract.SecretSurfaceFile:
-		filePath, _ := args["path"].(string)
-		destination, label = fileSecretDestination(filePath)
+		destination, label = fileSecretDestination(fileSecretPath(args))
 		local = true
 	default:
 		return nil, nil
@@ -175,6 +174,8 @@ func (e *Secrets) composeToolSecretReview(ctx context.Context, review *toolAppro
 	if err != nil || permission == nil {
 		return permission, err
 	}
+	// An answer about a stage's secret is about that stage alone.
+	review.Action.Presentation.FurtherStages = ""
 	plan, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
 		ProposedAction: &review.Action, Title: review.Title, Decision: review.Decision,
 		Explanation: review.Explanation, GrantOffers: review.GrantOffers, GrantDelta: review.GrantDelta,

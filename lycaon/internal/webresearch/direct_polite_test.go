@@ -21,7 +21,7 @@ func TestPoliteAcquirePacesRequestStarts(t *testing.T) {
 	ctx := withSearchStats(t.Context(), stats)
 	var nextSlots []time.Time
 	for i := 0; i < 3; i++ {
-		release, err := crawler.politeAcquire(ctx, "paced.example")
+		release, err := crawler.politeAcquire(ctx, "paced.example", turnForPage)
 		if err != nil {
 			t.Fatalf("acquire %d: %v", i, err)
 		}
@@ -51,7 +51,7 @@ func TestPoliteAcquireBoundsInFlight(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				release, err := crawler.politeAcquire(t.Context(), "bounded.example")
+				release, err := crawler.politeAcquire(t.Context(), "bounded.example", turnForPage)
 				if err != nil {
 					return
 				}
@@ -78,11 +78,11 @@ func TestPoliteRecordCooldownOn429(t *testing.T) {
 	crawler := newTestCrawler()
 	crawler.interval = time.Millisecond
 	crawler.politeRecord("busy.example", http.StatusTooManyRequests, "2")
-	if _, err := crawler.politeAcquire(t.Context(), "busy.example"); err == nil {
+	if _, err := crawler.politeAcquire(t.Context(), "busy.example", turnForPage); err == nil {
 		t.Fatal("want cooldown error after 429")
 	}
 	// Host cooldowns are isolated.
-	release, err := crawler.politeAcquire(t.Context(), "fine.example")
+	release, err := crawler.politeAcquire(t.Context(), "fine.example", turnForPage)
 	if err != nil {
 		t.Fatalf("other host: %v", err)
 	}
@@ -93,11 +93,11 @@ func TestPoliteRecordForbiddenStrikes(t *testing.T) {
 	crawler := newTestCrawler()
 	crawler.interval = time.Millisecond
 	crawler.politeRecord("waf.example", http.StatusForbidden, "")
-	if _, err := crawler.politeAcquire(t.Context(), "waf.example"); err != nil {
+	if _, err := crawler.politeAcquire(t.Context(), "waf.example", turnForPage); err != nil {
 		t.Fatalf("one 403 must not cool down: %v", err)
 	}
 	crawler.politeRecord("waf.example", http.StatusForbidden, "")
-	if _, err := crawler.politeAcquire(t.Context(), "waf.example"); err == nil {
+	if _, err := crawler.politeAcquire(t.Context(), "waf.example", turnForPage); err == nil {
 		t.Fatal("want cooldown after consecutive 403s")
 	}
 	// Success clears forbidden strikes.
@@ -106,15 +106,26 @@ func TestPoliteRecordForbiddenStrikes(t *testing.T) {
 	crawler.politeRecord("ok.example", http.StatusForbidden, "")
 	crawler.politeRecord("ok.example", http.StatusOK, "")
 	crawler.politeRecord("ok.example", http.StatusForbidden, "")
-	if _, err := crawler.politeAcquire(t.Context(), "ok.example"); err != nil {
+	if _, err := crawler.politeAcquire(t.Context(), "ok.example", turnForPage); err != nil {
 		t.Fatalf("interleaved success must clear strikes: %v", err)
 	}
 }
 
 func TestRobotsCrawlDelayParsedAndCapped(t *testing.T) {
-	body := "User-agent: *\nCrawl-delay: 2\n\nUser-agent: other\ncrawl-delay: 4.5\n"
-	if d := robotsCrawlDelay(body); d != 4500*time.Millisecond {
-		t.Fatalf("delay = %v want max declared value", d)
+	const everyone, other = "User-agent: *\nDisallow: /w/\n", "User-agent: OtherBot\nCrawl-delay: 5\n"
+	for name, tc := range map[string]struct {
+		body string
+		want time.Duration
+	}{
+		"asked of everyone":           {"User-agent: *\nCrawl-delay: 2\n\n" + other, 2 * time.Second},
+		"asked of another crawler":    {everyone + "\n" + other, 0},
+		"asked of a group with us":    {"User-agent: OtherBot\nUser-agent: painted-wolf-code-search\nCrawl-delay: 1.5\n", 1500 * time.Millisecond},
+		"our group outranks the rest": {"User-agent: *\nCrawl-delay: 9\n\nUser-agent: Painted-Wolf-Code-Search\nDisallow: /w/\n", 0},
+		"more than the limit":         {"User-agent: *\nCrawl-delay: 86400\n", politeMaxCrawlDelay},
+	} {
+		if got := robotsCrawlDelay(tc.body); got != tc.want {
+			t.Errorf("%s: delay = %v, want %v", name, got, tc.want)
+		}
 	}
 	crawler := newTestCrawler()
 	crawler.interval = time.Millisecond
@@ -180,7 +191,7 @@ func TestProbeHonorsRobotsOnRedirectTarget(t *testing.T) {
 	t.Cleanup(source.Close)
 
 	probe := crawler.fetchPageProbe(context.Background(), source.URL+"/start")
-	if probe.live || !probe.robotsBlocked {
+	if probe.live || !probe.unasked {
 		t.Fatalf("probe = %+v want redirect target blocked by robots", probe)
 	}
 	if got := atomic.LoadInt64(&blockedHits); got != 0 {

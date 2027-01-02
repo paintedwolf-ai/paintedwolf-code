@@ -4,22 +4,41 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - wait
-    - watch_control
-requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
+    - command
+requires_facts: [paintedwolf.none_open, paintedwolf.open_handles, paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WATCH_HANDLE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
 message: Watch handle {{ paintedwolf.handle }} is unknown
-what: Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job.
+what: 'Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job.{% if paintedwolf.none_open %} No watch is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}'
 cause: The handle was never issued here, belongs to another owner, or has aged out after terminal settlement.
 why: Watch handles are scoped to the exact session or worker job that registered them.
-fix: Pass the watch handle returned by watch or a command job receipt in this scope, or register a new watch if needed.
+fix: '{% if paintedwolf.none_open %}There is nothing to wait for or stop; go on with the work. Subscribe again only if the work still needs it.{% else %}Use the handle that `subscribe` printed, or subscribe again if the work still needs it.{% endif %}'
 instead: Do not pass a command handle, PID, or worker name where a watch handle is required
 x-paintedwolf-scenarios:
   - id: default
     vars:
       handle: watch-99
       profile: coordinator
-      tool: watch_control
+      tool: command
+  - id: none_open
+    vars:
+      handle: watch-99
+      profile: coordinator
+      tool: command
+      none_open: true
+  - id: others_open
+    vars:
+      handle: watch-99
+      profile: coordinator
+      tool: command
+      none_open: false
+      open_handles: [watch-7]
+  - id: several_open
+    vars:
+      handle: watch-99
+      profile: coordinator
+      tool: command
+      none_open: false
+      open_handles: [watch-7, watch-8]

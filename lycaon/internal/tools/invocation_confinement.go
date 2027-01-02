@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -55,7 +56,10 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		SessionScratchRoot:   tctx.Host.SessionScratchDir,
 		SessionOutputRoot:    tctx.Host.SessionOutputDir,
 		OverlayWriteRoots:    overlayWriteRoots,
-		PathGrants:           append(slices.Clone(tctx.Files.PathGrants), tctx.Files.ApprovedFileAccess...),
+		PathGrants:           slices.Clone(tctx.Files.PathGrants),
+		ApprovedAccess:       slices.Clone(tctx.Files.ApprovedFileAccess),
+		PersonalPlaces:       tctx.Files.PersonalPlaces,
+		PathRules:            tctx.Files.PathRules,
 		PolicyWriteGrants:    tctx.Files.PolicyWriteGrants,
 		ControlPlanePermits:  tctx.Files.ControlPlanePermits,
 		OverlayReadPaths:     overlayReadPaths,
@@ -75,9 +79,24 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 type SessionListenGrant func(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16)
 type SessionLoopbackGrant func(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16)
 
-// SandboxScopeContext attaches session id and scope template tokens for path-scope checks.
+func branchFolders(tc ToolContext) sandbox.BranchFolders {
+	if strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" || len(tc.Source.Roots) <= 1 {
+		return nil
+	}
+	folders := make(sandbox.BranchFolders, len(tc.Source.Roots))
+	for _, root := range tc.Source.Roots {
+		if dir, err := projectroot.BranchDirForID(root.ID); err == nil {
+			folders[dir] = struct{}{}
+		}
+	}
+	return folders
+}
+
+// SandboxScopeContext attaches the actor, its scope template tokens and the
+// layout of a worker's branch for path-scope checks.
 func SandboxScopeContext(ctx context.Context, tc ToolContext) context.Context {
 	ctx = sandbox.WithActorScope(ctx, tc.Identity.SessionID, tc.ProfileID(), tc.Identity.WorkerJobID)
+	ctx = sandbox.WithBranchFolders(ctx, branchFolders(tc))
 	if len(tc.Turn.TurnWritePinGlobs) > 0 {
 		pin := sandbox.TurnWritePin{Globs: append([]string(nil), tc.Turn.TurnWritePinGlobs...)}
 		for _, root := range tc.Source.Roots {

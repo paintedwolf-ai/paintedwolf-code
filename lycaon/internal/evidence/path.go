@@ -22,6 +22,20 @@ type CitationRoots struct {
 	ActiveRootID string
 	// ProjectDir is used when Roots is empty.
 	ProjectDir string
+	// Areas are the session's own folders. A file in them has its @scratch or
+	// @output address as its key, also where a worker recorded its absolute path.
+	Areas projectroot.SessionAreas
+	// Checkout holds the folders of Roots as the session has them when it works in
+	// its own copy. Their IDs and labels are those of Roots.
+	Checkout []projectroot.RootRef
+}
+
+// Present are the roots under which the session's files are now.
+func (r CitationRoots) Present() CitationRoots {
+	if len(r.Checkout) > 0 {
+		r.Roots, r.ProjectDir = r.Checkout, ""
+	}
+	return r
 }
 
 // VisibleRootIDs returns the set of currently visible non-outside project root IDs.
@@ -44,6 +58,43 @@ func NormalizeLedgerPath(token string) string {
 		return ""
 	}
 	return strings.TrimPrefix(strings.ReplaceAll(token, `\`, "/"), "./")
+}
+
+func isWindowsDriveKey(key string) bool {
+	return len(key) >= 2 && key[1] == ':'
+}
+
+// FolderOfKey is the ledger key of the folder that holds key. The active root is
+// ".", another root or session folder its label. Above these there is none.
+func FolderOfKey(key string) string {
+	if key == "" || key == "." || key == "/" ||
+		(strings.HasPrefix(key, "@") && !strings.Contains(key, "/")) ||
+		(isWindowsDriveKey(key) && (len(key) == 2 || (len(key) == 3 && key[2] == '/'))) {
+		return ""
+	}
+	return path.Dir(key)
+}
+
+// KeyInFolder is the path inside folder of the file or folder that key names.
+func KeyInFolder(folder, key string) (string, bool) {
+	if folder == "." {
+		if key == "" || key == "." || strings.HasPrefix(key, "@") || strings.HasPrefix(key, "/") || isWindowsDriveKey(key) {
+			return "", false
+		}
+		return key, true
+	}
+	if folder == "" {
+		return "", false
+	}
+	prefix := folder
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	rel, ok := strings.CutPrefix(key, prefix)
+	if !ok || rel == "" {
+		return "", false
+	}
+	return rel, true
 }
 
 // NormalizeCitationPath maps a citation token to a repo-relative path using sandbox jail rules.
@@ -148,7 +199,9 @@ func LedgerPathKey(roots CitationRoots, token string, byPath map[string][]string
 	// keyed at another session folder: try each root's spelling at its own
 	// folder and at the current one.
 	for _, r := range roots.Roots {
-		id := ResolvePathIdentity(CitationRoots{Roots: roots.Roots, ActiveRootID: r.ID, ProjectDir: roots.ProjectDir}, token)
+		at := roots
+		at.ActiveRootID = r.ID
+		id := ResolvePathIdentity(at, token)
 		if id.RootID == "" {
 			continue
 		}
@@ -170,14 +223,21 @@ func ResolvePathKey(roots CitationRoots, token string, byPath map[string][]strin
 	return NormalizeResolvePath(roots, token)
 }
 
-// ResolveCitationFile finds an openable file across configured roots.
+// ResolveCitationFile finds an openable file across configured roots and the
+// session's own folders.
 func ResolveCitationFile(roots CitationRoots, token string) (absPath, displayPath string, ok bool) {
 	token = NormalizeLedgerPath(token)
 	if token == "" || sandbox.HasParentTraversal(token) {
 		return "", "", false
 	}
+	if area, rel, own := projectroot.SessionAddress(token); own {
+		abs := AreaPath(roots.Areas, token)
+		info, err := os.Stat(abs)
+		return abs, sessionFileAddress(area, rel), err == nil && info.Mode().IsRegular()
+	}
 	try := func(resolutionRootID string) (string, string, bool) {
-		ctx := CitationRoots{Roots: roots.Roots, ActiveRootID: resolutionRootID, ProjectDir: roots.ProjectDir}
+		ctx := roots
+		ctx.ActiveRootID = resolutionRootID
 		var abs string
 		var display string
 		if len(ctx.Roots) > 0 {
@@ -218,11 +278,19 @@ func ResolveCitationFile(roots CitationRoots, token string) (absPath, displayPat
 	return "", "", false
 }
 
-// IsOpenablePath reports file resolution and returns nil when no check is possible.
+// IsOpenablePath reports file resolution and returns nil when no check is possible,
+// as for a file in a session's own folders when roots do not name them.
 func IsOpenablePath(roots CitationRoots, pathQuery string) *bool {
 	pathQuery = strings.TrimSpace(pathQuery)
 	if pathQuery == "" {
 		return nil
+	}
+	if _, _, own := projectroot.SessionAddress(pathQuery); own {
+		if roots.Areas == (projectroot.SessionAreas{}) {
+			return nil
+		}
+		_, _, openable := ResolveCitationFile(roots, pathQuery)
+		return &openable
 	}
 	if len(roots.Roots) > 0 {
 		if _, _, ok := ResolveCitationFile(roots, pathQuery); ok {

@@ -16,11 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -65,7 +65,7 @@ func TestUnboundedUnresolvedEffectsAbove256(t *testing.T) {
 // TestStateWorkerEnabledMissingDependenciesAndRoundByJobError verifies:
 //  1. State with WorkerEnabled=true and missing dependencies returns typed
 //     ReadUnknownMissingDependencies for a coordinator parent, marks
-//     CountsForSession/ForSession WorkerReadUnknown=true, blocks investigate
+//     CountsForSession/ForSession WorkersUnread, blocks investigate
 //     and synthesis, and returns empty known for a worker child session.
 //  2. A real RoundByJob lookup error inside attachOlderWorkerJobs propagates as
 //     ReadUnknownReadFailed instead of silently degrading to an unbound job.
@@ -81,18 +81,18 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		t.Fatalf("WorkerCycleIdle with missing deps = (%v, %v), want (false, err)", idle, idleErr)
 	}
 
-	// CountsForSession and ForSession must surface WorkerReadUnknown and block synthesis/investigate.
+	// CountsForSession and ForSession must surface WorkersUnread and block synthesis/investigate.
 	counts := state.CountsForSession(t.Context(), coord)
 	full := state.ForSession(t.Context(), coord)
-	if !counts.WorkerReadUnknown || !full.WorkerReadUnknown {
-		t.Fatalf("expected WorkerReadUnknown=true on missing deps: counts=%+v full=%+v", counts, full)
+	if counts.WorkersUnread == nil || full.WorkersUnread == nil {
+		t.Fatalf("expected WorkersUnread on missing deps: counts=%+v full=%+v", counts, full)
 	}
-	if workeroutcomes.BatchReadyForSynthesis(full, nil, progress.Snapshot{}, false, true) {
-		t.Fatal("BatchReadyForSynthesis must be false when WorkerReadUnknown is true")
+	if workeroutcomes.BatchReadyForSynthesis(full, workeroutcomes.ParentReading{}, progress.Snapshot{}, false, true) {
+		t.Fatal("BatchReadyForSynthesis must be false while workers are unread")
 	}
 	sf := surface.ComputeSurfaceFacts(api.CoordinatorRunContext{}, coord, nil, full)
 	if !sf.InvestigateHardBlock {
-		t.Fatal("InvestigateHardBlock must be true when WorkerReadUnknown is true")
+		t.Fatal("InvestigateHardBlock must be true while workers are unread")
 	}
 
 	child := &api.Session{ID: "child-1", ParentSessionID: "coord-1", ProjectID: "proj-1", AgentType: "path-explorer"}
@@ -121,7 +121,6 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records: f.records,
 			RoundByJob: func(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
@@ -247,8 +246,8 @@ func TestWholeSetPriorityOverParkedSiblingAndNonTerminalExclusionGuard(t *testin
 func TestMixedBoardIdleNamedWorkerAndUnlinkedParkedJob(t *testing.T) {
 	workersSlice := api.BoardWorkersSlice{
 		"workers": []api.BoardWorker{
-			{Name: "idle-w", State: api.WorkerState(workerstate.Idle), LatestJobID: "job-idle"},
-			{Name: "active-w", State: api.WorkerState(workerstate.Working), LatestJobID: "job-linked-run"},
+			{Name: "idle-w", State: api.WorkerStateIdle, LatestJobID: "job-idle"},
+			{Name: "active-w", State: api.WorkerStateWorking, LatestJobID: "job-linked-run"},
 		},
 		"tasks": []api.WorkerTask{
 			{ID: "job-idle", Status: api.WorkerStatusComplete},
@@ -275,6 +274,9 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	_, err := f.db.ExecContext(t.Context(),
 		`UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, jobID)
 	testutil.FailErr(t, "set needs_decision payload", err)
+	_, err = f.db.ExecContext(t.Context(),
+		`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at, id) VALUES ('c-dec-obs', ?, '{"question":"Proceed?"}', '2026-05-01T10:00:00Z', 'dec-obs-1')`, jobID)
+	testutil.FailErr(t, "insert decision row", err)
 
 	// Before delivery: both RuntimeOccupied and WholeSetWait treat it as active.
 	rBefore := f.read(t)
@@ -300,31 +302,10 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	}
 }
 
-type noFallbackTaskReads struct {
-	*worker.TaskReads
-	globalPendingCalls  int
-	globalCompleteCalls int
-}
-
-func (q *noFallbackTaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	q.globalPendingCalls++
-	return nil, errors.New("unexpected global ListPendingOutcomes fallback")
-}
-
-func (q *noFallbackTaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	if slices.Contains(status, api.WorkerStatusComplete) {
-		q.globalCompleteCalls++
-		return nil, errors.New("unexpected global ListBySession(complete) fallback")
-	}
-	return q.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
-}
-
-// TestTaskReadsAutomaticBoundedGenerationReads proves that actual TaskReads
-// composition (without explicit BoundedLedger or Generations fields) resolves
-// bounded parent queries and parent generation fencing automatically across
-// ReadParent, ShouldNudge, ParentSessionRuntimeOccupied,
-// ParentSessionWorkerCycleIdle, and workeradmission.ObserveTaskDispatch.
-func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
+// TestReadersOfOneParentAgree: the reading, the idle and occupancy checks and
+// dispatch admission describe the same workers, and the generation moves with
+// them.
+func TestReadersOfOneParentAgree(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -348,57 +329,47 @@ func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 	j1 := f.enqueueAndAdmit(t, w, "job-ab-1", api.WorkerStatusRunning, writeScope, "wt/ab1", nil)
 	f.settleJob(t, w, 1, j1, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusPending, "chk-ab1", true)
 
-	guarded := &noFallbackTaskReads{TaskReads: f.tasks}
-
-	// 1. Ledger-only ReadParent resolves bounded queries AND parent generation.
 	r1, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               guarded,
+		Ledger:               f.tasks,
 	})
-	testutil.FailErr(t, "ReadParent ledger-only", err)
+	testutil.FailErr(t, "ReadParent", err)
 	if !r1.Known || r1.Generation == 0 || !slices.Equal(r1.PendingOverlayJobs, []string{j1}) {
-		t.Fatalf("ledger-only ReadParent = %+v, want known with gen>0 and overlay [%s]", r1, j1)
+		t.Fatalf("ReadParent = %+v, want known with gen>0 and overlay [%s]", r1, j1)
 	}
 
-	// Mutate parent (admit parked round 2) and verify generation advances via TaskReads.
+	// Mutate parent (admit parked round 2) and verify the generation advances.
 	f.enqueueAndAdmit(t, w, "job-ab-2", api.WorkerStatusWaiting, readScope, "", nil)
 	r2, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               guarded,
+		Ledger:               f.tasks,
 	})
 	testutil.FailErr(t, "ReadParent after mutation", err)
 	if r2.Generation <= r1.Generation {
-		t.Fatalf("expected generation to advance via TaskReads: before=%d after=%d", r1.Generation, r2.Generation)
+		t.Fatalf("expected generation to advance: before=%d after=%d", r1.Generation, r2.Generation)
 	}
 
-	// 2. State.ShouldNudge (without explicit BoundedLedger) uses bounded reads.
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: guarded})
-	if state.ShouldNudge(t.Context(), f.parentID, f.projectID, "") {
-		t.Fatal("ShouldNudge must be false while parked round 2 is outstanding")
-	}
-
-	// 3. ParentSessionRuntimeOccupied and ParentSessionWorkerCycleIdle use bounded reads.
-	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), guarded, f.projectID, f.parentID)
+	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.tasks, f.projectID, f.parentID)
 	testutil.FailErr(t, "ParentSessionRuntimeOccupied", err)
 	if !occ {
 		t.Fatal("expected RuntimeOccupied=true for parked round 2")
 	}
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(t.Context(), guarded, f.projectID, f.parentID, "")
+	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(t.Context(), f.tasks, f.projectID, f.parentID, "")
 	testutil.FailErr(t, "ParentSessionWorkerCycleIdle", err)
 	if idle {
 		t.Fatal("expected WorkerCycleIdle=false for parked round 2")
 	}
 
-	// 4. workeradmission.ObserveTaskDispatch uses bounded reads and sees 0 occupied slots + non-idle.
-	gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "task"}}
+	// A parked round takes no slot, and the workers are not idle.
+	gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "workers.insert"}}
 	sess := &api.Session{ID: f.parentID, ProjectID: f.projectID, WorkspacePath: f.workspaceDir, AgentType: "coordinator"}
 	err = workeradmission.ObserveTaskDispatch(
 		t.Context(),
-		workeradmission.WorkerCycleGuardDeps{Workers: guarded},
+		workeradmission.WorkerCycleGuardDeps{Workers: f.tasks},
 		sess,
 		workeradmission.TaskIdentity{AgentType: "path-explorer", Scope: readScope},
 		gc,
@@ -408,9 +379,46 @@ func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 		t.Fatalf("ObserveTaskDispatch = active:%d idle:%v, want active=0 (parked) idle=false",
 			gc.Workers.ActiveWorkerCount, gc.Workers.WorkersIdle)
 	}
+}
 
-	if guarded.globalPendingCalls != 0 || guarded.globalCompleteCalls != 0 {
-		t.Fatalf("SQLQueue fell back to global scans: pending=%d complete=%d",
-			guarded.globalPendingCalls, guarded.globalCompleteCalls)
+// A coordinator's reading in which one job could not be read is unknown; it
+// never reports a dependent as blocked by a producer that still runs.
+func TestAnUnreadJobMakesTheReadingUnknown(t *testing.T) {
+	f := newLifecycleFixture(t)
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	producer := f.createWorker(t, "producer", "c-producer", "path-explorer", "read", "")
+	producerJob := f.enqueueAndAdmit(t, producer, "job-producer", api.WorkerStatusRunning, readScope, "", nil)
+	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, dependent, "job-dependent", api.WorkerStatusPending, readScope, "", []string{producerJob})
+
+	for nth, fired := 1, true; fired; nth++ {
+		database := &testdbfixture.FailOnce{Handle: f.db}
+		req := workeroutcomes.ReadParentRequest{
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
+			Ledger: worker.NewSQLServices(database, 1).Tasks,
+			Facts:  workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+		}
+		var reading workeroutcomes.ParentReading
+		var err error
+		database.During("FROM worker_jobs", nth, func() { reading, err = workeroutcomes.ReadParent(t.Context(), req) })
+		if fired = database.Fired(); fired {
+			if unknown, ok := workeroutcomes.IsReadUnknown(err); !ok || unknown.Kind != workeroutcomes.ReadUnknownReadFailed || reading.Known {
+				t.Fatalf("read %d failed: reading=%+v err=%v", nth, reading, err)
+			}
+			continue
+		}
+		testutil.FailErr(t, "read with a working store", err)
+		held := 0
+		for _, w := range reading.Workers {
+			if w.Prerequisite.Held {
+				held++
+				if !w.Prerequisite.HasActiveProducer || w.Prerequisite.ActionableFailure {
+					t.Fatalf("dependent of a running producer: %+v", w.Prerequisite)
+				}
+			}
+		}
+		if held != 1 {
+			t.Fatalf("held workers = %d in %+v", held, reading.Workers)
+		}
 	}
 }

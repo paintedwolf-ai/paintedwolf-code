@@ -48,7 +48,7 @@ export const MANAGED_SECRETS_COPY = {
   copiedReference: "Copied",
   variableLabel: "Variable",
   variableHint:
-    "Bound unexported in command and verify programs as \"$NAME\". It carries no plaintext value.",
+    "Bound unexported in command programs as \"$NAME\". It carries no plaintext value.",
   copyVariable: "Copy variable",
   copiedVariable: "Copied",
   addVariable: "Shell variable",

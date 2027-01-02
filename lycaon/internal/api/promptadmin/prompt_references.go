@@ -208,7 +208,10 @@ func resolveReferencePath(p *project.Project, rootID, path, workspaceRootID stri
 
 // lookupReferenceArtifact validates reused artifacts before they become provider image blocks.
 func (s *References) lookupReferenceArtifact(ctx context.Context, sessionID, artifactID string) (string, error) {
-	root := sessiontree.RootID(ctx, s.SessionQueries, sessionID)
+	root, err := sessiontree.RootOf(ctx, s.SessionQueries, sessionID)
+	if err != nil {
+		return "", err
+	}
 	id, res := visual.ResolveRef(ctx, s.VisualStore, root, artifactID)
 	if !res.IsPresent() {
 		return "", fmt.Errorf("artifact %s: %s", artifactID, res.Note())

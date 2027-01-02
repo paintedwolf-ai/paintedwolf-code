@@ -46,6 +46,8 @@ func collectSchemaVocabularyTokens(node any, dst map[string]string) {
 func baseNonToolDescriptionTokens(t *testing.T, metas []tools.ToolMeta) map[string]string {
 	t.Helper()
 	notATool := map[string]string{
+		"providers_skipped":  "field name in results, not a tool",
+		"paced":              "value in results, not a tool",
 		"workflow_id":        "field name in args, not a tool",
 		"workflow_version":   "field name in args, not a tool",
 		"phase_id":           "field name in args, not a tool",
@@ -63,8 +65,6 @@ func baseNonToolDescriptionTokens(t *testing.T, metas []tools.ToolMeta) map[stri
 		"reason":             "input field on multiple tools",
 		"value":              "scaffold-var update field",
 		"path":               "scaffold-var update field",
-		"paths":              "summarize input field",
-		"content":            "summarize input field",
 		"response":           "feedback resolve field",
 		"comment":            "decision resolve field",
 		"choice":             "decision resolve field",

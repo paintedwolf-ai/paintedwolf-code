@@ -45,6 +45,13 @@ func ParseVariablePrefix(raw string) (name, rest string, ok bool) {
 	return candidate, after, true
 }
 
+// StartsWithExpansion reports whether a shell would replace the start of raw,
+// as in $name, $1, ${name:-x} or $(command).
+func StartsWithExpansion(raw string) bool {
+	rest, dollar := strings.CutPrefix(raw, "$")
+	return dollar && rest != "" && (strings.ContainsRune("{(@*#?-$!0123456789", rune(rest[0])) || isShellVarName(rest[:1]))
+}
+
 func isShellVarName(s string) bool {
 	if s == "" {
 		return false
@@ -61,6 +68,12 @@ func isShellVarName(s string) bool {
 		}
 	}
 	return true
+}
+
+// IsFolderAddress reports whether raw is written as @label/path or $name/path.
+func IsFolderAddress(raw string) bool {
+	_, _, variable := ParseVariablePrefix(raw)
+	return variable || strings.HasPrefix(raw, "@")
 }
 
 // ExpandVariableAddress translates a leading $name or $name/sub (or ${name})

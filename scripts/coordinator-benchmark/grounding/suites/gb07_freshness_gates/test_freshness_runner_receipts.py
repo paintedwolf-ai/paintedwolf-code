@@ -108,91 +108,20 @@ class FreshnessRunnerReceipts(unittest.TestCase):
         fault = next(row for row in run["slots"] if row["mode"] == "proof_layer")
         self.assertFalse(json.loads(Path(fault["artifact_path"]).read_text())["passed"])
 
-    def test_worker_dispatch_parks_owned_root_and_skips_known_session(self):
-        client = MagicMock()
-        client.wait_pending.side_effect = [
-            {"id": "offer", "tools": ["request_tools"]}, {"id": "progress", "tools": ["update_progress"]},
-            {"id": "task", "tools": ["task"]},
-        ]
-        older = {"pending": True, "session_id": "known", "id": "other"}
-        parked = {"pending": True, "session_id": "root", "id": "root-ready"}
-        child = {"pending": True, "session_id": "child", "id": "child-ready"}
-        client.request.side_effect = [older, parked, child, parked, older, child]
-        ignore = {"root", "known"}
-        with (
-            patch.object(sidecar_support.time, "monotonic", return_value=0.0),
-            patch.object(sidecar_support.time, "sleep"),
+    def test_phase_exit_needs_the_stored_decision_about_its_row(self):
+        left = {"status": "applied", "rows": [{"relation": "phase_exits", "outcome": "left", "other": "done"}]}
+        unmet = {"status": "refused", "refused": {"relation": "phase_exits", "code": "WORKFLOW_TRANSITION_NOT_ARMED", "data": {
+            "phase": "check", "failed_leaves": ["evidence_passed:verify"],
+        }}}
+        elsewhere = {"status": "refused", "refused": {**unmet["refused"], "code": "WORKFLOW_TRANSITION_INACTIVE"}}
+        for outcome, row, expected in (
+            ("completed", left, {"advanced": True}), ("rejected", left, {}),
+            ("rejected", unmet, {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]}),
+            ("rejected", elsewhere, {}),
         ):
-            owned, receipt = sidecar_support._dispatch_worker_and_get_child(
-                client, root_sid="root", agent_type="repo-researcher", scope_mode="read",
-                scope_paths=("gate.go",), goal="inspect fixture", ignore_sessions=ignore,
-            )
-            pending = sidecar_support._wait_for_session_pending(client, "child", "root")
-        self.assertEqual(owned, "child")
-        self.assertEqual(receipt, child)
-        self.assertEqual(pending, child)
-        self.assertEqual(ignore, {"root", "known", "child"})
-        actions = [tool for entry in client.respond.call_args_list for tool in entry.kwargs["tool_calls"]]
-        self.assertEqual([tool["name"] for tool in actions], ["request_tools", "update_progress", "task", "wait", "wait"])
-        self.assertEqual(actions[2]["args"]["scope"], {"mode": "read", "paths": ["gate.go"]})
-        self.assertEqual(actions[-1]["args"]["conditions"], [{"kind": "next_worker_done"}])
-
-    def test_persisted_gate_receipt_is_joined_to_its_session_and_operation(self):
-        database = self.root / "scope.db"
-        with closing(sqlite3.connect(database)) as db, db:
-            db.executescript("""
-                CREATE TABLE messages (
-                    id TEXT, session_id TEXT, role TEXT, ord INTEGER, tool_calls_json TEXT, tool_result_json TEXT,
-                    content TEXT, workflow_feedback_json TEXT
-                );
-                CREATE TABLE findings (id TEXT, session_id TEXT, agent TEXT, summary TEXT, ref TEXT, body TEXT);
-            """)
-            db.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-                ("start", "root", "assistant", 1, '[{"name":"workflow_advance","id":"root-call"}]', "", "", ""),
-                ("gate", "root", "tool", 2, "", json.dumps({
-                    "tool_call_id": "root-call", "outcome": "completed",
-                    "completion": {"operation": "workflow_advance", "state": "blocked"},
-                    "feedback": [{"code": "WORKFLOW_GATE_BLOCKED", "details": {
-                        "phase": "check", "failed_leaves": ["evidence_passed:verify"],
-                    }}],
-                }), '{"run":{"current_phase":"done"}}', '{"feedback":[{"code":"FORGED"}]}'),
-                ("later", "root", "tool", 3, "", json.dumps({
-                    "tool_call_id": "later", "tool": "workflow_advance", "outcome": "completed",
-                    "completion": {"operation": "workflow_advance", "state": "advanced",
-                                   "resource_kind": "workflow_run", "resource_id": "next"},
-                }), '{"error":"phase_gate_unmet"}', ""),
-                ("text", "root", "tool", 4, "", json.dumps({
-                    "tool_call_id": "text", "tool": "workflow_advance", "outcome": "completed",
-                }), '{"error":"phase_gate_unmet","failed_leaves":["evidence_passed:verify"]}', ""),
-                ("other-tool", "root", "tool", 3, "", '{"tool":"command","tool_call_id":"unrelated"}', "", ""),
-                ("foreign", "other", "tool", 1, "", '{"tool":"workflow_advance","outcome":"completed"}', '{}', ""),
-                ("malformed", "root", "tool", 4, "", "[", "", ""),
-            ])
-            db.execute("INSERT INTO findings VALUES ('owned','root','fixture','summary','read#1','body')")
-            db.execute("INSERT INTO findings VALUES ('foreign','other','fixture','summary','read#2','body')")
-        def advance(cid, run):
-            rows = sidecar_support._query_tool_results(database, "root", "workflow_advance", cid)
-            return sidecar_support._parse_workflow_advance_result(rows, run)
-
-        blocked = {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]}
-        for outcome, expected in (("completed", blocked), ("rejected", blocked), ("error", {}), ("unknown", {})):
-            with self.subTest(outcome=outcome):
-                with closing(sqlite3.connect(database)) as db, db:
-                    db.execute("UPDATE messages SET tool_result_json = json_set(tool_result_json, '$.outcome', ?) WHERE id='gate'",
-                               (outcome,))
-                self.assertEqual(advance("root-call", "current"), expected)
-        self.assertEqual(advance("later", "next"), {"advanced": True})
-        self.assertEqual(advance("later", "current"), {})
-        self.assertEqual(advance("text", "current"), {})
-        self.assertEqual(advance("missing", "current"), {})
-        self.assertEqual([entry["id"] for entry in sidecar_support._query_stored_findings(database, "root")], ["owned"])
-        with closing(sqlite3.connect(database)) as db, db:
-            db.executescript("""
-                ALTER TABLE messages RENAME COLUMN tool_result_json TO original_result;
-                ALTER TABLE messages ADD COLUMN tool_result_json BLOB;
-                UPDATE messages SET tool_result_json = original_result;
-            """)
-        self.assertEqual(advance("later", "next"), {})
+            with self.subTest(outcome=outcome, row=row):
+                self.assertEqual(sidecar_support._parse_phase_exit([{"outcome": outcome, "codes": [], "rows": [row]}]), expected)
+        self.assertEqual(sidecar_support._parse_phase_exit([]), {})
 
     def test_proof_layer_slot_receipt_decision_varies_with_completeness_traced_and_friction(self):
         cases = (

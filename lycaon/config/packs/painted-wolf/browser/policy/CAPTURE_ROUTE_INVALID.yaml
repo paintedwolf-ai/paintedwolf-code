@@ -3,17 +3,47 @@ id: CAPTURE_ROUTE_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.max, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.max, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "CAPTURE_ROUTE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
 message: A page request fixture is invalid
-what: '{{ tool }} received a request fixture it cannot install{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
+what: '{{ tool }} received a request fixture it cannot install{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'
 cause: A route needs a url that is a full URL or a path starting with /, at most one of body or body_path, a status from 100 to 599, and either a response or a fail reason, within the host's size and count bounds.
 why: Fixtures answer the page's requests in place of the network, so each must describe one answer the host can give exactly.
 fix: Correct the route named in the rejection details. A body_path must be a readable file inside the workspace. Split large fixtures into smaller bodies{% if paintedwolf.max %}; the bound here is {{ paintedwolf.max }}{% endif %}.
-instead: Branch on Code CAPTURE_ROUTE_INVALID; correct the fixture and retry the same call
+instead: Correct the fixture and retry the same call
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [bad_delay, bad_status, bodies_too_large, body_and_body_path, body_path_outside_workspace, body_path_unreadable, body_too_large, fail_with_response, missing_url, too_many_headers, too_many_routes, unknown_failure, url_not_absolute]
+  words:
+    bad_delay:
+      cause: delay_ms is outside the allowed range.
+    bad_status:
+      cause: status must be between 100 and 599.
+    bodies_too_large:
+      cause: the combined fixture bodies exceed the total size limit.
+    body_and_body_path:
+      cause: body and body_path cannot both be set on one route.
+    body_path_outside_workspace:
+      cause: body_path points outside the workspace.
+    body_path_unreadable:
+      cause: body_path could not be read.
+    body_too_large:
+      cause: a fixture body exceeds the per-route size limit.
+    fail_with_response:
+      cause: a route cannot set both fail and a response.
+    missing_url:
+      cause: url is missing.
+    too_many_headers:
+      cause: the route sets more headers than allowed.
+    too_many_routes:
+      cause: more routes were given than allowed.
+    unknown_failure:
+      cause: fail names an unsupported network failure reason.
+    url_not_absolute:
+      cause: url must be a full URL, a path starting with /, or *.
 x-paintedwolf-scenarios:
   - id: default
     vars:

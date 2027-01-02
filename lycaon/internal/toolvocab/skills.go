@@ -10,8 +10,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -79,7 +79,6 @@ func AgentSurfaces(agents []agentdef.Profile, profiles []sandbox.ToolProfile) ([
 var profileHasCapabilityAliases = map[string]bool{
 	"write_tools":      true,
 	"terminal_capture": true,
-	"jq_edit":          true,
 	"page_controls":    true,
 	"managed_secrets":  true,
 }
@@ -99,19 +98,13 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 	}
 	for _, name := range analysis.toolsIn {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
-			continue
-		}
-		add(name)
-	}
-	for _, name := range analysis.hyphenForms {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		add(name)
 	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range commandmode.MutatingMixedModeInvocationsIn(corpus) {
+		for _, name := range analysis.mutatingCommands {
 			add(name)
 		}
 	}
@@ -166,14 +159,15 @@ func (c *Catalog) profileReader(profileID string) (prompts.Reader, error) {
 	}
 	sort.Strings(visible)
 	if prof.CommandEffects == 0 && prof.ToolAllowed("command") {
-		prof.CommandEffects = toolcontract.AllCommandEffects()
+		prof.CommandEffects = toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{prof},
-		Schemas:   c.schemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:       []sandbox.ToolProfile{prof},
+		Schemas:        c.schemas,
+		RootCount:      1,
+		FolderDatabase: true,
+		HasGit:         true,
+		WebSearch:      true,
 	}, prompts.TurnProjection{ProfileID: prof.ID, Offered: visible, Declared: true})
 }
 
@@ -187,16 +181,6 @@ var (
 	readerSkillVarsCache       = scopedstore.New[map[string]any](256)
 	skillOfferedForReaderCache = scopedstore.New[bool](4096)
 )
-
-// guardSuggestion names the profile_has_ fact that gates name for readers: the
-// tool itself, or the dual-state tool behind a command form. Empty when no
-// single fact gates it.
-func guardSuggestion(c *Catalog, name string) string {
-	if c.KnownName(name) {
-		return name
-	}
-	return toolcontract.CommandFormToolOf(name)
-}
 
 // skillVocabularyProblems checks the template vocabulary a skill authors
 // against the catalog (INV-SK-07): every profile_has_<name> fact must name a
@@ -212,7 +196,11 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 			skill.Name, tool))
 	}
 	texts := []string{skill.Body}
-	for _, rel := range skill.MarkdownResources() {
+	refs, walkErr := skill.MarkdownResources()
+	if walkErr != nil {
+		problems = append(problems, walkErr.Error())
+	}
+	for _, rel := range refs {
 		body, err := skill.ReadResource(rel)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf(
@@ -243,6 +231,18 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 				"the disjunction can never be satisfied",
 			skill.Name, tool))
 	}
+	for _, name := range skill.AnyOfRelations() {
+		if !recordrelations.IsQueryTable(name) {
+			problems = append(problems, fmt.Sprintf(
+				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
+		}
+	}
+	for _, id := range skill.AnyOfOperations() {
+		if !recordrelations.ValidWriteOperation(id) {
+			problems = append(problems, fmt.Sprintf(
+				"skill %q lists %q in any_of_operations, which names no declared record change", skill.Name, id))
+		}
+	}
 	return problems
 }
 
@@ -256,7 +256,11 @@ func skillReachProblems(
 ) []string {
 	var problems []string
 	texts := []struct{ rel, body string }{{"", skill.Body}}
-	for _, rel := range skill.MarkdownResources() {
+	refs, walkErr := skill.MarkdownResources()
+	if walkErr != nil {
+		problems = append(problems, walkErr.Error())
+	}
+	for _, rel := range refs {
 		body, err := skill.ReadResource(rel)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf(
@@ -275,11 +279,11 @@ func skillReachProblems(
 			continue
 		}
 		for _, name := range UnreachableNames(c, rendered, held) {
-			if guard := guardSuggestion(c, name); guard != "" {
+			if c.KnownName(name) {
 				problems = append(problems, fmt.Sprintf(
 					"skill %q: %s tells its reader to call %q, but agent %q runs on profile %q, which does not hold it — "+
 						"grant the tool, drop the skill from that agent, or guard the mention with {%% if profile_has_%s %%}",
-					skill.Name, relLabel(text.rel), name, agent.AgentID, agent.ProfileID, guard))
+					skill.Name, relLabel(text.rel), name, agent.AgentID, agent.ProfileID, name))
 				continue
 			}
 			problems = append(problems, fmt.Sprintf(
@@ -449,8 +453,8 @@ var fallbackStockCatalog = sync.OnceValue(func() *Catalog {
 	return c
 })
 
-// SkillToolsOfferedForReader reports whether reader's offered tools and
-// projected schemas cover sk's rendered body, host_resources, and any_of_tools.
+// SkillToolsOfferedForReader reports whether reader has what sk declares it
+// needs and, for a stock skill, every tool that its rendered body names.
 func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 	return skillToolsOfferedForReaderWith(sk, reader, nil)
 }
@@ -458,6 +462,10 @@ func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 // A non-nil localCache keeps one validation pass's renders out of the
 // process-wide cache.
 func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, localCache map[string]skillRenderMemo) bool {
+	in := SkillAdmissionOf(sk)
+	if !meetsDeclaredNeeds(in, reader) {
+		return false
+	}
 	if sk.UserProvided {
 		return true
 	}
@@ -465,7 +473,6 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		return false
 	}
 	fp := reader.Fingerprint()
-	in := SkillAdmissionOf(sk)
 	var memoKey string
 	if fp != "" {
 		memoKey = fp + "\x00" + in.Key()
@@ -496,16 +503,6 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	if c == nil {
 		return true
 	}
-	// A host_resources skill needs a tool accepting the field; decide that
-	// before rendering, so an unoffered skill never renders for this reader.
-	if in.HostResources {
-		if hostResTools, _ := vars["runner_host_resources_tools"].([]string); len(hostResTools) == 0 {
-			if memoKey != "" {
-				skillOfferedForReaderCache.Store(memoKey, false)
-			}
-			return false
-		}
-	}
 	offered := reader.Held()
 	rendered, renderErr := renderSkillTextProjected(localCache, in.Body, vars)
 	if renderErr != nil {
@@ -516,6 +513,25 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		skillOfferedForReaderCache.Store(memoKey, res)
 	}
 	return res
+}
+
+// meetsDeclaredNeeds checks what a skill's metadata declares: a tool that can
+// ask for host resources, one of its tools, one of its tables, and one of its
+// record changes.
+func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
+	if in.HostResources && !reader.CanRequestHostResources() {
+		return false
+	}
+	if len(in.AnyOfTools) > 0 {
+		held := reader.Held()
+		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return toolcontract.HoldsTool(tool, held) }) {
+			return false
+		}
+	}
+	if len(in.AnyOfRelations) > 0 && !slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable) {
+		return false
+	}
+	return len(in.AnyOfOperations) == 0 || slices.ContainsFunc(in.AnyOfOperations, reader.CanChangeRecord)
 }
 
 func evalSkillRenderedReach(
@@ -551,20 +567,15 @@ func evalSkillRenderedReach(
 		}
 	}
 	for _, name := range analysis.toolsIn {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		if !slices.Contains(anyOf, name) {
 			return false
 		}
 	}
-	for _, name := range analysis.hyphenForms {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
-			continue
-		}
-		if !slices.Contains(anyOf, name) {
-			return false
-		}
+	if !reachable[toolcontract.ReachCommandMutation] && len(analysis.mutatingCommands) > 0 {
+		return false
 	}
 	if analysis.hasEmptyHandle && !slices.Contains(anyOf, "#") {
 		return false
@@ -580,13 +591,5 @@ func evalSkillRenderedReach(
 			}
 		}
 	}
-	if len(anyOf) == 0 {
-		return true
-	}
-	for _, tool := range anyOf {
-		if offered[tool] {
-			return true
-		}
-	}
-	return false
+	return true
 }

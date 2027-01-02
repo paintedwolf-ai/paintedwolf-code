@@ -19,7 +19,7 @@ import (
 
 type stateCell struct {
 	name      string
-	wantState workerstate.State
+	wantState api.WorkerState
 	wantWhy   workerstate.Reason
 	setup     func(*testing.T) (*fixture, string)
 }
@@ -27,7 +27,7 @@ type stateCell struct {
 func stateMatrixCells() []stateCell {
 	return []stateCell{
 		{
-			name: "planned", wantState: workerstate.Planned, wantWhy: workerstate.ReasonNone,
+			name: "planned", wantState: api.WorkerStatePlanned, wantWhy: workerstate.ReasonNone,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				w, err := f.records.CreateWorker(t.Context(), f.coord, op("create-planned"), workerrecords.WorkerSpec{
@@ -39,7 +39,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "waiting_prerequisite", wantState: workerstate.Waiting, wantWhy: workerstate.ReasonPrerequisite,
+			name: "waiting_prerequisite", wantState: api.WorkerStateWaiting, wantWhy: workerstate.ReasonPrerequisite,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.waitingJob(t, "job-1")
@@ -49,18 +49,18 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "working_active", wantState: workerstate.Working, wantWhy: workerstate.ReasonNone,
+			name: "working_active", wantState: api.WorkerStateWorking, wantWhy: workerstate.ReasonNone,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-0", "complete", "cp-0")
 				f.job(t, "job-1", api.WorkerStatusRunning, "")
-				_, err := f.records.StartRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundStart{JobID: "job-1", ExecutionTarget: "local", Instruction: "continue"})
+				_, err := f.records.AdmitRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "continue"})
 				testutil.FailErr(t, "start", err)
 				return f, "result-job-0"
 			},
 		},
 		{
-			name: "working_queued", wantState: workerstate.Working, wantWhy: workerstate.ReasonQueued,
+			name: "working_queued", wantState: api.WorkerStateWorking, wantWhy: workerstate.ReasonQueued,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.job(t, "job-1", api.WorkerStatusPending, "")
@@ -70,7 +70,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "working_parked", wantState: workerstate.Working, wantWhy: workerstate.ReasonParked,
+			name: "working_parked", wantState: api.WorkerStateWorking, wantWhy: workerstate.ReasonParked,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.job(t, "job-1", api.WorkerStatusWaiting, "")
@@ -80,7 +80,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "working_approval_wait", wantState: workerstate.Working, wantWhy: workerstate.ReasonApprovalWait,
+			name: "working_approval_wait", wantState: api.WorkerStateWorking, wantWhy: workerstate.ReasonApprovalWait,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.svc.Reader.ApprovalWait = func(_ context.Context, child string) (bool, error) { return child == "child", nil }
@@ -91,19 +91,19 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "asking", wantState: workerstate.Asking, wantWhy: workerstate.ReasonNone,
+			name: "asking", wantState: api.WorkerStateAsking, wantWhy: workerstate.ReasonNone,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-0", "complete", "cp-0")
 				f.job(t, "job-1", api.WorkerStatusHeld, "")
-				_, err := f.records.StartRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundStart{JobID: "job-1", ExecutionTarget: "local", Instruction: "continue"})
+				_, err := f.records.AdmitRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "continue"})
 				testutil.FailErr(t, "start", err)
 				f.dec["child"] = api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job-1", Question: "which encoding?"}
 				return f, "result-job-0"
 			},
 		},
 		{
-			name: "delivered_unaccounted_open_changes", wantState: workerstate.Delivered, wantWhy: workerstate.ReasonUnaccounted,
+			name: "delivered_unaccounted_open_changes", wantState: api.WorkerStateDelivered, wantWhy: workerstate.ReasonUnaccounted,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
@@ -111,7 +111,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "delivered_accounted_open_changes", wantState: workerstate.Delivered, wantWhy: workerstate.ReasonChangesOpen,
+			name: "delivered_accounted_open_changes", wantState: api.WorkerStateDelivered, wantWhy: workerstate.ReasonChangesOpen,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
@@ -121,7 +121,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "idle_no_changes", wantState: workerstate.Idle, wantWhy: workerstate.ReasonNone,
+			name: "idle_no_changes", wantState: api.WorkerStateIdle, wantWhy: workerstate.ReasonNone,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "")
@@ -131,7 +131,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "idle_shelved_changes", wantState: workerstate.Idle, wantWhy: workerstate.ReasonNone,
+			name: "idle_shelved_changes", wantState: api.WorkerStateIdle, wantWhy: workerstate.ReasonNone,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
@@ -141,7 +141,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "failed_with_changes", wantState: workerstate.Failed, wantWhy: workerstate.ReasonNoReport,
+			name: "failed_with_changes", wantState: api.WorkerStateFailed, wantWhy: workerstate.ReasonNoReport,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "", "cp-1")
@@ -149,7 +149,7 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "failed_without_changes", wantState: workerstate.Failed, wantWhy: workerstate.ReasonNoReport,
+			name: "failed_without_changes", wantState: api.WorkerStateFailed, wantWhy: workerstate.ReasonNoReport,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "", "")
@@ -157,24 +157,25 @@ func stateMatrixCells() []stateCell {
 			},
 		},
 		{
-			name: "recovering", wantState: workerstate.Recovering, wantWhy: workerstate.ReasonRecovery,
+			name: "recovering", wantState: api.WorkerStateRecovering, wantWhy: workerstate.ReasonRecovery,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
+				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+					return workerstate.RecoveryNeeded, nil
+				}
 				return f, "result-job-1"
 			},
 		},
 		{
-			name: "closed_session_unusable", wantState: workerstate.Closed, wantWhy: workerstate.ReasonSessionUnusable,
+			name: "closed_session_unusable", wantState: api.WorkerStateClosed, wantWhy: workerstate.ReasonSessionUnusable,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord)
 				testutil.FailErr(t, "observe roster before close", err)
 				f.observedRounds = aff.ObservedRounds
-				_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
-				testutil.FailErr(t, "clear child session", err)
+				f.deleteChat(t)
 				return f, "result-job-1"
 			},
 		},
@@ -200,7 +201,7 @@ func TestStateOperationAdmissionMatrix(t *testing.T) {
 			}
 
 			verifyAskingCell(t, cell, snap.View)
-			verifyChangeCells(t, cell, snap.View, handle)
+			verifyChangeCells(t, cell, snap, handle)
 			verifyStopCell(t, cell, snap.View)
 			verifyInstructCell(t, cell, snap.View)
 		})
@@ -224,15 +225,19 @@ func verifyAskingCell(t *testing.T, cell stateCell, view workerstate.View) {
 	assertRefusalMatchesView(t, err, view, workerstate.OpAnswer)
 }
 
-func verifyChangeCells(t *testing.T, cell stateCell, view workerstate.View, handle string) {
+func verifyChangeCells(t *testing.T, cell stateCell, snap workerops.Snapshot, handle string) {
 	t.Helper()
 	if handle == "" {
 		return
 	}
+	view := snap.View
+	fOps, hOps := cell.setup(t)
+	resultOps, err := fOps.svc.Reader.ResultOps(t.Context(), snap, hOps)
+	testutil.FailErr(t, "result ops", err)
 	for _, opKind := range []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject} {
 		f, h := cell.setup(t)
 		ref, unlock, err := f.svc.Result(t.Context(), f.coord, h, opKind)
-		if view.Admits(opKind) {
+		if slices.Contains(resultOps, opKind) {
 			testutil.FailErr(t, string(opKind)+" admitted", err)
 			unlock()
 			if ref.ResultID != h {
@@ -240,22 +245,32 @@ func verifyChangeCells(t *testing.T, cell stateCell, view workerstate.View, hand
 			}
 			continue
 		}
-		assertRefusalMatchesView(t, err, view, opKind)
+		assertResultRefusalMatches(t, err, view, resultOps, opKind)
 	}
 	f, h := cell.setup(t)
 	d, err := f.svc.Shelve(t.Context(), f.coord, op("shelve-matrix"), h, "defer landing")
-	if view.Admits(workerstate.OpShelve) {
+	if slices.Contains(resultOps, workerstate.OpShelve) {
 		testutil.FailErr(t, "shelve admitted", err)
 		if d.ChangeState != workerrecords.ChangeShelved {
 			t.Fatalf("shelve disposition = %+v", d)
 		}
 		return
 	}
-	if cell.name == "failed_without_changes" || cell.name == "idle_no_changes" {
-		assertRefusalMatchesView(t, err, view, workerstate.OpShelve)
-		return
+	assertResultRefusalMatches(t, err, view, resultOps, workerstate.OpShelve)
+}
+
+func assertResultRefusalMatches(t *testing.T, err error, view workerstate.View, wantOps []workerstate.Operation, wantOp workerstate.Operation) {
+	t.Helper()
+	var refusal *workerops.Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("err = %v, want *workerops.Refusal for %s in %+v", err, wantOp, view)
 	}
-	assertRefusalMatchesView(t, err, view, workerstate.OpShelve)
+	if refusal.Op != wantOp || refusal.View.State != view.State || refusal.View.Reason != view.Reason || !refusal.ResultScoped {
+		t.Fatalf("refusal = %+v, want op=%s view=%+v resultScoped=true", refusal, wantOp, view)
+	}
+	if !slices.Equal(refusal.ResultOps, wantOps) {
+		t.Fatalf("refusal result ops = %v, want %v", refusal.ResultOps, wantOps)
+	}
 }
 
 func verifyStopCell(t *testing.T, cell stateCell, view workerstate.View) {
@@ -263,15 +278,7 @@ func verifyStopCell(t *testing.T, cell stateCell, view workerstate.View) {
 	f, _ := cell.setup(t)
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	stop, err := f.svc.Stop(t.Context(), f.coord, op("stop-matrix"), w.Name, "stop test", func(_ context.Context, jobID string) error {
-		if round, ok, rerr := f.records.RoundByJob(t.Context(), jobID); rerr == nil && ok && round.SettledAt == "" {
-			_, serr := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-				SettledAt: db.NullString(now()), JobID: jobID,
-			})
-			return serr
-		}
-		return nil
-	})
+	stop, err := f.stop(t, "stop-matrix", w.ID, "stop test", func(jobID string) { f.settleStop(t, jobID) })
 	if view.Admits(workerstate.OpCancel) || view.Admits(workerstate.OpWithdraw) {
 		testutil.FailErr(t, "stop admitted", err)
 		if view.Admits(workerstate.OpWithdraw) != stop.Withdrawn {
@@ -293,7 +300,7 @@ func verifyInstructCell(t *testing.T, cell stateCell, view workerstate.View) {
 	if view.Admits(workerstate.OpInstruct) {
 		testutil.FailErr(t, "instruct admitted", err)
 		wantOutcome := api.WorkerInstructOutcomeStarted
-		if view.State == workerstate.Working {
+		if view.State == api.WorkerStateWorking {
 			wantOutcome = api.WorkerInstructOutcomeQueued
 		}
 		if receipt.Outcome != wantOutcome {
@@ -362,13 +369,9 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	roundsBefore, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds before replay", err)
 
-	startedReplay, err := f.instruct(t, "op-start-2", workerops.Instruction{
-		Worker: "surveyor", Instructions: "round two",
-	}, f.enqueue("job-3"))
+	startedReplay, err := f.again(t, "op-start-2")
 	testutil.FailErr(t, "replay start after settle", err)
-	queuedReplay, err := f.instruct(t, "op-queue-2", workerops.Instruction{
-		Worker: "surveyor", Instructions: "queued follow-up",
-	}, f.enqueue("job-4"))
+	queuedReplay, err := f.again(t, "op-queue-2")
 	testutil.FailErr(t, "replay queue after settle", err)
 
 	if startedReplay != started || queuedReplay != queued {
@@ -392,7 +395,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 	testutil.FailErr(t, "to write", err)
 	f.settle(t, "job-2", "", "cp-failed")
 
-	if v := f.state(t); v.State != workerstate.Failed || !v.Admits(workerstate.OpPromote) || !v.Admits(workerstate.OpReject) {
+	if v := f.state(t); v.State != api.WorkerStateFailed || !v.Admits(workerstate.OpPromote) || !v.Admits(workerstate.OpReject) {
 		t.Fatalf("failed write state = %+v", v)
 	}
 	_, err = f.instruct(t, "refuse-read", workerops.Instruction{

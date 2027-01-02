@@ -1,0 +1,22 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - path
+    - blocker
+    - repo_id
+    - worktree_id
+    - root_id
+  client:
+    - blocker
+    - repo_id
+    - worktree_id
+    - root_id
+title: Unsaved edits in this worktree
+message: >-
+  {{ path }} has edits in this worktree that are not saved to disk.
+suggested_action: Open the file in Files and save or discard the edits, then try again.
+scenarios:
+  - id: default
+    vars:
+      path: src/app.ts

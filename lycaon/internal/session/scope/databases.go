@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -67,6 +68,10 @@ func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, prof
 		profile = toolprofiles.DefaultToolProfileID
 	}
 	assignment, err := m.databaseAssignment(ctx, sess)
+	if errors.Is(err, errNoRound) {
+		// The instructions of a worker's next round are written before it runs.
+		return nil, workspace.ErrUnavailable
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -198,13 +203,15 @@ func checkoutFolder(path string) (os.FileInfo, error) {
 }
 
 type databaseViews struct {
-	workers  DatabaseWorkers
-	boundary *sandbox.Boundary
-	mu       sync.Mutex
-	views    map[string]databaseView
-	closed   bool
-	blocked  map[string]struct{} // chats whose database folder removal or name release is still open
-	unread   sync.Map            // chats whose saved database name has not been read since the engine started
+	committed atomic.Pointer[func(workspace.Commit)]
+	decisions workspace.Decisions
+	workers   DatabaseWorkers
+	boundary  *sandbox.Boundary
+	mu        sync.Mutex
+	views     map[string]databaseView
+	closed    bool
+	blocked   map[string]struct{} // chats whose database folder removal or name release is still open
+	unread    sync.Map            // chats whose saved database name has not been read since the engine started
 }
 
 type databaseClaims struct {
@@ -236,6 +243,10 @@ func (v *databaseViews) restore(ctx context.Context, r *project.SQLRegistry, pro
 	v.unread.Delete(name)
 	return nil
 }
+
+// OnDatabaseCommit sets the function told of each commit to a managed
+// database. It must not wait for a database.
+func (m *Service) OnDatabaseCommit(fn func(workspace.Commit)) { m.databaseViews.committed.Store(&fn) }
 
 type databaseView struct {
 	session   string
@@ -316,6 +327,11 @@ func (v *databaseViews) get(session, name, dir string, folders *scratch.Folders)
 		delete(v.views, name)
 	}
 	d := workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	d.OnCommit(func(commit workspace.Commit) {
+		if fn := v.committed.Load(); fn != nil {
+			(*fn)(commit)
+		}
+	})
 	v.views[name] = databaseView{session: session, directory: d}
 	return d
 }
@@ -350,4 +366,42 @@ func (v *databaseViews) pending() []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return slices.Sorted(maps.Keys(v.blocked))
+}
+
+// FinishDecided makes every session's databases finish the changes that are
+// decided before anything opens them. It must be called before BindDatabases.
+func (m *Service) FinishDecided(decisions workspace.Decisions) { m.databaseViews.decisions = decisions }
+
+// DecidedDatabases returns the databases of a session's chat, to put changes in
+// place that already have their approval.
+func (m *Service) DecidedDatabases(ctx context.Context, session string) (workspace.Placer, error) {
+	sess, err := m.store.Get(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	r, ok := m.projects.(*project.SQLRegistry)
+	if sess == nil || !ok || r == nil || m.databases == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	assignment, err := m.databaseAssignment(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	rootSession := assignment.session
+	name, err := m.databases.SessionName(ctx, rootSession)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := m.databases.DatabasePath(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
+		return nil, err
+	}
+	d := m.databaseViews.get(rootSession, name, dir, m.databases)
+	if d == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	return d, nil
 }

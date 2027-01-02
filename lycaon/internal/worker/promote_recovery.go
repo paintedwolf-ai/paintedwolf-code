@@ -47,13 +47,11 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	if !ok {
 		return false, nil
 	}
-	roots := s.taskRootRefs(ctx, task)
-	promote := PromoteRootsForTask(task, roots)
-	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
+	if err := s.recoverLanding(ctx, task, jobID); err != nil {
 		// The next attempt must learn the reason, not that a landing is under way.
 		cleanupCtx, cancel := promoteCleanupContext(ctx)
 		defer cancel()
-		return true, errors.Join(fmt.Errorf("recover interrupted promote: %w", err), s.Store.ExpireMergeApply(cleanupCtx, jobID, token))
+		return true, errors.Join(fmt.Errorf("%w: %w", checkpoint.ErrTransactionUnfinished, err), s.Store.ExpireMergeApply(cleanupCtx, jobID, token))
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	err = s.Store.ReleaseMergeApply(cleanupCtx, jobID, token)
@@ -62,6 +60,14 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 		return true, fmt.Errorf("recover interrupted promote status: %w", err)
 	}
 	return true, nil
+}
+
+// Only applying jobs enter recovery. Leave the claim to expire while a journal remains.
+func (s *MergeService) failedTransactionStart(ctx context.Context, claim *mergeApplyClaim, err error) error {
+	if errors.Is(err, checkpoint.ErrTransactionUnfinished) {
+		return err
+	}
+	return errors.Join(err, claim.release(ctx))
 }
 
 // errPromotionUnconfirmed reports a landing whose job row could not be read after its commit failed.
@@ -97,7 +103,7 @@ func failPromoteTransaction(ctx context.Context, tx *promoteTransaction, revertP
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	if err := tx.rollback(cleanupCtx); err != nil {
-		return errors.Join(cause, err)
+		return errors.Join(checkpoint.ErrTransactionUnfinished, err, cause)
 	}
 	return errors.Join(cause, revertPending())
 }
@@ -113,8 +119,15 @@ func closeCommittedPromoteTransaction(ctx context.Context, tx *promoteTransactio
 	}
 }
 
-// settleCommittedPromotes finishes the close a crash interrupted after
-// CommitPromotion. The job row is the commit fact: any other status keeps its journal.
+// endsPromoteRecord reports that nothing rolls a merge back any more: it landed,
+// or its change was given up with the files left as they were.
+func endsPromoteRecord(status api.WorkerMergeStatus) bool {
+	return status == api.WorkerMergeStatusMerged || status == api.WorkerMergeStatusRejected
+}
+
+// settleCommittedPromotes finishes the close a crash interrupted after a merge
+// landed or was given up. The job row is the commit fact: any other status keeps
+// its journal.
 func settleCommittedPromotes(ctx context.Context, jobs MergeQueue, dataDir string) {
 	dirs, err := project.HostDataDirs(dataDir)
 	if err != nil {
@@ -123,7 +136,7 @@ func settleCommittedPromotes(ctx context.Context, jobs MergeQueue, dataDir strin
 	}
 	for _, dir := range dirs {
 		// Most projects have never promoted; do not leave a lock file in each of them.
-		if _, err := os.Lstat(filepath.Join(dir, promoteTransactionsDirName)); err != nil {
+		if exists, err := promotionEntry(filepath.Join(dir, promoteTransactionsDirName), os.ModeDir); err != nil || !exists {
 			continue
 		}
 		lock, err := acquirePromoteFileLock(ctx, dir)
@@ -151,7 +164,7 @@ func settleCommittedPromotesIn(ctx context.Context, jobs MergeQueue, dir string)
 		switch {
 		case entry.IsDir() && strings.HasSuffix(name, promoteTransactionSuffix):
 			err = settleTransactionIfCommitted(jobs, dir, path)
-		case !entry.IsDir() && strings.HasSuffix(name, shippedPromoteJournal) && !strings.HasPrefix(name, "."):
+		case entry.Type().IsRegular() && strings.HasSuffix(name, shippedPromoteJournal) && !strings.HasPrefix(name, "."):
 			err = settleShippedJournalIfCommitted(jobs, dir, path)
 		}
 		if err != nil {
@@ -174,7 +187,7 @@ func settleTransactionIfCommitted(jobs MergeQueue, dir, path string) error {
 		return fmt.Errorf("promote transaction %q is not bound to its job", id)
 	}
 	task, ok := jobs.Get(jobID)
-	if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusMerged {
+	if !ok || task == nil || !endsPromoteRecord(task.MergeStatus) {
 		return nil
 	}
 	return checkpoint.RemoveTransactionRecord(path)
@@ -189,7 +202,7 @@ func settleShippedJournalIfCommitted(jobs MergeQueue, dir, path string) error {
 		return fmt.Errorf("promote transaction %q is not bound to its job", journal.JobID)
 	}
 	task, ok := jobs.Get(journal.JobID)
-	if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusMerged {
+	if !ok || task == nil || !endsPromoteRecord(task.MergeStatus) {
 		return nil
 	}
 	return removeShippedPromoteJournal(path)

@@ -151,23 +151,3 @@ func TestCommandArgvRequiredRejectObservation(t *testing.T) {
 		t.Fatalf("want COMMAND_ARGV_REQUIRED ToolReject, got %v", err)
 	}
 }
-
-func TestCommandArgvConflictRejectObservation(t *testing.T) {
-	t.Parallel()
-	exec := commandRejectExecutor(t)
-	_, err := exec.Invoke(context.Background(), "verify", map[string]any{
-		"command":  "go version",
-		"pipeline": []any{"echo hi"},
-	}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: t.TempDir(), IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{Agent: "implement"},
-	})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != policycode.CommandArgvConflict {
-		t.Fatalf("want COMMAND_ARGV_CONFLICT ToolReject, got %v", err)
-	}
-}

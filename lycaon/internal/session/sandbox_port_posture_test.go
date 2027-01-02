@@ -19,9 +19,9 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
-	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,6 +80,7 @@ func newPortBrokers(posture gate.Posture, prov LoopbackProvenanceResolver) portB
 	listenRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
 	loopbackRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionConnect)
 	net := &LocalNetworkCheckpointBroker{
+		Store:      brokerChats{},
 		Listen:     listenRT,
 		Loopback:   loopbackRT,
 		Authority:  gateStore,
@@ -178,7 +180,7 @@ func TestPortBrokersProvenanceNuances(t *testing.T) {
 		if retry.Authorized {
 			t.Fatalf("retry after a strict denial was authorized: %+v", retry)
 		}
-		if granted, _ := b.loopbackRT.SessionPorts("chat-strict"); granted {
+		if granted, _ := b.loopbackRT.SessionPortsForProject("chat-strict", ""); granted {
 			t.Fatal("a denied strict ask left a connect lease behind")
 		}
 	})
@@ -192,7 +194,7 @@ func TestListenRequestsNeverSupplyConnectAuthority(t *testing.T) {
 
 		b := newPortBrokers(gate.PostureBalanced, fixedProvenance{held: map[uint16]bool{6379: true}})
 		b.listenOn(t, "chat-any")
-		if granted, ports := b.loopbackRT.SessionPorts("chat-any"); granted {
+		if granted, ports := b.loopbackRT.SessionPortsForProject("chat-any", ""); granted {
 			t.Fatalf("listen on any port co-granted connect to %v", ports)
 		}
 		if res := b.connect(t, "chat-any", 6379); res.Authorized {
@@ -248,7 +250,7 @@ func TestAutomaticOwnedLoopbackNeverCreatesAStickyLease(t *testing.T) {
 	if !first.Authorized || !first.RequiresOwnedListener {
 		t.Fatalf("owned observation lost mediated condition: %+v", first)
 	}
-	if granted, ports := brokers.loopbackRT.SessionPorts("fixture-chat"); granted {
+	if granted, ports := brokers.loopbackRT.SessionPortsForProject("fixture-chat", ""); granted {
 		t.Fatalf("ownership observation cached connect ports %v", ports)
 	}
 	delete(owned, 8123)
@@ -486,22 +488,30 @@ func TestNudgeCoordinatorScanDoneWakesOnlyTheSessionThatRequestedTheScan(t *test
 	sameProject, err := store.Sessions.Create(context.Background(), api.CreateSessionRequest{ProjectID: "p1"}, "p1")
 	testutil.FailErr(t, "create same-project session", err)
 
-	mgr.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
-		Requested: func(_ context.Context, sessionID, scanID string) bool {
-			return sessionID == requester.ID && scanID == "scan-1"
-		},
+	finished := api.CodeScan{ID: "scan-1", CanonicalPath: "/tmp/project-a", Status: api.CodeScanStatusComplete, Trigger: api.ScanTriggerScanPack}
+	settledAt := timelayout.Format(time.Now().UTC())
+	_, err = store.DB().ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, trigger, created_at, reuse_key)
+		VALUES (?, ?, '["security"]', ?, ?, ?, 'scan-1')`, finished.ID, finished.CanonicalPath, finished.Status, finished.Trigger, settledAt)
+	testutil.FailErr(t, "seed the finished scan", err)
+	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES (?, ?, ?)`, requester.ID, finished.ID, settledAt)
+	testutil.FailErr(t, "bind the scan to the session that requested it", err)
+	tx, err := store.DB().BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin settlement", err)
+	testutil.FailErr(t, "record the owed scan", owedresults.OpenScanTx(t.Context(), tx, finished.ID, time.Now().UTC()))
+	testutil.FailErr(t, "commit settlement", tx.Commit())
+	mgr.Coordinator.Scans.OwedSessions = func(ctx context.Context, scanID string) ([]string, error) {
+		return owedresults.SessionsOwedScan(ctx, store.DB(), scanID)
 	}
+	mgr.Coordinator.Owed.Scan = func(context.Context, string) (*api.CodeScan, error) { return &finished, nil }
+
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	deadline := time.Now().UTC().Add(10 * time.Minute)
 	scanTriggers := []loopwake.WaitTrigger{loopwake.WaitTriggerTimer, loopwake.WaitTriggerScanDone}
 	loop.Waits.EnterSleep(context.Background(), requester.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	loop.Waits.EnterSleep(context.Background(), sameProject.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 
-	mgr.Coordinator.Scans.Finished(context.Background(), api.CodeScan{
-		ID:            "scan-1",
-		CanonicalPath: "/tmp/project-a",
-		Status:        api.CodeScanStatusComplete,
-	})
+	mgr.Coordinator.Scans.Finished(context.Background(), finished)
 
 	if loop.Waits.IsSleeping(requester.ID) {
 		t.Fatal("scan completion must wake the session that requested the scan")
@@ -571,11 +581,10 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 		if !errors.Is(err, provider) || failures != attempt {
 			t.Fatalf("explicit attempt %d: failures=%d error=%v", attempt, failures, err)
 		}
-		head, err := st.Turns.LatestTurnHeadState(t.Context(), sess.ID)
-		status := head.Status
+		last, err := st.Turns.LatestTurnHeadState(t.Context(), sess.ID)
 		testutil.FailErr(t, "read failed turn", err)
-		if status != store.TurnStatusFailed {
-			t.Fatalf("turn status=%s", status)
+		if last.Status != store.TurnStatusFailed {
+			t.Fatalf("turn status=%s", last.Status)
 		}
 		loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 		loop.Nudges.Nudge(t.Context(), sess.ID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
@@ -620,6 +629,7 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 
 	broker := &LocalNetworkCheckpointBroker{
+		Store:     testutil.StandaloneChats{},
 		Listen:    listenRT,
 		Loopback:  loopbackRT,
 		Authority: gateStore,
@@ -738,6 +748,7 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	// Auto-grant route (ApprovalsDisabled) installs one grant in the gate store,
 	// Saved approvals lists it once, and revoking removes both directions at the boundary.
 	autoBroker := &LocalNetworkCheckpointBroker{
+		Store:             testutil.StandaloneChats{},
 		Listen:            listenRT,
 		Loopback:          loopbackRT,
 		Authority:         gateStore,
@@ -767,4 +778,45 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 		t.Fatal("expected auto-grant revoke to return true")
 	}
 	assertBoundaryPorts(t, "auto-grant after revoke", "chat-auto", "proj-1", false, nil, false, nil)
+}
+
+type brokerChats struct {
+	worker *api.Session
+	err    error
+}
+
+func (c brokerChats) Get(_ context.Context, id string) (*api.Session, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	if c.worker != nil && c.worker.ID == id {
+		return c.worker, nil
+	}
+	return &api.Session{ID: id}, nil
+}
+
+func TestListenGrantNeedsTheWorkersStoredChat(t *testing.T) {
+	b := newPortBrokers(gate.PostureLight, fixedProvenance{})
+	ask := tools.LocalListenAsk{SessionID: "nested", ParentSessionID: "worker", ProjectDir: "/tmp/proj", Ports: []uint16{8123}}
+	unread := errors.New("session unreadable")
+	b.network.Store = brokerChats{err: unread}
+	if result, err := b.listen.Await(t.Context(), ask); !errors.Is(err, unread) || result.Authorized || result.Raised {
+		t.Fatalf("unidentified chat: %+v, %v", result, err)
+	}
+	for _, id := range []string{"nested", "worker", "chat"} {
+		if ok, _ := b.listenRT.SessionPortsForProject(id, ""); ok {
+			t.Fatalf("grant recorded under %q while the chat was unknown", id)
+		}
+	}
+	b.network.Store = brokerChats{worker: &api.Session{ID: "nested", ParentSessionID: "worker", RootSessionID: "chat"}}
+	result, err := b.listen.Await(t.Context(), ask)
+	testutil.FailErr(t, "listen in the known chat", err)
+	if !result.Authorized || result.Raised {
+		t.Fatalf("known chat: %+v", result)
+	}
+	for _, id := range []string{"nested", "worker", "chat"} {
+		if ok, _ := b.listenRT.SessionPortsForProject(id, ""); ok != (id == "chat") {
+			t.Fatalf("grant under %q: %v", id, ok)
+		}
+	}
 }

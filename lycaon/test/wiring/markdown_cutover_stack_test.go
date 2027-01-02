@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ type stackScriptLLM struct {
 	next  int
 	tail  func(call int) stackStep
 	calls int
+	last  modelcall.CompletionRequest
 }
 
 func (m *stackScriptLLM) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -39,6 +41,7 @@ func (m *stackScriptLLM) Complete(_ context.Context, req modelcall.CompletionReq
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++
+	m.last = req
 	step := stackStep{text: "Finished."}
 	switch {
 	case m.next < len(m.steps):
@@ -73,9 +76,7 @@ func commandStep(text, command string) stackStep {
 }
 
 func waitStep(text string) stackStep {
-	return stackStep{text: text, tool: "wait", args: map[string]any{
-		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-	}}
+	return stackStep{text: text, tool: "command", args: WaitForWorkers()}
 }
 
 // runStack drives one prompt on the wiring stack against a directory holding notes.txt.
@@ -99,10 +100,11 @@ func stackMessages(t *testing.T, h *Harness, sessionID string) []wire.Message {
 	return msgs
 }
 
-func toolResults(msgs []wire.Message, tool string, outcome wire.ToolResultOutcome) []wire.Message {
+// callResults are the results of the named calls that ended with this outcome.
+func callResults(msgs []wire.Message, outcome wire.ToolResultOutcome, calls ...string) []wire.Message {
 	var out []wire.Message
 	for _, msg := range msgs {
-		if msg.ToolResult != nil && msg.ToolResult.Tool == tool && msg.ToolResult.Outcome == outcome {
+		if msg.ToolResult != nil && slices.Contains(calls, msg.ToolResult.ToolCallID) && msg.ToolResult.Outcome == outcome {
 			out = append(out, msg)
 		}
 	}
@@ -134,7 +136,7 @@ func codeCount(msgs []wire.Message, code string) int {
 // AC-MID-07, AC-MID-08, AC-MID-09, MC-INV-09: the wait path through the real batch,
 // the stock OAR policy and the real doom-loop guard, on one run.
 func TestWaitPathOnTheRealStack(t *testing.T) {
-	const pendingText = "Uncited progress."
+	const pendingText = "Progress [notes.txt:900]."
 	t.Run("AC-MID-08 a note in the same response lets the wait run", func(t *testing.T) {
 		h, sess, _, err := runStack(t, &stackScriptLLM{steps: []stackStep{
 			commandStep("", "cat -n notes.txt"),
@@ -144,10 +146,10 @@ func TestWaitPathOnTheRealStack(t *testing.T) {
 		testutil.FailErr(t, "prompt", err)
 		msgs := stackMessages(t, h, sess.ID)
 		notes := agentNotes(msgs)
-		if len(notes) != 1 || codeCount(msgs, "WAIT_HIDDEN_TEXT") != 0 || len(toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)) != 0 {
+		if len(notes) != 1 || codeCount(msgs, "WAIT_HIDDEN_TEXT") != 0 || len(callResults(msgs, wire.ToolResultOutcomeRejected, "call-2")) != 0 {
 			t.Fatalf("notes = %d, refused waits = %d", len(notes), codeCount(msgs, "WAIT_HIDDEN_TEXT"))
 		}
-		waits := toolResults(msgs, "wait", wire.ToolResultOutcomeCompleted)
+		waits := callResults(msgs, wire.ToolResultOutcomeCompleted, "call-2")
 		if len(waits) != 1 || notes[0].Ord >= waits[0].Ord {
 			t.Fatalf("the note must commit before the wait result: waits = %+v, note ord = %d", waits, notes[0].Ord)
 		}
@@ -161,15 +163,15 @@ func TestWaitPathOnTheRealStack(t *testing.T) {
 		}}, "inspect")
 		testutil.FailErr(t, "prompt", err)
 		msgs := stackMessages(t, h, sess.ID)
-		refused := toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)
+		refused := callResults(msgs, wire.ToolResultOutcomeRejected, "call-2", "call-3")
 		if len(refused) != 1 || !strings.Contains(refused[0].Content, "Code: WAIT_HIDDEN_TEXT") {
 			t.Fatalf("refused waits = %+v", refused)
 		}
-		if got := toolResults(msgs, "wait", wire.ToolResultOutcomeCompleted); len(got) != 1 {
+		if got := callResults(msgs, wire.ToolResultOutcomeCompleted, "call-2", "call-3"); len(got) != 1 {
 			t.Fatalf("the identical wait within the repair bound did not run: completed = %d, refusals = %+v", len(got), refused)
 		}
 		for _, note := range agentNotes(msgs) {
-			if strings.Contains(note.Content, pendingText) {
+			if strings.Contains(note.Content, "Progress") {
 				t.Fatalf("withheld text reached the user: %q", note.Content)
 			}
 		}
@@ -264,7 +266,7 @@ func TestNoteAndToolResultSurviveAnInterruptedTurnOnce(t *testing.T) {
 		t.Fatalf("notes = %+v", notes)
 	}
 	// The program's receipt and its effect each happen once.
-	ran := toolResults(msgs, "command", wire.ToolResultOutcomeCompleted)
+	ran := callResults(msgs, wire.ToolResultOutcomeCompleted, "call-1")
 	if len(ran) != 1 {
 		t.Fatalf("command results = %+v", ran)
 	}
@@ -276,6 +278,28 @@ func TestNoteAndToolResultSurviveAnInterruptedTurnOnce(t *testing.T) {
 	}
 	if codeCount(msgs, "WAIT_HIDDEN_TEXT") != 0 {
 		t.Fatal("published text left debt")
+	}
+}
+
+// A turn that stops between a reply and its first call leaves a reply that the user
+// never got. The next request does not carry it as if they had.
+func TestAnUndecidedReplyIsNotCarriedIntoTheNextTurn(t *testing.T) {
+	script := &stackScriptLLM{steps: []stackStep{{text: "Hello."}, {text: "Hello again."}}}
+	h, sess, _, err := runStack(t, script, "hi")
+	testutil.FailErr(t, "first prompt", err)
+	testutil.FailErr(t, "leave a live draft", h.Sessions.Manager.Runner.Transcript.Append(t.Context(), sess.ID, wire.Message{
+		ID: "left-live", Role: wire.MessageRoleAssistant, Content: "Running the full suite.", DraftStatus: wire.DraftStatusLive,
+		Visibility: wire.MessageVisibilityInternal, ToolCalls: []wire.ToolCall{{ID: "never-ran", Name: "command"}},
+	}))
+	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "and now?")
+	testutil.FailErr(t, "next prompt", err)
+	if script.calls != 2 {
+		t.Fatalf("model calls = %d", script.calls)
+	}
+	for _, msg := range script.last.Messages {
+		if strings.Contains(msg.Content, "Running the full suite.") {
+			t.Fatalf("the request carries a reply the user never got: %+v", msg)
+		}
 	}
 }
 

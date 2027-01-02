@@ -133,7 +133,7 @@ func TestTutorialPackConformanceDetectsYAMLRuleMutation(t *testing.T) {
 	rulePath := filepath.Join(tmpPack, "policy", "TRIAGE_LITE_WRITE_FORBIDDEN.yaml")
 	raw, err := os.ReadFile(rulePath)
 	contractcheck.FailErr(t, "read tutorial rule", err)
-	orig := `when: paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"`
+	orig := `when: paintedwolf.operation == "write" && paintedwolf.session_posture == "spec"`
 	mutated := strings.Replace(string(raw), orig, `when: 'false'`, 1)
 	if mutated == string(raw) {
 		t.Fatal("expected tutorial rule to contain original when predicate")
@@ -205,7 +205,7 @@ func TestTutorialPackRuleCopyRenders(t *testing.T) {
 		t.Fatal("tutorial rule ships no scenarios — the tutorial teaches writing them")
 	}
 	for _, sc := range entry.Scenarios {
-		_, err := formatter.Format("TRIAGE_LITE_WRITE_FORBIDDEN", guidance.ScenarioVars(entry, sc))
+		_, err := formatter.Format(t.Context(), "TRIAGE_LITE_WRITE_FORBIDDEN", guidance.ScenarioVars(entry, sc))
 		contractcheck.FailErr(t, "format reject", err)
 	}
 }

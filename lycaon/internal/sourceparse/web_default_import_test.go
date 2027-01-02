@@ -24,7 +24,7 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					"consumer" + g.ext: "import React from './mod';\nexport function run() { return React(); }\n",
 				}
 				c := managed(t, w)
-				gotImport := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
+				gotImport := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
 				wantImport := fmt.Sprintf("mod|React|mod%s|resolved\n", g.ext)
 				if gotImport != wantImport {
 					t.Errorf("imports = %q, want %q", gotImport, wantImport)
@@ -41,20 +41,30 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					"consumer" + g.ext: "import Widget from './mod';\nexport function run() { return Widget.make(); }\n",
 				}
 				c := managed(t, w)
-				gotImport := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
+				gotImport := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
 				wantImport := fmt.Sprintf("mod|Widget|mod%s|resolved\n", g.ext)
 				if gotImport != wantImport {
 					t.Errorf("imports = %q, want %q", gotImport, wantImport)
 				}
 			})
 
+			t.Run("default_arrow", func(t *testing.T) {
+				c := managed(t, workspace{
+					"mod" + g.ext:      "export default () => 1;\n",
+					"consumer" + g.ext: "import React from './mod';\nexport function run() { return React(); }\n",
+				})
+				if got := anyStatus(t, c, "SELECT callee FROM calls WHERE path='consumer"+g.ext+"'"); got != "mod.default\n" {
+					t.Errorf("default arrow target = %q", got)
+				}
+			})
+
 			t.Run("default_alone_unprovable_export", func(t *testing.T) {
 				w := workspace{
-					"mod" + g.ext:      "export default () => 1;\n",
+					"mod" + g.ext:      "export default choose ? one : two;\n",
 					"consumer" + g.ext: "import React from './mod';\nexport function run() { return React(); }\n",
 				}
 				c := managed(t, w)
-				gotImport := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
+				gotImport := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
 				wantImport := fmt.Sprintf("mod|React|mod%s|resolved\n", g.ext)
 				if gotImport != wantImport {
 					t.Errorf("imports = %q, want %q", gotImport, wantImport)
@@ -72,7 +82,7 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					"consumer" + g.ext: "import React from 'react';\nexport function run() { return React(); }\n",
 				}
 				c := managed(t, w)
-				gotImport := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
+				gotImport := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='consumer"+g.ext+"'")
 				if want := "react|React||unresolved\n"; gotImport != want {
 					t.Errorf("imports = %q, want %q", gotImport, want)
 				}
@@ -87,7 +97,7 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					"consumer" + g.ext: "import React, { useState } from './mod';\nexport function run() { return React() + useState(); }\n",
 				}
 				c := managed(t, w)
-				gotImports := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), resolution FROM imports WHERE path='consumer"+g.ext+"' ORDER BY alias")
+				gotImports := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), resolution FROM imports WHERE path='consumer"+g.ext+"' ORDER BY local_name")
 				if want := "mod|React|resolved\nmod|useState|resolved\n"; gotImports != want {
 					t.Errorf("imports = %q, want %q", gotImports, want)
 				}
@@ -103,7 +113,7 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					"consumer" + g.ext: "import React, * as ns from './mod';\nexport function run() { return React() + ns.helper(); }\n",
 				}
 				c := managed(t, w)
-				gotImports := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), resolution FROM imports WHERE path='consumer"+g.ext+"' ORDER BY alias")
+				gotImports := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), resolution FROM imports WHERE path='consumer"+g.ext+"' ORDER BY local_name")
 				if want := "mod|React|resolved\nmod|ns|resolved\n"; gotImports != want {
 					t.Errorf("imports = %q, want %q", gotImports, want)
 				}

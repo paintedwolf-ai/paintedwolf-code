@@ -20,12 +20,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (topKeys map[string]bool, nestedKeys map[string]map[string]bool) {
@@ -62,6 +64,18 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 			case "command_programs":
 				for _, program := range toolcontract.DeclaredCommandPrograms() {
 					sub[program] = true
+				}
+			case "database_tables":
+				for _, table := range recordrelations.QueryTables() {
+					sub[table.Name] = true
+				}
+			case "record_operations":
+				for _, name := range prompts.RecordOperationFacts() {
+					sub[name] = true
+				}
+			case "delivery_columns":
+				for column := range vocab.DeliveryForms {
+					sub[column] = true
 				}
 			}
 			nestedKeys[fam.Prefix] = sub
@@ -141,7 +155,9 @@ func TestReaderFactsKeysMatchDeclaredCatalogAcrossStateSet(t *testing.T) {
 	postures, err := sessionprofiles.LoadPostureRegistry()
 	testutil.FailErr(t, "load postures", err)
 
-	for _, posture := range postures.List() {
+	for _, id := range api.AllSessionPostureValues() {
+		posture, err := postures.Get(id)
+		testutil.FailErr(t, "read posture", err)
 		profiles := slices.Clone(shipped)
 		for i := range profiles {
 			profiles[i].CommandEffects &= posture.CommandEffects
@@ -560,7 +576,7 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 		},
 		{
 			name: "literal string finish note",
-			src:  `{% set finish_note = "complete_leg" %}{{ finish_note }}`,
+			src:  `{% set finish_note = "update_progress" %}{{ finish_note }}`,
 		},
 	}
 	for _, tc := range allowed {
@@ -624,67 +640,6 @@ func TestReaderFactToolDependenciesCaptureActualContributors(t *testing.T) {
 		testutil.FailErr(t, "new reader", err)
 		return reader
 	}
-
-	t.Run("survey_repo with denied repo-map policy identity attributes only survey_repo", func(t *testing.T) {
-		// repo-map's policy identity in toolcontract/command_reach.go is its
-		// linked tool "survey_repo"; denying it excludes the command form while
-		// preserving direct survey_repo tool availability when offered.
-		reader := makeReader(t, []string{"command", "survey_repo"}, []string{"survey_repo"})
-		if reader.CanReachProgram("repo-map") {
-			t.Fatal("expected repo-map to be unreachable when survey_repo policy identity is denied")
-		}
-		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); !got {
-			t.Fatal("profile_has_survey_repo = false, want true")
-		}
-		got := reader.FactToolDependencies()["profile_has_survey_repo"]
-		want := []string{"survey_repo"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("profile_has_survey_repo contributors = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("command without survey_repo excludes gated repo-map form", func(t *testing.T) {
-		reader := makeReader(t, []string{"command"}, nil)
-		if reader.CanReachProgram("repo-map") {
-			t.Fatal("expected repo-map to be unreachable without its gating survey_repo tool")
-		}
-		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); got {
-			t.Fatal("profile_has_survey_repo = true, want false")
-		}
-		if deps := reader.FactToolDependencies()["profile_has_survey_repo"]; len(deps) != 0 {
-			t.Fatalf("profile_has_survey_repo contributors = %v, want empty", deps)
-		}
-	})
-
-	t.Run("survey_repo with reachable repo-map attributes both contributors", func(t *testing.T) {
-		reader := makeReader(t, []string{"command", "survey_repo"}, nil)
-		if !reader.CanReachProgram("repo-map") {
-			t.Fatal("expected repo-map to be reachable when command and survey_repo are offered")
-		}
-		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); !got {
-			t.Fatal("profile_has_survey_repo = false, want true")
-		}
-		got := reader.FactToolDependencies()["profile_has_survey_repo"]
-		want := []string{"command", "survey_repo"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("profile_has_survey_repo contributors = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("summarize with unreachable command program attributes only summarize", func(t *testing.T) {
-		reader := makeReader(t, []string{"command", "summarize"}, []string{"summarize"})
-		if reader.CanReachProgram("summarize") {
-			t.Fatal("expected summarize command program to be unreachable when denied")
-		}
-		if got, _ := reader.Facts()["profile_has_summarize"].(bool); !got {
-			t.Fatal("profile_has_summarize = false, want true")
-		}
-		got := reader.FactToolDependencies()["profile_has_summarize"]
-		want := []string{"summarize"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("profile_has_summarize contributors = %v, want %v", got, want)
-		}
-	})
 
 	t.Run("page controls attribute actual page family members and exclude launcher page_open", func(t *testing.T) {
 		withFamily := makeReader(t, []string{"page_open", "page_snapshot", "page_custom_nonfamily"}, nil)

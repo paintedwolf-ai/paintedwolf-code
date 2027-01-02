@@ -715,8 +715,8 @@ cases:
     want: silent
   - id: native-shell-lookalike
     posture: balanced
-    tool: edit
-    args: {path: docs/example.zshrc, old_string: before, new_string: after}
+    tool: write
+    args: {path: docs/example.zshrc, content: fixture}
     target_files: [docs/example.zshrc]
     want: silent
   - id: native-service-lookalike
@@ -742,10 +742,10 @@ cases:
     args: {path: ~/.ssh/authorized_keys, content: fixture}
     target_files: [~/.ssh/authorized_keys]
     want: structured-action-outcomes/native-ssh-access-file
-  - id: native-shell-startup-edit
+  - id: native-shell-startup-write
     posture: balanced
-    tool: edit
-    args: {path: ~/.zshrc, old_string: before, new_string: after}
+    tool: write
+    args: {path: ~/.zshrc, content: fixture}
     target_files: [~/.zshrc]
     want: structured-action-outcomes/native-shell-startup-file
   - id: native-service-definition-write
@@ -754,10 +754,10 @@ cases:
     args: {path: ~/.config/systemd/user/fixture.service, content: fixture}
     target_files: [~/.config/systemd/user/fixture.service]
     want: structured-action-outcomes/native-service-definition
-  - id: native-security-config-edit
+  - id: native-security-config-write
     posture: balanced
-    tool: edit
-    args: {path: /etc/ssh/sshd_config, old_string: before, new_string: after}
+    tool: write
+    args: {path: /etc/ssh/sshd_config, content: fixture}
     target_files: [/etc/ssh/sshd_config]
     want: structured-action-outcomes/native-security-config
   - id: exfil-sink-webhook-post

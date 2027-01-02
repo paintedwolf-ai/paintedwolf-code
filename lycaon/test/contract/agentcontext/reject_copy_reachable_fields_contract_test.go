@@ -66,11 +66,9 @@ func TestCommandSurfaceRejectRoutesStayInsideTheirSelector(t *testing.T) {
 	formatter := guidance.NewStaticRejectFormatter(cfg)
 
 	surfaceErrors := map[string]error{
-		"unquoted pipe":     commandsurface.ErrSequenceUnsupported,
-		"missing argv":      commandsurface.ErrArgvRequired,
-		"argv conflict":     commandsurface.ErrArgvConflict,
-		"cd as a program":   commandsurface.ErrDirectoryChangeCommand,
-		"stdin on sequence": commandsurface.ErrStdinWithSequence,
+		"unquoted pipe":   commandsurface.ErrSequenceUnsupported,
+		"missing argv":    commandsurface.ErrArgvRequired,
+		"cd as a program": commandsurface.ErrDirectoryChangeCommand,
 	}
 
 	toolNames := make([]string, 0, len(idx.byTool))
@@ -106,7 +104,7 @@ func TestCommandSurfaceRejectRoutesStayInsideTheirSelector(t *testing.T) {
 				data = map[string]any{}
 			}
 			data["tool"] = tool
-			if _, err := formatter.Format(rej.Code.String(), data); err != nil {
+			if _, err := formatter.Format(t.Context(), rej.Code.String(), data); err != nil {
 				violations = append(violations, fmt.Sprintf(
 					"%s routes %q to %s, which does not render: %v", label, tool, rej.Code, err))
 			}

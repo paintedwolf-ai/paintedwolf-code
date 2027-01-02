@@ -91,18 +91,7 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 		GitObjects:    append([]string(nil), gitObjects...),
 		CreatedAt:     time.Now().UTC(),
 	}
-	if err := c.AcquireClaim(claim); err != nil {
-		return err
-	}
-	cpPath := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", checkpointID)
-	return c.UpsertInventoryEntry(InventoryEntry{
-		ID:           checkpointInventoryID(checkpointID),
-		Bucket:       BucketRetainedWorkerResults,
-		WorkerID:     workerID,
-		CheckpointID: checkpointID,
-		Path:         cpPath,
-		PinnedBy:     []string{claim.ClaimID},
-	})
+	return c.AcquireClaim(claim)
 }
 
 // AcquireClaim persists a durable retention claim.
@@ -113,8 +102,8 @@ func (c *Coordinator) AcquireClaim(claim RetentionClaim) error {
 func acquireClaim(c *Coordinator, claim RetentionClaim) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if strings.TrimSpace(claim.ClaimID) == "" || claim.Kind == "" {
-		return fmt.Errorf("%w: claim_id and kind are required", ErrCorruptRecoveryMetadata)
+	if err := claim.validate(claim.ClaimID); err != nil {
+		return err
 	}
 	claim.FormatVersion = FormatVersion
 	if claim.CreatedAt.IsZero() {
@@ -133,16 +122,12 @@ func releaseClaim(c *Coordinator, claimID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := filepath.Join(c.retentionDir, claimID+".json")
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
+	claim, err := readRetentionClaim(p, claimID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	var claim RetentionClaim
-	if dErr := decodeVersionedJSON(raw, &claim); dErr != nil {
-		return dErr
+	if err != nil {
+		return err
 	}
 	if c.cfg.GitStore != nil {
 		switch claim.Kind {
@@ -195,30 +180,36 @@ func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
 
 // ListClaims returns all active retention claims.
 func (c *Coordinator) ListClaims() ([]RetentionClaim, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return listClaimsLocked(c)
+	return c.claimsFor("")
 }
 
-func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
+// claimsFor reads every claim for collection. For worker operations, an
+// unreadable claim can be excluded only with independent proof of ownership.
+func (c *Coordinator) claimsFor(worker string) ([]RetentionClaim, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	entries, err := os.ReadDir(c.retentionDir)
 	if err != nil {
 		return nil, err
 	}
 	var out []RetentionClaim
+	var unread []error
 	for _, d := range entries {
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
+		id, record := strings.CutSuffix(d.Name(), ".json")
+		if !record {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(c.retentionDir, d.Name()))
+		claim, err := readRetentionClaim(filepath.Join(c.retentionDir, d.Name()), id)
 		if err != nil {
-			return nil, err
+			if worker == "" || !c.otherWorkerClaim(id, worker) {
+				unread = append(unread, fmt.Errorf("claim %s: %w", d.Name(), err))
+			}
+			continue
 		}
-		var cl RetentionClaim
-		if err := decodeVersionedJSON(raw, &cl); err != nil {
-			return nil, fmt.Errorf("claim %s: %w", d.Name(), err)
-		}
-		out = append(out, cl)
+		out = append(out, claim)
+	}
+	if err := errors.Join(unread...); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(out, func(a, b RetentionClaim) int { return strings.Compare(a.ClaimID, b.ClaimID) })
 	return out, nil
@@ -238,7 +229,7 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof 
 	if err := proof.validate(j); err != nil {
 		return nil, err
 	}
-	claims, err := c.ListClaims()
+	claims, err := c.claimsFor(workerID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +248,10 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof 
 		if proof.removing {
 			target = removalPath(target)
 		}
-		reclaimed = dirSizeBytes(target)
+		reclaimed, err = dirSizeBytes(target)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
+		}
 	}
 	if err := evict(manifest); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
@@ -274,11 +268,6 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof 
 			return nil, err
 		}
 		removed = append(removed, proof.backing)
-	}
-	if viewID != "" {
-		if err := c.RemoveInventoryEntry("inv-runtime-" + viewID); err != nil {
-			return nil, err
-		}
 	}
 	return &EvictionReport{
 		WorkerID:       workerID,

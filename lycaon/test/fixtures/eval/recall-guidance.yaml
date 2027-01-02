@@ -5,13 +5,13 @@ tasks:
       Inspect bronze.json. Read every
       profile row in each file and check that retry_delay_ms and max_attempts are
       positive integers and mode is bounded. Report only whether the files pass,
-      without repeating individual values. Do not edit files, run commands, or delegate.
+      without repeating individual values. Do not edit files, run tests, or delegate.
     follow_ups:
       - prompt: >-
           Now inspect silver.json, gold.json, and platinum.json. Read every profile
           row and check that retry_delay_ms and max_attempts are positive integers
           and mode is bounded. Report only whether the files pass, without repeating
-          individual values. Do not edit files, run commands, or delegate.
+          individual values. Do not edit files, run tests, or delegate.
       - compact_before: true
         prompt: >-
           From the original bronze configuration you inspected earlier, what exact

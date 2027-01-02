@@ -41,7 +41,7 @@ SELECT scaffold.session_id
 FROM session_workflow_scaffold AS scaffold
 JOIN sessions ON sessions.id = scaffold.session_id
 WHERE sessions.project_id = sqlc.arg(project_id)
-  AND json_extract(NULLIF(scaffold.vars_json, ''), CAST(sqlc.arg(field) AS TEXT)) = CAST(sqlc.arg(path) AS TEXT)
+  AND CASE WHEN json_valid(scaffold.vars_json) THEN json_extract(scaffold.vars_json, CAST(sqlc.arg(field) AS TEXT)) END = CAST(sqlc.arg(path) AS TEXT)
 ORDER BY scaffold.session_id;
 
 -- name: ListUnfinishedBlueprintLaunches :many

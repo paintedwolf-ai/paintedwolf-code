@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -22,12 +23,13 @@ type InvocationFacts struct {
 	ToolIsPython                    bool
 	ToolIsProgram                   bool
 	ToolPayloadChunkable            bool
-	ToolIsHandoff                   bool
 	ToolChangesFiles                bool
 	CommandNotArgv                  bool
 	HTTPRequestWebPage              bool
 	HTTPRequestLoopbackOtherSession bool
+	GitChangeUnrecorded             bool
 	PythonOutsideAttempts           int64
+	PythonOutsideLooks              int64
 	PythonOutsideReadRoute          PythonOutsideReadRoute
 	compiledClasses                 toolcontract.InvocationClasses
 	compiledClassesTool             string
@@ -40,7 +42,7 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 		return toolcontract.InvocationClasses{}
 	}
 	if !f.compiledClassesSet || f.compiledClassesTool != f.Tool {
-		f.compiledClasses = toolcontract.InvocationClassesOf(f.Tool)
+		f.compiledClasses = recordrelations.InvocationClassesOf(f.Tool)
 		f.compiledClassesTool = f.Tool
 		f.compiledClassesSet = true
 	}
@@ -50,38 +52,51 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 type SessionFacts struct {
 	// UnpublishedToolTextPending holds a carrier's text with no later note this intent.
 	UnpublishedToolTextPending bool
+	// ParksOnHostCondition holds while a call that waits for something of the host
+	// is held back over that text.
+	ParksOnHostCondition bool
+	// WaitReached holds when the command of that call had already begun.
+	WaitReached bool
 	// MidTurnEvidenceUnreadable means the host failed to read evidence, so pending
 	// text was never judged and no citation of its is at fault.
 	MidTurnEvidenceUnreadable bool
 	// MidTurnCitationsRequired holds once this intent has citable observations.
 	MidTurnCitationsRequired bool
+	// MidTurnDispatchObserved holds when the handles a refused wait names include
+	// a worker dispatch.
+	MidTurnDispatchObserved bool
+	// MidTurnRepairMoot holds when directives corrected a kept answer that the calls
+	// beside them retired.
+	MidTurnRepairMoot bool
 	// MidTurnCitationAttempted holds when the latest unpublished text tried to cite.
 	MidTurnCitationAttempted bool
-	LastAssistant            string
-	TurnTools                []string
-	ProjectID                string
-	SessionID                string
-	SessionPosture           string
-	SessionMode              string
-	Surface                  string
-	Phase                    string
-	WorkerLeg                bool
-	SurfaceMayFinish         bool
-	IsHostCycleTurn          bool
-	CloseoutSurface          bool
-	PendingUserInput         bool
-	StubValid                bool
-	PermissionProfile        string
-	Principal                string
-	PrincipalRoles           []string
-	RecentToolNames          []string
-	ScratchAvailable         bool
+	// MidTurnUncitedTold holds when this intent already told the model that uncited
+	// text stays hidden, and the model has published no update since.
+	MidTurnUncitedTold bool
+	LastAssistant      string
+	TurnTools          []string
+	ProjectID          string
+	SessionID          string
+	SessionPosture     string
+	SessionMode        string
+	Surface            string
+	Phase              string
+	WorkerLeg          bool
+	SurfaceMayFinish   bool
+	IsHostCycleTurn    bool
+	CloseoutSurface    bool
+	PendingUserInput   bool
+	StubValid          bool
+	PermissionProfile  string
+	Principal          string
+	PrincipalRoles     []string
+	RecentToolNames    []string
+	ScratchAvailable   bool
 }
 
 type ProgressFacts struct {
 	ProgressOpenItems            int64
 	ProgressHasOpenSteps         bool
-	ProgressReconcileNeeded      bool
 	ProgressClosureArmed         bool
 	ProgressGatedTool            bool
 	ProgressMissing              bool
@@ -90,8 +105,6 @@ type ProgressFacts struct {
 	TaskEnvelopeEcho             bool
 	VerifyRequired               bool
 	VerifierPass                 bool
-	VerifyHasCommand             bool
-	VerifyDeclared               bool
 }
 
 type WorkflowFacts struct {
@@ -152,12 +165,24 @@ type GroundingFacts struct {
 
 type ExecutionFacts struct {
 	ConfineApplied                bool
+	CheckUnverifiable             bool
 	NetworkMode                   string
 	DenialSubject                 string
 	ConfineSignals                []string
 	FailedStages                  []string
 	ProcessRunning                bool
+	RefusedFailedCommands         []string
+	RefusedFailedOperations       []string
+	RefusedStoppedCommands        []string
+	RefusedStoppedOperations      []string
 	SettledProcesses              int64
+	SettledPrograms               []string
+	SettledSandboxed              bool
+	SettledUnsandboxed            bool
+	SettledAtEnd                  bool
+	SettledAtStop                 bool
+	SettledAtTimeLimit            bool
+	OutputLeftOpen                bool
 	GitTransportCause             string
 	GitTransportStage             string
 	GitTransportDestination       string
@@ -178,6 +203,13 @@ type ExecutionFacts struct {
 	SSHClientIsNativeGit          bool
 }
 
+// SandboxAdviceApplies reports a command that has ended and in which a program
+// failed after a refusal. Until then, and where every refused program went on to
+// succeed, what was refused may have no effect.
+func (e ExecutionFacts) SandboxAdviceApplies() bool {
+	return e.ConfineApplied && !e.ProcessRunning && len(e.RefusedFailedCommands) > 0
+}
+
 type RefusalsFacts struct {
 	OrdinaryWritePaths          []string
 	OrdinaryWriteGrants         []string
@@ -189,6 +221,25 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
+	// RefusedRecoveryPaths are writes to what the host keeps to restore a project.
+	RefusedRecoveryPaths []string
+	// RefusedRulePaths are paths a path rule denies, and RefusedPathRules the
+	// patterns of those rules.
+	RefusedRulePaths []string
+	RefusedPathRules []string
+	// RefusedProjectRule is the code of the project's own rule that forbade
+	// changing some of those paths. Its message and its file follow.
+	RefusedProjectRule        string
+	RefusedProjectRuleMessage string
+	RefusedProjectRuleFile    string
+	// LeftOutDenied and LeftOutAsked are files that built-in commands did not
+	// read because a path rule denies them or asks first.
+	LeftOutDenied []string
+	LeftOutAsked  []string
+	// LeftOutRules are the patterns of those rules. LeftOutMore reports further
+	// files that are not named.
+	LeftOutRules []string
+	LeftOutMore  bool
 	// RefusedProjectFolders are names project configuration is read through
 	// that nothing prepared elsewhere may take.
 	RefusedProjectFolders []string
@@ -204,10 +255,21 @@ type RefusalsFacts struct {
 	OwnSocketReferenceAvailable bool
 	// RefusedSocketHostResources are available resources whose local service a refused socket is.
 	RefusedSocketHostResources []string
-	RefusedConnectPorts        []string
-	RefusedListenPorts         []string
-	RefusedSignals             []string
-	UnsandboxedRefusals        []string
+	// ApprovedSocketPaths are the refused sockets a saved approval still covers.
+	ApprovedSocketPaths           []string
+	RefusedConnectPorts           []string
+	RefusedListenPorts            []string
+	RefusedListenAnyPort          bool
+	RefusedSignals                []string
+	UnsandboxedRefusals           []string
+	RefusedNestedSandboxProcesses []string
+	// Refused paths whose review was answered or remains open when the result was published.
+	ApprovedWritePaths []string
+	ApprovedReadPaths  []string
+	DeclinedWritePaths []string
+	DeclinedReadPaths  []string
+	PendingWritePaths  []string
+	PendingReadPaths   []string
 }
 
 // capabilityFamilyCount counts the capability families the sandbox
@@ -220,8 +282,8 @@ func (r RefusalsFacts) capabilityFamilyCount() int64 {
 		len(r.RefusedReadGrants) > 0,
 		len(r.OrdinaryWriteGrants) > 0,
 		len(r.RefusedCredentialStorePaths) > 0,
-		len(r.UnsandboxedRefusals) > 0,
-		len(r.RefusedListenPorts) > 0 || len(r.RefusedConnectPorts) > 0,
+		len(r.UnsandboxedRefusals) > 0 || len(r.RefusedNestedSandboxProcesses) > 0,
+		len(r.RefusedListenPorts) > 0 || r.RefusedListenAnyPort || len(r.RefusedConnectPorts) > 0,
 		len(r.RefusedSignals) > 0,
 		len(r.RefusedSocketPaths) > 0 || r.OwnSocketReferenceAvailable,
 	} {
@@ -238,8 +300,9 @@ type SourceFacts struct {
 	WorktreeConflictPaths     []string
 	EditorConfigMismatch      bool
 	GitNoRepositoryOnWriteLeg bool
-	SourceAnalysisUnavailable bool
-	SyntaxCheckOverridden     bool
+	SyntaxChecked             bool
+	EditUnmatched             bool
+	UnreadChangeReplaced      bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string
@@ -280,7 +343,6 @@ type RejectionFacts struct {
 	BinaryDenied      bool
 	ModeDenied        bool
 	PathEscape        bool
-	BeyondEOF         bool
 	NotRunning        bool
 	Unsupported       bool
 	ResourceLimit     bool

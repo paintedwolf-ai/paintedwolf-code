@@ -45,7 +45,7 @@ func TestAutoTitleSessionIdempotentOnReplay(t *testing.T) {
 	outbox := eventoutbox.New(sessionFixture.DB(), hub)
 	store.SetEventOutbox(outbox, publisher)
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionFixture.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	userText := "Build a CLI todo tracker with SQLite persistence"
@@ -106,7 +106,7 @@ func TestTitleEventStatesTheStoredStatus(t *testing.T) {
 	outbox := eventoutbox.New(sessionFixture.DB(), hub)
 	store.SetEventOutbox(outbox, publisher)
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionFixture.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "set session busy", store.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
 	testutil.FailErr(t, "deliver earlier events", outbox.Wait(ctx))
@@ -150,7 +150,7 @@ func TestAutoNameProjectSkipsNonDraft(t *testing.T) {
 	mgr := NewHost(store, Models{Client: mock, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionFixture.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	mgr.Chats.Naming.ProjectFromPrompt(ctx, sess, "Rename me from prompt")
@@ -229,7 +229,7 @@ func TestKickPromptCurationDoesNotBlockOnNaming(t *testing.T) {
 		}
 	})
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	returned := make(chan struct{})
@@ -365,7 +365,7 @@ func TestEngineShutdownCancelsAndDrainsDetachedNaming(t *testing.T) {
 	svc := &llm.Service{Registry: providers, Policy: policytest.New(t, llm.ModelPolicy{Lite: llm.ModelRef{ProviderID: blocker.ID(), Model: "naming-model"}}), Utility: llm.NewUtilityPlane()}
 	mgr := NewHost(sessionStore, Models{Client: blocker, Provider: svc, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 	mgr.Runner.Curation.Kick(ctx, sess, "Build a CLI todo tracker with SQLite persistence")
 	namingFinished := make(chan struct{})

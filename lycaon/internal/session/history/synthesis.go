@@ -124,7 +124,7 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 				return synthesisStale
 			}
 			var pubErr error
-			promoted, pubErr = e.publishWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
+			promoted, pubErr = e.publishWithRevision(publishCtx, sc, info, snapshot, enriched, chunkRevision)
 			return pubErr
 		})
 	})
@@ -163,14 +163,23 @@ func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compacti
 	if provider != info.ProviderID || model != info.Model {
 		return synthesisModelChanged
 	}
-	current, err := e.compactions.CompactionViewCurrent(ctx, info.ID, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
+	// The stored view follows writes that change nothing it reads, so it and not
+	// the snapshot says whether the source still holds.
+	view, ok, err := e.compactions.GetCompactionView(ctx, info.ID)
+	if err != nil {
+		return err
+	}
+	if !ok || view.Generation != snapshot.Generation {
+		return synthesisStale
+	}
+	current, err := e.compactions.CompactionViewCurrent(ctx, info.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
 	if err == nil && !current {
 		return synthesisStale
 	}
 	return err
 }
 
-func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) (bool, error) {
+func (e continuationEnrichment) publishWithRevision(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) (bool, error) {
 	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
 		return false, err
 	}
@@ -187,47 +196,55 @@ func (e continuationEnrichment) publishWithRevision(ctx context.Context, info co
 	if view.Continuation.ThroughOrd != enriched.ThroughOrd || !continuationAdvanced(view.Continuation, enriched) {
 		return false, synthesisNoAdvance
 	}
-	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
+	// The stored view has followed writes that changed nothing it reads.
+	snapshot.SourceSeq = view.SourceSeq
+	// A record without findings gives a request nothing that is worth keeping its
+	// prefix for.
+	immediate := !view.Continuation.HasSummary() || !e.cutoffs.hasSession(info.ID)
+	if err := fitSynthesisProjection(ctx, sc, view, enriched); err != nil {
 		return false, err
 	}
-	return e.pending.stage(ctx, e.compactions, !e.cutoffs.hasSession(info.ID), info, snapshot, view, chunkRevision)
+	return e.pending.stage(ctx, e.compactions, immediate, info, snapshot, view, chunkRevision)
 }
 
-// fitSynthesisProjection builds the replacement on a detached view.
-func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, view *store.CompactionView, enriched *messageview.Continuation) error {
-	index := -1
-	for i, row := range view.Messages {
-		if messageview.IsCompactionSummary(row.ContentParts) {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
+// fitSynthesisProjection turns view into its replacement with the enriched
+// record, within the room that the cut reserved for it.
+func fitSynthesisProjection(ctx context.Context, sc *compaction.SimpleCompactor, view *store.CompactionView, enriched *messageview.Continuation) error {
+	if compactionSummaryIndex(view.Messages) < 0 {
 		return synthesisNoSummaryPart
 	}
-	messages := append([]api.Message(nil), view.Messages...)
-	row := messages[index]
-	budget := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{row}))
-	enriched.RenderTokens = max(1, budget)
-	text, err := compaction.RenderContinuation(ctx, enriched, info.RecallAvailable, 0)
+	if err := putRecord(ctx, sc, view, enriched); err != nil {
+		return err
+	}
+	if enriched.Level == messageview.ContinuationLevelReferences {
+		return synthesisWouldGrow
+	}
+	view.Generation++
+	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(view.Messages))
+	return nil
+}
+
+// putRecord gives view the record and its text. Every replacement of a
+// published record passes here, so all keep to the room of the last cut. A
+// record stored before cuts reserved room gets it from the sizes of its cut.
+func putRecord(ctx context.Context, sc *compaction.SimpleCompactor, view *store.CompactionView, record *messageview.Continuation) error {
+	view.Continuation = record
+	index := compactionSummaryIndex(view.Messages)
+	if index < 0 {
+		return nil
+	}
+	view.Messages = append([]api.Message(nil), view.Messages...)
+	row := &view.Messages[index]
+	if record.RenderTokens == 0 {
+		record.RenderTokens = sc.RecordRoom(row.Content, view.TokensBefore, view.TokensAfter)
+	}
+	text, err := compaction.RenderContinuation(ctx, record, 0)
 	if err != nil {
 		return err
 	}
 	row.Content = text
 	row.ContentParts = append([]api.MessageContentPart(nil), row.ContentParts...)
 	row.ContentParts[0].Content = text
-	messages[index] = row
-	fits, err := compaction.ProjectionDoesNotGrow(info, view.Messages, messages)
-	if err != nil {
-		return err
-	}
-	if !fits || enriched.Level == messageview.ContinuationLevelReferences {
-		return synthesisWouldGrow
-	}
-	view.Messages = messages
-	view.Continuation = enriched
-	view.Generation++
-	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(messages))
 	return nil
 }
 

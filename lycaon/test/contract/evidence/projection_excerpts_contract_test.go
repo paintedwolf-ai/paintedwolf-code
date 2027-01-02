@@ -90,10 +90,13 @@ func projectionRows() map[string]evidenceProjectionRow {
 			forbidden: []string{"\"state\":"},
 			hidden:    []string{"output:program-source:", "program_id", "detail_ref"},
 		},
-		"recall": {
-			payload: `{"hits":[{"hit_id":"hidden-recall-hit-id","path":"fixture.go","body":["recall says \"hello\" today"]}]}`,
-			quotes:  map[string]string{"recall says \"hello\" today": "recall says \"hello\" today"},
-			hidden:  []string{"hidden-recall-hit-id", "\"hit_id\":"},
+		"python": {
+			payload: `{"execution_id":"e1","exit_code":1,"stdout":"printed \"hello\" twice\nand more","stderr":"a warning followed"}`,
+			quotes: map[string]string{
+				`printed "hello" twice and more`: `printed \"hello\" twice\nand more`,
+				"a warning followed":             "a warning followed",
+				`"exit_code":1`:                  `"exit_code":1`,
+			},
 		},
 		"source_history": {
 			payload: `{"mode":"version","path":"fixture.go","content":"     1: version says \"hello\" today","offset":1,"end_line":1,"receipt":{"tool":"source_history"}}`,
@@ -135,13 +138,12 @@ func projectionRows() map[string]evidenceProjectionRow {
 		},
 	}
 	rows["command_output"] = auxiliaryProjectionRow(`{"handle":"job-1","cursor":"0","next_cursor":"1","chunks":[{"cursor":1,"stream":"stdout","text":"the background pipeline printed this line"}],"running":false,"exit_code":0}`, "the background pipeline printed this line")
-	rows["command_stop"] = auxiliaryProjectionRow(`{"handle":"job-1","stop_requested":true,"running":false,"exit_code":0,"termination_reason":"stopped_by_agent"}`, "stopped_by_agent")
 	rows["verify"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the selected tests passed","stderr":""}`, "the selected tests passed")
 	for _, tool := range strings.Fields(`task instruct_worker stat wc write edit replace_lines restore_version code_rewrite jq_edit delete
 preview_overlay promote_overlay reject_overlay shelve_overlay diff
 git_commit git_restore git_checkout git_merge git_stash git_branches git_ref git_compare git_stash_list git_status
 git_diff git_log git_show git_blame scan_pack scan_list scan_summary scan_query scan_compare
-survey_repo skills_read capture_page page_open page_snapshot measure_page secret_generate secret_list secret_revoke
+survey_repo skills_read capture_page page_open page_act page_snapshot page_close measure_page view_image view_video secret_generate secret_list secret_revoke
 http_request terminal_open terminal_send terminal_read terminal_snapshot terminal_close`) {
 		rows[tool] = text
 	}
@@ -167,7 +169,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 	var rec evidence.Record
 	if row.program {
 		status := 0
-		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: true}
+		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: new(true)}
 		callID = invocation.ToolCallID
 		receipt = &wire.CommandProgramReceipt{ID: "program-1", ParentReceiptID: invocation.ID, State: "completed", StatusCode: &status}
 		if tool == "command" {
@@ -180,7 +182,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 		}
 		rec = evidence.BuildProgramObservation(tool, receipt, content)
 	} else {
-		rec = evidence.BuildEvidenceRecord(roots, tool, row.args, content)
+		rec = evidence.BuildEvidenceRecord(roots, tool, row.args, evidence.ToolOutput{Body: content})
 	}
 	if rec.Kind == "" {
 		t.Fatalf("%q produced no evidence record", tool)

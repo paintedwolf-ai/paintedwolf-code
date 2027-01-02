@@ -53,8 +53,8 @@ func leaseTestDeps(rec *leaseRecorder) LoopDeps {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess", Status: api.SessionStatusIdle}, nil
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  idleParentReading,
@@ -154,7 +154,9 @@ func TestWaitLeaseRetiresWhenTimerFires(t *testing.T) {
 	loop := NewLoopEngine()
 	deps := leaseTestDeps(rec)
 	// Denied timer wakes retire the lease.
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	loop.SetDeps(deps)
 
 	loop.Waits.EnterSleep(
@@ -256,10 +258,9 @@ func TestDisarmingLastSubscriptionEndsTheWait(t *testing.T) {
 	leaseMatchesSleep(t, "after disarm to empty", loop, rec, "sess")
 
 	// The ended wait accepts later worker wakes.
-	if !loop.Subscriptions.waitWakeAccepted(
-		context.Background(), "sess", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished,
-		"", "job-1", anchor.Envelope{},
-	) {
+	if _, accepted, _ := loop.Subscriptions.waitWakeAccepted(t.Context(), "sess", pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, inform: anchor.WorkerTaskFinished, completingJobID: "job-1",
+	}); !accepted {
 		t.Fatal("a wake must be accepted once the wait has ended")
 	}
 }
@@ -387,7 +388,7 @@ func TestWaitLeaseDeliveryTracksExactHandleUntilAdmission(t *testing.T) {
 	if !ok {
 		t.Fatal("missing durable delivery owner")
 	}
-	testutil.FailErr(t, "admit wait delivery", loop.Deliveries.markWaitWinnerDelivered(ctx, "sess", winner, nil))
+	testutil.FailErr(t, "admit wait delivery", loop.Deliveries.markWaitWinnerDelivered(ctx, "sess", winner))
 	want := []api.WaitDeliveryState{api.WaitDeliveryStateWaiting, api.WaitDeliveryStateReportPending,
 		api.WaitDeliveryStateDelivering, api.WaitDeliveryStateDelivering}
 	rec.mu.Lock()

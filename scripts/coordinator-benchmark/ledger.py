@@ -100,6 +100,12 @@ def invocations(facts, session_id):
     return member(facts, session_id)['invocations'] or []
 
 
+def written_rows(facts, session_id, relation):
+    """The rows of one relation that the session's own statements wrote."""
+    return [row for row in member(facts, session_id)['records']
+            if row['relation'] == relation and row['status'] != 'refused']
+
+
 def file_writes(facts, session_id, path):
     write_ops = vocab_catalog.source_write_change_ops()
     return [effect for effect in facts['effects'] if effect['session_id'] == session_id

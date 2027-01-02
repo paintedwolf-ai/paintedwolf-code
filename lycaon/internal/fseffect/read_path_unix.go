@@ -94,16 +94,16 @@ func (r *ReadRoot) OpenCanonicalFile(rel string) (*os.File, string, error) {
 	return file, identity, err
 }
 
-// OpenCanonicalEntry opens a regular file or verifies a directory without
-// following symlinks. For a directory (including "."), it returns (nil, "", true, nil).
-// Symlinks, special files, and identity races return ErrSymlink, ErrInvalidPath, or ErrPredicateChanged.
+// OpenCanonicalEntry opens a regular file or directory without following links.
+// The caller closes either kind. Only regular files carry a parent identity.
 func (r *ReadRoot) OpenCanonicalEntry(rel string) (*os.File, string, bool, error) {
 	relative, err := exactReadRelative(rel)
 	if err != nil {
 		return nil, "", false, err
 	}
 	if relative == "." {
-		return nil, "", true, nil
+		file, err := r.Open(".")
+		return file, "", err == nil, err
 	}
 	if !filepath.IsLocal(relative) || filepath.Clean(relative) != relative {
 		return nil, "", false, ErrInvalidPath
@@ -120,16 +120,17 @@ func (r *ReadRoot) OpenCanonicalEntry(rel string) (*os.File, string, bool, error
 				return nil, err
 			}
 			var opened unix.Stat_t
-			statErr := unix.Fstat(fd, &opened)
-			_ = unix.Close(fd)
-			if statErr != nil {
-				return nil, statErr
+			if err := unix.Fstat(fd, &opened); err != nil {
+				_ = unix.Close(fd)
+				return nil, err
 			}
 			if opened.Ino != expected.Ino || deviceID(&opened) != deviceID(expected) {
+				_ = unix.Close(fd)
 				return nil, ErrPredicateChanged
 			}
 			isDir = true
-			return nil, nil
+			r.root.readOpens.Add(1)
+			return os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name)), nil
 		case unix.S_IFREG:
 			fd, err := openLeafReadAt(int(dir.Fd()), name)
 			if err != nil {

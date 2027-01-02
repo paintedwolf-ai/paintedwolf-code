@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -275,6 +276,11 @@ func CheckInternalTablesUnreachable(ctx context.Context, live *LiveConnection, t
 			_, err := live.Eval(ctx, stmt)
 			if err == nil {
 				return fmt.Errorf("route %s reached internal table via %q", live.Route, stmt)
+			}
+			// A relation may share a table's name. It answers through its reader,
+			// and these connections bind none.
+			if _, relation := recordrelations.Lookup(table); relation && errors.Is(err, recordrelations.ErrNoReader) {
+				continue
 			}
 			if err := live.VerifyMissing(err); err != nil {
 				return fmt.Errorf("route %s internal table %q wrong error kind: %w", live.Route, table, err)

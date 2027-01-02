@@ -35,11 +35,18 @@ type WorkerSummaryEvalInput struct {
 	// BaseRevision is the worker leg's recorded Git base revision, if any.
 	BaseRevision string
 	// ProjectRoots are the session's folder roots for @label citation keys.
-	ProjectRoots     []projectroot.RootRef
-	ActiveRootID     string
+	ProjectRoots []projectroot.RootRef
+	ActiveRootID string
+	// Checkout holds those folders in the worker's own copy, if it has one.
+	Checkout         []projectroot.RootRef
 	WorkspaceChanges *WorkspaceChangeObservation
 	WorkspaceCheck   WorkspaceChangeChecker
 	Ledger           guidance.EvidenceLedgerReader
+	// SessionLedger holds the observations of all rounds of the worker.
+	SessionLedger guidance.EvidenceLedgerReader
+	// CitedRoundObservations are observations of this round that the report listed
+	// among earlier results.
+	CitedRoundObservations []string
 	// Hints is the loaded guidance registry. The audit reads evidence metadata
 	// (UI label / check id) from it; nil falls back to a humanized code.
 	Hints *guidance.HintConfig
@@ -48,6 +55,10 @@ type WorkerSummaryEvalInput struct {
 	// Reach is what the worker's latest turn could call. Absent
 	// evidence leaves every paintedwolf.can_* fact false.
 	Reach toolreach.Request
+}
+
+func (in WorkerSummaryEvalInput) citationRoots() evidence.CitationRoots {
+	return evidence.CitationRoots{ProjectDir: strings.TrimSpace(in.ProjectDir), Roots: in.ProjectRoots, ActiveRootID: strings.TrimSpace(in.ActiveRootID), Checkout: in.Checkout}
 }
 
 // WorkerSummaryEvalResult is the outcome of summary validation.
@@ -75,8 +86,8 @@ type workerSummaryObs struct {
 	PageMeasureUngrounded     bool
 	UnobservedCitedHandles    []string
 	UnobservedCitationHandles []string
-	// CitedHandleRanges describes what the unresolved citations' handles did observe.
-	CitedHandleRanges   string
+	// CitationFaults lists every refused citation under what the round observed there.
+	CitationFaults      map[string][]string
 	UnobservedCitedURLs []string
 	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only
@@ -108,7 +119,11 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	}
 
 	if prompts.AgentIsReadScout(in.AgentType) && strings.EqualFold(strings.TrimSpace(string(report.LegStatus)), string(api.CompletionLegStatusComplete)) {
-		if !audit.recordScoutSurveyCheck() {
+		surveyed, err := surveyedInAnyRound(ctx, in, audit.ev)
+		if err != nil {
+			return WorkerSummaryEvalResult{}, err
+		}
+		if !audit.recordScoutSurveyCheck(surveyed) {
 			obs.NoSurveyEvidence = true
 			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerScoutNoSurveyEvidence.String())
 		}
@@ -120,12 +135,11 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		obs.RejectDataCodes = append(obs.RejectDataCodes, code)
 	}
 
+	roots := in.citationRoots()
+	audit.recordCitedRoundObservations(in.CitedRoundObservations)
+	audit.recordUnobservedLines(dropUnobservedLines(&report, roots, audit.ev))
 	citationEval := guidance.EvaluateWorkerCitations(
-		evidence.CitationRoots{
-			ProjectDir:   in.ProjectDir,
-			Roots:        in.ProjectRoots,
-			ActiveRootID: in.ActiveRootID,
-		},
+		roots,
 		workerReportCitations(report),
 		report.CitedURLs,
 		workerNarrativeInput(report),
@@ -145,7 +159,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 			default:
 				obs.UnobservedCitedHandles = append([]string(nil), offenders...)
 				obs.UnobservedCitationHandles = ungroundedCitationHandles(citationEval.Resolutions)
-				obs.CitedHandleRanges = guidance.CitedHandleRanges(citationEval.Resolutions, audit.ev)
+				obs.CitationFaults = guidance.CitationFaults(roots, workerReportCitations(report), citationEval, audit.ev)
 			}
 		}
 	}
@@ -184,6 +198,19 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
 }
 
+// surveyedInAnyRound reports whether the worker has read the project. A later round
+// that only answers a question needs no new reading.
+func surveyedInAnyRound(ctx context.Context, in WorkerSummaryEvalInput, round evidence.Ledger) (bool, error) {
+	if in.SessionLedger == nil || guidance.LedgerHasSurveyHandle(round) {
+		return guidance.LedgerHasSurveyHandle(round), nil
+	}
+	all, err := in.SessionLedger.LoadLedger(ctx, in.ChildSessionID)
+	if err != nil {
+		return false, fmt.Errorf("load worker evidence of earlier rounds: %w", err)
+	}
+	return guidance.LedgerHasSurveyHandle(all), nil
+}
+
 // decideWorkerSummary publishes facts and lets EvaluateBlock decide.
 func decideWorkerSummary(
 	ctx context.Context,
@@ -194,7 +221,7 @@ func decideWorkerSummary(
 	report WorkerCompletionReport,
 ) (WorkerSummaryEvalResult, error) {
 	data := guidance.OffenderHintData(obs.Offenders)
-	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
+	roots := in.citationRoots()
 	if audit != nil {
 		report.Findings = append([]WorkerFinding(nil), report.Findings...)
 		for i, finding := range report.Findings {
@@ -206,8 +233,8 @@ func decideWorkerSummary(
 	if obs.MaxChars > 0 {
 		data["actual_chars"], data["max_chars"] = obs.ActualChars, obs.MaxChars
 	}
-	if obs.CitedHandleRanges != "" {
-		data["cited_handle_ranges"] = obs.CitedHandleRanges
+	for fact, citations := range obs.CitationFaults {
+		data[fact] = citations
 	}
 	if in.Pipeline == nil || !in.Pipeline.AnchorEnforced(oar.AnchorWorkerReportCheck) {
 		return WorkerSummaryEvalResult{Status: "complete", Summary: summary, Report: report, Grounding: audit.finish(observedValid, "", report)}, nil
@@ -311,10 +338,7 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, lookupHandles, func(relation, rootID string) bool {
 			return reach.RecordRelation(relation, rootID, visibleRoots)
 		}); ok {
-			handleData["citation_uncredited_reason"] = resolved.Reason
-			if resolved.DirectQuery != "" {
-				handleData["citation_uncredited_query"] = resolved.DirectQuery
-			}
+			maps.Copy(handleData, resolved.Facts())
 		}
 		gc.PutRejectData(policycode.WorkerEvidenceHandleUnknown.String(), handleData)
 	}
@@ -394,6 +418,22 @@ func (r WorkerSummaryEvalResult) PolicyFeedback() *api.WorkerPolicyFeedback {
 		return nil
 	}
 	return &api.WorkerPolicyFeedback{Code: r.HintCode.String(), Effect: string(r.HintEffect), Copy: maps.Clone(r.HintCopy), Details: jsonvalue.CloneMap(r.HintData)}
+}
+
+// dropUnobservedLines leaves a finding at its observed source when the line it names
+// was not observed, and returns how each was cited. An assessment's citation backs a
+// decision about a claim, so it keeps its line and goes back to the worker.
+func dropUnobservedLines(report *WorkerCompletionReport, roots evidence.CitationRoots, ev evidence.Ledger) []string {
+	inputs := workerFindingsInput(report.Findings)
+	report.Findings = append([]WorkerFinding(nil), report.Findings...)
+	var dropped []string
+	for i, input := range inputs {
+		if cited, ok := guidance.CitedLineUnobserved(roots, input, ev); ok {
+			report.Findings[i].Line = 0
+			dropped = append(dropped, cited)
+		}
+	}
+	return dropped
 }
 
 // applyLineCorrections writes host-corrected lines back onto the citations

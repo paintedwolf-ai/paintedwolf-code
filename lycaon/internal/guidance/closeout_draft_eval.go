@@ -95,7 +95,7 @@ func AcceptedDraftReferences(draft CloseoutDraft, resolved DraftCitationResoluti
 			if h := resolutions[occurrence.Index].Handle; h != "" {
 				cited = append(cited, CoordinatorCitedEvidence{Evidence: h})
 			}
-		case citationmd.KindRepair:
+		case citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 	}
 	return normalizeCoordinatorCitedEvidence(cited, maxCoordinatorReportListItems),

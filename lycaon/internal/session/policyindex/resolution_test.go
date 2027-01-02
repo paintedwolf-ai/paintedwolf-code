@@ -22,11 +22,15 @@ type policyRoots struct {
 	err      error
 }
 
-func (r *policyRoots) Applies(context.Context, string, *api.Session) bool { return !r.disabled }
+func (r *policyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
+	return !r.disabled, nil
+}
 func (r *policyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, r.err
 }
-func (r *policyRoots) ProjectRoots(context.Context, string) []projectroot.RootRef { return r.roots }
+func (r *policyRoots) ProjectRoots(context.Context, string) ([]projectroot.RootRef, error) {
+	return r.roots, nil
+}
 func (r *policyRoots) ActivePath(_ context.Context, sess *api.Session) (string, error) {
 	root, err := projectroot.ActiveRoot(r.roots, sess.WorkspaceRootID)
 	return root.Path, err
@@ -39,7 +43,7 @@ func (s policySessions) Get(context.Context, string) (*api.Session, error) { ret
 func policyFixture(t *testing.T) (*Service, *api.Session, *policyRoots) {
 	t.Helper()
 	roots := &policyRoots{roots: []projectroot.RootRef{
-		{ID: "first", Label: "app", Path: t.TempDir(), IsPrimary: true},
+		{ID: "first", Label: "app", Variable: "app", Path: t.TempDir(), IsPrimary: true},
 		{ID: "second", Label: "library", Variable: "library", Path: t.TempDir()},
 	}}
 	sess := &api.Session{ID: "chat", ProjectID: "project", WorkspaceRootID: "first"}
@@ -89,13 +93,13 @@ func TestResolveDeduplicatesPoliciesAndPreservesRootJurisdiction(t *testing.T) {
 		}
 	}
 	joined := strings.Join(bodies, "\n")
-	if strings.Count(joined, "First root policy") != 1 || !strings.Contains(joined, "@library/AGENTS.md") || !strings.Contains(joined, "@app/backend") {
+	if strings.Count(joined, "First root policy") != 1 || !strings.Contains(joined, "$library/AGENTS.md") || !strings.Contains(joined, "$app/backend") {
 		t.Fatalf("policy scope rendering = %s", joined)
 	}
-	if !strings.Contains(bodies[3], "First overlay policy") || !strings.Contains(bodies[3], "@app/.") {
+	if !strings.Contains(bodies[3], "First overlay policy") || !strings.Contains(bodies[3], "$app/.") {
 		t.Fatal("overlay did not retain root jurisdiction and last precedence")
 	}
-	if got := m.ManifestFor(delivery.Messages); !reflect.DeepEqual(got, delivery.Manifest) {
+	if got := deliveredManifest(m, delivery.Messages); !reflect.DeepEqual(got, delivery.Manifest) {
 		t.Fatalf("delivered manifest = %+v, want %+v", got, delivery.Manifest)
 	}
 }

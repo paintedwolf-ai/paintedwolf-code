@@ -110,7 +110,7 @@ func TestUndeliveredCoordinateRepairsToItsPath(t *testing.T) {
 	retained := RetainedCloseout{Active: true}
 	retained.Retain(draft)
 	for _, directive := range []string{"[cite: c1 => " + path + "]", "[cite: c1 => read#7]"} {
-		read := ReadCloseoutReport(directive, retained, false, opts)
+		read := ReadCloseoutReport(directive, retained, false, opts, nil)
 		if len(read.RepairDefects) != 0 {
 			t.Fatalf("%s refused: %+v", directive, read.RepairDefects)
 		}
@@ -249,7 +249,7 @@ func TestWorkspaceLinkRepairTakesHandleOrPath(t *testing.T) {
 		{name: "a url on a workspace link is the real mismatch", directive: "[cite: c1 => <https://example.test/x>]", defect: RepairWrongKind},
 		{name: "a handle on a web link is the real mismatch", directive: "[cite: c2 => read#5:30]", defect: RepairWrongKind},
 	} {
-		read := ReadCloseoutReport(tc.directive, retained, false, opts)
+		read := ReadCloseoutReport(tc.directive, retained, false, opts, nil)
 		if tc.defect != "" {
 			if len(read.RepairDefects) != 1 || read.RepairDefects[0].Reason != tc.defect {
 				t.Fatalf("%s: defects = %+v", tc.name, read.RepairDefects)
@@ -277,7 +277,7 @@ func TestCoordinateLabelDoesNotOutliveItsCoordinate(t *testing.T) {
 	retained.Retain(draft)
 	want := "The handler [" + path + "](" + path + ") builds it."
 	for _, directive := range []string{"[cite: c1 => read#3]", "[cite: c1 => " + path + "]"} {
-		read := ReadCloseoutReport(directive, retained, false, opts)
+		read := ReadCloseoutReport(directive, retained, false, opts, nil)
 		if len(read.RepairDefects) != 0 {
 			t.Fatalf("%s: %+v", directive, read.RepairDefects)
 		}
@@ -330,6 +330,7 @@ func TestRepairOffersWhatTheCoordinatorCanSend(t *testing.T) {
 	worker := evidence.NamespaceLedger(evidence.AssembleLedger(append(catNumbered(1, path, 13), catPlain("read#2", path, 31))), "leg-a")
 	numbered := evidence.NamespaceLedger(evidence.AssembleLedger(catNumbered(1, path, 13, 14, 15)), "leg-a")
 	own := evidence.AssembleLedger([]evidence.Record{catPlain("read#1", path, 10)})
+	parts := evidence.AssembleLedger(catNumbered(1, path, 4, 5, 6, 12, 123))
 	for _, tc := range []struct {
 		name, source string
 		ev           evidence.Ledger
@@ -339,6 +340,7 @@ func TestRepairOffersWhatTheCoordinatorCanSend(t *testing.T) {
 		{"live shape: a line no numbered record of the worker's shows", "[leg-a:read#1:14]", worker, "leg-a:read#2", true},
 		{"a range the worker's numbered records cover by path", "[leg-a:read#1:14-15]", numbered, path + ":14-15", false},
 		{"the coordinator's own read", "[cmd/gateway/main.go:14]", own, "read#1", false},
+		{"the observed part of a range, not the newest record", "[cmd/gateway/main.go:3-14]", parts, path + ":4-6", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -351,7 +353,7 @@ func TestRepairOffersWhatTheCoordinatorCanSend(t *testing.T) {
 			retained := RetainedCloseout{Active: true}
 			retained.Retain(draft)
 			opts := DraftParseOptions(evidence.CitationRoots{}, tc.ev)
-			read := ReadCloseoutReport("[cite: c1 => "+tc.use+"]", retained, false, opts)
+			read := ReadCloseoutReport("[cite: c1 => "+tc.use+"]", retained, false, opts, nil)
 			after := ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", read.Draft, ev, nil)
 			if len(read.RepairDefects) != 0 || len(after.Rejected()) != 0 {
 				t.Fatalf("the offered repair failed: %+v %+v", read.RepairDefects, after.Rejected())

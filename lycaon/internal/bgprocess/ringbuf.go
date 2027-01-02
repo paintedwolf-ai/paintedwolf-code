@@ -36,16 +36,18 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
+	// numbers survive chunk eviction for readers of earlier snapshots.
+	numbers outputRange
 	// evicted is the number of the last chunk dropped.
 	evicted uint64
 	// screened is the end of the last window screening saw. The buffer keeps
 	// everything until screening has seen it.
 	screened int64
+	// settled is where the chunks that may be dropped end. By the last screening,
+	// no value that starts before it reaches past what screening saw.
+	settled  int64
 	sequence *outputSequence
-	// forgottenHandle is set once the table lets this job go, so later writes
-	// before the job ends keep sequence.forgotten up to date.
-	forgottenHandle string
-	mono            func() time.Duration
+	mono     func() time.Duration
 	// lastWrite is when the program last wrote, and nil before it has. Text the
 	// host adds is not the program's.
 	lastWrite *time.Duration
@@ -132,12 +134,10 @@ func (b *RingBuffer) appendLocked(writer outputWriter, text string) int64 {
 	start := b.nextCursor
 	b.nextCursor += int64(len(text))
 	b.sequence.last++
-	if b.forgottenHandle != "" {
-		if b.sequence.forgotten == nil {
-			b.sequence.forgotten = map[string]uint64{}
-		}
-		b.sequence.forgotten[b.forgottenHandle] = b.sequence.last
+	if b.numbers.first == 0 {
+		b.numbers.first = b.sequence.last
 	}
+	b.numbers.last = b.sequence.last
 	b.chunks = append(b.chunks, OutputChunk{
 		Cursor:     start,
 		Stream:     writer.stream,
@@ -207,15 +207,21 @@ func (b *RingBuffer) Overflowing() bool {
 	return b.totalBytes > b.maxBytes
 }
 
-func (b *RingBuffer) markScreened(through int64) {
+// markScreened records that screening saw everything before through, and that one
+// value can cover longest bytes. Up to its own size the buffer keeps that much.
+func (b *RingBuffer) markScreened(through, longest int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.screened = max(b.screened, through)
+	b.settled = through - min(longest, int64(b.maxBytes))
 }
 
 func (b *RingBuffer) evictLocked() {
 	for b.totalBytes > b.maxBytes && len(b.chunks) > 0 {
 		drop := b.chunks[0]
+		if drop.Cursor+int64(len(drop.Text)) > b.settled {
+			return
+		}
 		b.chunks = b.chunks[1:]
 		b.totalBytes -= len(drop.Text)
 		b.truncated, b.evicted = true, drop.Seq

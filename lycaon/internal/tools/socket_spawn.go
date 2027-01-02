@@ -2,12 +2,14 @@ package tools
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -105,7 +107,7 @@ func ConfineRequestForSpawn(ctx context.Context, tctx ToolContext, overlayWriteR
 	if reject := ValidateAttachedRootsForAction(req.Roots); reject != nil {
 		return confine.Request{}, reject
 	}
-	if reject := ValidateGrantedRootsForAction(req.GrantedWriteRoots); reject != nil {
+	if reject := ValidateGrantedRootsForAction(req.GrantedWriteRoots, req.SessionScratchRoot); reject != nil {
 		return confine.Request{}, reject
 	}
 	grants, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)
@@ -117,6 +119,10 @@ func ConfineRequestForSpawn(ctx context.Context, tctx ToolContext, overlayWriteR
 		if reject := FinalizeDirectIPForSpawn(tctx); reject != nil {
 			return confine.Request{}, reject
 		}
+	}
+	// Host-managed output folders belong to the launch and were never asked about.
+	for _, root := range overlayWriteRoots {
+		tctx.Files.AnsweredPaths = append(slices.Clone(tctx.Files.AnsweredPaths), pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true})
 	}
 	if reject := finalizeExecutionCapability(tctx, req); reject != nil {
 		return confine.Request{}, reject

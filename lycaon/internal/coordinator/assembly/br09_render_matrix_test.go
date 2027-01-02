@@ -91,7 +91,6 @@ func renderBR09Step1PromptDumps(t *testing.T, pe prompts.PromptTemplateEngine, p
 			WebSearchEnabled:  true,
 			ExecutionMode:     surfacecatalog.ExecutionMode(surf),
 			DirectWorkReturns: true,
-			SiblingsInFlight:  1,
 		}.withReader(reader))
 		testutil.FailErr(t, "renderStandingPrompt "+surf, err)
 		fmt.Fprintf(&dumpBuf, "## Surface `%s`\n\n", surf)
@@ -103,7 +102,6 @@ func renderBR09Step1PromptDumps(t *testing.T, pe prompts.PromptTemplateEngine, p
 		testutil.FailErr(t, "capability.MergeForTurn", capability.MergeForTurn(occ, reader, effective))
 		testutil.FailErr(t, "MergeCoordinatorPromptVars", prompts.MergeCoordinatorPromptVars(surf, prompts.ExecutionModePromptTransition{
 			DirectWorkReturns: true,
-			SiblingsInFlight:  1,
 		}, "", occ))
 		vars, err := prompts.Vars(reader, occ)
 		testutil.FailErr(t, "prompts.Vars", err)
@@ -120,7 +118,7 @@ func renderBR09Matrix(t *testing.T, pe prompts.PromptTemplateEngine, profiles []
 	var matrixBuf strings.Builder
 	matrixBuf.WriteString("# BR09 Render Matrix (I10 Evidence)\n\n")
 
-	matrixBuf.WriteString("## 1. Mode Prompts (surface x siblings_in_flight x direct_work_returns)\n\n")
+	matrixBuf.WriteString("## 1. Mode Prompts (surface x direct_work_returns)\n\n")
 	for _, surf := range []string{
 		surface.SurfaceImplementPark,
 		surface.SurfaceImplementDispatch,
@@ -129,40 +127,36 @@ func renderBR09Matrix(t *testing.T, pe prompts.PromptTemplateEngine, profiles []
 	} {
 		reader, effective := br09MatrixReader(t, profiles, surf)
 		profile := surface.ResolveTurnProfileForSurface(surf, api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPostureBuild})
-		for _, inFlight := range []int{0, 1, 3} {
-			for _, dwr := range []bool{false, true} {
-				occ := map[string]any{}
-				testutil.FailErr(t, "capability.MergeForTurn", capability.MergeForTurn(occ, reader, effective))
-				testutil.FailErr(t, "MergeCoordinatorPromptVars", prompts.MergeCoordinatorPromptVars(surf, prompts.ExecutionModePromptTransition{
-					DirectWorkReturns: dwr,
-					SiblingsInFlight:  inFlight,
-				}, "", occ))
-				vars, err := prompts.Vars(reader, occ)
-				testutil.FailErr(t, "prompts.Vars", err)
-				modeText, err := pe.Render(ctx, surface.ModeTemplateRef(profile.ModeRefs[0]), vars)
-				testutil.FailErr(t, "render mode", err)
-				fmt.Fprintf(&matrixBuf, "### `%s` | in_flight=%d | direct_work_returns=%v\n\n%s\n\n",
-					surf, inFlight, dwr, strings.TrimSpace(modeText))
-			}
+		for _, dwr := range []bool{false, true} {
+			occ := map[string]any{}
+			testutil.FailErr(t, "capability.MergeForTurn", capability.MergeForTurn(occ, reader, effective))
+			testutil.FailErr(t, "MergeCoordinatorPromptVars", prompts.MergeCoordinatorPromptVars(surf, prompts.ExecutionModePromptTransition{
+				DirectWorkReturns: dwr,
+			}, "", occ))
+			vars, err := prompts.Vars(reader, occ)
+			testutil.FailErr(t, "prompts.Vars", err)
+			modeText, err := pe.Render(ctx, surface.ModeTemplateRef(profile.ModeRefs[0]), vars)
+			testutil.FailErr(t, "render mode", err)
+			fmt.Fprintf(&matrixBuf, "### `%s` | direct_work_returns=%v\n\n%s\n\n",
+				surf, dwr, strings.TrimSpace(modeText))
 		}
 	}
 
 	matrixBuf.WriteString("## 2. Transitions\n\n")
 	transitions := []struct {
-		label    string
-		surf     string
-		prev     string
-		entered  string
-		left     string
-		dwr      bool
-		inFlight int
+		label   string
+		surf    string
+		prev    string
+		entered string
+		left    string
+		dwr     bool
 	}{
-		{"investigate->orchestrate (park, dwr=true)", surface.SurfaceImplementPark, "investigate", "orchestrate", "investigate", true, 1},
-		{"investigate->orchestrate (review, dwr=true)", surface.SurfaceImplementOverlayReview, "investigate", "orchestrate", "investigate", true, 1},
-		{"investigate->orchestrate (dispatch, dwr=false)", surface.SurfaceImplementDispatch, "investigate", "orchestrate", "investigate", false, 0},
-		{"orchestrate->investigate (product_writes_allowed=true)", "implement_investigate", "orchestrate", "investigate", "orchestrate", true, 0},
-		{"orchestrate->wrapup (product_writes_allowed=false)", "implement_synthesis", "orchestrate", "wrapup", "orchestrate", false, 0},
-		{"orchestrate->orchestrate (declared workflow, dwr=false)", surface.SurfaceImplementDispatch, "orchestrate", "orchestrate", "", false, 0},
+		{"investigate->orchestrate (park, dwr=true)", surface.SurfaceImplementPark, "investigate", "orchestrate", "investigate", true},
+		{"investigate->orchestrate (review, dwr=true)", surface.SurfaceImplementOverlayReview, "investigate", "orchestrate", "investigate", true},
+		{"investigate->orchestrate (dispatch, dwr=false)", surface.SurfaceImplementDispatch, "investigate", "orchestrate", "investigate", false},
+		{"orchestrate->investigate (product_writes_allowed=true)", "implement_investigate", "orchestrate", "investigate", "orchestrate", true},
+		{"orchestrate->wrapup (product_writes_allowed=false)", "implement_synthesis", "orchestrate", "wrapup", "orchestrate", false},
+		{"orchestrate->orchestrate (declared workflow, dwr=false)", surface.SurfaceImplementDispatch, "orchestrate", "orchestrate", "", false},
 	}
 	inj := prompts.NewInjectRenderer(pe)
 	for _, tr := range transitions {
@@ -173,7 +167,6 @@ func renderBR09Matrix(t *testing.T, pe prompts.PromptTemplateEngine, profiles []
 			ExecutionModeEntered:  tr.entered,
 			ExecutionModeLeft:     tr.left,
 			DirectWorkReturns:     tr.dwr,
-			SiblingsInFlight:      tr.inFlight,
 		}, "", occ))
 		block, err := anchor.RenderInformWithReader(ctx, anchor.InjectTransition, anchor.MatchContext{Surface: "coordinator", SessionID: "matrix"}, inj, reader, occ)
 		testutil.FailErr(t, "RenderInformWithReader", err)
@@ -211,7 +204,7 @@ func renderBR09RefusalMatrix(t *testing.T, pe prompts.PromptTemplateEngine, matr
 						if canTask {
 							nextSteps = "If this belongs to a running worker's job, send it with `instruct_worker`. If it is separate work, dispatch it with `task`."
 						}
-						block, err := fmtReject.Format("COORDINATOR_ORCHESTRATE_WRITE_DENIED", map[string]any{
+						block, err := fmtReject.Format(t.Context(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED", map[string]any{
 							"tool":                r.tool,
 							"turn_surface":        r.surf,
 							"can_task":            canTask,

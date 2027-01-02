@@ -1,13 +1,15 @@
 package confine
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -23,7 +25,10 @@ const (
 // outside the agent workspaces the engine manages there. The tree is a fact of
 // the install; the read-floor switch decides only whether reads of it are refused.
 func ControlPlaneTree(path string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." {
 		return false
 	}
@@ -75,7 +80,10 @@ func (c ControlPlane) Meets(p string) bool {
 // sessionScratch is the invocation's own scratch root; like the confinement floor,
 // the verdict leaves it to the invocation and still denies every other session's.
 func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutput string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	if p == "." {
 		return false
 	}
@@ -118,18 +126,27 @@ func SessionScratchOwner(path string) (scratch, folderName string, ok bool) {
 
 // WithinSessionDirectory reports whether path lies in a session folder.
 func WithinSessionDirectory(path, directory string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	return filepath.IsAbs(p) && withinCanonicalSessionDirectory(fspath.CanonicalPath(p), directory)
 }
 
 func withinCanonicalSessionDirectory(canonicalPath, directory string) bool {
-	root := filepath.Clean(strings.TrimSpace(directory))
+	if strings.TrimSpace(directory) == "" {
+		return false
+	}
+	root := filepath.Clean(directory)
 	return filepath.IsAbs(root) && PathAtOrUnder(canonicalPath, fspath.CanonicalPath(root))
 }
 
 // ControlPlaneReadDenied refuses active host reads outside managed workspaces.
 func ControlPlaneReadDenied(root string) bool {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." {
 		return false
 	}
@@ -139,7 +156,10 @@ func ControlPlaneReadDenied(root string) bool {
 // ControlPlaneWriteDenied refuses writes to active host inputs. The state tree
 // stays write-denied when the read floor is switched off.
 func ControlPlaneWriteDenied(root string) bool {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." {
 		return false
 	}
@@ -168,14 +188,15 @@ func attachedCanonicalWriteRootRefused(path string) (bool, string) {
 	return false, ""
 }
 
-// GrantedWriteRootRefused validates reviewed write-root leases.
-func GrantedWriteRootRefused(root string) (refused bool, code string) {
+// GrantedWriteRootRefused validates reviewed write-root leases. The boundary
+// already opens sessionScratch, so a lease inside it is not control plane.
+func GrantedWriteRootRefused(root, sessionScratch string) (refused bool, code string) {
 	p, structuralCode := writeRootStructuralRefusal(root)
 	if structuralCode != "" {
 		return true, structuralCode
 	}
 	resolved := fspath.CanonicalPath(p)
-	if ControlPlaneWriteDenied(resolved) {
+	if ControlPlaneWriteRootDenied(resolved, sessionScratch) {
 		return true, WriteRootCodeControlPlane
 	}
 	if ClassifyBlockedWrite(resolved).Kind != WriteSubjectOrdinary {
@@ -186,7 +207,10 @@ func GrantedWriteRootRefused(root string) (refused bool, code string) {
 
 // writeRootStructuralRefusal rejects malformed roots.
 func writeRootStructuralRefusal(root string) (cleaned, code string) {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return "", WriteRootCodeNotAbsolute
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." {
 		return "", WriteRootCodeNotAbsolute
 	}
@@ -194,4 +218,69 @@ func writeRootStructuralRefusal(root string) (cleaned, code string) {
 		return "", WriteRootCodeNotAbsolute
 	}
 	return p, ""
+}
+
+// ErrWriteRootRefused marks a root rejected at an execution boundary.
+var ErrWriteRootRefused = errors.New("confine: write root refused")
+
+// WriteRootRefusalError carries a refusal code and path.
+type WriteRootRefusalError struct {
+	Path string
+	Code string
+}
+
+func (e *WriteRootRefusalError) Error() string {
+	if e == nil || e.Code == "" {
+		return ErrWriteRootRefused.Error()
+	}
+	return fmt.Sprintf("%s: %s", ErrWriteRootRefused, e.Code)
+}
+
+func (e *WriteRootRefusalError) Unwrap() error { return ErrWriteRootRefused }
+
+// ValidateAttachedWriteRoots rejects unsafe standing roots without changing
+// their durable records.
+func ValidateAttachedWriteRoots(roots []string) *WriteRootRefusalError {
+	return validateWriteRootList(roots, func(path string) (bool, string) {
+		if _, code := writeRootStructuralRefusal(path); code != "" {
+			return true, code
+		}
+		return attachedCanonicalWriteRootRefused(path)
+	})
+}
+
+// ValidateGrantedWriteRoots rejects per-action lease roots the boundary could
+// not apply.
+func ValidateGrantedWriteRoots(roots []string, sessionScratch string) *WriteRootRefusalError {
+	return validateWriteRootList(roots, func(path string) (bool, string) {
+		return GrantedWriteRootRefused(path, sessionScratch)
+	})
+}
+
+// validateWriteRootList applies one refusal rule to canonical roots.
+func validateWriteRootList(roots []string, refusal func(string) (bool, string)) *WriteRootRefusalError {
+	for _, root := range normalizePathList(roots) {
+		canonical := fspath.CanonicalPath(root)
+		if canonical == "" {
+			continue
+		}
+		if refused, code := refusal(canonical); refused {
+			return &WriteRootRefusalError{Path: root, Code: code}
+		}
+	}
+	return nil
+}
+
+// validateEffectiveWriteRoots checks the final canonical write authority.
+func validateEffectiveWriteRoots(roots, explicit []string) *WriteRootRefusalError {
+	for _, root := range normalizePathList(roots) {
+		resolved := fspath.CanonicalPath(root)
+		if resolved == "" || !filepath.IsAbs(resolved) {
+			return &WriteRootRefusalError{Path: root, Code: WriteRootCodeNotAbsolute}
+		}
+		if writeRootContainsStateTree(resolved) && !slices.Contains(explicit, resolved) && !defaultRootAbovePlacementOnly(resolved) {
+			return &WriteRootRefusalError{Path: root, Code: WriteRootCodeContainsState}
+		}
+	}
+	return nil
 }

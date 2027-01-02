@@ -2,6 +2,8 @@ package coordgrounding
 
 import (
 	"context"
+	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -74,9 +76,7 @@ func (g *SimpleAmbientGroundingGate) CheckTurn(_ context.Context, in AmbientGrou
 		}
 		return grounding.GroundingVerdict{OK: true}
 	}
-	if containsTool(in.LastTurnTools, "task") ||
-		containsTool(in.LastTurnTools, "instruct_worker") ||
-		containsTool(in.LastTurnTools, "wait") {
+	if startedRound(in.LastTurnTools) {
 		return grounding.GroundingVerdict{OK: true}
 	}
 	if ambientLedgerSatisfied(in.Jobs, in.SummaryTags) {
@@ -107,11 +107,17 @@ func ambientLedgerSatisfied(jobs []api.WorkerTask, tags []grounding.WorkerSummar
 		}
 	}
 	for _, j := range jobs {
-		if j.Status == api.WorkerStatusComplete && !hasSummaryForJob(tags, j.ID) {
+		if missesSummary(tags, j) {
 			return false
 		}
 	}
 	return true
+}
+
+// missesSummary leaves out a damaged job: its outcome cannot be delivered, so
+// the coordinator could never satisfy the ledger.
+func missesSummary(tags []grounding.WorkerSummaryTag, job api.WorkerTask) bool {
+	return job.Status == api.WorkerStatusComplete && job.WorkspaceKind != api.WorkerWorkspaceKindUnreadable && !hasSummaryForJob(tags, job.ID)
 }
 
 func hasSummaryForJob(tags []grounding.WorkerSummaryTag, jobID string) bool {
@@ -197,12 +203,17 @@ func (g *AmbientGroundingCoordinator) Reset(sessionID string) {
 	}
 }
 
+// startedRound reports whether a tool or a row of the turn gave a worker work.
+func startedRound(names []string) bool {
+	return slices.ContainsFunc(names, guidance.StartsWorkerRound)
+}
+
 // AfterPrompt runs post-turn escalation and ambient grounding checks.
 func (g *AmbientGroundingCoordinator) AfterPrompt(ctx context.Context, sessionID string, lastTools []string) error {
 	if g == nil || g.Gate == nil {
 		return nil
 	}
-	if containsTool(lastTools, "task") || containsTool(lastTools, "instruct_worker") {
+	if startedRound(lastTools) {
 		g.Reset(sessionID)
 	}
 	in, err := g.buildInput(ctx, sessionID, lastTools)
@@ -253,7 +264,9 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 		return nil
 	}
 	if blockMode && g.Sessions != nil {
-		g.Sessions.Runner.Closeouts.RecordGroundingFriction(ctx, sessionID)
+		if _, err := g.Sessions.Runner.Closeouts.RecordGroundingFriction(ctx, sessionID); err != nil {
+			slog.WarnContext(ctx, "ungrounded claim not counted against the turn", "session_id", sessionID, "error", err)
+		}
 	}
 	if !wasTripped {
 		verdict := grounding.GroundingVerdict{
@@ -302,7 +315,7 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 	gc.Grounding.GroundingEscalated = grounding.Flagged(g.State.Get(key), g.Config)
 	missing, workers := 0, []string{}
 	for _, job := range in.Jobs {
-		if job.Status == api.WorkerStatusComplete && !hasSummaryForJob(in.SummaryTags, job.ID) {
+		if missesSummary(in.SummaryTags, job) {
 			missing++
 			if name := g.Names.Name(ctx, job.ID); name != "" {
 				workers = append(workers, name)

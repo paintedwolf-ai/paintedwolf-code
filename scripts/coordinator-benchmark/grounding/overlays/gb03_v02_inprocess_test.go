@@ -70,7 +70,7 @@ func TestGB03V02InProcessLookalikes(t *testing.T) {
 			roots,
 			"command",
 			map[string]any{"command": "cat lookalike.txt"},
-			c.Payload,
+			evidence.ToolOutput{Body: c.Payload},
 		)
 		indexed := evidence.IndexedPathsForRecord(rec)
 

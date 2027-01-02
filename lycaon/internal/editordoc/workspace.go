@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -197,6 +198,10 @@ func (o documentOpener) openAbsentDocument(ctx context.Context, p *project.Proje
 	if current.ProjectID != p.ID || current.BranchID != branch || current.RootID != rootID || current.Path != rel {
 		return nil, projectsource.ErrSourceNotFound
 	}
+	// A save may have recreated the file while this waited for its lock.
+	if _, err := projectsource.ResolveAbsentSourcePath(p, rootID, path); err != nil {
+		return nil, err
+	}
 	d = current
 	if err := s.markAbsent(ctx, d); err != nil {
 		return nil, err
@@ -211,6 +216,22 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 	defer s.ops.RUnlock()
 	unlockIdentity := s.docLocks.lock(identityLockKey(p.ID+"\x00"+branch.String(), read.RootID, read.Path))
 	defer unlockIdentity()
+	for {
+		// The record of a move can bring a document here after the lookup, so
+		// a refused insert means that there is one to open. The document opened
+		// here gives way to the one that the move brings.
+		d, err := o.openDocumentAtPlace(ctx, p, observation, read, decodeAs, clientID, options)
+		if !errors.Is(err, errPlaceTaken) && !errors.Is(err, errDocumentRemoved) {
+			return d, err
+		}
+	}
+}
+
+// openDocumentAtPlace opens the document that the observed path has, or makes
+// one. The caller holds the path's identity lock.
+func (o documentOpener) openDocumentAtPlace(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, read *projectsource.SourceReadResult, decodeAs, clientID string, options documentOpenOptions) (*Document, error) {
+	s := o.s
+	branch := p.BranchForRoot(read.RootID)
 	d, err := s.store.GetByIdentity(ctx, p.ID, branch, read.RootID, read.Path)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
@@ -290,6 +311,7 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 	} else if err := s.store.MarkOpened(ctx, d.ID, time.Now()); err != nil {
 		return nil, err
 	}
+	s.noteEntry(ctx, p, d)
 	return s.admitDocument(ctx, d, clientID, options)
 }
 
@@ -314,7 +336,13 @@ func (o documentOpener) admitDocument(ctx context.Context, d *Document, clientID
 		return nil, err
 	}
 	if viewer.clientID != "" {
-		if _, err := s.store.db.ExecContext(ctx, `INSERT OR IGNORE INTO editor_document_retention(document_id,client_id,person_id) VALUES(?,?,?)`, d.ID, viewer.clientID, viewer.personID); err != nil {
+		if err := s.store.Tx(ctx, func(tx *sql.Tx) error {
+			if err := requireDocument(ctx, tx, d.ID, ErrNotFound); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO editor_document_retention(document_id,client_id,person_id) VALUES(?,?,?)`, d.ID, viewer.clientID, viewer.personID)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}

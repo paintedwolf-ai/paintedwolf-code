@@ -1,16 +1,20 @@
 package editordoc
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -150,6 +154,32 @@ func TestOpenAbsentReloadsDocumentUnderLockAcrossConcurrentReconcile(t *testing.
 	}
 }
 
+// A document opened while a save recreates its deleted file has that file.
+func TestOpenDuringTheSaveOfADeletedFileFindsTheFile(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"a.txt": "one\n"})
+	opened := f.open(t, "a.txt")
+	testutil.FailErr(t, "delete the file", os.Remove(filepath.Join(f.root, "a.txt")))
+	testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+	absent, err := f.store.Get(t.Context(), opened.ID)
+	testutil.FailErr(t, "read the document", err)
+	other := make(chan error, 1)
+	f.service.beforePublish = func(context.Context, *Document, *Mutation) {
+		go func() {
+			_, err := f.service.Open(t.Context(), f.project, "a.txt", f.rootID, "", "other window", nil)
+			other <- err
+		}()
+		waitForDocumentLockWaiter(t, &f.service.docLocks, documentLockKey(opened.ID), 2)
+	}
+	_, err = f.service.Save(t.Context(), f.project, opened.ID, "window", uuid.NewString(), "", 0, absent.Revision)
+	testutil.FailErr(t, "save", err)
+	testutil.FailErr(t, "open meanwhile", <-other)
+	stored, err := f.store.Get(t.Context(), opened.ID)
+	testutil.FailErr(t, "read the document again", err)
+	if stored.Absent {
+		t.Fatal("the document counts as deleted while its file is there")
+	}
+}
+
 // Reopening a name must recheck the row after taking its document lock. A
 // concurrent eviction or rename can invalidate the result of GetByIdentity.
 func TestOpenDiscardsDocumentIdentityChangedWhileWaiting(t *testing.T) {
@@ -204,5 +234,156 @@ func TestOpenDiscardsDocumentIdentityChangedWhileWaiting(t *testing.T) {
 				t.Fatalf("observed open returned stale or invalid document %+v", got.doc)
 			}
 		})
+	}
+}
+
+// beforeInsert runs a step just before a new document's row is written, or
+// before the write transaction numbered after that row.
+type beforeInsert struct {
+	db.Handle
+	step func()
+	// writes counts the transactions to let pass once the row is there; negative
+	// takes the step before the row itself.
+	writes   int
+	inserted bool
+}
+
+func (h *beforeInsert) BeginTx(ctx context.Context, options *sql.TxOptions) (*sql.Tx, error) {
+	if step := h.step; step != nil && h.inserted {
+		if h.writes == 0 {
+			h.step = nil
+			step()
+		}
+		h.writes--
+	}
+	return h.Handle.BeginTx(ctx, options)
+}
+
+func (h *beforeInsert) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if step := h.step; step != nil && strings.HasPrefix(query, "INSERT INTO editor_documents ") {
+		if h.writes < 0 {
+			h.step = nil
+			step()
+		} else {
+			h.inserted = true
+		}
+	}
+	return h.Handle.ExecContext(ctx, query, args...)
+}
+
+// The record of an outside move can bring the typed text to a path while that
+// path is being opened, before any write of the open. The open then shows that
+// document, and the one it made itself is gone.
+func TestOpenTakesTheDocumentThatMovesHereMeanwhile(t *testing.T) {
+	opens := map[string]func(*stepFixture) (*Document, error){
+		"person": func(f *stepFixture) (*Document, error) {
+			return f.service.Open(t.Context(), f.project, "b.txt", f.rootID, "", "window", nil)
+		},
+		"agent": func(f *stepFixture) (*Document, error) {
+			d, _, err := f.service.OpenText(t.Context(), f.project.ID, f.project.BranchForRoot(f.rootID), f.rootID, "b.txt")
+			return d, err
+		},
+	}
+	for name, open := range opens {
+		t.Run(name, func(t *testing.T) {
+			for writes := -1; ; writes++ {
+				if !openMeetsMove(t, writes, open) {
+					if writes < 2 {
+						t.Fatalf("the open made only %d writes after its row", writes)
+					}
+					return
+				}
+			}
+		})
+	}
+}
+
+// openMeetsMove records the move at the given write of the open. It reports
+// false once the open has no such write.
+func openMeetsMove(t *testing.T, writes int, open func(*stepFixture) (*Document, error)) bool {
+	t.Helper()
+	f := newStepFixture(t)
+	testutil.FailErr(t, "move the file", os.Rename(filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "b.txt")))
+	database := f.store.db
+	handle := &beforeInsert{Handle: database, writes: writes}
+	handle.step = func() { f.recordMove(t, database) }
+	f.store.db = handle
+
+	opened, err := open(f)
+	testutil.FailErr(t, "open the new path", err)
+	if handle.step != nil {
+		return false
+	}
+	if opened.ID != f.id || opened.Path != "b.txt" || opened.Draft != "base\nmine\n" || !opened.Dirty || opened.Absent {
+		t.Fatalf("move at write %d: opened = %+v, want the typed document %s at b.txt", writes, opened, f.id)
+	}
+	documents, err := f.store.ListProject(t.Context(), f.project.ID, f.rootID)
+	testutil.FailErr(t, "list the documents", err)
+	if len(documents) != 1 {
+		t.Fatalf("move at write %d: %d documents, want one", writes, len(documents))
+	}
+	return true
+}
+
+// recordMove records that a.txt is at b.txt now.
+func (f *stepFixture) recordMove(t *testing.T, database db.Handle) {
+	t.Helper()
+	place := db.EditorPlace{ProjectID: f.project.ID, BranchID: f.project.BranchForRoot(f.rootID).String(), RootID: f.rootID, Path: "a.txt"}
+	to := place
+	to.Path = "b.txt"
+	_, err := db.MoveEditorDocuments(t.Context(), db.New(database), db.EditorDocumentMove{From: place, To: to, At: time.Now()})
+	testutil.FailErr(t, "record the move", err)
+}
+
+// beforeRegistration runs a step just before a window's replica is stored, and
+// ends a search for a free replica number that goes on after that.
+type beforeRegistration struct {
+	db.Handle
+	step     func()
+	giveUp   context.CancelFunc
+	attempts int
+}
+
+func (h *beforeRegistration) run() {
+	if step := h.step; step != nil {
+		h.step = nil
+		step()
+	}
+}
+
+func (h *beforeRegistration) BeginTx(ctx context.Context, options *sql.TxOptions) (*sql.Tx, error) {
+	h.run()
+	return h.Handle.BeginTx(ctx, options)
+}
+
+func (h *beforeRegistration) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.HasPrefix(query, "INSERT INTO editor_replicas ") {
+		h.run()
+		if h.attempts++; h.attempts > 2 {
+			h.giveUp()
+		}
+	}
+	return h.Handle.ExecContext(ctx, query, args...)
+}
+
+// A document that gives way to a moved one while a window joins it has no free
+// replica number to find.
+func TestJoiningADocumentThatEndsMeanwhileIsRefused(t *testing.T) {
+	f := newStepFixture(t)
+	testutil.FailErr(t, "write the other file", os.WriteFile(filepath.Join(f.root, "b.txt"), []byte("other\n"), 0o600))
+	other, err := f.service.Open(t.Context(), f.project, "b.txt", f.rootID, "", "window", nil)
+	testutil.FailErr(t, "open the other file", err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	database := f.store.db
+	handle := &beforeRegistration{Handle: database, step: func() { f.recordMove(t, database) }, giveUp: cancel}
+	f.store.db = handle
+
+	_, err = f.service.Join(ctx, other.ID, f.project.ID, ReplicaJoin{ClientID: "window", Incarnation: uuid.NewString(), Epoch: other.Epoch})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("join = %v after %d searches, want %v", err, handle.attempts, ErrNotFound)
+	}
+	if handle.step != nil {
+		t.Fatal("the join stored no replica, so the move did not fall inside it")
 	}
 }

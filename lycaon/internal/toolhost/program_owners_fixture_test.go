@@ -9,13 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/summarize"
-	"github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 
 // The fixture uses the production owner composition over the real entry,
@@ -37,23 +34,13 @@ func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager, tools
 	testutil.FailErr(t, "register diff owner", f.Runtime.Registry.Register("diff", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "", nil
 	}))
-	for _, form := range formTools {
-		tool := &native.FormTool{Name: form.name, Programs: f.Runtime, Argv: form.argv}
-		testutil.FailErr(t, "register form tool "+form.name, f.Runtime.Registry.Register(form.name, tool.Run))
-	}
 	b := f.Runtime.Boundary
 	catalog := sourcecatalog.Process()
-	summarizeCaps, err := summarize.LoadCaps()
-	testutil.FailErr(t, "load summarize caps", err)
-	summarizeTool := &surveytools.SummarizeTool{Boundary: b, Caps: summarizeCaps, Catalog: catalog}
-	surveyRepo := &survey.RepoTool{Boundary: b, Caps: survey.DefaultCaps(), SourceCatalog: catalog}
 	owners, err := (programOwnerTools{
 		http:       http,
 		boundary:   b,
-		summarize:  summarizeTool,
-		repo:       surveyRepo,
 		catalog:    catalog,
-		git:        git.NewManager(),
+		git:        git.NewManagerAt(t.TempDir()),
 		privateGit: privateGit,
 		registry:   f.Runtime.Registry,
 		operations: mutation.Operations{

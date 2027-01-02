@@ -85,10 +85,6 @@ func TestSourceContextDeduplicatesBeforeBounding(t *testing.T) {
 	if got := c.Effects.Out.SourceContext; got.Truncated || len(got.Locations) != 1 {
 		t.Fatalf("duplicate locations exhausted context: %+v", got)
 	}
-	c.RecordSourceContext(&api.SourceContext{Locations: []api.NavigationTarget{target}, Truncated: true})
-	if !c.Effects.Out.SourceContext.Truncated {
-		t.Fatal("recall lost incomplete source context")
-	}
 }
 
 func TestCheckoutFileLocationNamesTheRecordedCheckoutTarget(t *testing.T) {

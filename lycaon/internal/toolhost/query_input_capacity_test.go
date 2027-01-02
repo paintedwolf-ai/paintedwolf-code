@@ -17,7 +17,8 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	memory := observedProgramMemory(t, env)
 	chunk := bytes.Repeat([]byte{' '}, 1<<20)
 	body := "{\"x\":1}\n"
-	for _, size := range []int{31, 32} {
+	// An edit holds its text, its tree and the text it writes in the command's 64 MiB.
+	for _, size := range []int{4, 12} {
 		path := filepath.Join(env.Dir, "near.json")
 		file, err := os.Create(path)
 		testutil.FailErr(t, "os.Create failed", err)
@@ -39,15 +40,16 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 		if err != nil || info.Size() != int64(size)<<20 {
 			t.Fatalf("fixture size %v %v", info, err)
 		}
-		out, err := env.Call(t, t.Context(), `jq-edit --path near.json --query '.x = 2'`)
+		out, err := env.Call(t, t.Context(), `yq -i '.x = 2' near.json`)
 		testutil.FailErr(t, "env.Call failed", err)
 		result := decodePipeOutcome(t, out)
 		if result.State != "completed" || result.Status != 0 {
 			t.Fatalf("%d MiB query %+v refusal %+v", size, result, result.Refusal)
 		}
 		actual, err := os.ReadFile(path)
-		if err != nil || string(actual) != "{\"x\":2}\n" {
-			t.Fatalf("query publication %q err %v", actual, err)
+		blank, edited := actual[:max(len(actual)-len(body), 0)], actual[max(len(actual)-len(body), 0):]
+		if err != nil || len(actual) != size<<20 || len(bytes.Trim(blank, " ")) != 0 || string(edited) != "{\"x\":2}\n" {
+			t.Fatalf("query publication: %d bytes ending %q, err %v", len(actual), edited, err)
 		}
 		if held := memory().InUse(); held.Working != 0 || held.State > 64<<10 {
 			t.Fatalf("query leases remain %+v", held)
@@ -68,7 +70,7 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	if err = file.Close(); err != nil {
 		testutil.FailErr(t, "file.Close failed", err)
 	}
-	out, err := env.Call(t, t.Context(), `jq-edit --path over.json --query '.x = 2'`)
+	out, err := env.Call(t, t.Context(), `yq -i '.x = 2' over.json`)
 	testutil.FailErr(t, "env.Call failed", err)
 	result := decodePipeOutcome(t, out)
 	if result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" || result.CompletedEffects != 0 {

@@ -146,32 +146,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if HasAuthorityNotice(msg) {
 			hasNotice = true
 		}
-		if msg.RequestAssembly.ModelProjected {
-			out = append(out, msg)
-			continue
-		}
-		if msg.Origin == api.MessageOriginHost && msg.Authority.Effective() == api.ContentAuthoritySystem &&
-			msg.Role == api.MessageRoleUser && msg.Visibility == api.MessageVisibilityInternal {
-			msg.Role = api.MessageRoleSystem
-		}
-		msg = stripAssistantTransportMarkers(msg)
-		parts := msg.ContentParts
-		if len(parts) == 0 && !msg.Authority.Effective().IsInstruction() {
-			parts = api.MessageTextParts(msg)
-		}
-		parts = projectSourceText(msg, parts)
-		parts = projectCommandResult(msg, parts)
-		if decision := checkpointDecisionParts(msg); len(decision) > 0 {
-			parts = append(append([]api.MessageContentPart(nil), parts...), decision...)
-		}
-		if feedback := toolFeedbackParts(msg); len(feedback) > 0 {
-			parts = append(append([]api.MessageContentPart(nil), parts...), feedback...)
-		}
-		if len(parts) > 0 {
-			msg.Content = ProjectContentParts(msg.Role, parts)
-		}
-		msg.RequestAssembly.ModelProjected = true
-		out = append(out, msg)
+		out = append(out, projectMessage(msg))
 	}
 	if !hasNotice {
 		for i := range out {
@@ -184,6 +159,36 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		out = append([]api.Message{contentAuthorityNoticeMessage(audience)}, out...)
 	}
 	return out
+}
+
+// projectMessage renders one normalized message as the text a model reads.
+func projectMessage(msg api.Message) api.Message {
+	if msg.RequestAssembly.ModelProjected {
+		return msg
+	}
+	if msg.Origin == api.MessageOriginHost && msg.Authority.Effective() == api.ContentAuthoritySystem &&
+		msg.Role == api.MessageRoleUser && msg.Visibility == api.MessageVisibilityInternal {
+		msg.Role = api.MessageRoleSystem
+	}
+	msg = stripAssistantTransportMarkers(msg)
+	parts := msg.ContentParts
+	if len(parts) == 0 && !msg.Authority.Effective().IsInstruction() {
+		parts = api.MessageTextParts(msg)
+	}
+	msg.RequestAssembly.MessageStdoutDigest = messageStdoutDigest(msg, parts)
+	parts = projectSourceText(msg, parts)
+	parts = projectCommandResult(msg, parts)
+	if decision := resultDecisionParts(msg); len(decision) > 0 {
+		parts = append(append([]api.MessageContentPart(nil), parts...), decision...)
+	}
+	if feedback := toolFeedbackParts(msg); len(feedback) > 0 {
+		parts = append(append([]api.MessageContentPart(nil), parts...), feedback...)
+	}
+	if len(parts) > 0 {
+		msg.Content = ProjectContentParts(msg.Role, parts)
+	}
+	msg.RequestAssembly.ModelProjected = true
+	return msg
 }
 
 func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
@@ -227,13 +232,21 @@ func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.
 }
 
 // Only explicit human guidance from a checkpoint becomes user instruction.
-func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
+func resultDecisionParts(msg api.Message) []api.MessageContentPart {
 	if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 		return nil
 	}
-	decision := msg.ToolResult.CheckpointDecision
-	if decision != nil && decision.Status == api.CheckpointStatusApproved {
-		parts := checkpointReceiptParts(*decision)
+	decision := msg.ToolResult.AsModelReads().CheckpointDecision
+	if decision == nil {
+		return nil
+	}
+	return CheckpointDecisionParts(*decision)
+}
+
+// CheckpointDecisionParts tells the model what a person decided on an approval.
+func CheckpointDecisionParts(decision api.CheckpointDecisionMeta) []api.MessageContentPart {
+	if decision.Status == api.CheckpointStatusApproved {
+		parts := checkpointReceiptParts(decision)
 		if decision.Kind == api.CheckpointKindToolApproval {
 			parts = append(parts, api.MessageContentPart{
 				Content: CheckpointApprovalNotice(), Origin: api.MessageOriginHost,
@@ -243,10 +256,10 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 		}
 		return parts
 	}
-	if decision == nil || decision.Status != api.CheckpointStatusRejected {
+	if decision.Status != api.CheckpointStatusRejected {
 		return nil
 	}
-	parts := checkpointReceiptParts(*decision)
+	parts := checkpointReceiptParts(decision)
 	parts = append(parts, api.MessageContentPart{
 		Content: CheckpointRejectionNotice(), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,

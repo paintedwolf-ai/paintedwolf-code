@@ -13,7 +13,7 @@ func TestBuildRecord_scanPackGroundsFindings(t *testing.T) {
 		`{"message":"Dynamic execution using exec or eval","file":"shellsim/builtins.py","line":144,"rule_id":"r1"}` +
 		`]}],"findings_count":1,"status":"complete"}`
 
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_pack", map[string]any{}, body)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_pack", map[string]any{}, evidence.ToolOutput{Body: body})
 	if rec.Kind != "scan" || rec.Shape != evidence.ShapeArtifact {
 		t.Fatalf("kind=%q shape=%q want scan/artifact", rec.Kind, rec.Shape)
 	}

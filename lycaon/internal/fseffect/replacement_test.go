@@ -26,7 +26,7 @@ func TestStagedReplacementRequiresPublicationAndRevalidates(t *testing.T) {
 	testutil.FailErr(t, "publish", err)
 	got, err = os.ReadFile(filepath.Join(root, "file"))
 	testutil.FailErr(t, "read published", err)
-	if string(got) != "after" || result.Publication != PublicationVerified || !checked {
+	if string(got) != "after" || result.Publication != PublicationDurable || !result.Verified || !checked {
 		t.Fatalf("publication = %q %+v checked=%v", got, result, checked)
 	}
 	if _, err := staged.Commit(); err == nil {

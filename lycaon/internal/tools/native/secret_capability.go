@@ -68,52 +68,20 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	return string(encoded), err
 }
 
-// SecretUsageForTurn renders the secret usage hint strictly from the tools
-// offered in tctx's turn reach, never naming unoffered tools or surfaces.
+// SecretUsageForTurn tells how to use the secret in the tools that tctx's turn
+// offers, and names no other.
 func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 	reach := tools.TurnReach(tctx)
 	if !reach.Known() {
-		if variable != "" {
-			return fmt.Sprintf("Use \"$%s\" in a supported shell-program secret sink or pass the reference token in a supported tool field; the host resolves it only after policy and approval checks.", variable)
-		}
-		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
+		return secretcap.UsageAnywhere(variable)
 	}
-	var varTools []string
-	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
-		if reach.Status(name) == toolreach.Callable {
-			varTools = append(varTools, name)
-		}
-	}
-	hasTerminalOpen := reach.Status(toolcontract.ToolTerminalOpen) == toolreach.Callable
-	hasTerminalSend := reach.Status(toolcontract.ToolTerminalSend) == toolreach.Callable
-	hasArgTool := false
+	var offered []string
 	for _, name := range toolcontract.ContractNames() {
-		c, ok := toolcontract.Lookup(name)
-		if ok && (c.SecretReferenceSurface.IsFile() || c.SecretReferenceSurface == toolcontract.SecretSurfaceHTTPRequest) && reach.Status(name) == toolreach.Callable {
-			hasArgTool = true
-			break
+		if c, ok := toolcontract.Lookup(name); ok && c.AcceptsSecretReferences() && reach.Status(name) == toolreach.Callable {
+			offered = append(offered, name)
 		}
 	}
-	var parts []string
-	if variable != "" && len(varTools) > 0 {
-		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
-	}
-	if hasTerminalOpen {
-		envKey := variable
-		if envKey == "" {
-			envKey = "ADMIN_PASSWORD"
-		}
-		parts = append(parts, fmt.Sprintf("In terminal_open, pass the reference token in env (e.g. env: {%q: \"<reference>\"}) with argv command, not \"$%s\".", envKey, envKey))
-	} else if hasTerminalSend {
-		parts = append(parts, "In terminal_send, pass the reference token.")
-	}
-	if hasArgTool {
-		parts = append(parts, "In argument tools, pass the reference token.")
-	} else if len(parts) == 0 {
-		parts = append(parts, "Pass the reference token to a supported tool field.")
-	}
-	parts = append(parts, "The host resolves it only after policy and approval checks.")
-	return strings.Join(parts, " ")
+	return secretcap.UsageIn(variable, offered, tctx.Turn.OffersConnectedTool())
 }
 
 func secretCapabilityFailure(err error) error {

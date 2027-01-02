@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -179,6 +180,14 @@ type Binding struct {
 	// ReleaseReference commits a bound job's release after its runtime
 	// has settled. Only the last holder can remove the folder.
 	ReleaseReference func(*recovery.WorkingProof) (bool, error)
+	// SkipMaterializedSettle allows a closed-worker release to retain an
+	// unreadable materialized copy inside ReleaseReference under exclusive lock
+	// without failing settlement on unreadable files first. Mounted views still
+	// require settlement and are refused by RefuseMountedBranch.
+	SkipMaterializedSettle bool
+	// RetainedInRecovery reports that ReleaseReference preserved the
+	// unpublished tree in the recovery folder under the exclusive lock.
+	RetainedInRecovery bool
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is
@@ -190,14 +199,6 @@ type Preparation struct {
 	Materialized      adapter.MaterializeStats
 }
 
-type branchViewState struct {
-	selection WorkspaceStrategySelection
-	views     []*adapter.PreparedView
-	losses    releaseLosses
-	// writers records processes for a mounted view, whose settlement names them.
-	writers *recovery.Coordinator
-}
-
 // Filesystem supplies effects for workspace placement and preparation.
 type Filesystem struct {
 	CloneFile        adapter.FileCloner
@@ -206,16 +207,12 @@ type Filesystem struct {
 
 // Manager creates and destroys per-job worker sandboxes.
 type Manager struct {
-	branchRoot string
-	// stateRoot holds the placement registry; branchRoot sits directly under it.
-	stateRoot    string
-	filesystem   Filesystem
-	selector     *adapter.Selector
+	placement    branchPlacement
 	recovery     *recovery.Coordinator
 	incarnations *branchgen.Registry
 	connections  startupConnections
-	viewsMu      sync.Mutex
-	views        map[string]branchViewState
+	views        branchViews
+	rebuilds     keylock.Group
 	privateGit   *privategit.Manager
 
 	layeredOnce sync.Once
@@ -237,17 +234,13 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 		workerplacement.Publish(registry)
 	}
 	return &Manager{
-		branchRoot:   branchRoot,
-		stateRoot:    stateRoot,
-		selector:     selector,
-		filesystem:   filesystem,
+		placement:    branchPlacement{branchRoot: branchRoot, stateRoot: stateRoot, selector: selector, filesystem: filesystem},
 		incarnations: branchgen.New(),
-		views:        make(map[string]branchViewState),
 	}
 }
 
 // BranchBase is the directory this manager keeps branches under.
-func (m *Manager) BranchBase() string { return m.branchRoot }
+func (m *Manager) BranchBase() string { return m.placement.branchRoot }
 
 // WithIncarnations binds an explicit incarnation registry constructed at
 // composition so the workspace manager and resolvers share one engine nonce.
@@ -271,12 +264,6 @@ func (m *Manager) WithRecovery(coord *recovery.Coordinator) *Manager {
 }
 
 func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySelection, views ...*adapter.PreparedView) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	if m.views == nil {
-		m.views = make(map[string]branchViewState)
-	}
-	clean := filepath.Clean(branchRoot)
 	st := branchViewState{
 		selection: sel,
 		views:     append([]*adapter.PreparedView(nil), views...),
@@ -287,82 +274,7 @@ func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySele
 			st.writers = m.services.recovery
 		}
 	}
-	m.views[clean] = st
-	sharedBranchViews.Store(clean, st)
-}
-
-// forgetBranchViews drops the record of views a claim settlement already released.
-func (m *Manager) forgetBranchViews(branchRoot string) {
-	key := filepath.Clean(branchRoot)
-	m.viewsMu.Lock()
-	delete(m.views, key)
-	m.viewsMu.Unlock()
-	sharedBranchViews.Delete(key)
-}
-
-// releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
-// A view that fails stays recorded with its data in custody, and the caller keeps the branch.
-func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string, losses *releaseLosses) (map[string]bool, error) {
-	key := filepath.Clean(branchRoot)
-	m.viewsMu.Lock()
-	st, ok := m.views[key]
-	m.viewsMu.Unlock()
-	settled := make(map[string]bool, len(st.views))
-	if !ok || st.selection.Adapter == nil {
-		return settled, nil
-	}
-	// The binding can still name a view released before a sibling failed.
-	for _, receipt := range st.losses {
-		settled[receipt.ViewID] = true
-	}
-	remaining := make([]*adapter.PreparedView, 0, len(st.views))
-	var errs []error
-	for _, v := range st.views {
-		if v == nil {
-			continue
-		}
-		if err := releaseAdapterView(ctx, st.selection.Adapter, v.ViewID, &st.losses); err != nil {
-			errs = append(errs, err)
-			remaining = append(remaining, v)
-			continue
-		}
-		settled[v.ViewID] = true
-		if m.services != nil {
-			if err := m.services.privateGit.ReleaseView(v.ViewID); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	*losses = append(*losses, st.losses...)
-	if len(remaining) > 0 {
-		st.views = remaining
-		m.views[key] = st
-		sharedBranchViews.Store(key, st)
-		return settled, errors.Join(errs...)
-	}
-	delete(m.views, key)
-	sharedBranchViews.Delete(key)
-	return settled, errors.Join(errs...)
-}
-
-// releaseAdapterView releases one view and requires proof it settled. A view the adapter no longer
-// holds has nothing left to release.
-func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string, losses *releaseLosses) error {
-	receipt, err := adp.Release(context.WithoutCancel(ctx), viewID)
-	var adapterErr *adapter.AdapterError
-	if errors.As(err, &adapterErr) && adapterErr.ReasonCode == adapter.ReasonViewNotFound {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !receipt.Settled {
-		return fmt.Errorf("adapter %s left view %s unsettled: %s", adp.ID(), viewID, receipt.ReasonCode)
-	}
-	losses.record(receipt)
-	return nil
+	m.views.keep(branchRoot, st)
 }
 
 // LookupBranchPreparedView returns the active PreparedView (when in-process) and its

@@ -16,10 +16,17 @@ import (
 type SurveyReason string
 
 const (
-	SurveyNoCoveredHead         SurveyReason = "no_covered_head"
-	SurveyOverflow              SurveyReason = "overflow"
-	SurveyBudgetBoundary        SurveyReason = "budget_boundary"
-	SurveyIncompleteWatcher     SurveyReason = "incomplete_watcher"
+	SurveyNoCoveredHead  SurveyReason = "no_covered_head"
+	SurveyOverflow       SurveyReason = "overflow"
+	SurveyBudgetBoundary SurveyReason = "budget_boundary"
+	// SurveyIncompleteWatcher: some folder of the root is not watched.
+	SurveyIncompleteWatcher SurveyReason = "incomplete_watcher"
+	// SurveyUnwatched: the request reads without the watcher.
+	SurveyUnwatched SurveyReason = "unwatched"
+	// SurveyDeliveryUnproven: the platform may lose file events without notice.
+	SurveyDeliveryUnproven SurveyReason = "delivery_unproven"
+	// SurveyMomentUnproven: the first survey did not prove the tree at one moment.
+	SurveyMomentUnproven        SurveyReason = "moment_unproven"
 	SurveyScopeMismatch         SurveyReason = "scope_mismatch"
 	SurveyMissingManifest       SurveyReason = "missing_manifest"
 	SurveyExplicitVerifyContent SurveyReason = "explicit_verify_content"

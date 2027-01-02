@@ -28,21 +28,31 @@ func isPolicyFeedbackMessage(msg Message) bool {
 const PolicyFeedbackRetainNextTurn = "next_turn"
 
 type policyFeedbackMeta struct {
+	Code   string `json:"code"`
 	Retain string `json:"retain"`
 }
 
-func retainsPolicyFeedbackForNextTurn(msg Message) bool {
+// PolicyFeedbackTells reports whether msg is a policy feedback row with an
+// entry for code.
+func PolicyFeedbackTells(msg Message, code string) bool {
+	return code != "" && isPolicyFeedbackMessage(msg) && policyFeedbackHas(msg, func(meta policyFeedbackMeta) bool { return meta.Code == code })
+}
+
+func policyFeedbackHas(msg Message, match func(policyFeedbackMeta) bool) bool {
 	for _, part := range msg.ContentParts {
 		if part.Source != ContentSourcePolicyFeedback {
 			continue
 		}
 		var meta policyFeedbackMeta
-		if json.Unmarshal([]byte(part.Content), &meta) == nil &&
-			meta.Retain == PolicyFeedbackRetainNextTurn {
+		if json.Unmarshal([]byte(part.Content), &meta) == nil && match(meta) {
 			return true
 		}
 	}
 	return false
+}
+
+func retainsPolicyFeedbackForNextTurn(msg Message) bool {
+	return policyFeedbackHas(msg, func(meta policyFeedbackMeta) bool { return meta.Retain == PolicyFeedbackRetainNextTurn })
 }
 
 func isConsumedPolicyFeedback(msg Message, idx, lastFinalAssistant, lastBoundary int) bool {
@@ -53,44 +63,4 @@ func isConsumedPolicyFeedback(msg Message, idx, lastFinalAssistant, lastBoundary
 		return idx < lastFinalAssistant
 	}
 	return idx < lastBoundary
-}
-
-// dropConsumedPolicyFeedback removes non-blocking policy advisories once superseded.
-// Advisories marked next_turn stay across the next turn's tool steps until its final reply.
-func dropConsumedPolicyFeedback(messages []Message) []Message {
-	lastFinalAssistant := -1
-	lastBoundary := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
-		if isAssistant && len(messages[i].ToolCalls) == 0 && lastFinalAssistant < 0 {
-			lastFinalAssistant = i
-		}
-		if (isAssistant || IsUserIntentMessage(messages[i])) && lastBoundary < 0 {
-			lastBoundary = i
-		}
-		if lastFinalAssistant >= 0 && lastBoundary >= 0 {
-			break
-		}
-	}
-	if lastBoundary <= 0 {
-		return messages
-	}
-	hasConsumed := false
-	for i := 0; i < lastBoundary; i++ {
-		if isConsumedPolicyFeedback(messages[i], i, lastFinalAssistant, lastBoundary) {
-			hasConsumed = true
-			break
-		}
-	}
-	if !hasConsumed {
-		return messages
-	}
-	out := make([]Message, 0, len(messages))
-	for i, msg := range messages {
-		if isConsumedPolicyFeedback(messages[i], i, lastFinalAssistant, lastBoundary) {
-			continue
-		}
-		out = append(out, msg)
-	}
-	return out
 }

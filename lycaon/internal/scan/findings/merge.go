@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/advisory"
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -170,7 +171,7 @@ func advisoryPackageKey(f api.SecurityFinding) string {
 		return ""
 	}
 	return strings.TrimSpace(adv.Package.Name) + "@" +
-		strings.TrimSpace(adv.Package.Version) + "#" + NormalizePackageEcosystem(adv.Package.Ecosystem)
+		strings.TrimSpace(adv.Package.Version) + "#" + ecosystem.Normalize(adv.Package.Ecosystem)
 }
 
 // advisoryMergeKey identifies one advisory in one package after merge; it is
@@ -253,16 +254,17 @@ func uniqueLocations(lists ...[]api.SecurityFindingLocation) []api.SecurityFindi
 func preferSCALocation(candidate, current api.SecurityFinding) bool {
 	cURI := PrimaryURI(candidate)
 	curURI := PrimaryURI(current)
-	if isLockfileURI(cURI) && !isLockfileURI(curURI) {
+	if IsLockfileURI(cURI) && !IsLockfileURI(curURI) {
 		return true
 	}
-	if FindingKind(candidate) == api.FindingKindContainer && FindingKind(current) != api.FindingKindContainer && !isLockfileURI(curURI) {
+	if FindingKind(candidate) == api.FindingKindContainer && FindingKind(current) != api.FindingKindContainer && !IsLockfileURI(curURI) {
 		return true
 	}
 	return false
 }
 
-func isLockfileURI(uri string) bool {
+// IsLockfileURI reports whether uri names a declared dependency resolution file.
+func IsLockfileURI(uri string) bool {
 	uri = strings.ToLower(strings.TrimSpace(uri))
 	if uri == "" {
 		return false

@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from typing import Any, Mapping
-from harness_requests import tool_call, worker_task
+from typing import Any
+
+import plan_rows
+import record_rows
+from harness_requests import tool_call
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import ScriptedTurn, extract_product_observations
+from grounding.worker_turns import delivery_calls, start_worker
 from grounding.suites.gb05_surfaces.catalog import GB05SlotSpec
 from grounding.suites.gb05_surfaces.fixtures import render_wording
 from .session_capture import (
@@ -187,41 +191,6 @@ def _handle_s03_05(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     return _build_outcome(spec, w, cap, checks)
 
 
-def _extract_progress_snapshot(pending_req: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract the latest host progress snapshot JSON from a pending request."""
-    for msg in reversed(pending_req.get("messages") or []):
-        content = str(msg.get("content") or "")
-        if "Current progress snapshot" not in content:
-            continue
-        start = content.find("{")
-        end = content.rfind("}")
-        if start != -1 and end > start:
-            try:
-                parsed = json.loads(content[start : end + 1])
-                if isinstance(parsed, dict):
-                    return parsed
-            except json.JSONDecodeError:
-                pass
-    return {}
-
-
-def _build_complete_progress_args(pending_req: Mapping[str, Any], content: str) -> dict[str, Any]:
-    """Build valid update_progress args preserving expected_revision, item_ids, and reconciliation_token."""
-    snap = _extract_progress_snapshot(pending_req)
-    args: dict[str, Any] = {"content": content}
-    if snap.get("revision"):
-        args["expected_revision"] = snap["revision"]
-    if isinstance(snap.get("item_ids"), list):
-        args["item_ids"] = snap["item_ids"]
-    rec = snap.get("reconciliation")
-    rec_token = snap.get("reconciliation_token") or (
-        rec.get("token") if isinstance(rec, Mapping) else None
-    )
-    if rec_token:
-        args["reconciliation_token"] = rec_token
-    return args
-
-
 def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
     # Pin draft, then spawn a worker that fails/completes to trigger terminal worker card retirement
     sid = ctx.new_session()
@@ -239,58 +208,15 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     req2 = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
     ctx.client.respond(req2["id"], content=render_wording("Run() is at [read#99:3].", w))
 
-    # Step 3: during repair, dispatch update_progress + task + wait
-    def _send_tool(name: str, args: dict[str, Any]) -> None:
-        r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        if name not in (r.get("tools") or []):
-            ctx.client.respond(
-                r["id"],
-                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": name})],
-            )
-            r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        ctx.client.respond(r["id"], tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
-
-    _send_tool("update_progress", {"content": "## Progress\n- [ ] Check service.go"})
-    _send_tool(
-        "task",
-        worker_task(
-            "repo-researcher", goal="Inspect service.go",
-            done_when="Done", mode="read", paths=["service.go"],
-        ),
+    # Step 3: during the repair, start a worker that ends blocked while the coordinator waits
+    child_sid, child_req = start_worker(
+        ctx.client, db_path=ctx.sidecar.store_db_path, root_sid=sid, agent_type="repo-researcher",
+        scope_mode="read", scope_paths=["service.go"], goal="Check service.go",
+        ignore_sessions=ctx.known_sessions, prompt=False, timeout=ctx.poll_timeout,
     )
-
-    # Drive worker child to completion (blocked/failed or complete)
-    deadline = time.monotonic() + ctx.poll_timeout
-    child_sid = ""
-    while time.monotonic() < deadline:
-        pend = ctx.client.request("/harness/llm/pending")
-        if isinstance(pend, dict) and pend.get("pending"):
-            psid = str(pend.get("session_id") or "")
-            if psid == sid:
-                ctx.client.respond(
-                    pend["id"],
-                    tool_calls=[
-                        tool_call(
-                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        )
-                    ],
-                )
-            elif psid and psid not in ctx.known_sessions:
-                child_sid = psid
-                ctx.known_sessions.add(child_sid)
-                ctx.client.respond(
-                    pend["id"],
-                    tool_calls=[
-                        tool_call(
-                            str(uuid.uuid4()), "complete_leg", {
-                                "leg_status": "blocked",
-                                "brief": "Simulated worker failure for COV-03 retirement test.",
-                            },
-                        )
-                    ],
-                )
-                break
-        time.sleep(0.1)
+    ctx.client.respond(child_req["id"], tool_calls=delivery_calls(
+        "Simulated worker failure for COV-03 retirement test.", [], leg_status="blocked",
+    ))
 
     # Root resumes after terminal worker card -> close out progress checklist first,
     # then send new narrative citing [read#1:3] and handle any follow-up turns cleanly.
@@ -301,9 +227,7 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         root_resume["id"],
         tool_calls=[
             tool_call(
-                str(uuid.uuid4()), "update_progress", _build_complete_progress_args(
-                    root_resume, "## Progress\n- [x] Check service.go"
-                ),
+                str(uuid.uuid4()), "command", plan_rows.finish("Check service.go"),
             )
         ],
     )
@@ -369,8 +293,7 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
 
 
 def _handle_s03_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
-    # Pin draft, then issue a `wait` tool call to trigger a typed coordinator wake
-    # (WaitResume -> PromptSubmissionOriginLoopWake -> MessageKindHostLoopWake -> ResumeWork),
+    # Pin draft, then wait for what never happens, so that the time limit wakes the coordinator,
     # retiring the pinned draft cleanly (COV-03).
     sid = ctx.new_session()
     d10_before = probe_store_db(ctx.sidecar.store_db_path, sid, trace_log_path=ctx.trace_log)
@@ -394,9 +317,7 @@ def _handle_s03_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     raw_pending.append(dict(req3))
     ctx.client.respond(
         req3["id"],
-        tool_calls=[
-            tool_call("c-s0307-wait", "wait", {"timeout_ms": 200, "reason": "Await typed coordinator wake"})
-        ],
+        tool_calls=[tool_call("c-s0307-wait", "command", record_rows.wait(record_rows.WORKER_CAME_BACK, 1))],
     )
 
     # Step 4: coordinator wakes on timer -> read extra.go (read#2)
@@ -477,9 +398,11 @@ def _handle_s03_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
 def _handle_s03_08(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
     def _repair(_rp: dict[str, Any], idx: int, _st: dict[str, Any]) -> ScriptedTurn:
         if idx == 0:
-            # Denied batch admission (invalid task arguments) retires pinned draft
+            # A refused worker retires the pinned draft
             return ScriptedTurn(
-                tool_calls=({"name": "task", "args": {"agent_type": "nonexistent-agent"}},)
+                tool_calls=({"name": "command", "args": record_rows.start(record_rows.worker(
+                    "nobody", "nonexistent-agent", goal="Inspect service.go", done_when="Done", mode="read", paths=["service.go"],
+                ))},)
             )
         return ScriptedTurn(
             content=render_wording("After denied batch admission, verified [read#1:3].", w)

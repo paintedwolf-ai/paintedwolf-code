@@ -404,3 +404,20 @@ func TestCoversRefusesSymlinkEscapeAndDotDotTraversal(t *testing.T) {
 		t.Fatalf("grant on %q must not cover ~/../secret.txt escaping via symlinked HOME", granted)
 	}
 }
+
+func TestCanonicalAndCoversPreserveEdgeWhitespace(t *testing.T) {
+	base := Canonical(t.TempDir())
+	plain := filepath.Join(base, "a")
+	trailing := filepath.Join(base, "a ")
+	if got := Canonical(trailing); got != trailing {
+		t.Fatalf("Canonical(%q) = %q, want %q", trailing, got, trailing)
+	}
+	grant := Path{Path: plain, Access: AccessWrite, Tree: false}
+	if Covers(grant, trailing, AccessRead) {
+		t.Fatalf("grant on %q must not cover %q", plain, trailing)
+	}
+	spaceGrant := Path{Path: trailing, Access: AccessWrite, Tree: false}
+	if Covers(spaceGrant, plain, AccessRead) {
+		t.Fatalf("grant on %q must not cover %q", trailing, plain)
+	}
+}

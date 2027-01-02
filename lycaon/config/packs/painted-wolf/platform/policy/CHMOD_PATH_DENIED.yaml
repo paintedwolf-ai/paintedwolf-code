@@ -13,7 +13,7 @@ what: Permission changes are denied for {{ paintedwolf.path }}.
 cause: The target crosses a host write-protection boundary.
 why: Permission changes cannot bypass protected-path authority.
 fix: Leave the protected target unchanged. A different path is appropriate only if it is the task’s actual intended target; another tool or matching write glob cannot override this floor.
-instead: Branch on Code CHMOD_PATH_DENIED; preserve the protected-path boundary
+instead: Preserve the protected-path boundary
 x-paintedwolf-scenarios:
   - id: default
     vars:

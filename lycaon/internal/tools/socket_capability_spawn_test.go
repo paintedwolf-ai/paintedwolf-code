@@ -98,7 +98,7 @@ func TestSocketDayRungRidesProjectWhileDurableRungStaysTask(t *testing.T) {
 		t.Fatalf("day rung changed subject: %q vs %q",
 			day.Grant.Predicate.Pattern, task.Grant.Predicate.Pattern)
 	}
-	if day.Grant.Witness != task.Grant.Witness {
+	if !hitl.WitnessEqual(day.Grant.Witness, task.Grant.Witness) {
 		t.Fatal("day rung dropped the boundary witness the task rung was reviewed under")
 	}
 	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGrant {
@@ -161,6 +161,8 @@ type memorySocketRuntime struct {
 func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 	return append([]confine.SocketGrant(nil), r.task...)
 }
+
+func (*memorySocketRuntime) ReplacedSockets(string, []confine.SocketGrant) []string { return nil }
 
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	if !identity.Valid() || len(requested) == 0 {

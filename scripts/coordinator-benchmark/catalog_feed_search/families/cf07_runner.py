@@ -1,4 +1,4 @@
-"""CLI runner for CF07 · Agent discovery (G01–G04 sidecar & evidence manifest)."""
+"""CLI runner for CF07 · Agent discovery (G01, G03, G04 sidecar & evidence manifest)."""
 
 from __future__ import annotations
 
@@ -13,14 +13,12 @@ from ..driver_provenance import write_evidence_manifest
 from ..generators import BoundaryConfig
 from ..seeds import BASE_SEED_PRIMARY
 from .cf07_g01 import run_g01_sidecar
-from .cf07_g02 import run_g02_sidecar
 from .cf07_g03 import run_g03_sidecar
 from .cf07_g04 import run_g04_sidecar
 from .cf07_harness import D1SidecarProcess
 
 DEFAULT_COUNTS: dict[str, int] = {
     "G01": 200,
-    "G02": 100,
     "G03": 40,
     "G04": 100,
 }
@@ -56,7 +54,7 @@ def run_cf07_sidecar_suite(
     repo_root: Path,
     out_dir: Path,
     base_seed: str = BASE_SEED_PRIMARY,
-    families: tuple[str, ...] = ("G01", "G02", "G03", "G04"),
+    families: tuple[str, ...] = ("G01", "G03", "G04"),
     counts: dict[str, int] | None = None,
     rg_bin: str = "rg",
     d1_commit: str = "3bb1464d22dd0a38a149d37610810e7a0324e8cf",
@@ -99,8 +97,6 @@ def run_cf07_sidecar_suite(
 
                 if fam == "G01":
                     rep = run_g01_sidecar(sidecar, base_seed=base_seed, instances=n, boundary_config=boundary_cfg)
-                elif fam == "G02":
-                    rep = run_g02_sidecar(sidecar, base_seed=base_seed, instances=n, boundary_config=boundary_cfg)
                 elif fam == "G03":
                     rep = run_g03_sidecar(sidecar, base_seed=base_seed, instances=n)
                 elif fam == "G04":
@@ -197,9 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", default=".", help="Repository root path")
     parser.add_argument("--out-dir", required=True, help="Output directory for CF07 evidence")
     parser.add_argument("--seed", default=BASE_SEED_PRIMARY, help="Base seed (default 20261127)")
-    parser.add_argument("--families", default="G01,G02,G03,G04", help="Comma-separated families")
+    parser.add_argument("--families", default="G01,G03,G04", help="Comma-separated families")
     parser.add_argument("--g01-count", type=int, default=DEFAULT_COUNTS["G01"])
-    parser.add_argument("--g02-count", type=int, default=DEFAULT_COUNTS["G02"])
     parser.add_argument("--g03-count", type=int, default=DEFAULT_COUNTS["G03"])
     parser.add_argument("--g04-count", type=int, default=DEFAULT_COUNTS["G04"])
     parser.add_argument("--rg-bin", default="rg")
@@ -211,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     fams = tuple(f.strip().upper() for f in args.families.split(","))
     if len(set(fams)) != len(fams) or not all(f in DEFAULT_COUNTS for f in fams):
         parser.error("--families must list distinct CF07 family IDs")
-    counts = {"G01": args.g01_count, "G02": args.g02_count, "G03": args.g03_count, "G04": args.g04_count}
+    counts = {"G01": args.g01_count, "G03": args.g03_count, "G04": args.g04_count}
     if any(counts[family] <= 0 for family in fams):
         parser.error("selected family instance counts must be positive")
     summary = run_cf07_sidecar_suite(

@@ -153,7 +153,8 @@ func TestNativeOutsideMutationsRetainExactEffects(t *testing.T) {
 			return chmodAgentPath(ctx, tc, target, 0o600)
 		}},
 		{api.SourceChangeOpRename, "edited", "edited", func() error {
-			return renameAgentEntry(ctx, tc, target, next, deleteTreeSummary{}, memory)
+			_, err := renameAgentEntry(ctx, tc, target, next, deleteTreeSummary{}, memory)
+			return err
 		}},
 		{api.SourceChangeOpDelete, "edited", "", func() error {
 			return removeAgentPath(ctx, tc, next, fseffect.RemoveFile, "", memory, nil)

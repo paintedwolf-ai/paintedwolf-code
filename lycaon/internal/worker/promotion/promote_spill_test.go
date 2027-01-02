@@ -33,15 +33,14 @@ func TestPreviewForSessionWritesSpillPathOnConflict(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary-changed\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-spill",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-spill",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	dataDir := t.TempDir()
@@ -75,15 +74,14 @@ func TestPreviewForSessionPathFilter(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "b.go"), []byte("same-b\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-path",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go", "b.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"a.go": {Content: "original-a\n"}, "b.go": {Content: "same-b\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-path",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"a.go": {Content: "original-a\n"}, "b.go": {Content: "same-b\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go", "b.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -106,15 +104,14 @@ func TestPreviewForSessionRejectsUnchangedPath(t *testing.T) {
 	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-oos")
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	task := &api.WorkerTask{
-		ID:                    "job-oos",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"in.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"in.go": {Content: "x\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-oos",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"in.go": {Content: "x\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"in.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -358,8 +355,6 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 			out := makeSyntheticMergeResult(tc.mode, tc.status, tc.clean, tc.conflicts, tc.dropped, tc.pathLen, tc.resBytes, hostDir, tc.name)
 			if tc.name == "many_handles" {
 				for i := 0; i < 60; i++ {
-					out.PromoteAfter = append(out.PromoteAfter, fmt.Sprintf("result-after-%02d", i))
-					out.BlockedBy = append(out.BlockedBy, fmt.Sprintf("result-block-%02d", i))
 					out.OverlapOverlayIDs = append(out.OverlapOverlayIDs, fmt.Sprintf("result-overlap-%02d", i))
 				}
 			}
@@ -372,12 +367,6 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 				t.Fatalf("the error lost its beginning: %q", proj.Error)
 			}
 			if tc.name == "many_handles" {
-				if len(proj.PromoteAfter) != worker.MaxOverlayHandleList || proj.PromoteAfterOmitted != 36 {
-					t.Fatalf("promote_after=%d omitted=%d", len(proj.PromoteAfter), proj.PromoteAfterOmitted)
-				}
-				if len(proj.BlockedBy) != worker.MaxOverlayHandleList || proj.BlockedByOmitted != 36 {
-					t.Fatalf("blocked_by=%d omitted=%d", len(proj.BlockedBy), proj.BlockedByOmitted)
-				}
 				if len(proj.OverlapOverlayIDs) != worker.MaxOverlayHandleList || proj.OverlapOverlayIDsOmitted != 36 {
 					t.Fatalf("overlap=%d omitted=%d", len(proj.OverlapOverlayIDs), proj.OverlapOverlayIDsOmitted)
 				}
@@ -602,15 +591,14 @@ func TestPromotePathsManifestRealFilesystemBoundaryDecision001(t *testing.T) {
 	}
 
 	task := &api.WorkerTask{
-		ID:                    "job-boundary",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-boundary",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	dataDir := t.TempDir()
@@ -667,15 +655,14 @@ func TestPreviewOverlayDescendantSelectionAndPrefixNonMatch(t *testing.T) {
 	}
 
 	task := &api.WorkerTask{
-		ID:                    "job-desc",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-desc",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -756,7 +743,7 @@ func TestPromoteRejectionsBoundedI11(t *testing.T) {
 			}
 
 			// Render OVERLAY_PROMOTE_CONFLICT through OAR.
-			errConflict := toolrejection.FormatDecisionReject(policycode.OverlayPromoteConflict, map[string]any{
+			errConflict := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteConflict, map[string]any{
 				"overlay_id":     "result-1",
 				"worker":         "worker-a",
 				"conflict_count": count,
@@ -773,7 +760,7 @@ func TestPromoteRejectionsBoundedI11(t *testing.T) {
 			}
 
 			// Render OVERLAY_PROMOTE_NO_PATHS through OAR.
-			errNoPaths := toolrejection.FormatDecisionReject(policycode.OverlayPromoteNoPaths, map[string]any{
+			errNoPaths := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteNoPaths, map[string]any{
 				"overlay_id":              "result-1",
 				"worker":                  "worker-a",
 				"remaining_overlay_paths": sample,
@@ -849,7 +836,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 			paths[i] = fmt.Sprintf("pkg/mod/file_%05d.go", i)
 		}
 		sample, omitted := worker.BoundRejectPathList(paths)
-		errC := toolrejection.FormatDecisionReject(policycode.OverlayPromoteConflict, map[string]any{
+		errC := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteConflict, map[string]any{
 			"overlay_id":     "result-1",
 			"worker":         "worker-a",
 			"conflict_count": count,
@@ -859,7 +846,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 		}, fmtReject)
 		writeReceipt(fmt.Sprintf("reject-conflict-%d.txt", count), fmt.Sprintf("bytes=%d\n\n%s\n", len(errC.Error()), errC.Error()))
 
-		errN := toolrejection.FormatDecisionReject(policycode.OverlayPromoteNoPaths, map[string]any{
+		errN := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteNoPaths, map[string]any{
 			"overlay_id":              "result-1",
 			"worker":                  "worker-a",
 			"remaining_overlay_paths": sample,
@@ -880,15 +867,14 @@ func TestTwoFilteredPreviewsOfSameOverlayDoNotOverwriteSpills(t *testing.T) {
 		}
 	}
 	task := &api.WorkerTask{
-		ID:                    "job-two-views",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"alpha/**"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-two-views",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"alpha/**"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	dataDir := t.TempDir()

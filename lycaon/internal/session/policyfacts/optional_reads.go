@@ -1,6 +1,7 @@
 package policyfacts
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -26,13 +27,16 @@ func (m *Service) ForgetSession(sessionID string) {
 func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResultFacts) []string {
 	observation := facts.Confine
 	if sessionID == "" || !facts.Succeeded() || !facts.CommandExitedZero || observation.Running ||
-		len(observation.FailedStages) != 0 || observation.Destination != "" || len(observation.Refusals.Refusals) == 0 {
+		len(observation.FailedStages) != 0 || observation.Destination != "" {
 		return nil
 	}
-	for _, refusal := range observation.Refusals.Refusals {
-		if refusal.Recovery != confine.RecoverReadPath || refusal.Target == "" {
-			return nil
-		}
+	// The command may have been refused other things as well. What it could not
+	// read is missing from its output all the same.
+	reads := slices.DeleteFunc(slices.Clone(observation.Refusals.Refusals), func(refusal confine.SandboxRefusal) bool {
+		return refusal.Recovery != confine.RecoverReadPath || refusal.Target == ""
+	})
+	if len(reads) == 0 {
+		return nil
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -45,7 +49,7 @@ func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResul
 		n.shown[sessionID] = seen
 	}
 	var paths []string
-	for _, refusal := range observation.Refusals.Refusals {
+	for _, refusal := range reads {
 		if len(seen) >= maxOptionalReadNotices {
 			break
 		}

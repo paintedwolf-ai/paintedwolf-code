@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -42,17 +41,12 @@ func TestRenderPromptDumpInvestigateFixture(t *testing.T) {
 		Offered:   (plans["implement_investigate"]).ImmediateNames(),
 	})
 	testutil.FailErr(t, "new reader", err)
-	summaryGuidance, err := engine.Render(context.Background(), "units/native-summarize-tool.md", reader.Facts())
-	testutil.FailErr(t, "render summarize guidance", err)
-	if strings.TrimSpace(summaryGuidance) == "" {
-		t.Fatal("summarize guidance is empty")
-	}
 	requestableGuidance, err := engine.Render(context.Background(), "partials/requestable-tools.md", reader.Facts())
 	testutil.FailErr(t, "render requestable tools guidance", err)
 	if strings.TrimSpace(requestableGuidance) == "" {
 		t.Fatal("requestable tools guidance is empty")
 	}
-	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core", "Workspace folders\n", "  • $fixture — Fixture (session folder)", strings.TrimSpace(requestableGuidance), strings.TrimSpace(summaryGuidance), "excludes device/project skills"} {
+	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core", "Workspace folders\n", "  • $fixture — Fixture (session folder)", strings.TrimSpace(requestableGuidance), "excludes device/project skills"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in dump:\n%s", want, out)
 		}
@@ -67,14 +61,5 @@ func TestResolveTurnProfileForSurface(t *testing.T) {
 	)
 	if profile.SurfaceID != "implement_investigate" {
 		t.Fatalf("surface = %q", profile.SurfaceID)
-	}
-}
-
-func TestHostTurnWaitOnly(t *testing.T) {
-	if !loopwake.HostTurnWaitOnly([]string{"wait"}) {
-		t.Fatal("expected wait-only turn")
-	}
-	if loopwake.HostTurnWaitOnly([]string{"task", "wait"}) {
-		t.Fatal("multi-tool turn")
 	}
 }

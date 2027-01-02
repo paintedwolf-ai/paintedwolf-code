@@ -1,0 +1,9 @@
+!_TAG_FILE_FORMAT	2	/extended format/
+!_TAG_FILE_SORTED	1	/0=unsorted, 1=sorted, 2=foldcase/
+!_TAG_PROC_CWD	/tmp/proj/	//
+-dash	sub/d.go	5;"	kind:variable	line:5
+Alpha	src/../src/a.go	/^func Alpha() {$/;"	f	line:10	scope:class:MyClass	typeref:typename:int	inherits:Base,Mixin	roles:def,export	file:	end:25	nth:1
+Alpha	src/a2.go	42;"	kind:function	line:42	access:public
+Beta	./b.go	20;"	kind:variable	access:public
+Gamma	c.go	/^func Gamma() {$/;"	kind:function	line:30
+a\tb	dir\\sub\tc.go	/^line\twith\\slash$/;"	kind:function	line:5	class:Outer	signature:(int x)

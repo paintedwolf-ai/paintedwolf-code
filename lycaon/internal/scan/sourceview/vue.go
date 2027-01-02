@@ -25,8 +25,7 @@ func vueScripts(ctx context.Context, source []byte) ([]ScriptProjection, []Limit
 	root := tree.RootNode()
 	var blocks []vueScript
 	originalLines := lineOffsets(source)
-	for i := 0; i < root.NamedChildCount(); i++ {
-		node := root.NamedChild(i)
+	for _, node := range root.Children() {
 		if node.Type(grammar) != "script_element" {
 			continue
 		}
@@ -62,14 +61,12 @@ func vueScripts(ctx context.Context, source []byte) ([]ScriptProjection, []Limit
 
 func readVueScript(node *gotreesitter.Node, grammar *gotreesitter.Language, source []byte) (vueScript, error) {
 	block := vueScript{attributes: make(map[string]string)}
-	for i := 0; i < node.NamedChildCount(); i++ {
-		child := node.NamedChild(i)
+	for _, child := range node.Children() {
 		switch child.Type(grammar) {
 		case "raw_text":
 			block.body = child
 		case "start_tag":
-			for j := 0; j < child.NamedChildCount(); j++ {
-				attribute := child.NamedChild(j)
+			for _, attribute := range child.Children() {
 				if attribute.Type(grammar) == "tag_name" {
 					block.name = string(source[attribute.StartByte():attribute.EndByte()])
 				}
@@ -89,8 +86,7 @@ func readVueScript(node *gotreesitter.Node, grammar *gotreesitter.Language, sour
 
 func vueAttribute(node *gotreesitter.Node, grammar *gotreesitter.Language, source []byte) (string, string) {
 	var key, value string
-	for i := 0; i < node.NamedChildCount(); i++ {
-		child := node.NamedChild(i)
+	for _, child := range node.Children() {
 		raw := source[child.StartByte():child.EndByte()]
 		switch child.Type(grammar) {
 		case "attribute_name":

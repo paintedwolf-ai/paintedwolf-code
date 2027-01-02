@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,7 +175,7 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				if !slices.ContainsFunc(claims, func(c recovery.RetentionClaim) bool { return c.Kind == recovery.ClaimPromotion }) {
 					t.Fatalf("promotion claim gone after failure: %+v", claims)
 				}
-				if _, landed, err := engine.Recovery.LoadLandingReceipt("cp-A"); err != nil || landed {
+				if _, landed, err := checkpointStore(f).LoadPromotionRecord("tx-cp-A"); err != nil || landed {
 					t.Fatalf("failed promotion recorded a landing: landed=%v err=%v", landed, err)
 				}
 				raw, err := os.ReadFile(filepath.Join(f.project, "app.txt"))
@@ -190,8 +191,9 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				testutil.FailErr(t, "retry promotion", err)
 				testutil.FailErr(t, "commit retry", retry.Commit())
 				testutil.FailErr(t, "settle retry", engine.Recovery.SettleStackedPromotion("cp-A"))
-				if _, landed, err := engine.Recovery.LoadLandingReceipt("cp-A"); err != nil || !landed {
-					t.Fatalf("retry did not land: landed=%v err=%v", landed, err)
+				rec, landed, err := checkpointStore(f).LoadPromotionRecord("tx-cp-A")
+				if err != nil || !landed || rec.State != checkpoint.PromotionStateApplied {
+					t.Fatalf("retry did not land: record=%+v landed=%v err=%v", rec, landed, err)
 				}
 				raw, err = os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read landed target", err)
@@ -255,6 +257,157 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
+func TestOpenRoundGoesOnWithItsWorkAfterItsMountIsLost(t *testing.T) {
+	published := map[string]func(*engineFixture, *api.WorkerTask, *adapter.PreparedView){
+		"before its first checkpoint": func(f *engineFixture, task *api.WorkerTask, _ *adapter.PreparedView) { journalFromBranch(f, task) },
+		"after a checkpoint": func(f *engineFixture, task *api.WorkerTask, view *adapter.PreparedView) {
+			f.publish(task, view, "cp-A")
+		},
+	}
+	back := map[string]func(*testing.T, *Runtime, *api.WorkerTask){
+		"engine start": func(t *testing.T, engine *Runtime, _ *api.WorkerTask) {
+			testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+		},
+		// A disk that returns later settles the folder without the start of an engine.
+		"next claim": func(t *testing.T, engine *Runtime, task *api.WorkerTask) {
+			_, err := engine.Workspace.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "settle views", err)
+			claimed, err := engine.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
+			testutil.FailErr(t, "claim recorded folder", err)
+			if claimed.WorkspaceRoot != task.WorkspaceRoot {
+				t.Fatalf("claimed %s, want %s", claimed.WorkspaceRoot, task.WorkspaceRoot)
+			}
+		},
+	}
+	for state, publish := range published {
+		for way, resume := range back {
+			t.Run(state+", "+way, func(t *testing.T) {
+				f := newEngineFixture(t)
+				task := f.claimMountedWorker()
+				view := f.liveView(task.WorkspaceRoot)
+				mutate(t, view, "earlier\n")
+				publish(f, task, view)
+				mutate(t, view, "only-copy\n")
+
+				f.selector = mountedSelector()
+				engine := f.boot()
+				resume(t, engine, task)
+
+				got, ok := engine.Tasks.Get(task.ID)
+				if !ok || got.Status.IsTerminal() {
+					t.Fatalf("open round after its mount was lost: %+v", got)
+				}
+				content, err := f.liveView(task.WorkspaceRoot).Core.ReadFile(primaryPath)
+				if err != nil || string(content) != "only-copy\n" {
+					t.Fatalf("round goes on with %q: %v", content, err)
+				}
+				id, err := workspace.PublishBranchCheckpoint(t.Context(), f.stateRoot, task.WorkspaceRoot)
+				testutil.FailErr(t, "publish after resuming", err)
+				if _, err := engine.Recovery.VerifyCheckpointReconstructible(t.Context(), id); err != nil {
+					t.Fatalf("checkpoint after resuming: %v", err)
+				}
+				records, err := engine.Recovery.ListInterruptedRecords(task.ID)
+				testutil.FailErr(t, "interrupted copies", err)
+				if len(records) != 0 {
+					t.Fatalf("copies of work the folder still holds: %+v", records)
+				}
+			})
+		}
+	}
+}
+
+// An operation on the view itself that was cut off leaves its files half done. Settling the runtime
+// ends the operation, and neither the start of the engine nor a later claim takes those files for the
+// worker's: the round goes on from its checkpoint or, without one, not at all.
+func TestARoundNeverGoesOnOverAnOperationThatWasCutOff(t *testing.T) {
+	for _, phase := range []recovery.TransitionPhase{recovery.PhasePublication, recovery.PhaseRefImport, recovery.PhaseFilePromotion, recovery.PhaseRelease} {
+		for _, published := range []bool{true, false} {
+			for _, atStart := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/published=%v/at start=%v", phase, published, atStart), func(t *testing.T) {
+					f := newEngineFixture(t)
+					task := f.claimMountedWorker()
+					view := f.liveView(task.WorkspaceRoot)
+					mutate(t, view, "earlier\n")
+					if published {
+						f.publish(task, view, "cp-A")
+					} else {
+						journalFromBranch(f, task)
+					}
+					mutate(t, view, "half done\n")
+					testutil.FailErr(t, "begin the operation", f.engine.Recovery.RecordTransition(
+						task.ID, view.ViewID, phase, recovery.StateBegin, "", "cut off", nil, false))
+
+					f.selector = mountedSelector()
+					engine := f.boot()
+					var claimErr error
+					if atStart {
+						testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+					} else {
+						_, err := engine.Workspace.RecoverWorkerViews(t.Context())
+						testutil.FailErr(t, "settle views", err)
+						_, claimErr = engine.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
+					}
+					records, err := engine.Recovery.ListInterruptedRecords(task.ID)
+					testutil.FailErr(t, "interrupted copies", err)
+					if len(records) == 0 {
+						t.Error("no copy of the cut off work is kept apart")
+					}
+					got, ok := engine.Tasks.Get(task.ID)
+					if !published {
+						if !ok || atStart && !got.Status.IsTerminal() || !atStart && claimErr == nil {
+							t.Fatalf("the round goes on: %+v, claim %v", got, claimErr)
+						}
+						return
+					}
+					if !ok || got.Status.IsTerminal() || claimErr != nil {
+						t.Fatalf("the checkpoint was not used: %+v, claim %v", got, claimErr)
+					}
+					content, err := f.liveView(task.WorkspaceRoot).Core.ReadFile(primaryPath)
+					if err != nil || string(content) != "earlier\n" {
+						t.Fatalf("the round goes on with %q: %v", content, err)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Several readers can find the same folder without its mount. All of them get the one view that is
+// rebuilt, with the work in it.
+func TestReadersThatMeetAtALostMountGetOneView(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	view := f.liveView(task.WorkspaceRoot)
+	mutate(t, view, "only-copy\n")
+	journalFromBranch(f, task)
+	f.selector = mountedSelector()
+	engine := f.boot()
+	_, err := engine.Workspace.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "settle views", err)
+
+	const readers = 4
+	results := make(chan error, readers)
+	for range readers {
+		go func() {
+			_, lease, _, err := engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
+			if err == nil {
+				lease.Release()
+			}
+			results <- err
+		}()
+	}
+	for range readers {
+		testutil.FailErr(t, "ensure", <-results)
+	}
+	content, err := f.liveView(task.WorkspaceRoot).Core.ReadFile(primaryPath)
+	if err != nil || string(content) != "only-copy\n" {
+		t.Fatalf("the folder holds %q: %v", content, err)
+	}
+	if idents, err := engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 1 {
+		t.Fatalf("recorded views: %+v, %v", idents, err)
+	}
+}
+
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
@@ -272,7 +425,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if present, readErr := workspace.BranchTreePresent(task.WorkspaceRoot); readErr != nil || !present {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Tasks.Get(task.ID)

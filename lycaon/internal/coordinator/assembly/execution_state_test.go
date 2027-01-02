@@ -46,7 +46,7 @@ func TestExecutionStateRefreshesForCurrentIntent(t *testing.T) {
 }
 
 func toolRow(ord int64, batch, call, tool string, status api.InvocationStatus, code string) api.Message {
-	receipt := &api.InvocationReceipt{ID: "receipt-" + call, Tool: tool, ToolCallID: call, ArgsDigest: call, Status: status, Invoked: status == api.InvocationStatusCompleted}
+	receipt := &api.InvocationReceipt{ID: "receipt-" + call, Tool: tool, ToolCallID: call, ArgsDigest: call, Status: status, Invoked: new(status == api.InvocationStatusCompleted)}
 	if code != "" {
 		receipt.Failure = &api.InvocationFailure{Code: code}
 	}
@@ -59,7 +59,7 @@ func toolRow(ord int64, batch, call, tool string, status api.InvocationStatus, c
 func TestExecutionStateReadsCanonicalRowsNotRetainedHistory_ACEXEC04(t *testing.T) {
 	canonical := []api.Message{
 		{ID: "user", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"},
-		toolRow(2, "batch-failed", "failed", "write", api.InvocationStatusRejected, "MUTATION_BROKE_PARSE"),
+		toolRow(2, "batch-failed", "failed", "write", api.InvocationStatusRejected, "EDIT_OLD_STRING_NOT_FOUND"),
 	}
 	reader := func(_ context.Context, _ string, window messageview.MessageWindow) ([]api.Message, error) {
 		end := len(canonical)
@@ -88,7 +88,7 @@ func TestExecutionStateReadsCanonicalRowsNotRetainedHistory_ACEXEC04(t *testing.
 func TestPendingJobOutlivesAnExpiredReminder_ACEXEC04(t *testing.T) {
 	canonical := []api.Message{
 		{ID: "user", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"},
-		toolRow(2, "batch-failed", "failed", "write", api.InvocationStatusRejected, "MUTATION_BROKE_PARSE"),
+		toolRow(2, "batch-failed", "failed", "write", api.InvocationStatusRejected, "EDIT_OLD_STRING_NOT_FOUND"),
 	}
 	for age := 1; age <= inject.MaxRejectedOperationStepAge; age++ {
 		id := fmt.Sprintf("later-%d", age)
@@ -125,7 +125,7 @@ func TestExecutionStateOmitsBlockWhenWindowUnreadable(t *testing.T) {
 			return nil, errors.New("store offline")
 		},
 	}), nil)
-	history := []api.Message{toolRow(1, "batch", "failed", "write", api.InvocationStatusRejected, "MUTATION_BROKE_PARSE")}
+	history := []api.Message{toolRow(1, "batch", "failed", "write", api.InvocationStatusRejected, "EDIT_OLD_STRING_NOT_FOUND")}
 	sess := &api.Session{ID: "sess-inject-test", AgentType: "coordinator"}
 	if blocks := assembler.appendExecutionState(t.Context(), sess, true, inject.CoordinatorTurnFrame{}, history, &TurnAssemblyScratch{}, nil); len(blocks) != 0 {
 		t.Fatalf("unreadable window rendered stale rows: %+v", blocks)

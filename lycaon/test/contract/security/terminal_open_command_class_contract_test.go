@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -90,7 +91,7 @@ func TestBundledTerminalOpenBranchesOnContainmentNotCommandText(t *testing.T) {
 	}
 }
 
-func TestTerminalOpenRejectsShellStringAndPipeline(t *testing.T) {
+func TestTerminalOpenRejectsShellStrings(t *testing.T) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	reg := tools.NewDefaultRegistry()
 	contractcheck.FailErr(t, "register", native.RegisterTerminalSessionTools(reg, bg))
@@ -118,17 +119,6 @@ func TestTerminalOpenRejectsShellStringAndPipeline(t *testing.T) {
 	if !errors.Is(err, commandsurface.ErrSequenceUnsupported) {
 		t.Fatalf("err = %v, want ErrSequenceUnsupported", err)
 	}
-	_, err = reg.Run(context.Background(), "terminal_open", map[string]any{
-		"command":  "printf hi",
-		"pipeline": []any{map[string]any{"command": "cat"}},
-	}, tctx)
-	if err == nil {
-		t.Fatal("expected pipeline reject")
-	}
-	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
-		t.Fatalf("err = %v, want TOOL_ARGS_INVALID for pipeline", err)
-	}
 }
 
 func TestTerminalOpenNotArgvRejectObservation(t *testing.T) {
@@ -136,7 +126,7 @@ func TestTerminalOpenNotArgvRejectObservation(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	contractcheck.FailErr(t, "register", native.RegisterTerminalSessionTools(reg, bg))
 
-	exec := toolexecution.NewExecutor(nil, reg, "implement")
+	exec := toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 
 	_, err := exec.Invoke(context.Background(), "terminal_open", map[string]any{"command": "go test; rm -rf /"}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess",

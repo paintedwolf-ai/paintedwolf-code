@@ -40,6 +40,13 @@ func (v *View) Intent() []IntentEntry {
 	return out
 }
 
+// IntentRevision moves only when the disclosures, roots or workers change.
+func (v *View) IntentRevision() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.revision
+}
+
 func (v *View) LoadingDirectories() int {
 	v.mu.Lock()
 	defer v.mu.Unlock()

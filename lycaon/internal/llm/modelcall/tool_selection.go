@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ToolAuthority identifies the decision that admitted or withheld an offer.
@@ -17,7 +16,6 @@ const (
 	ToolSurface        ToolAuthority = "surface"
 	ToolActivation     ToolAuthority = "activation"
 	ToolResource       ToolAuthority = "live_resource"
-	ToolWorkers        ToolAuthority = "worker_roster"
 	ToolWorkflow       ToolAuthority = "workflow"
 	ToolBinding        ToolAuthority = "provider_binding"
 	ToolDeferred       ToolAuthority = "deferred"
@@ -25,17 +23,15 @@ const (
 	ToolCloseout       ToolAuthority = "closeout"
 	ToolSpend          ToolAuthority = "spend"
 	ToolSpawnScope     ToolAuthority = "spawn_scope"
-	ToolVerdict        ToolAuthority = "phase_verdict"
-	ToolProgress       ToolAuthority = "progress"
 	ToolCommandEffects ToolAuthority = "command_effects"
-	ToolPythonSecrets  ToolAuthority = toolschema.PythonSecretClause
+	ToolPythonEffects  ToolAuthority = "python_effects"
 )
 
 // IsAdmittedSchemaAuthority reports whether a is an admitted schema-projection
 // authority for a surviving tool definition change.
 func IsAdmittedSchemaAuthority(a ToolAuthority) bool {
 	switch a {
-	case ToolSpawnScope, ToolVerdict, ToolProgress, ToolCommandEffects, ToolPythonSecrets:
+	case ToolSpawnScope, ToolCommandEffects, ToolPythonEffects:
 		return true
 	default:
 		return false
@@ -55,7 +51,11 @@ type ToolDecision struct {
 // ToolSelection contains the decisions for one request, before any adapter rewrites.
 type ToolSelection map[string]ToolDecision
 
-func toolSourceID(name string) string { return "tool:" + name }
+const toolSourcePrefix = "tool:"
+
+func toolSourceID(name string) string { return toolSourcePrefix + name }
+
+func toolSourceName(id string) string { return strings.TrimPrefix(id, toolSourcePrefix) }
 
 // Decide records the effective offer and its projection inputs.
 func (s ToolSelection) Decide(input, offer tools.ToolMeta, authority, schema ToolAuthority, option any) {
@@ -93,7 +93,7 @@ func (d ToolDecision) matches(src PromptSourceEntry) bool {
 		}
 	}
 	switch d.Authority {
-	case ToolSurface, ToolActivation, ToolResource, ToolWorkers, ToolWorkflow, ToolBinding:
+	case ToolSurface, ToolActivation, ToolResource, ToolWorkflow, ToolBinding:
 		return src.Tier == PromptSourceTierTools && d.Offered == src.ContentDigest && d.Offered != [sha256.Size]byte{}
 	default:
 		return false

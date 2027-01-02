@@ -3,6 +3,8 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -63,6 +65,8 @@ type Variables struct {
 	// allocations on secret-free programs.
 	secretLoader *lazySecretBindings
 	unsetSecrets map[string]bool
+	// changes counts assignments, export marks and removals.
+	changes int
 }
 
 const defaultIFS = " \t\n"
@@ -76,7 +80,11 @@ type variable struct {
 	array          bool
 	set            bool
 	exported       bool
-	release        func()
+	// own marks a variable the program set or exported itself, and source is the
+	// text it did so with.
+	own     bool
+	source  string
+	release func()
 }
 
 var _ ExpansionScope = (*Variables)(nil)
@@ -196,12 +204,14 @@ func (v *Variables) Export(ctx context.Context, name string) error {
 			return &ExpansionError{Code: policycode.SecretStoreUnavailable, Expected: err.Error()}
 		}
 	}
+	current.own = current.own || !current.exported
 	current.exported = true
 	return v.store(ctx, name, current)
 }
 
 // Unset removes a variable and its export mark; expanding it is then empty.
 func (v *Variables) Unset(name string) {
+	v.changes++
 	if name == "IFS" {
 		v.ifsUnset = true
 	}
@@ -298,6 +308,26 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 		}
 	}
 	return clone, nil
+}
+
+// same reports that a command sees the same variables in both frames. moved
+// leaves out the two that a change of folder sets.
+func (v *Variables) same(other *Variables, moved bool) bool {
+	covers := func(a, b *Variables) bool {
+		for name, entry := range a.values {
+			if moved && (name == "PWD" || name == "OLDPWD") {
+				continue
+			}
+			against, ok := b.values[name]
+			if !ok || entry.set != against.set || entry.exported != against.exported || entry.array != against.array ||
+				entry.value != against.value || entry.missingFolder != against.missingFolder || !maps.Equal(entry.elements, against.elements) {
+				return false
+			}
+		}
+		return true
+	}
+	return v.ifsUnset == other.ifsUnset && maps.Equal(v.unsetSecrets, other.unsetSecrets) &&
+		slices.Equal(v.positional, other.positional) && covers(v, other) && covers(other, v)
 }
 
 // Close releases the frame's retained state.
@@ -451,7 +481,7 @@ func (v *Variables) store(ctx context.Context, name string, entry variable) erro
 }
 
 func variableSize(name string, entry variable) int64 {
-	bytes := int64(len(name) + len(entry.value) + variableBytes)
+	bytes := int64(len(name) + len(entry.value) + len(entry.source) + variableBytes)
 	for _, elem := range entry.elements {
 		bytes += int64(len(elem.value) + arrayElementBytes)
 	}
@@ -472,6 +502,7 @@ func (v *Variables) replace(ctx context.Context, name string, bytes int64, build
 	entry := build()
 	entry.release = release
 	v.values[name] = entry
+	v.changes++
 	if replacing {
 		previous.release()
 	}

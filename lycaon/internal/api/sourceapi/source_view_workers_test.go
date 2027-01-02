@@ -21,8 +21,56 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestWorkerNoticeUsesOnlyTheNamedFolderOrItsActualJob(t *testing.T) {
+	workers := []wire.WorkerWorkspaceDescriptor{
+		{WorkspaceKey: "first"},
+		{WorkspaceKey: "job-folder", BindingJobID: "job"},
+		{WorkspaceKey: "second"},
+	}
+	if keys := noticeWorkspaces(workers, "", []string{""}); len(keys) != 0 {
+		t.Fatalf("an empty job reached %v", keys)
+	}
+	for _, key := range []string{"first", "second"} {
+		if got := noticeWorkspaces(workers, key, []string{"job"}); len(got) != 1 || got[0] != key {
+			t.Fatalf("notice for %s reached %v", key, got)
+		}
+	}
+	if got := noticeWorkspaces(workers, "project", []string{"", "job", "job"}); len(got) != 1 || got[0] != "job-folder" {
+		t.Fatalf("job notice reached %v", got)
+	}
+	next := workers[0]
+	next.BindingJobID = "bound"
+	if workerDescriptorsEqual(workers[:1], []wire.WorkerWorkspaceDescriptor{next}) {
+		t.Fatal("a new job binding did not update the folder")
+	}
+}
+
 func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
-	// workersource.Descriptor with nil, ready, and unavailable marks
+	// workerDescriptorsEqual
+	d1 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateReady}
+	d2 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i2", State: wire.WorkerWorkspaceStateReady}
+	d3 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateCleared}
+	if !workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d1}) {
+		t.Fatal("expected identical descriptor slices to be equal")
+	}
+	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, nil) {
+		t.Fatal("expected different lengths to be unequal")
+	}
+	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d2}) {
+		t.Fatal("expected different incarnations to be unequal")
+	}
+	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d3}) {
+		t.Fatal("expected different states to be unequal")
+	}
+
+	cleared := workerworkspace.Descriptor{WorkspaceKey: "k1", Preparation: 2, State: workerworkspace.StateCleared}
+	before := workersource.Descriptor(cleared, nil)
+	cleared.Preparation++
+	after := workersource.Descriptor(cleared, nil)
+	if after.Preparation != cleared.Preparation || workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{before}, []wire.WorkerWorkspaceDescriptor{after}) {
+		t.Fatalf("cleared workspace replacement lost in projection: %+v -> %+v", before, after)
+	}
+
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",
 		WorkerRecordID: "rec-1",
@@ -118,7 +166,7 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	err = server.Trees.selectTreeChat(t.Context(), view, "")
 	testutil.FailErr(t, "selectTreeChat identical", err)
 
-	// Seed a worker on the view, then switch to empty chat -> clears workers.
+	// Seed a worker on the view, then switch to empty chat -> hits !workersSame and clears workers.
 	key1 := uuid.NewString()
 	view.mu.Lock()
 	view.navigation.workers = []wire.WorkerWorkspaceDescriptor{
@@ -131,12 +179,12 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	testutil.FailErr(t, "seed worker on tree", err)
 
 	// Exercise worker notice & lifecycle handlers directly while worker is present.
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
 		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "src/a.go"}},
 	})
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
 	})
@@ -178,7 +226,7 @@ type testStaticWorkerResolver struct {
 	resolves    atomic.Int64
 }
 
-func (r *testStaticWorkerResolver) ResolveLive(context.Context, pagedview.Scope, string, sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
+func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _ pagedview.Scope, _ string, _ sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	r.resolves.Add(1)
 	return &sourcetree.MountedWorkerWorkspace{
 		BranchRoot:  r.branchRoot,
@@ -251,7 +299,7 @@ func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerations(t *testing.T) 
 	})
 
 	// 3. Second chat's worker-kind source notice must do zero descriptor reads or refreshes.
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-chat2"},
 		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "other.go"}},

@@ -32,7 +32,7 @@ func (c *countingLoader) Status(ctx context.Context, projectDir string) (*git.Gi
 func initTestRepo(t *testing.T) string {
 	t.Helper()
 	return git.CloneFixtureRepo(t, "worktree-base", func(dir string) {
-		mgr := git.NewManager()
+		mgr := git.NewManagerAt(t.TempDir())
 		testutil.FailErr(t, "init", mgr.Init(context.Background(), dir))
 		path := filepath.Join(dir, "a.txt")
 		testutil.FailErr(t, "write", writeFile(path, "one\n"))
@@ -217,7 +217,7 @@ func TestManager_CommitNotifiesHeadMoved(t *testing.T) {
 			got = ev.Kind
 		}
 	}))
-	mgr := git.NewManager()
+	mgr := git.NewManagerAt(t.TempDir())
 	path := filepath.Join(dir, "b.txt")
 	testutil.FailErr(t, "write", writeFile(path, "two\n"))
 	_, commitErr2 := mgr.Commit(context.Background(), dir, git.GitCommitOpts{Message: "two", Paths: []string{"b.txt"}})
@@ -239,9 +239,10 @@ func TestManager_RestoreNotifiesWorktreeChanged(t *testing.T) {
 	mgr := git.NewManager()
 	path := filepath.Join(dir, "a.txt")
 	testutil.FailErr(t, "dirty", writeFile(path, "dirty\n"))
-	testutil.FailErr(t, "restore", mgr.Restore(context.Background(), dir, git.GitRestoreOpts{
+	_, err := mgr.Restore(context.Background(), dir, git.GitRestoreOpts{
 		Paths: []string{"a.txt"}, Source: "HEAD", Staged: true, Worktree: true,
-	}))
+	})
+	testutil.FailErr(t, "restore", err)
 	if got != repochange.WorktreeChanged {
 		t.Fatalf("kind = %v want WorktreeChanged", got)
 	}

@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -67,7 +69,7 @@ func verifyKernelMountInfo(mountPath, expectedFSName string, uid, gid uint32) (k
 	var matched *kernelMountEntry
 	for i := range entries {
 		entry := &entries[i]
-		if strings.HasPrefix(entry.filesystem, "fuse") && filepath.Clean(entry.mountPoint) == canonicalMount {
+		if strings.HasPrefix(entry.filesystem, "fuse") && entry.mountPoint == canonicalMount {
 			matched = entry
 		}
 	}
@@ -123,8 +125,8 @@ func hasMountOption(options, want string) bool {
 
 // checkKernelMountTable matches the mount at mountPath against its recorded source and, once
 // known, the connection's device number, so another mount at the same path is never adopted.
-func checkKernelMountTable(mountPath, expectedFSName, expectedDev string) (bool, bool) {
-	canonicalMount := canonicalPath(mountPath)
+// The path is the canonical one of the mount; resolving it again would look through the mount.
+func checkKernelMountTable(canonicalMount, expectedFSName, expectedDev string) (bool, bool) {
 	entries, err := readMountInfoEntries()
 	if err != nil {
 		return false, false
@@ -132,7 +134,7 @@ func checkKernelMountTable(mountPath, expectedFSName, expectedDev string) (bool,
 	var matched *kernelMountEntry
 	for i := range entries {
 		entry := &entries[i]
-		if strings.HasPrefix(entry.filesystem, "fuse") && filepath.Clean(entry.mountPoint) == canonicalMount {
+		if strings.HasPrefix(entry.filesystem, "fuse") && entry.mountPoint == canonicalMount {
 			matched = entry
 		}
 	}
@@ -160,7 +162,7 @@ func findRecordedMount(rec adapter.RecordedConnection) (kernelMountEntry, record
 	recorded := filepath.Clean(rec.MountPath)
 	var matched *kernelMountEntry
 	for i := range entries {
-		if filepath.Clean(entries[i].mountPoint) == recorded {
+		if entries[i].mountPoint == recorded {
 			matched = &entries[i]
 		}
 	}
@@ -291,7 +293,7 @@ func anyMountPathActive(paths []string) (bool, error) {
 		}
 	}
 	for _, entry := range entries {
-		if _, ok := wanted[filepath.Clean(entry.mountPoint)]; ok {
+		if _, ok := wanted[entry.mountPoint]; ok {
 			return true, nil
 		}
 	}
@@ -325,16 +327,76 @@ func syncMountedFilesystem(path string) error {
 	return unix.Syncfs(fd)
 }
 
-func readMountInfoEntries() ([]kernelMountEntry, error) {
-	data, err := os.ReadFile("/proc/thread-self/mountinfo")
+// mountTable keeps the last reading of the mount table. The kernel marks an open mountinfo
+// file at every change of the table, so one poll tells whether the reading still holds. A
+// mounted worker folder asks at each access to its Git directory.
+type mountTable struct {
+	mu sync.Mutex
+	// fd stays outside Go's poller, which would take the mark for itself.
+	fd      int
+	open    bool
+	entries []kernelMountEntry
+}
+
+var processMounts mountTable
+
+// readMountInfoEntries returns the mount table as it is now. Callers must not change it.
+func readMountInfoEntries() ([]kernelMountEntry, error) { return processMounts.read() }
+
+func (t *mountTable) read() ([]kernelMountEntry, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.open && !t.changed() {
+		return t.entries, nil
+	}
+	if !t.open {
+		fd, err := unix.Open("/proc/thread-self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			fd, err = unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fuselinux: open mountinfo: %w", err)
+		}
+		t.fd, t.open = fd, true
+	}
+	entries, err := readMountInfoFrom(t.fd)
 	if err != nil {
-		data, err = os.ReadFile("/proc/self/mountinfo")
+		closeRawFD(t.fd)
+		t.open, t.entries = false, nil
+		return nil, err
+	}
+	t.entries = entries
+	return entries, nil
+}
+
+// changed takes the kernel's mark. The table is read after it, so a later change marks again.
+func (t *mountTable) changed() bool {
+	poll := []unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLPRI}}
+	ready, err := unix.Poll(poll, 0)
+	return err != nil || ready != 0
+}
+
+func readMountInfoFrom(fd int) ([]kernelMountEntry, error) {
+	if _, err := unix.Seek(fd, 0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("fuselinux: rewind mountinfo: %w", err)
+	}
+	var data []byte
+	chunk := make([]byte, 64<<10)
+	for {
+		n, err := unix.Read(fd, chunk)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("fuselinux: read mountinfo: %w", err)
 		}
+		if n == 0 {
+			break
+		}
+		data = append(data, chunk[:n]...)
 	}
 	var out []kernelMountEntry
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -363,7 +425,7 @@ func parseMountInfoLine(line string) (kernelMountEntry, bool) {
 	return kernelMountEntry{
 		mountID:       left[0],
 		devMajorMinor: left[2],
-		mountPoint:    unescapeMountInfoField(left[4]),
+		mountPoint:    filepath.Clean(unescapeMountInfoField(left[4])),
 		mountOptions:  left[5],
 		filesystem:    right[0],
 		source:        unescapeMountInfoField(right[1]),

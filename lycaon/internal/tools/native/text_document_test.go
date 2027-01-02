@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 var implicitTextEncodings = testutil.SelfIdentifyingTextEncodings()
@@ -90,36 +92,6 @@ func TestNativeWriteNewFileDefaultsToPlainUTF8(t *testing.T) {
 	}
 }
 
-func TestCodeRewritePreservesSelfIdentifyingEncodings(t *testing.T) {
-	t.Parallel()
-	for _, encoding := range implicitTextEncodings {
-		t.Run(encoding, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			seedText := "package main\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n"
-			seed := testutil.EncodeTextFixture(t, seedText, encoding)
-			path := filepath.Join(dir, "main.go")
-			if err := os.WriteFile(path, seed, 0o644); err != nil {
-				t.Fatalf("write fixture: %v", err)
-			}
-			rewritten, _, err := RewriteSource(t.Context(), "main.go", "", `fmt.Println($A)`, `log.Info($A)`, seedText)
-			testutil.FailErr(t, "transform source", err)
-			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "main.go", Content: rewritten}, nativefixture.Context(dir)); err != nil {
-				t.Fatalf("rewrite %s: %v", encoding, err)
-			}
-			wantText := "package main\n\nfunc main() {\n\tlog.Info(\"hi\")\n}\n"
-			want := testutil.EncodeTextFixture(t, wantText, encoding)
-			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
-			if !bytes.Equal(got, want) {
-				t.Fatalf("%s bytes drifted: got=%x want=%x", encoding, got, want)
-			}
-		})
-	}
-}
-
 func TestWriteRefusesUnsupportedExistingTextWithoutChangingIt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -167,11 +139,19 @@ type racingContentApplyGate struct {
 	newer []byte
 }
 
-func (g racingContentApplyGate) GateApply(context.Context, string, string, *string, string, tools.ToolContext) (string, error) {
+func (g racingContentApplyGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (ContentReview, error) {
+	return g, nil
+}
+
+func (g racingContentApplyGate) ApproveText(context.Context, *string, string, tools.ToolContext) (string, error) {
 	if err := os.WriteFile(g.path, g.newer, 0o644); err != nil {
 		return "", err
 	}
 	return "agent replacement\n", nil
+}
+
+func (g racingContentApplyGate) ApproveWhole(context.Context, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
 }
 
 func TestNativeMutationRejectsChangeAfterOpenAndBeforeCommit(t *testing.T) {

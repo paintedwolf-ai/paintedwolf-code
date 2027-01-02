@@ -117,6 +117,18 @@ func checkResolvedLink(ctx context.Context, tc tools.ToolContext, resolved Resol
 	return checkSessionFile(ctx, tc, resolved, root)
 }
 
+// checkUnfollowedEntry checks an entry that a write replaces. A link there is
+// replaced itself, so where it leads does not matter.
+func checkUnfollowedEntry(ctx context.Context, tc tools.ToolContext, entry Resolved) error {
+	if info, err := os.Lstat(entry.Abs); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return checkResolvedLink(ctx, tc, entry)
+	}
+	if tc.Host.Databases.Protects(entry.Abs) {
+		return DatabasePrivateRefusal(tc, nil, entry.DisplayPath)
+	}
+	return nil
+}
+
 func checkSessionFile(ctx context.Context, tc tools.ToolContext, resolved Resolved, root *fseffect.ReadRoot) error {
 	if tc.Host.Databases.Protects(resolved.Abs) {
 		return DatabasePrivateRefusal(tc, nil, resolved.DisplayPath)

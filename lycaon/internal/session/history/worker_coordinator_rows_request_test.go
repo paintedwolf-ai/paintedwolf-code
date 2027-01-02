@@ -1,14 +1,17 @@
 package history
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,9 +24,9 @@ func workerCoordinatorTranscript(typed bool) []api.Message {
 	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	rows := []api.Message{
 		{ID: "brief", Role: api.MessageRoleUser, Content: "Host guidance for the round.\n\nGoal: tidy the parser\n\nDone when:\n- tests pass"},
-		{ID: "ask", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-ask", Name: "request_decision", Args: map[string]any{"question": "Strict or lenient?", "options": []any{"strict", "lenient"}}}}},
-		{ID: "ask-result", Role: api.MessageRoleTool, Content: `{"status":"decision_requested"}`,
-			ToolResult: &api.ToolResult{Tool: "request_decision", ToolCallID: "call-ask", AssistantMessageID: "ask", Content: `{"status":"decision_requested"}`, Outcome: api.ToolResultOutcomeCompleted}},
+		{ID: "ask", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-ask", Name: "command", Args: map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_requests(question, options) VALUES ('Strict or lenient?', json_array('strict', 'lenient'))"`}}}},
+		{ID: "ask-result", Role: api.MessageRoleTool, Content: "1 row inserted into decision_requests",
+			ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-ask", AssistantMessageID: "ask", Content: "1 row inserted into decision_requests", Outcome: api.ToolResultOutcomeCompleted}},
 		{ID: "answer", Role: api.MessageRoleUser, Content: "Coordinator decision: strict\nContinue the task with this choice."},
 		{ID: "work", Role: api.MessageRoleAssistant, Content: "Parser tightened."},
 		{ID: "instruction", Role: api.MessageRoleUser, Content: "Host guidance for the round.\n\nAlso cover the lexer"},
@@ -105,4 +108,39 @@ func TestTypedCoordinatorRowsLeaveTheWorkerRequestUnchanged(t *testing.T) {
 
 	t.Run("worker_child_session", func(t *testing.T) { assertIdenticalWire(t, true) })
 	t.Run("root_session_control", func(t *testing.T) { assertIdenticalWire(t, false) })
+}
+
+// A call without a result is left out of the request. The answer to a worker
+// still says what was asked.
+func TestWorkerAnswerNamesItsQuestionWithAndWithoutTheCall(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	const question = "Strict or lenient?"
+	for _, answered := range []bool{true, false} {
+		cfg := compaction.DefaultCompactionConfig()
+		svc, sqlStore, sess := stableTurnSession(t, cfg)
+		child, err := sqlStore.Sessions.CreateChild(t.Context(), sess, api.SpawnChildRequest{AgentType: "implementer"})
+		testutil.FailErr(t, "create worker child session", err)
+		rows := workerCoordinatorTranscript(true)
+		rows[3].Content, err = guidance.RenderGuidance(t.Context(), "utility/worker-decision-answer", map[string]any{"question": question, "answer": "strict", "user": false})
+		testutil.FailErr(t, "render the answer", err)
+		if !answered {
+			rows = slices.Delete(rows, 2, 3)
+		}
+		testutil.FailErr(t, "append worker rows", sqlStore.Transcript.AppendMessages(t.Context(), child.ID, rows...))
+		request := wireRequest{svc: svc, sess: child, frame: "Standing instructions.", budgets: fixedBudgets{window: cfg.ModelContextWindow},
+			provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}
+		_, wire := request.render(t)
+		joined := strings.Join(wire, "\n")
+		if strings.Contains(joined, "call-ask") != answered {
+			t.Fatalf("result stored = %t, but the request is:\n%s", answered, joined)
+		}
+		// The call names the question too.
+		want := 1
+		if answered {
+			want = 2
+		}
+		if strings.Count(joined, question) != want {
+			t.Fatalf("result stored = %t: the answer does not name its question:\n%s", answered, joined)
+		}
+	}
 }

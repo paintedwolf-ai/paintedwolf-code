@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +33,7 @@ func TestActivateStartRollsBackCancellationWhenInsertFails(t *testing.T) {
 		SessionID: "session-replace", WorkflowID: "first", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 	}
-	testutil.FailErr(t, "CreateState", store.State.CreateState(ctx, active, "", nil))
+	testutil.FailErr(t, "CreateState", runstatetest.Start(ctx, store, active, "", nil))
 	countOutbox := func() (n int) {
 		testutil.FailErr(t, "count outbox events", sqlDB.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM event_outbox WHERE session_id = ?`, active.SessionID).Scan(&n))
@@ -77,7 +78,7 @@ func TestWorkflowStartReplaysExactReceiptAndMutationsOutboxState(t *testing.T) {
 	want := *run
 	run.CurrentPhase = "review"
 	run.UpdatedAt = time.Now().UTC()
-	testutil.FailErr(t, "Update", store.State.Update(ctx, run))
+	testutil.FailErr(t, "Update", runstatetest.Save(ctx, store, run))
 	replayed, ok, err := store.Starts.ReplayStart(ctx, "operation-1", sessionID, "digest-1")
 	testutil.FailErr(t, "ReplayStart", err)
 	if !ok || !reflect.DeepEqual(replayed, &want) {

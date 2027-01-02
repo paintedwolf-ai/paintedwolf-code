@@ -96,7 +96,7 @@ func TestLedgerKeepsTheStandingSetAcrossWarmTurns(t *testing.T) {
 
 func TestLedgerBeginTurnKeepsRequestedToolsAcrossColdIdleBoundaries(t *testing.T) {
 	l := NewLedger()
-	all := []string{"command", "command_output", "command_stop", "edit", "git_commit"}
+	all := []string{"command", "edit", "git_commit"}
 	l.BeginTurn("s1", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, all...), predict("command", "edit"))
 	// Explicitly requesting an already-predicted tool upgrades its standing source to SourceRequested,
 	// and requesting a deferred tool adds it as SourceRequested.
@@ -121,7 +121,7 @@ func TestRestoreBringsBackTheRecordedStandingSurface(t *testing.T) {
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			ToolCallID: "c1", AssistantMessageID: "a1", Tool: "request_tools", Outcome: api.ToolResultOutcomeCompleted,
 			Content:    `{"need":"compare branches","loaded":["git_compare"],"already_loaded":["git_status"]}`,
-			Invocation: &api.InvocationReceipt{Tool: "request_tools", Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: true},
+			Invocation: &api.InvocationReceipt{Tool: "request_tools", Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: new(true)},
 		}},
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "c2", AssistantMessageID: "a1", Tool: "git_status", Outcome: api.ToolResultOutcomeCompleted}},
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "c9", AssistantMessageID: "a9", Tool: "write", Outcome: api.ToolResultOutcomeCompleted}},
@@ -263,8 +263,8 @@ func TestSourcesAreTheDeclaredSources(t *testing.T) {
 // came, so no load can change a request without a reason.
 func TestLedgerLoadsNameTheEventThatJoinedThem(t *testing.T) {
 	l := NewLedger()
-	l.BeginTurn("s1", opening("u1", cold, "web_search", "page_open", "fetch_url", "verify", "task"), predict("web_search"))
-	l.Activate("s1", []string{"verify"}, "check it")
+	l.BeginTurn("s1", opening("u1", cold, "web_search", "page_open", "fetch_url", "read_findings", "task"), predict("web_search"))
+	l.Activate("s1", []string{"read_findings"}, "check it")
 	l.ExposeCatalog("s1", RankingTimeout)
 	joined := map[string]bool{}
 	for _, activation := range l.StandingActivations("s1") {
@@ -286,7 +286,7 @@ func TestLedgerLoadsNameTheEventThatJoinedThem(t *testing.T) {
 
 func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *testing.T) {
 	l := NewLedger()
-	l.BeginTurn("s1", opening("u1", cold, "task", "verify"), Decision{Abstained: true})
+	l.BeginTurn("s1", opening("u1", cold, "task", "read_findings"), Decision{Abstained: true})
 	if got := l.StandingActivations("s1"); len(got) != 0 {
 		t.Fatalf("activations before request_tools = %+v, want none", got)
 	}
@@ -305,7 +305,7 @@ func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *test
 		t.Fatalf("duplicate activation = %+v, want unchanged ID %d", dup, first[0].ID)
 	}
 	// Two distinct active requests preserve distinct IDs.
-	l.Activate("s1", []string{"verify"}, "verify")
+	l.Activate("s1", []string{"read_findings"}, "read_findings")
 	both := l.StandingActivations("s1")
 	if len(both) != 2 || both[0].ID == both[1].ID {
 		t.Fatalf("two distinct active requests = %+v, want 2 distinct IDs", both)
@@ -314,11 +314,11 @@ func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *test
 	// and assigns a fresh monotonic ID on every reactivation.
 	prevID := both[1].ID
 	for range 20 {
-		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"verify"}}, "")
-		if afterWithdraw := l.StandingActivations("s1"); len(afterWithdraw) != 1 || afterWithdraw[0].Tools[0] != "verify" {
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "read_findings"}, Authorized: []string{"read_findings"}}, "")
+		if afterWithdraw := l.StandingActivations("s1"); len(afterWithdraw) != 1 || afterWithdraw[0].Tools[0] != "read_findings" {
 			t.Fatalf("withdrawn binding not retired: %+v", afterWithdraw)
 		}
-		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"task", "verify"}}, "")
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "read_findings"}, Authorized: []string{"task", "read_findings"}}, "")
 		l.Activate("s1", []string{"task"}, "task")
 		reactivated := l.StandingActivations("s1")
 		if len(reactivated) != 2 {
@@ -353,9 +353,7 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 		l.Activate("s1", []string{"zeta"}, "need zeta")
 		// Record an explicit prior offer order where joined tool zeta precedes alpha.
 		wantBefore := []string{"beta", "delta", "zeta", "alpha"}
-		if got := l.OfferOrder("s1", wantBefore); !slices.Equal(got, wantBefore) {
-			t.Fatalf("pre-restart OfferOrder = %v, want %v", got, wantBefore)
-		}
+		l.RecordOffered("s1", wantBefore)
 
 		recorded := l.Standing("s1")
 		if !slices.Equal(recorded.Offered, wantBefore) {
@@ -389,11 +387,27 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 		if got := restarted.OfferOrder("s1", present); !slices.Equal(got, present) {
 			t.Fatalf("first OfferOrder after unrecorded restore = %v, want %v", got, present)
 		}
-		// Subsequent turns preserve that recorded order.
+		// Subsequent turns preserve the order that was sent.
+		restarted.RecordOffered("s1", present)
 		next := restarted.OfferOrder("s1", []string{"alpha", "beta", "delta", "omega", "zeta"})
 		wantNext := []string{"beta", "delta", "alpha", "zeta", "omega"}
 		if !slices.Equal(next, wantNext) {
 			t.Fatalf("subsequent OfferOrder = %v, want %v", next, wantNext)
 		}
 	})
+}
+
+// A turn's receipt is stored before its requests, so the next turn in the same
+// process keeps the order those requests sent, not the one in the receipt.
+func TestNextTurnKeepsTheOrderLastOffered(t *testing.T) {
+	l := NewLedger()
+	receipt := l.Standing("s1")
+	sent := []string{"zeta", "alpha"}
+	l.RecordOffered("s1", sent)
+	l.Restore("s1", receipt, nil)
+	// A plan that is only projected, here without zeta, moves nothing.
+	l.OfferOrder("s1", []string{"alpha"})
+	if got := l.OfferOrder("s1", []string{"alpha", "beta", "zeta"}); !slices.Equal(got, append(sent, "beta")) {
+		t.Fatalf("next turn's order = %v, want %v and then beta", got, sent)
+	}
 }

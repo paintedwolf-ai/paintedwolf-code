@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -47,14 +50,15 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListToStop(context.WithoutCancel(ctx), StopScope{WorkflowRunID: runID})
+	tasks, err := s.Tasks.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
+		api.WorkerStatusUnsettledValues()...)
 	if err != nil {
 		return err
 	}
 	releaseCtx, cancel := s.releaseContext(ctx)
 	defer cancel()
 	var errs []error
-	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks); err != nil {
+	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks, workerrecords.NewStop(workerrecords.StopByHost, reason)); err != nil {
 		errs = append(errs, err)
 	}
 	for _, task := range tasks {
@@ -74,7 +78,7 @@ func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, r
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListToStop(context.WithoutCancel(ctx), StopScope{WorkflowRunID: runID, Requested: true})
+	tasks, err := s.Tasks.ListCancellationRequestsByRunID(context.WithoutCancel(ctx), runID)
 	if err != nil {
 		return err
 	}
@@ -96,14 +100,14 @@ func (s *RunStopService) ReportWorkersHeldByPause(ctx context.Context, runID, oc
 	if s == nil || s.Tasks == nil || s.Holds == nil || runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListToStop(ctx, StopScope{WorkflowRunID: runID})
+	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, runID, api.WorkerStatusHeld)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, task := range tasks {
 		sessionID := strings.TrimSpace(task.ParentSessionID)
-		if task.Status != api.WorkerStatusHeld || task.HoldReason != string(workerstate.HeldByPause) || sessionID == "" {
+		if task.HoldReason != string(workerstate.HeldByPause) || sessionID == "" {
 			continue
 		}
 		if err := s.Holds.Hold(ctx, sessionID, workerresults.HoldInput{
@@ -144,28 +148,29 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
+	stoppable := jobstate.StoppableFromTask(&task)
 	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return err
 	}
 	if ok {
-		task = *current
+		stoppable = current
 	}
-	if task.Status.IsTerminal() {
+	if stoppable.Status.IsTerminal() {
 		return nil
 	}
-	result := hostCancellationResult(settleCtx, task, s.reports())
-	if err := s.Queue.FinishCanceled(settleCtx, jobID, reason, &result); err != nil {
+	result := hostCancellationResultForStop(settleCtx, stoppable, reason, s.reports())
+	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
-	sessionID := strings.TrimSpace(task.ParentSessionID)
+	report := *result.ChangeReport
+	sessionID := strings.TrimSpace(stoppable.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
-			AgentType:      task.AgentType,
-			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
-			Report:         *result.ChangeReport,
+			AgentType:      stoppable.AgentType,
+			ChildSessionID: stoppable.ChildSessionID,
+			Report:         report,
 			Result:         result,
 		})
 	}
@@ -173,14 +178,11 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 }
 
 func (s *RunStopService) releaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := ctx.Deadline(); ok {
-		return ctx, func() {}
-	}
 	timeout := defaultRunStopReleaseTimeout
 	if s != nil && s.ReleaseTimeout > 0 {
 		timeout = s.ReleaseTimeout
 	}
-	return context.WithTimeout(ctx, timeout)
+	return workerReleaseContext(ctx, timeout)
 }
 
 func (s *RunStopService) reports() ChangeReportDeps {
@@ -213,11 +215,6 @@ func (e *DecisionStateError) Error() string {
 	return fmt.Sprintf("worker %s is %s, not suspended for a decision", e.JobID, e.Status)
 }
 
-// DecisionResolver commits a decision answer and worker resume.
-type DecisionResolver interface {
-	Resolve(context.Context, api.WorkerDecisionRequest, api.Message) error
-}
-
 // SQLDecisionResolver resolves decisions in one database transaction.
 type SQLDecisionResolver struct {
 	messages   sessionstore.TranscriptRepository
@@ -244,65 +241,84 @@ func (r *SQLDecisionResolver) Resolve(ctx context.Context, expected api.WorkerDe
 	if r == nil || r.messages == nil || r.queue == nil || r.database == nil || r.database != r.queue.store.db {
 		return fmt.Errorf("decision resolver not configured")
 	}
-	return r.resolve(ctx, expected, message)
-}
-
-func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDecisionRequest, message api.Message) error {
 	childSessionID := strings.TrimSpace(expected.ChildSessionID)
-	jobID := strings.TrimSpace(expected.WorkerID)
 	err := r.messages.AppendMessagesWith(ctx, childSessionID, func(tx *sql.Tx) ([]api.Message, error) {
-		queries := db.New(tx)
-		row, err := queries.GetWorkerDecision(ctx, childSessionID)
-		if db.IsNoRows(err) {
-			return nil, errDecisionMissing
-		}
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(row.JobID) != jobID {
-			return nil, errDecisionJobMismatch
-		}
-		var current api.WorkerDecisionRequest
-		if err := json.Unmarshal([]byte(row.DecisionJson), &current); err != nil {
-			return nil, fmt.Errorf("decode decision: %w", err)
-		}
-		if !reflect.DeepEqual(current, expected) {
-			return nil, errDecisionChanged
-		}
-		resumed, err := queries.ResumeWorkerJobDecision(ctx, db.ResumeWorkerJobDecisionParams{
-			ID:             jobID,
-			ChildSessionID: db.NullString(childSessionID),
-		})
-		if err != nil {
-			return nil, err
-		}
-		if resumed != 1 {
-			job, loadErr := queries.GetWorkerJob(ctx, jobID)
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			return nil, &DecisionStateError{JobID: jobID, Status: job.Status}
-		}
-		if err := queries.ClearWorkerOutcomeDelivery(ctx, jobID); err != nil {
-			return nil, err
-		}
-		if err := r.queue.store.jobs.EnqueueJobEventTx(ctx, tx, r.queue.store.outbox, jobID); err != nil {
-			return nil, err
-		}
-		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
-			return nil, err
-		}
-		return []api.Message{message}, nil
+		return []api.Message{message}, r.answerTx(ctx, tx, expected)
 	})
 	if err != nil {
 		return err
 	}
+	r.announce(ctx, expected)
+	return nil
+}
+
+// resolveTx answers the decision in the caller's transaction. announce follows
+// its commit.
+func (r *SQLDecisionResolver) resolveTx(ctx context.Context, tx *sql.Tx, expected api.WorkerDecisionRequest, message api.Message) error {
+	if err := r.answerTx(ctx, tx, expected); err != nil {
+		return err
+	}
+	return r.messages.AppendMessagesTx(ctx, tx, strings.TrimSpace(expected.ChildSessionID), message)
+}
+
+// answerTx closes the decision, if it is still the expected one, and requeues
+// its worker.
+func (r *SQLDecisionResolver) answerTx(ctx context.Context, tx *sql.Tx, expected api.WorkerDecisionRequest) error {
+	childSessionID := strings.TrimSpace(expected.ChildSessionID)
+	jobID := strings.TrimSpace(expected.WorkerID)
+	queries := db.New(tx)
+	row, err := queries.GetWorkerDecision(ctx, childSessionID)
+	if db.IsNoRows(err) {
+		return errDecisionMissing
+	}
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(row.JobID) != jobID {
+		return errDecisionJobMismatch
+	}
+	var current api.WorkerDecisionRequest
+	if err := json.Unmarshal([]byte(row.DecisionJson), &current); err != nil {
+		return fmt.Errorf("decode decision: %w", err)
+	}
+	if !reflect.DeepEqual(current, expected) {
+		return errDecisionChanged
+	}
+	resumed, err := queries.ResumeWorkerJobDecision(ctx, db.ResumeWorkerJobDecisionParams{
+		ID:             jobID,
+		ChildSessionID: db.NullString(childSessionID),
+	})
+	if err != nil {
+		return err
+	}
+	if resumed != 1 {
+		job, loadErr := queries.GetWorkerJob(ctx, jobID)
+		if loadErr != nil {
+			return loadErr
+		}
+		return &DecisionStateError{JobID: jobID, Status: job.Status}
+	}
+	if err := r.queue.store.jobs.EnqueueJobEventTx(ctx, tx, r.queue.store.outbox, jobID); err != nil {
+		return err
+	}
+	if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
+		return err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, jobID); err != nil {
+		return err
+	}
+	if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, time.Now().UTC()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// announce wakes what waits for the committed answer.
+func (r *SQLDecisionResolver) announce(ctx context.Context, expected api.WorkerDecisionRequest) {
 	r.queue.store.notify()
-	r.queue.PublishEnqueued(ctx, jobID)
+	r.queue.PublishEnqueued(ctx, strings.TrimSpace(expected.WorkerID))
 	r.queue.NotifyRunnable()
-	r.queue.notifyHeldByPause(ctx, jobID)
 	if r.onResolved != nil {
 		r.onResolved(ctx, expected)
 	}
-	return nil
 }

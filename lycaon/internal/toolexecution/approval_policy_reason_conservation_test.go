@@ -2,6 +2,7 @@ package toolexecution_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/url"
@@ -42,6 +43,10 @@ import (
 type unresolvedPolicyGate struct {
 	countingApprovalGate
 	reason api.ApprovalGate
+}
+
+func (*unresolvedPolicyGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
 }
 
 func (g *unresolvedPolicyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
@@ -295,6 +300,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	executor.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
 
 	writeBroker := &session.WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr,
 		Runtime:     writeRootRT,
 		ReadRuntime: readPathRT,
@@ -798,5 +804,111 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 				t.Fatalf("seed=%d iter=%d denyIdentity=%s: outright policy deny raised %d cards before refusing, want 0", seed, iter, denyIdentity, got)
 			}
 		}
+	}
+}
+
+// The real gate owns reviewed-reason coverage; the supplied detection is a
+// structured producer fact, not a simulated gate verdict or an OS-boundary claim.
+type reviewDetectionSource struct{ matches []hitl.DetectionMatch }
+
+func (s reviewDetectionSource) ActionMatches(action hitl.ProposedAction, _ gate.Posture) []hitl.ActionDetection {
+	var out []hitl.ActionDetection
+	for _, match := range s.matches {
+		detection := hitl.ActionDetection{DetectionMatch: match}
+		for i := range action.Invocation.Files {
+			detection.Files = append(detection.Files, i)
+		}
+		out = append(out, detection)
+	}
+	return out
+}
+
+// An approval holds for the rules and the files it named. The severity of a rule
+// it named never decides whether another one is asked.
+func TestAnAnsweredRuleNeverHidesAnother(t *testing.T) {
+	stageApprovals(t, settings.ApprovalEffectAsk)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "name the project", err)
+	rule := func(id, level string) hitl.DetectionMatch {
+		return hitl.DetectionMatch{PackID: "fixture", RuleID: id, RuleTitle: id, Level: level, Local: true, Tagged: true}
+	}
+	severe, equal, mild := rule("severe", "critical"), rule("equal", "critical"), rule("mild", "high")
+	first := hitl.NativePathTarget{Path: filepath.Join(root, "first"), Write: true}
+	second := hitl.NativePathTarget{Path: filepath.Join(root, "second"), Write: true}
+	for _, name := range []string{"folder/below", "beside"} {
+		testutil.FailErr(t, "make a folder", os.MkdirAll(filepath.Join(root, name), 0o755))
+	}
+	testutil.FailErr(t, "link out of the folder", os.Symlink(filepath.Join(root, "beside"), filepath.Join(root, "folder/out")))
+	folder := hitl.NativePathTarget{Path: filepath.Join(root, "folder"), Change: hitl.FileRemoval}
+	in := func(name string, change hitl.FileChangeKind) hitl.NativePathTarget {
+		path := filepath.Join(root, name)
+		if os.MkdirAll(filepath.Dir(path), 0o755) != nil || os.WriteFile(path, []byte("text"), 0o600) != nil {
+			t.Fatalf("write %s", name)
+		}
+		return hitl.NativePathTarget{Path: path, Change: change}
+	}
+	type step struct {
+		rules []hitl.DetectionMatch
+		files []hitl.NativePathTarget
+	}
+	for _, tc := range []struct {
+		name            string
+		approved, later step
+		asks            bool
+		// between happens after the answer.
+		between func() error
+	}{
+		{"same rule and file", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{first}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{first}}, false, nil},
+		{"milder rule comes up", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{first}}, step{[]hitl.DetectionMatch{severe, mild}, []hitl.NativePathTarget{first}}, true, nil},
+		{"equal rule comes up", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{first}}, step{[]hitl.DetectionMatch{severe, equal}, []hitl.NativePathTarget{first}}, true, nil},
+		{"one of two named rules remains", step{[]hitl.DetectionMatch{severe, mild}, []hitl.NativePathTarget{first}}, step{[]hitl.DetectionMatch{mild}, []hitl.NativePathTarget{first}}, false, nil},
+		{"same rule on another file", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{first}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{second}}, true, nil},
+		{"another name in the project", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{{Path: "saved", Write: true}}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{{Path: "notes.txt", Write: true}}}, true, nil},
+		{"one of two named files remains", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{first, second}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{second}}, false, nil},
+		{"a file in a named folder", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{folder}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{in("folder/below/file", hitl.FileRemoval)}}, false, nil},
+		{"another rule in a named folder", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{folder}}, step{[]hitl.DetectionMatch{equal}, []hitl.NativePathTarget{in("folder/below/file", hitl.FileRemoval)}}, true, nil},
+		{"a file beside a named folder", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{folder}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{in("folder2/file", hitl.FileRemoval)}}, true, nil},
+		{"through a link out of a named folder", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{folder}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{in("folder/out/file", hitl.FileRemoval)}}, true, nil},
+		{"a named folder is replaced", step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{folder}}, step{[]hitl.DetectionMatch{severe}, []hitl.NativePathTarget{folder}}, true, func() error {
+			return errors.Join(os.Rename(folder.Path, folder.Path+".before"), os.Mkdir(folder.Path, 0o755))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create review policy store", err)
+			var matches []hitl.DetectionMatch
+			sources := settingstest.EmptySources()
+			sources.Detections = func() settings.DetectionSource { return reviewDetectionSource{matches: matches} }
+			approvals := settings.NewRuleApprovalGate(store, sources)
+			args := map[string]any{"command": "printf fixture"}
+			req := confine.Request{Roots: []string{root}}
+			call := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "task", ToolCallID: "call"}, Invocation: tools.Invocation{ID: "child"}, Effects: tools.InvocationEffects{CanonicalArgs: args}}
+			evaluate := func(s step) (hitl.ProposedAction, *hitl.ApprovalResult) {
+				t.Helper()
+				matches = s.rules
+				action := hitl.ProposedAction{
+					Scope:      hitl.ActionScope{SessionID: "task", ProjectDir: root},
+					Invocation: hitl.ActionInvocation{Tool: "command", Args: args, ActionID: call.EffectActionID(), NativePathTargets: s.files, CurrentActionReview: call.CurrentActionReview(args, req)},
+					Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
+				}
+				if call.CurrentActionReview(args, req) != nil {
+					action.Invocation.CurrentActionReview.ActionKey = hitl.ActionKeyForCurrentReview(action)
+				}
+				result, err := approvals.Evaluate(t.Context(), action)
+				testutil.FailErr(t, "evaluate the action", err)
+				return action, result
+			}
+			action, result := evaluate(tc.approved)
+			if !result.Required() || len(result.Detections) != len(tc.approved.rules) {
+				t.Fatalf("the approval must name every rule: %+v", result)
+			}
+			call.RecordCurrentActionReview(args, req, action, result)
+			if tc.between != nil {
+				testutil.FailErr(t, "change the files", tc.between())
+			}
+			if _, result = evaluate(tc.later); result.Required() != tc.asks {
+				t.Fatalf("asked again = %t, want %t: %+v", result.Required(), tc.asks, result)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -191,5 +192,20 @@ func TestPathArgumentOpensInFiles(t *testing.T) {
 	}
 	if d := ForResult(ResultInput{Result: api.ToolResult{Tool: "web_search", ToolArgs: map[string]any{"query": "x"}}}); d.Opener != nil {
 		t.Fatalf("a call naming no path opened one: %+v", d.Opener)
+	}
+}
+
+func TestStoredCallsToRetiredToolsKeepTheirOwnCard(t *testing.T) {
+	activity := api.CommandActivity{ID: "a", State: api.CommandActivityStateCompleted, Subject: "src"}
+	for _, tool := range []string{"summarize", "survey_repo", "code_rewrite"} {
+		result := api.ToolResult{Tool: tool, ToolArgs: map[string]any{"path": "src"}}
+		d := ForActivity(program(time.Now(), nil, activity), activity, result, nil)
+		if d.Label != toolpresentation.Label(tool) || d.Label == toolpresentation.Label("command") || d.Ran.Text != "src" {
+			t.Errorf("stored %s program = %+v", tool, d)
+		}
+		result.Outcome = api.ToolResultOutcomeRejected
+		if d := ForResult(ResultInput{Result: result}); d == nil || d.Label != toolpresentation.Label(tool) || d.Status != statusError {
+			t.Errorf("stored refused %s call = %+v", tool, d)
+		}
 	}
 }

@@ -34,10 +34,17 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	ctx = withAuthorityExecutionWitness(ctx)
 	ctx, socketScope := socketref.WithScope(ctx)
 	defer socketScope.Close()
-	args = capabilityrequest.CanonicalArguments(args)
+	args = capabilityrequest.CanonicalArguments(args, func(entry string) (string, bool) {
+		cwd, _ := args["cwd"].(string)
+		return tools.RequestedPath(tc, cwd, entry)
+	})
 	tc.BeginInvocation()
 	defer func() {
+		tc.StateSyntaxFindings(ctx)
 		tc.Effects.Secrets.Finish(ctx)
+		if tc.Source.WorkerCoord != nil {
+			tc.Source.WorkerCoord.EndWorkerCall(ctx, tc)
+		}
 		if tc.Effects.Out != nil {
 			_ = tc.Effects.Out.CloseChangedFilesSpool()
 		}
@@ -53,7 +60,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 				err = e.Rejections.settleReject(ctx, qualifiedName, tc.Identity.Agent, args, capabilityrequest.SocketResolveReject(socketErr))
 			}
 		}
-		err = e.Rejections.renderUnrenderedReject(qualifiedName, err)
+		err = e.Rejections.renderUnrenderedReject(ctx, qualifiedName, err)
 		if tc.Effects.Out != nil && ingestion.IsMCPToolName(qualifiedName) {
 			tc.Effects.Out.Facts.ProviderErrorCode = oar.MCPMachineErrorCode(err)
 		}
@@ -83,8 +90,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		tc.Source.ReadOnly = true
 		if !registered || !tools.AllowedInAsk(definition.Meta) {
 			reject := tools.AskModeReject(qualifiedName)
-			stampAskModeRejectState(ctx, tc, reject)
-			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, withAskModeState(ctx, tc, reject))
 		}
 	}
 	if retained, entry := e.programEntries[qualifiedName]; entry && (tc.Source.AskMode || retained == nil || !retained(args)) {
@@ -94,6 +100,11 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		if !toolreach.FromContext(ctx).Known() && turnReachKnown(tc) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 		}
+		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+	}
+	if reject, err := e.Metadata.admitTerminalProgram(ctx, qualifiedName, profileID, tc); err != nil {
+		return "", err
+	} else if reject != nil {
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
 	}
 	if reject, err := admitCredentialFiles(ctx, qualifiedName, tc); err != nil {
@@ -112,6 +123,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		return "", err
 	}
 	canonicalArgs := args
+	tc.Effects.LeftOut = &tools.LeftOutRecord{}
 	ctx, executionArgs, err := e.prepareOwnerDispatch(ctx, qualifiedName, profileID, canonicalArgs, &tc, nil)
 	if err != nil {
 		return "", err
@@ -119,6 +131,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	var terminalStop *toolrejection.ToolReject
 	tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
 	out, err = e.Metadata.registry.Run(ctx, qualifiedName, executionArgs, tc)
+	tc.Effects.LeftOut.State(tc.Effects.Out)
 	if err == nil && terminalStop != nil {
 		err = terminalStop
 	}
@@ -169,7 +182,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 			}
 		}
 		// Subsystem-owner output survives this failure.
-		return out, e.Rejections.renderReject(tr)
+		return out, e.Rejections.renderReject(ctx, tr)
 	}
 	observePostExecutionAuthorityEffectWEA(ctx, tc)
 	return out, nil
@@ -192,8 +205,7 @@ func (e *Executor) validateInvocation(
 	}
 	if tc.Source.AskMode {
 		if reject := tools.AskModeCommandFieldReject(qualifiedName, args); reject != nil {
-			stampAskModeRejectState(ctx, *tc, reject)
-			return reject
+			return withAskModeState(ctx, *tc, reject)
 		}
 	}
 	if reject := toolcommand.ArgvShapeReject(qualifiedName, args); reject != nil {
@@ -236,19 +248,19 @@ func (e *Executor) validateInvocation(
 	return tools.ValidateCapabilityPathAuthority(args, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
 }
 
-func stampAskModeRejectState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) {
-	if reject == nil {
-		return
+// withAskModeState adds the mode the chat has now, when it left ask mode since.
+func withAskModeState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if tc.Turn.Closing {
+		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
 	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+	reject = reject.Clone()
 	chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
 	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 	if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
 		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
 		reject.Data[commandsurface.RejectModeDenied] = true
 	}
+	return reject
 }
 
 func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
@@ -314,8 +326,7 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext) (string, error) {
 	if tc.Source.AskMode {
 		if reject := tools.AskModeCommandFieldReject(tool, args); reject != nil {
-			stampAskModeRejectState(ctx, tc, reject)
-			return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+			return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, withAskModeState(ctx, tc, reject))
 		}
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
@@ -377,7 +388,9 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	if err != nil {
 		return "", err
 	}
-	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(tool, args, tc)
+	tc.ShareActionReview(args)
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = e.Boundary.fileChangeReviews(tool, args, tc)
+	tc.Files.FileReadReview, tc.Files.FileAsks = e.Boundary.fileReadReview(ctx, tool, args, tc)
 	tc.Invocation.EntryTool = tool
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)

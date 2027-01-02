@@ -122,14 +122,14 @@ func TestObservedCitationsSkipsDamagedRecordsInMixedSet(t *testing.T) {
 
 func TestObservedCitationsUsesRecordedPairsNotCartesianProduct(t *testing.T) {
 	rec := Record{
-		Handle:          "grep#1",
-		Kind:            "grep",
-		Shape:           ShapeFileRegion,
-		SourceTool:      "grep",
-		Path:            "a.go",
-		LineRanges:      []LineRange{{Start: 2, End: 2}, {Start: 7, End: 7}},
-		recordPathIndex: recordPathIndex{pathsTouched: []string{"a.go", "b.go"}},
-		Fidelity:        FidelityStructured,
+		Handle:     "grep#1",
+		Kind:       "grep",
+		Shape:      ShapeFileRegion,
+		SourceTool: "grep",
+		Path:       "a.go",
+		LineRanges: []LineRange{{Start: 2, End: 2}, {Start: 7, End: 7}},
+		paths:      recordPaths{touched: []string{"a.go", "b.go"}},
+		Fidelity:   FidelityStructured,
 	}
 	rec.addGrepLine("a.go", 2, "match in a")
 	rec.addGrepLine("b.go", 7, "match in b")
@@ -145,7 +145,7 @@ func TestObservedCitationsUsesRecordedPairsNotCartesianProduct(t *testing.T) {
 	}
 }
 
-func TestHighlightPatchingSkipsInvalidRowsAcrossAllFiveTools(t *testing.T) {
+func TestHighlightPatchingSkipsInvalidRowsAcrossTools(t *testing.T) {
 	roots := CitationRoots{}
 
 	t.Run("read_list_grep_find", func(t *testing.T) {
@@ -210,69 +210,6 @@ func TestHighlightPatchingSkipsInvalidRowsAcrossAllFiveTools(t *testing.T) {
 					}
 				}
 			})
-		}
-	})
-
-	t.Run("summarize", func(t *testing.T) {
-		payload := `{"anchors":[` +
-			`{"path":"","line":1,"excerpt":"invalid start"},` +
-			`{"path":"a.go","line":10,"excerpt":"valid one"},` +
-			`{"path":"bad.go","line":0,"excerpt":"invalid middle"},` +
-			`{"path":"b.go","line":20,"excerpt":"valid two"},` +
-			`{"path":"c.go","line":30,"excerpt":"   "}` +
-			`],"pack":{"substance":[` +
-			`{"path":"a.go","start_line":8,"end_line":12,"body":"10: valid one"},` +
-			`{"path":"b.go","start_line":18,"end_line":22,"body":"20: valid two"}` +
-			`]}}`
-
-		recs := SummarizeAnchorHighlightRecords(roots, payload)
-		if len(recs) != 2 {
-			t.Fatalf("summarize minted %d records, want 2", len(recs))
-		}
-		handles := []string{"summarize#1", "summarize#2"}
-		recs[0].Handle = handles[0]
-		recs[1].Handle = handles[1]
-		if pos0, ok := recs[0].SourceRowIndex(); !ok || pos0 != 1 {
-			t.Fatalf("summarize rec[0] SourceRowIndex = (%d, %v), want (1, true)", pos0, ok)
-		}
-		if pos1, ok := recs[1].SourceRowIndex(); !ok || pos1 != 3 {
-			t.Fatalf("summarize rec[1] SourceRowIndex = (%d, %v), want (3, true)", pos1, ok)
-		}
-		for _, mode := range []struct {
-			label string
-			patch func() (string, error)
-		}{
-			{"by_records", func() (string, error) { return PatchSummarizeAnchorRecords(payload, recs) }},
-			{"by_handles", func() (string, error) { return PatchSummarizeAnchorHandles(payload, handles) }},
-		} {
-			patched, err := mode.patch()
-			if err != nil {
-				t.Fatalf("summarize (%s): %v", mode.label, err)
-			}
-			var wire struct {
-				Anchors []struct {
-					Handle string `json:"handle"`
-					Path   string `json:"path"`
-				} `json:"anchors"`
-				Pack struct {
-					Substance []struct {
-						Handle string `json:"handle"`
-						Path   string `json:"path"`
-					} `json:"substance"`
-				} `json:"pack"`
-			}
-			if err := json.Unmarshal([]byte(patched), &wire); err != nil {
-				t.Fatalf("unmarshal patched summarize (%s): %v", mode.label, err)
-			}
-			wantHandles := []string{"", "summarize#1", "", "summarize#2", ""}
-			for i, want := range wantHandles {
-				if wire.Anchors[i].Handle != want {
-					t.Fatalf("summarize (%s) anchor %d (path=%q) handle = %q, want %q", mode.label, i, wire.Anchors[i].Path, wire.Anchors[i].Handle, want)
-				}
-			}
-			if wire.Pack.Substance[0].Handle != "summarize#1" || wire.Pack.Substance[1].Handle != "summarize#2" {
-				t.Fatalf("summarize (%s) substance handles = [%q, %q], want [summarize#1, summarize#2]", mode.label, wire.Pack.Substance[0].Handle, wire.Pack.Substance[1].Handle)
-			}
 		}
 	})
 }

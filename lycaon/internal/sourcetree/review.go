@@ -224,24 +224,24 @@ func (p *Projection) entry(ctx context.Context, rel string) (sourcecatalog.Entry
 	}
 	return p.Navigation.Entry(ctx, rel)
 }
-func (p *Projection) ancillary(ctx context.Context, dir string) (string, string, error) {
+func (p *Projection) ancillary(ctx context.Context, dir string) (string, error) {
 	node, err := p.reviewNode(ctx, dir)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	if node.Visible && (node.Virtual || node.SuppressEmpty) {
-		return "", "", nil
+		return "", nil
 	}
 	state, err := p.Navigation.State(ctx, dir)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	index, err := p.Navigation.Children(ctx, dir)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	count, err := index.Count(ctx)
-	return sourcecatalog.DirectoryAncillary(state, count), state.Failure, err
+	return sourcecatalog.DirectoryAncillary(state, count), err
 }
 
 func (p *Projection) children(ctx context.Context, dir string) (int64, error) {
@@ -307,7 +307,7 @@ func (p *Projection) rank(ctx context.Context, dir string, entry sourcecatalog.E
 	if err != nil {
 		return 0, err
 	}
-	ancillary, _, err := p.ancillary(ctx, dir)
+	ancillary, err := p.ancillary(ctx, dir)
 	if ancillary != "" {
 		rank++
 	}

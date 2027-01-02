@@ -237,4 +237,18 @@ describe("scan-display", () => {
     expect(at(patched.rows, 0).runtime?.hard_limit_ms).toBe(7200000);
     expect(patched.statusChanged).toBe(false);
   });
+
+  it("formats stored vs reported finding counts without inverting", () => {
+    const base: CodeScan = {
+      id: "s1",
+      categories: ["sast"],
+      status: "complete",
+      findings_count: 1,
+      findings_stored: 2,
+      long_running: false,
+      created_at: "2026-01-02T00:00:00Z",
+    };
+    expect(scanFindingsCounts(base)).toBe("2 findings");
+    expect(scanFindingsCounts({ ...base, findings_count: 10, findings_stored: 3 })).toBe("3 of 10 findings");
+  });
 });

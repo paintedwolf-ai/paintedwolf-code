@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -30,14 +31,21 @@ type sequenceRun struct {
 	killed    bool
 	// commitErr stops the plan: a later group must not read a file that did not land.
 	commitErr error
+	// stopErr is what a stop could not end.
+	stopErr error
 
 	waitErrs []error
 	// cpu is each waited stage's user and system processor time.
 	cpu     [][2]time.Duration
-	settled []int
-	skipped []bool
-	started time.Time
-	timeout *TimeoutError
+	settled []osprocess.Ended
+	// byItself and outputOpen are PipelineResult.EndedByItself and OutputLeftOpen.
+	byItself, outputOpen bool
+	skipped              []bool
+	started              time.Time
+	timeout              *TimeoutError
+
+	interrupted error
+	closures    []bool
 
 	lastExit       int
 	lastPID        int
@@ -64,8 +72,9 @@ func newSequenceRun(
 		stdin:     stdin,
 		waitDelay: waitDelay,
 		waitErrs:  make([]error, len(stages)),
+		closures:  make([]bool, len(stages)),
 		cpu:       make([][2]time.Duration, len(stages)),
-		settled:   make([]int, len(stages)),
+		settled:   make([]osprocess.Ended, len(stages)),
 		skipped:   skipped,
 	}
 }
@@ -76,7 +85,10 @@ func (s *sequenceRun) start(ctx context.Context) error {
 	if len(s.groups) == 0 {
 		return errors.New("pipeline requires at least one stage")
 	}
-	return s.startGroup(ctx, s.groups[0])
+	if err := s.startGroup(ctx, s.groups[0]); err != nil {
+		return errors.Join(err, s.stopErr)
+	}
+	return nil
 }
 
 // drive waits the first group and runs remaining groups in order.
@@ -116,6 +128,8 @@ func (s *sequenceRun) shouldRun(group StageGroup) bool {
 	}
 }
 
+// startGroup launches one group. What a failed launch leaves running is kept in
+// stopErr, beside the error it returns.
 func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 	s.mu.Lock()
 	if s.killed {
@@ -138,7 +152,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 		wired[i].cmd.WaitDelay = s.waitDelay
 	}
 	if err := s.wireStdin(group, stages, wired, files); err != nil {
-		releaseWired(wired)
+		s.release(wired)
 		files.close()
 		return err
 	}
@@ -146,7 +160,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 	s.mu.Lock()
 	if s.killed {
 		s.mu.Unlock()
-		releaseWired(wired)
+		s.release(wired)
 		files.close()
 		return context.Canceled
 	}
@@ -157,7 +171,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 		s.mu.Lock()
 		s.live, s.liveFiles = nil, nil
 		s.mu.Unlock()
-		releaseWired(wired)
+		s.release(wired)
 		files.close()
 		return err
 	}
@@ -215,6 +229,11 @@ func (s *sequenceRun) wireStdin(group StageGroup, stages []Stage, wired []wiredS
 	return nil
 }
 
+// release frees a group's stages and keeps what their stop left running.
+func (s *sequenceRun) release(wired []wiredStage) {
+	s.stopErr = errors.Join(s.stopErr, releaseWired(wired))
+}
+
 func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 	s.mu.Lock()
 	wired, files := s.live, s.liveFiles
@@ -223,25 +242,36 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 		return
 	}
 
-	timedOut, waitErrs := waitWiredStages(ctx, wired)
+	waitErrs, interrupted := waitWiredStages(ctx, wired)
 	copy(s.waitErrs[group.Start:group.End], waitErrs)
+	allLeft := true
 	for i, stage := range wired {
+		s.closures[group.Start+i] = stage.consumer.expectedClosure(waitErrs[i])
 		if state := stage.cmd.ProcessState; state != nil {
 			s.cpu[group.Start+i] = [2]time.Duration{state.UserTime(), state.SystemTime()}
 		}
 		if stage.guard != nil {
 			s.settled[group.Start+i] = stage.guard.settledProcesses()
+			left, open := stage.guard.leftRunning()
+			allLeft, s.outputOpen = allLeft && left, s.outputOpen || open
+		} else {
+			allLeft = false
 		}
 	}
-	if timedOut {
+	if s.byItself = allLeft && group.End == len(s.stages); s.byItself {
+		interrupted = nil // it came too late
+	}
+	if errors.Is(interrupted, context.DeadlineExceeded) {
 		s.timeout = commandTimeout(ctx, s.started)
+	} else if interrupted != nil {
+		s.interrupted = interrupted
 	}
 	s.lastExit = s.groupExit(group)
 
 	s.mu.Lock()
 	s.live, s.liveFiles = nil, nil
 	s.mu.Unlock()
-	releaseWired(wired)
+	s.release(wired)
 	// The commit outlives the run deadline so output written before it still lands.
 	if err := files.commit(context.WithoutCancel(ctx)); err != nil {
 		// A group whose output did not land failed, whatever its exit status.
@@ -267,7 +297,7 @@ func (s *sequenceRun) recordLaunchFailure(group StageGroup, err error) {
 func (s *sequenceRun) groupExit(group StageGroup) int {
 	statuses := make([]int, 0, group.End-group.Start)
 	for i := group.Start; i < group.End; i++ {
-		if s.stageFailed(group, i) {
+		if s.stageFailed(i) {
 			statuses = append(statuses, exitCodeFromWait(s.waitErrs[i]))
 		}
 	}
@@ -281,7 +311,7 @@ func (s *sequenceRun) lastSignal() string {
 			continue
 		}
 		for i := group.End - 1; i >= group.Start; i-- {
-			if s.stageFailed(group, i) {
+			if s.stageFailed(i) {
 				if exitCodeFromWait(s.waitErrs[i]) != s.lastExit {
 					return ""
 				}
@@ -295,29 +325,11 @@ func (s *sequenceRun) lastSignal() string {
 
 // stageFailed reports a non-zero status, except SIGPIPE ending a stage whose
 // reader finished first: that is a successful early-consumer exit.
-func (s *sequenceRun) stageFailed(group StageGroup, i int) bool {
-	if s.expectedConsumerClosure(group, i) {
+func (s *sequenceRun) stageFailed(i int) bool {
+	if s.closures[i] {
 		return false
 	}
 	return exitCodeFromWait(s.waitErrs[i]) != 0
-}
-
-func (s *sequenceRun) expectedConsumerClosure(group StageGroup, i int) bool {
-	if !group.Final(i) {
-		return killedBySIGPIPE(s.waitErrs[i])
-	}
-	if !s.opts.HostConsumer {
-		return false
-	}
-	if closed, ok := s.call.stdout.(interface{ ConsumerClosed() bool }); ok && !closed.ConsumerClosed() {
-		return false
-	}
-	return killedBySIGPIPE(s.waitErrs[i]) || isConsumerClosedError(s.waitErrs[i])
-}
-
-func isConsumerClosedError(err error) bool {
-	var closed interface{ ConsumerClosed() bool }
-	return errors.As(err, &closed) && closed.ConsumerClosed()
 }
 
 func (s *sequenceRun) stopped() bool {
@@ -357,6 +369,10 @@ func (s *sequenceRun) terminate() {
 	terminateWired(wired)
 }
 
+// ErrBrokerExitUnknown means a brokered launch ended without the broker
+// reporting the target's exit. The relay's own status is not the target's.
+var ErrBrokerExitUnknown = errors.New("the launch broker did not report the program's exit")
+
 // ErrStageNotLaunched marks a sequenced stage whose process never started.
 var ErrStageNotLaunched = errors.New("stage did not launch")
 
@@ -378,20 +394,20 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 			}
 			if !s.skipped[i] {
 				code := exitCodeFromWait(s.waitErrs[i])
-				if s.expectedConsumerClosure(group, i) && isConsumerClosedError(s.waitErrs[i]) {
+				if s.closures[i] && !killedBySIGPIPE(s.waitErrs[i]) {
 					code = 0
 				}
 				stageRuns[i].ExitCode = &code
 				stageRuns[i].UserTime, stageRuns[i].SystemTime = s.cpu[i][0], s.cpu[i][1]
 				stageRuns[i].SettledProcesses = s.settled[i]
-				stageRuns[i].Failed = s.stageFailed(group, i)
-				stageRuns[i].expectedConsumerClosure = s.expectedConsumerClosure(group, i)
+				stageRuns[i].Failed = s.stageFailed(i)
+				stageRuns[i].expectedConsumerClosure = s.closures[i]
 			}
 		}
 	}
-	var settledTotal int
+	var settledTotal osprocess.Ended
 	for _, stage := range stageRuns {
-		settledTotal += stage.SettledProcesses
+		settledTotal = settledTotal.Merge(stage.SettledProcesses)
 	}
 	res := &PipelineResult{
 		Stages:           stageRuns,
@@ -399,22 +415,32 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 		Signal:           s.lastSignal(),
 		Output:           buf,
 		TimedOut:         s.timeout != nil,
+		Interrupted:      s.interrupted,
 		SettledProcesses: settledTotal,
+		EndedByItself:    s.byItself,
+		OutputLeftOpen:   s.outputOpen,
 	}
+	// A stage that never started has no exit status to explain the failure.
+	var launchErr error
+	for _, err := range s.waitErrs {
+		if errors.Is(err, ErrStageNotLaunched) || errors.Is(err, ErrBrokerExitUnknown) {
+			launchErr = err
+			break
+		}
+	}
+	// A stop can come with a failure of its own, and each needs its own remedy.
+	var failures []error
 	if s.timeout != nil {
-		return res, s.timeout
+		failures = append(failures, s.timeout)
 	}
-	if s.commitErr != nil {
-		return res, s.commitErr
+	if err := errors.Join(append(failures, s.commitErr, s.stopErr)...); err != nil {
+		return res, errors.Join(err, launchErr)
 	}
 	if err := s.opts.Launch.Confinement.SocketError(); err != nil {
 		return res, err
 	}
-	// A stage that never started has no exit status to explain the failure.
-	for _, err := range s.waitErrs {
-		if errors.Is(err, ErrStageNotLaunched) {
-			return res, err
-		}
+	if launchErr != nil {
+		return res, launchErr
 	}
 	if truncated {
 		return res, fmt.Errorf("%w at %d bytes", ErrOutputTruncated, maxOut)
@@ -425,7 +451,7 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 	for _, group := range s.groups {
 		for i := group.Start; i < group.End; i++ {
 			err := s.waitErrs[i]
-			if s.skipped[i] || err == nil || errors.Is(err, osexec.ErrWaitDelay) || s.expectedConsumerClosure(group, i) {
+			if s.skipped[i] || err == nil || errors.Is(err, osexec.ErrWaitDelay) || s.closures[i] {
 				continue
 			}
 			var exitErr *osexec.ExitError

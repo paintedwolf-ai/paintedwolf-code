@@ -64,7 +64,7 @@ describe("thinking-activity-label", () => {
       resolveThinkingActivityLabel({
         messages: [
           { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "t" },
-          assistantWithTool("a1", "verify", { command: "./task check-fast" }),
+          assistantWithTool("a1", "command", { command: "./task check-fast" }),
         ],
       }),
       resolveThinkingActivityLabel({
@@ -88,7 +88,7 @@ describe("thinking-activity-label", () => {
       resolveThinkingActivityLabel({
         messages: [
           { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "fix tests", created_at: "t" },
-          assistantWithTool("a1", "verify", {
+          assistantWithTool("a1", "command", {
             command: "./task check-fast",
           }),
         ],
@@ -97,7 +97,7 @@ describe("thinking-activity-label", () => {
           surface: "implement_investigate",
         },
       }),
-    ).toBe("Running tests · ./task check-fast...");
+    ).toBe("Running command · ./task check-fast...");
   });
 
   it("labels the host's selected triggers and ignores unadmitted wait arguments", () => {
@@ -385,7 +385,7 @@ describe("thinking-activity-label", () => {
       resolveThinkingActivityLabel({
         messages: [
           { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "t" },
-          assistantWithTool("a1", "verify", { command: "./task check-fast" }),
+          assistantWithTool("a1", "command", { command: "./task check-fast" }),
         ],
         activities: [
           {
@@ -397,12 +397,12 @@ describe("thinking-activity-label", () => {
             seq: 1,
             epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
-            tool_name: "verify",
+            tool_name: "command",
             tool_call_id: "a1-call",
           },
         ],
       }),
-    ).toBe("Running tests · ./task check-fast...");
+    ).toBe("Running command · ./task check-fast...");
   });
 
   it("skips checked-off rows when picking the first open one", () => {

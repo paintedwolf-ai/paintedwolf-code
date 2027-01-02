@@ -62,7 +62,7 @@ func TestPipelineCancellationIsNotTimeout(t *testing.T) {
 	testutil.FailErr(t, "start cancel test", err)
 	cancel()
 	result, err := run.Wait()
-	if result == nil || result.TimedOut || errors.Is(err, ErrTimeout) {
+	if result == nil || !errors.Is(result.Interrupted, context.Canceled) || result.TimedOut || errors.Is(err, ErrTimeout) {
 		t.Fatalf("cancellation classified as timeout: result=%+v err=%v", result, err)
 	}
 }

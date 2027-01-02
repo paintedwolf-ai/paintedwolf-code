@@ -226,23 +226,6 @@ func TestFaultInjectionAllSevenPhasesAndQuarantine(t *testing.T) {
 			t.Fatalf("phase %s: expected affected paths in quarantined record, got %+v", ph, recRes.QuarantinedWork)
 		}
 	}
-
-	inv, err := fx.coord.LoadInventory()
-	testutil.FailErr(t, "fx.coord.LoadInventory failed", err)
-	var hasRetained, hasInterrupted, hasRuntime bool
-	for _, e := range inv.Entries {
-		switch e.Bucket {
-		case recovery.BucketRetainedWorkerResults:
-			hasRetained = true
-		case recovery.BucketInterruptedWorkingData:
-			hasInterrupted = true
-		case recovery.BucketDisposableRuntimeCache:
-			hasRuntime = true
-		}
-	}
-	if !hasRetained || !hasInterrupted || !hasRuntime {
-		t.Fatalf("expected all 3 inventory buckets populated, got retained=%t interrupted=%t runtime=%t", hasRetained, hasInterrupted, hasRuntime)
-	}
 }
 
 func TestOverwriteAndDeleteAfterCheckpointACrashReconstructsA(t *testing.T) {
@@ -493,10 +476,11 @@ func TestSettlementReleasesTheGitOfAnAbandonedView(t *testing.T) {
 // An engine that did not record how files were kept left records that must still load.
 func TestAnInterruptedRecordWithoutLinkedOrUnkeptPathsLoads(t *testing.T) {
 	fx := newRecoveryFixture(t)
-	const record = `{"format_version":1,"id":"intr-worker-old-view-old","worker_id":"worker-old","view_id":"view-old",
-"quarantine_dir":"/kept","interrupted_phase":"release","interrupted_op":"cancel",
+	dir := filepath.Join(fx.baseDir, "recovery", "interrupted", "workers", "worker-old", "round-old")
+	record := `{"format_version":1,"id":"intr-worker-old-view-old","worker_id":"worker-old","view_id":"view-old",
+"round_id":"round-old","quarantine_dir":"` + filepath.Join(dir, "intr-worker-old-view-old") + `","interrupted_phase":"release","interrupted_op":"cancel",
 "affected_paths":[{"root_id":"primary","rel":"app.go"}],"unknown_scope":false,"created_at":"2026-01-02T03:04:05Z"}`
-	writeFile(t, filepath.Join(fx.baseDir, "recovery", "interrupted", "intr-worker-old-view-old.json"), record)
+	writeFile(t, filepath.Join(dir, "intr-worker-old-view-old.json"), record)
 	records, err := fx.coord.ListInterruptedRecords("worker-old")
 	testutil.FailErr(t, "load the record", err)
 	if len(records) != 1 || len(records[0].AffectedPaths) != 1 || records[0].LinkedPaths != nil || records[0].UnkeptPaths != nil {

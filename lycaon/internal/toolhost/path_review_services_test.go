@@ -61,18 +61,18 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 	testutil.FailErr(t, "review write", err)
 	scope := confine.ControlPlaneAccessScope{Roots: tools.ConfineRootsForAction(tc), SessionScratch: tc.Host.SessionScratchDir, SessionOutput: tc.Host.SessionOutputDir}
 	wantWrite := command.SandboxWriteRootAsk{
-		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,
+		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root, Folders: tc.RuleFolders(),
 		ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, ReviewExecutionID: "redirect", Subject: &subject,
 		SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir, ControlPlaneScope: scope,
 	}
-	if !reflect.DeepEqual(gate.write, wantWrite) || !slices.Equal(written.Files.ApprovedFileAccess, []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}) {
+	if !reflect.DeepEqual(gate.write, wantWrite) || !reflect.DeepEqual(written.Files.ApprovedFileAccess, []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}) {
 		t.Fatalf("write review = %+v, installed access = %+v", gate.write, written.Files.ApprovedFileAccess)
 	}
 
-	read, err := executor.Boundary.ReviewRedirectRead(t.Context(), tc, "<", target)
+	read, err := executor.Boundary.ReviewRedirectRead(t.Context(), tc, tools.RedirectRead{Operator: "<", Path: target, Closed: true})
 	testutil.FailErr(t, "review read", err)
 	wantRead := command.SandboxReadPathAsk{
-		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,
+		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root, Folders: tc.RuleFolders(),
 		ToolName: "command", Command: "< " + target, ProposedReadPath: target,
 		SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir, ControlPlaneScope: scope,
 	}

@@ -1,10 +1,14 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
 context_schema:
+  client:
+    - blocker
+    - path
+    - repo_id
+    - root_id
+    - worktree_id
   optional:
     - blocker
-    - changed_count
-    - document_id
     - path
     - repo_id
     - root_id

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,6 +35,9 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"Complete": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 	},
+	"CompleteDelivered": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
+		return q.CompleteDelivered(ctx, task, api.WorkerResult{Status: "complete"})
+	},
 	"Retry": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Retry(ctx, task, errors.New("retry error"))
 	},
@@ -48,7 +52,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 		return q.Fail(ctx, task, errors.New("fail error"))
 	},
 	"RequestCancellation": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return q.RequestCancellation(ctx, jobID)
+		return q.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	},
 	"RequestClaimCancellation": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.RequestClaimCancellation(ctx, task)
@@ -60,7 +64,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 		return false, q.Cancel(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
 	"FinishCanceled": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return false, q.FinishCanceled(ctx, jobID, "", &api.WorkerResult{Status: "canceled"})
+		return false, q.FinishCanceled(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
 	"RecoverExpiredClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
 		recovered, err := q.RecoverExpiredClaims(ctx)
@@ -69,13 +73,20 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 }
 
 var queueMethodsWithoutStatusWrites = map[string]string{
-	"WithTaskAdmission":     "admission gate around a caller's transition",
-	"Enqueue":               "creates a new job",
-	"EnqueueWithTx":         "creates a new job inside a caller transaction",
-	"SetChildSessionID":     "binds the child session only",
-	"PublishWorkerProgress": "progress snapshot only",
-	"RenewClaim":            "extends a running lease only",
-	"MarkOutcomeDelivered":  "delivery ledger only",
+	"WithTaskAdmission":       "admission gate around a caller's transition",
+	"Enqueue":                 "creates a new job",
+	"EnqueueWithTx":           "creates a new job inside a caller transaction",
+	"PrepareEnqueue":          "completes a new job without writing it",
+	"CommitStart":             "creates a new job inside the transaction it opens",
+	"InsertTaskTx":            "creates a new job inside a caller transaction",
+	"AnnounceTaskTx":          "stages the event of a new job",
+	"PublishEnqueued":         "wakes readers of a committed job",
+	"SetChildSessionID":       "binds the child session only",
+	"PublishWorkerProgress":   "progress snapshot only",
+	"RenewClaim":              "extends a running lease only",
+	"MarkOutcomeDelivered":    "delivery ledger only",
+	"MarkOutcomeDeliveredFor": "delivery ledger only",
+	"TurnLostAgain":           "reads what the app lost",
 }
 
 func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {

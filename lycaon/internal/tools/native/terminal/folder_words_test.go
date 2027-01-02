@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 // TestRefusedFolderWordsSayWhatRuns refuses a folder word in a command that
@@ -45,7 +46,7 @@ func TestRefusedFolderWordsSayWhatRuns(t *testing.T) {
 			registry := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register the terminal", registry.Register("terminal_open", terminal.OpenHandler(f.Background)))
 			testutil.FailErr(t, "register the command", registry.Register("command", (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Background: f.Background}).Run))
-			executor := toolexecution.NewExecutor(nil, registry, "fixture")
+			executor := toolexecution.NewExecutor(toolstest.OpenPolicy{}, registry, "fixture")
 			run := func(line, cwd string) (string, error) {
 				args := map[string]any{"command": line}
 				if cwd != "" {

@@ -1,6 +1,8 @@
 package scope
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"testing"
 
@@ -62,23 +64,44 @@ func TestBoundChatToolRootsMatchTheWorkspaceRoots(t *testing.T) {
 	}
 }
 
-// A worker is projected before its session exists, so its chat's worktree is
-// found through its parent. A parent that cannot be read is an error, never
-// the main checkout.
-func TestUncreatedWorkerTakesItsChatsWorktree(t *testing.T) {
-	bindings := map[string]*store.WorktreeBinding{"chat": {WorktreeID: "w1", SessionID: "chat", Branch: "work"}}
-	svc := New(fakeScopeStore{bindings: bindings, sessions: map[string]*api.Session{
-		"chat":   {ID: "chat"},
-		"worker": {ID: "worker", ParentSessionID: "chat"},
-	}})
-	for _, parent := range []string{"chat", "worker"} {
-		binding, bound, err := svc.Binding(t.Context(), &api.Session{ParentSessionID: parent})
-		if err != nil || !bound || binding.ID != "w1" {
-			t.Errorf("uncreated worker of %s: binding %+v bound %v err %v, want the chat's worktree", parent, binding, bound, err)
+type unreadSessions struct{ fakeScopeStore }
+
+func (unreadSessions) Get(context.Context, string) (*api.Session, error) {
+	return nil, errors.New("store unavailable")
+}
+
+// A worker at any depth works in its chat's worktree, never in the project's own
+// folder because the sessions above it could not be read.
+func TestAWorkerIsBoundToItsChatsWorktreeWithoutReadingTheTree(t *testing.T) {
+	bound := map[string]*store.WorktreeBinding{"chat": {WorktreeID: "w1", SessionID: "chat", WorktreePath: "/worktree"}}
+	svc := New(unreadSessions{fakeScopeStore{bindings: bound}})
+	for _, sess := range []*api.Session{
+		{ID: "chat"},
+		{ID: "worker", ParentSessionID: "chat", RootSessionID: "chat"},
+		{ID: "nested", ParentSessionID: "worker", RootSessionID: "chat"},
+	} {
+		binding, ok, err := svc.Binding(t.Context(), sess)
+		if err != nil || !ok || binding.WorktreePath != "/worktree" {
+			t.Errorf("%s: binding %+v, bound %v, %v", sess.ID, binding, ok, err)
 		}
 	}
-	unreadable := New(fakeScopeStore{bindings: bindings, failGet: true})
-	if _, _, err := unreadable.Binding(t.Context(), &api.Session{ParentSessionID: "chat"}); err == nil {
-		t.Error("an unreadable parent resolved to no worktree, want an error")
+	if _, _, err := svc.Binding(t.Context(), &api.Session{ID: "lost", ParentSessionID: "worker"}); err == nil {
+		t.Error("a worker that names no chat counts as unbound")
+	}
+}
+
+type failingProjects struct{ err error }
+
+func (f failingProjects) Get(context.Context, string) (*project.Project, error) {
+	return nil, f.err
+}
+
+func TestPromptRootRowsReturnsErrorWhenProjectCannotBeRead(t *testing.T) {
+	boom := errors.New("project store offline")
+	svc := New(fakeScopeStore{})
+	svc.SetProjects(failingProjects{err: boom})
+	_, _, _, _, err := svc.PromptRootRows(t.Context(), &api.Session{ID: "s1", ProjectID: "p1"})
+	if !errors.Is(err, boom) {
+		t.Fatalf("PromptRootRows err = %v, want %v", err, boom)
 	}
 }

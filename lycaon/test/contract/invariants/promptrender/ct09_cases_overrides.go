@@ -1,6 +1,7 @@
 package promptrender
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 
@@ -61,12 +62,26 @@ func overrideCases() []hoststate.CustomizationCase {
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
 	)
+	// A device pack's own coordinator profile leaves the report turn neither the
+	// records nor recall.
+	cases = append(cases, hoststate.CustomizationCase{
+		ID: "own-coordinator-without-history", Packs: []string{overrideFixture("packs", "coordinator-without-history")},
+		Own:         map[string]string{"tools/profiles/coordinator": "fixture/coordinator-without-history"},
+		Coordinator: func() ([]hoststate.CustomizationSeed, error) { return synthesisSeeds()[:1], nil },
+	})
+	// A coordinator profile that names no path scope meets every surface
+	// template that states the scopes.
+	cases = append(cases, hoststate.CustomizationCase{
+		ID: "own-coordinator-without-path-scopes", Packs: []string{overrideFixture("packs", "coordinator-without-path-scopes")},
+		Own:         map[string]string{"tools/profiles/coordinator": "fixture/coordinator-without-path-scopes"},
+		Coordinator: pathScopeSeeds,
+	})
 	// A device pack wins the process tool schemas without one or both local
 	// service fields, so each field's guards flip with the other held.
 	for _, field := range []string{"local-listen", "loopback-connect", "local-services"} {
 		pack := "fixture/schemas-without-" + field
 		own := map[string]string{}
-		for _, tool := range []string{"command", "verify", "terminal_open"} {
+		for _, tool := range []string{"command", "terminal_open"} {
 			own["tools/schemas/"+tool] = pack
 		}
 		cases = append(cases, hoststate.CustomizationCase{
@@ -110,6 +125,34 @@ func ambientBuildSeeds() ([]hoststate.CustomizationSeed, error) {
 		ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly),
 		ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingAllLoaded),
 	}, nil
+}
+
+// pathScopeSeeds are one turn for each surface template that states path scopes:
+// the postures' own, investigate, synthesis, compose and plan, and the turn that
+// lands results.
+func pathScopeSeeds() ([]hoststate.CustomizationSeed, error) {
+	out := []hoststate.CustomizationSeed{
+		ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly),
+	}
+	for _, posture := range api.AllSessionPostureValues() {
+		out = append(out, ambientSeed(posture, hoststate.WorkflowWorkersInFlight, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly))
+	}
+	out = append(out, ambientSeed(api.SessionPostureBuild, hoststate.WorkflowPendingOverlays, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly))
+	active := ambientSeed(api.SessionPostureBuild, hoststate.WorkflowActivePhase, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly)
+	for _, surfaceID := range []string{spawn.SurfaceImplementSynthesis, "workflow_compose"} {
+		active.SurfaceID = surfaceID
+		out = append(out, active)
+	}
+	bindings, err := hoststate.ShippedPhaseBindings()
+	if err != nil {
+		return nil, err
+	}
+	plan := slices.IndexFunc(bindings, func(b hoststate.PhaseBinding) bool { return b.WorkflowID == "plan" })
+	if plan < 0 {
+		return nil, errors.New("no shipped plan phase binds a coordinator surface")
+	}
+	active.SurfaceID, active.Binding = bindings[plan].Resolved.CoordinatorSurface, &bindings[plan]
+	return append(out, active), nil
 }
 
 // skillReaderSeeds are the ambient coordinator turns whose surfaces offer or

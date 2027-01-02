@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -108,7 +109,8 @@ type ExchangeOptions struct {
 
 // Exchange is a command frontend's unmodified response. Presentation and
 // screening belong to the command's model-delivery boundary. SentBodyBytes
-// and SentBodySHA256 identify the request body as it went on the wire.
+// is what the transport sent, replays included. SentBodySHA256 names the body
+// if a request carried all of it.
 type Exchange struct {
 	RedactionReceipts []string
 	CookieJarRef      string
@@ -146,9 +148,18 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 	}
 	ex, err := exchange(ctx, deps, args, tctx, opts)
 	if err != nil {
+		var settlementErr *ResponseSettlementError
+		if errors.As(err, &settlementErr) && ex.resp.Status != 0 {
+			return Exchange{
+				Response:       ex.resp,
+				FinalURL:       opts.Output.Text(ex.finalURL),
+				Redirects:      ex.redirects,
+				SentBodyBytes:  ex.resp.BodyBytesSent,
+				SentBodySHA256: sentBodyDigest(ex.outbound.body, ex.resp),
+			}, opts.Output.diagnostic(err)
+		}
 		return Exchange{}, opts.Output.diagnostic(err)
 	}
-	sum := sha256.Sum256(ex.outbound.body)
 	extURLs := externalObservedURLs(tctx.Effects.Secrets, ex.spec, ex.finalURL, ex.redirects)
 	for i, u := range extURLs {
 		extURLs[i] = opts.Output.Text(u)
@@ -160,13 +171,22 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 		FinalURL:       opts.Output.Text(ex.finalURL),
 		Redirects:      ex.redirects,
 		SentHeaders:    ex.sentHeaders,
-		SentBodyBytes:  int64(len(ex.outbound.body)),
-		SentBodySHA256: hex.EncodeToString(sum[:]),
+		SentBodyBytes:  ex.resp.BodyBytesSent,
+		SentBodySHA256: sentBodyDigest(ex.outbound.body, ex.resp),
 		External:       len(extURLs) > 0,
 		ObservedURLs:   extURLs,
 		Listener:       ex.listener,
 		RemotePage:     remotePage(ex.lastHop, ex.resp),
 	}, nil
+}
+
+func sentBodyDigest(body []byte, resp outboundhttp.Response) string {
+	whole := func(hop *outboundhttp.HopObservation) bool { return hop != nil && hop.SentBody == int64(len(body)) }
+	if len(body) == 0 || !whole(resp.Observed) && !slices.ContainsFunc(resp.Redirects, func(hop outboundhttp.Hop) bool { return whole(hop.Observed) }) {
+		return ""
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
 
 // TransportFailure is a request the owner started that failed in transport.
@@ -296,37 +316,35 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 			opts.Output.protect(jar.Store.Values()...)
 		}
 	}
+	opts.StreamBody = opts.reportOrigin(ctx, tctx.Effects.Secrets, spec)
 	resp, listenerFact, err := send(ctx, deps, tctx, spec, outbound, jar, tokenJar, tokenJarReq, allowAddress, durationArg(args["timeout_ms"]), opts)
 	if jar != nil {
 		opts.Output.protect(jar.Store.Changes().Values()...)
 	}
 	if err != nil {
 		cookieReceipt := saveCookieJar(ctx, deps, jarReq, jar)
-		if spec.socket != "" && (errors.Is(err, socketref.ErrUnbound) || errors.Is(err, syscall.ECONNREFUSED)) {
-			return exchanged{}, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: spec.unixSocket, Err: err})
-		}
-		return exchanged{}, sendFailure(ctx, err, resp, cookieReceipt, opts.Output)
+		return exchanged{}, sendFailure(ctx, spec, err, resp, cookieReceipt, opts.Output)
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
-		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestCookieJarFailed, Data: cookies.facts()})
+		return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestCookieJarFailed, Data: cookies.facts()})
 	}
 	if opts.DecodeManagedBody != nil && len(resp.Body) > 0 {
 		resp.Body, err = opts.DecodeManagedBody(resp.Headers, resp.Body, opts.MaxBodyBytes)
 		if err != nil {
-			return exchanged{}, afterResponse(resp, err)
+			return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, err)
 		}
 	}
 	issuerID, issuerLabel := requestDestination(lastHop)
 	tokens, captureErr := captureResponseTokens(ctx, deps, tokenJar, tokenJarReq, spec.captureTokens, resp, issuerID, issuerLabel)
 	if captureErr != nil {
-		return exchanged{}, afterResponse(resp, captureErr)
+		return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, captureErr)
 	}
 	if tokenJar != nil {
 		opts.Output.protect(tokenJar.Values()...)
 	}
 	if tokens != nil && !tokens.Persisted {
-		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestTokenJarFailed, Data: tokens.facts()})
+		return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestTokenJarFailed, Data: tokens.facts()})
 	}
 	var cookieRef, tokenRef string
 	if cookies != nil {
@@ -341,21 +359,27 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		listener:    listenerFact}, nil
 }
 
-func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
+func sendFailure(ctx context.Context, spec requestSpec, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
 	var exErr *outboundhttp.ExchangeError
 	if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
 		(reject.Code == policycode.OutboundSecretDenied || reject.Code == policycode.OutboundSecretScreenFailed || toolrejection.IsSecretCapabilityCode(reject.Code.String())) {
 		return reject
 	}
-	rejection := sendReject(ctx, err)
+	socketGone := spec.socket != "" && (errors.Is(err, socketref.ErrUnbound) || errors.Is(err, syscall.ECONNREFUSED))
+	var rejection *toolrejection.ToolReject
+	if socketGone {
+		rejection = withExchangeFacts(err, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: spec.unixSocket, Err: err}))
+	} else {
+		rejection = sendReject(ctx, err)
+	}
 	if cookieReceipt != nil {
-		if rejection.Data == nil {
-			rejection.Data = map[string]any{}
-		}
 		rejection.Data["cookies"] = cookieReceipt.facts()
 	}
 	if output != nil {
 		rejection.Data, _ = output.fact(rejection.Data).(map[string]any)
+	}
+	if socketGone {
+		return &HopRefusal{Reject: rejection, Cause: err}
 	}
 	return classifySendFailure(err, rejection, resp)
 }
@@ -568,49 +592,46 @@ func send(
 	return resp, loopbackObs.settle(ctx, tctx, spec, resp), nil
 }
 
+// withExchangeFacts returns reject with how far the exchange got before err.
+func withExchangeFacts(err error, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	reject = reject.Clone()
+	var exchange *outboundhttp.ExchangeError
+	if errors.As(err, &exchange) {
+		reject.Data["http_method"] = exchange.Method
+		reject.Data["http_requests_started"] = exchange.RequestsStarted
+		reject.Data["http_responses_received"] = exchange.ResponsesReceived
+		reject.Data["http_last_status"] = exchange.LastStatus
+		if len(exchange.Redirects) > 0 && reject.Data["redirects"] == nil {
+			reject.Data["redirects"] = redirectFacts(exchange.Redirects).Facts()
+		}
+	}
+	var tlsFault *outboundhttp.TLSFault
+	if errors.As(err, &tlsFault) {
+		reject.Data["tls_fault"] = tlsFault.Type
+		detail := tlsFault.Detail
+		if detail == "" {
+			detail = tlsFault.Reason
+		}
+		reject.Data["tls_detail"] = detail
+		if tlsFault.Host != "" {
+			reject.Data["host"] = tlsFault.Host
+		}
+	}
+	return reject
+}
+
 // sendReject maps a typed transport failure.
 func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
-	attach := func(reject *toolrejection.ToolReject) *toolrejection.ToolReject {
-		var exchange *outboundhttp.ExchangeError
-		if errors.As(err, &exchange) {
-			if reject.Data == nil {
-				reject.Data = map[string]any{}
-			}
-			reject.Data["http_method"] = exchange.Method
-			reject.Data["http_requests_started"] = exchange.RequestsStarted
-			reject.Data["http_responses_received"] = exchange.ResponsesReceived
-			reject.Data["http_last_status"] = exchange.LastStatus
-			if len(exchange.Redirects) > 0 && reject.Data["redirects"] == nil {
-				reject.Data["redirects"] = redirectFacts(exchange.Redirects).Facts()
-			}
-		}
-		var tlsFault *outboundhttp.TLSFault
-		if errors.As(err, &tlsFault) {
-			if reject.Data == nil {
-				reject.Data = map[string]any{}
-			}
-			reject.Data["tls_fault"] = tlsFault.Type
-			detail := tlsFault.Detail
-			if detail == "" {
-				detail = tlsFault.Reason
-			}
-			reject.Data["tls_detail"] = detail
-			if tlsFault.Host != "" {
-				reject.Data["host"] = tlsFault.Host
-			}
-		}
-		return reject
-	}
 	if host, denied := egressgate.Denied(ctx); denied {
-		return attach(&toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": host}})
+		return withExchangeFacts(err, &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": host}})
 	}
 	var denied *egress.DestinationDeniedError
 	if errors.As(err, &denied) {
-		return attach(&toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"reason": denied.Error()}})
+		return withExchangeFacts(err, &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"reason": denied.Error()}})
 	}
 	var reject *toolrejection.ToolReject
 	if errors.As(err, &reject) {
-		return attach(reject)
+		return withExchangeFacts(err, reject)
 	}
 	retryable := !outboundhttp.Permanent(err)
 	data := map[string]any{"reason": err.Error(), "retryable": retryable}
@@ -631,7 +652,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 		data["deadline"] = "timeout_ms"
 	}
-	return attach(&toolrejection.ToolReject{
+	return withExchangeFacts(err, &toolrejection.ToolReject{
 		Code: policycode.HttpRequestFailed, FailureClass: api.FailureClassOwnerError,
 		Retryable: retryable, Data: data, ProtectedRedirect: protected,
 	})

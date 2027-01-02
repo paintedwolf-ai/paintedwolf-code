@@ -11,12 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
-	parent, err := openParent(loc, false, 0)
+	parent, err := openParent(loc, existingParent, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +38,8 @@ func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
 	return dir, nil
 }
 
-// MkdirAll ensures a directory exists without traversing child symlinks.
+// MkdirAll ensures a directory exists without traversing child symlinks. The
+// directory itself needs no search permission, because nothing goes through it.
 func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	clean, err := cleanReadLocation(loc)
 	if err != nil {
@@ -59,10 +61,11 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		}
 	}()
 	anyCreated := false
-	for _, component := range strings.Split(filepath.ToSlash(clean.Rel), "/") {
+	components := strings.Split(filepath.ToSlash(clean.Rel), "/")
+	for i, component := range components {
 		created := false
 		next, openErr := unix.Openat(currentFD, component,
-			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+			metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		if errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
@@ -72,17 +75,20 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 				return createdCount, mkdirErr
 			}
 			next, openErr = unix.Openat(currentFD, component,
-				unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+				metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		}
+		if i == len(components)-1 && errors.Is(openErr, unix.EACCES) && isDirectoryAt(currentFD, component) {
+			if !created && !anyCreated {
+				return createdCount, nil
+			}
+			return createdCount, syncParentFD(currentFD)
 		}
 		if openErr != nil {
-			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
-				return createdCount, fmt.Errorf("%w: %q", ErrSymlink, component)
-			}
-			return createdCount, openErr
+			return createdCount, componentError(currentFD, component, openErr)
 		}
 		if created {
 			anyCreated = true
-			if err := fsyncFD(currentFD); err != nil {
+			if err := syncParentFD(currentFD); err != nil {
 				_ = unix.Close(next)
 				return createdCount, err
 			}
@@ -96,12 +102,18 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	if !anyCreated {
 		return createdCount, nil
 	}
-	return createdCount, fsyncFD(currentFD)
+	return createdCount, syncParentFD(currentFD)
 }
 
-func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, fsyncFD) }
+func isDirectoryAt(parentFD int, name string) bool {
+	var st unix.Stat_t
+	err := unix.Fstatat(parentFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	return err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR
+}
 
-func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
+func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, syncParentFD) }
+
+func hardLinkWithSync(req HardLinkRequest, sync func(int) error) (err error) {
 	src, err := cleanLocation(req.Source)
 	if err != nil {
 		return err
@@ -113,7 +125,7 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	unlock := lockTarget(dst)
 	defer unlock()
 
-	srcParent, err := openParent(src, false, 0)
+	srcParent, err := openParent(src, existingParent, 0)
 	if err != nil {
 		return err
 	}
@@ -131,11 +143,21 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	}
 
 	dirMode := req.DirMode.Perm()
-	dstParent, err := openParent(dst, dirMode != 0, dirMode)
+	access := existingParent
+	if dirMode != 0 {
+		access = makeParent
+	}
+	dstParent, err := openParent(dst, access, dirMode)
 	if err != nil {
 		return err
 	}
 	defer dstParent.close()
+	published := false
+	defer func() {
+		if !published {
+			dstParent.removeMade()
+		}
+	}()
 
 	var dstStat unix.Stat_t
 	dstErr := unix.Fstatat(dstParent.fd, dstParent.name, &dstStat, unix.AT_SYMLINK_NOFOLLOW)
@@ -150,7 +172,9 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 		return err
 	}
 	defer func() {
-		_ = unix.Unlinkat(dstParent.fd, tmpName, 0)
+		if !errors.Is(err, errKeptAside) {
+			_ = unix.Unlinkat(dstParent.fd, tmpName, 0)
+		}
 		held.retire()
 	}()
 	// A durable name must never reference bytes or a link count that a crash can lose.
@@ -158,21 +182,28 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 		return err
 	}
 
-	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(targetAt{parent: dstParent}); err != nil {
-			return err
-		}
-	}
 	if !req.Replace {
+		if req.BeforeCommit != nil {
+			if err := req.BeforeCommit(targetAt{parent: dstParent}); err != nil {
+				return err
+			}
+		}
 		if err := renameNoReplace(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				return os.ErrExist
 			}
 			return err
 		}
+	} else if req.BeforeCommit != nil {
+		if err := publishCompared(dstParent, tmpName, nil, func() error {
+			return req.BeforeCommit(targetAt{parent: dstParent})
+		}); err != nil {
+			return err
+		}
 	} else if err := unix.Renameat(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
 		return err
 	}
+	published = true
 	return sync(dstParent.fd)
 }
 

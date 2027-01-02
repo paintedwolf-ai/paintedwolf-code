@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, content string) {
@@ -22,7 +23,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 					start = 1
 				}
 				if end < start {
-					end = start + CountTextLines(block.Content) - 1
+					end = start + textfile.CountLines(block.Content) - 1
 					if end < start {
 						end = start
 					}
@@ -47,7 +48,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 			start = 1
 		}
 		if end < start {
-			end = start + CountTextLines(payload.Content) - 1
+			end = start + textfile.CountLines(payload.Content) - 1
 			if end < start {
 				end = start
 			}
@@ -58,13 +59,13 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 		}
 		return
 	}
-	body := stripToolHostSuffix(content)
+	body := content
 	offset := intArg(args, "offset", 1)
 	if offset <= 0 {
 		offset = 1
 	}
 	limit := intArg(args, "limit", 0)
-	lines := CountTextLines(body)
+	lines := textfile.CountLines(body)
 	end := offset + lines - 1
 	if lines == 0 {
 		end = offset
@@ -165,14 +166,6 @@ func populateGrepRecord(roots CitationRoots, rec *Record, args map[string]any, c
 		appendLineRange(rec, h.line, h.line)
 		rec.addGrepLine(rel, h.line, h.content)
 	}
-}
-
-func stripToolHostSuffix(content string) string {
-	content = strings.TrimSpace(content)
-	if idx := strings.Index(content, "\n>>>"); idx >= 0 {
-		content = strings.TrimSpace(content[:idx])
-	}
-	return content
 }
 
 type grepMatchDetail struct {

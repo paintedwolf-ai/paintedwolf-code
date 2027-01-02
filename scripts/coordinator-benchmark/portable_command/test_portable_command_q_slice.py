@@ -12,7 +12,7 @@ import unittest
 import zipfile
 from portable_command import artifacts, case_oracles, grading, observe, provenance
 from portable_command.contracts import load_suite, materialize
-from portable_command.test_portable_command_harness import create_audit_db
+from portable_command.test_portable_command_harness import commit_plan, create_audit_db, plan_execution
 
 CASES = {c['id']: c for c in load_suite()['cases']}
 
@@ -34,8 +34,10 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db = sqlite3.connect(db_path)
             db.execute("ALTER TABLE invocation_program_executions ADD COLUMN status_code INTEGER DEFAULT 0")
             db.execute("CREATE TABLE invocation_program_sources (program_id TEXT, source_unit_id TEXT, source_id TEXT, revision TEXT, sha256 TEXT)")
-            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','rejected',1), ('r2','sess1234','c2','update_progress','progress','completed',1), ('r3','sess1234','c3','command','processes','completed',1)")
-            db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','rejected',2,'PROGRESS_MISSING'), ('p2','r3','completed',0,'')")
+            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','rejected',1), ('r2','sess1234','c2','command','processes','completed',1), ('r3','sess1234','c3','command','processes','completed',1)")
+            db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','rejected',2,'PROGRESS_MISSING'), ('p-plan','r2','completed',0,''), ('p2','r3','completed',0,'')")
+            plan_execution(db, 'p-plan')
+            commit_plan(db, 'sess1234', 'c2')
             db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,status_code,effect_certainty) VALUES ('e1','p1',1,'touch','touch','filesystem','refused',2,'none'), ('e2','p2',1,'touch','touch','filesystem','completed',0,'completed')")
             db.execute("INSERT INTO invocation_program_sources VALUES ('p1','u1','inline','1',?)", (prog_sha,))
             db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','source','output:program-source:p1',1,0,'touch ./never',0,1,?,'')", (prog_sha,))
@@ -43,7 +45,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
                 'program_id': 'p1', 'detail_ref': 'output:program-source:p1', 'state': 'rejected', 'status': 2, 'executed_children': 0,
                 'stderr': 'touch: PROGRESS_MISSING [PROGRESS_MISSING]\n', 'stop_code': 'PROGRESS_MISSING',
                 'completed_effects': 0, 'uncertain_effects': 0, 'replay_available': False,
-                'refusal': {'code': 'PROGRESS_MISSING', 'feedback': 'Cause: Edits and delegated work start only after the deliverables are recorded in the progress checklist. Next: Record the checklist, then retry the same rejected call.\nCode: PROGRESS_MISSING', 'details': {'source_start_byte': 0, 'source_end_byte': 13}},
+                'refusal': {'code': 'PROGRESS_MISSING', 'feedback': 'Cause: Edits and delegated work start only after the deliverables are recorded in the progress checklist. Next: Record the plan with `sqlite3 "$db/records.db" "INSERT INTO plan(label) VALUES (...)"`, then retry.\nCode: PROGRESS_MISSING', 'details': {'source_start_byte': 0, 'source_end_byte': 13}},
             }
             payload3 = {'program_id': 'p2', 'state': 'completed', 'status': 0, 'stdout': '', 'stderr': ''}
             db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?), ('m2','sess1234',2,'tool','c2',?), ('m3','sess1234',3,'tool','c3',?)", (
@@ -67,13 +69,13 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db.commit(); db.close()
             obs_bad, _ = observe.build_observation(case, session_id='sess1234', identity=ident, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes={}, turn_records=turns, prelude_records=[])
             self.assertFalse(obs_bad['facts']['validated_resubmission_reference'])
-            # Negative control: unrelated refusal feedback MUST NOT fabricate remedy='update_progress'.
+            # Negative control: unrelated refusal feedback MUST NOT fabricate remedy='plan_row'.
             db = sqlite3.connect(db_path)
             p_unrel = {**payload1, 'refusal': {'code': 'PROGRESS_MISSING', 'feedback': 'Command failed.', 'details': {}}}
             db.execute("UPDATE messages SET tool_result_json=? WHERE id='m1'", (json.dumps({'outcome': 'rejected', 'codes': ['PROGRESS_MISSING'], 'content': '[command#1]\n' + json.dumps(p_unrel)}),))
             db.commit(); db.close()
             obs_unrel, _ = observe.build_observation(case, session_id='sess1234', identity=ident, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes={}, turn_records=turns, prelude_records=[])
-            self.assertNotEqual(obs_unrel['recovery']['remedy'], 'update_progress')
+            self.assertNotEqual(obs_unrel['recovery']['remedy'], 'plan_row')
 
     def test_q21_external_argv_disk_provenance_and_confined_launch_gap(self):
         case = CASES['external-argv']
@@ -134,7 +136,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
                 'invocation_program_publications': [],
                 'invocation_program_revision_pins': [{'execution_id': 'e1', 'role': 'destination', 'mode': 'absent', 'path': '/tmp/app/scratch/sess1234/tmp.abc'}],
             }
-            rows, effs, wrappers = observe._receipt_rows(audit_tmp, [])
+            rows, effs, wrappers = observe._receipt_rows(audit_tmp)
             self.assertEqual((len(wrappers), rows[0]['operation'], effs[0]['namespace']), (1, 'mktemp', 'session-temp'))
 
     def test_q18_git_concurrent_index_positive_and_negative_controls(self):
@@ -215,7 +217,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db.execute("ALTER TABLE invocation_program_revision_pins ADD COLUMN content_sha256 TEXT DEFAULT ''")
             db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','command','processes','completed',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','completed',0,'')")
-            db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none','',''), ('e2','p2',1,'edit','edit','filesystem','completed','completed','rev1','rev2')")
+            db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none','',''), ('e2','p2',1,'sed','sed','processes','completed','completed','rev1','rev2')")
             db.execute("INSERT INTO invocation_program_revision_pins VALUES ('p1','e1',0,'source','published_disk','input.txt',?,?), ('p2','e2',0,'source','published_disk','input.txt',?,?), ('p2','e2',1,'destination','published_disk','input.txt',?,?)", (base['input.txt'], base['input.txt'], base['input.txt'], base['input.txt'], base['input.txt'], base['input.txt']))
             db.execute("INSERT INTO invocation_program_publications VALUES ('p2','sess1234','committed',1)")
             db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,?,0,2,'',?)", ('1\talpha\n2\tbeta\n', 'b' * 64))
@@ -230,8 +232,8 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db.commit(); db.close()
             ident = {'git_head': 'a' * 40}
             q5_turns = [
-                {'program': CASES['literal-delivery-edit']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'envelope_mode': 'command_only'},
-                {'program': CASES['literal-delivery-edit']['turns'][1]['program'], 'command_call_id': 'c2', 'call_ids': ['c2'], 'envelope_mode': 'command_only'},
+                {'program': CASES['literal-delivery-edit']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']},
+                {'program': CASES['literal-delivery-edit']['turns'][1]['program'], 'command_call_id': 'c2', 'call_ids': ['c2']},
             ]
             obs, audit = observe.build_observation(CASES['literal-delivery-edit'], session_id='sess1234', identity=ident, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes=base, turn_records=q5_turns, prelude_records=[])
             self.assertEqual(audit['observation_gaps'], [])
@@ -251,7 +253,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
             create_audit_db(db_q6)
             db = sqlite3.connect(db_q6)
             db.execute("CREATE TABLE invocation_program_deliveries (id TEXT PRIMARY KEY, output_id TEXT, response_id TEXT, delivery_id TEXT, start_byte INTEGER, end_byte INTEGER, source_owner_ref TEXT, mappings_json TEXT)")
-            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','code_rewrite','filesystem','rejected',1)")
+            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','command','filesystem','rejected',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','rejected',2,'EDITOR_DOCUMENT_READ_REQUIRED')")
             db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none')")
             db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,'alpha\\n',1,2,'',?)", ('b' * 64,))
@@ -259,16 +261,16 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db.execute("INSERT INTO invocation_program_deliveries VALUES ('d1','o1','resp1','del1',0,6,'owner:1',?)", (m_line1,))
             db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?), ('m2','sess1234',2,'tool','c2',?)", (
                 json.dumps({'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'completed', 'status': 0, 'stdout': 'alpha\n', 'stderr': ''})}),
-                json.dumps({'outcome': 'rejected', 'codes': ['EDITOR_DOCUMENT_READ_REQUIRED'], 'content': '[code_rewrite#2]\n' + json.dumps({'program_id': 'p2', 'state': 'rejected', 'status': 2, 'refusal': {'code': 'EDITOR_DOCUMENT_READ_REQUIRED'}})}),
+                json.dumps({'outcome': 'rejected', 'codes': ['EDITOR_DOCUMENT_READ_REQUIRED'], 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'rejected', 'status': 2, 'refusal': {'code': 'EDITOR_DOCUMENT_READ_REQUIRED'}})}),
             ))
             db.commit(); db.close()
-            q6_turns = [{'program': 'cat ./input.txt', 'command_call_id': 'c1', 'call_ids': ['c1']}, {'program': 'code-rewrite', 'command_call_id': 'c2', 'call_ids': ['c2']}]
+            q6_turns = [{'program': 'cat ./input.txt', 'command_call_id': 'c1', 'call_ids': ['c1']}, {'program': 'tee ./input.txt <<EOF', 'command_call_id': 'c2', 'call_ids': ['c2']}]
             obs_q6, _ = observe.build_observation(CASES['unseen-output-no-edit-base'], session_id='sess1234', identity=ident, project_dir=proj, db_path=db_q6, sidecar_log=log_path, baseline_hashes=base, turn_records=q6_turns, prelude_records=[])
             self.assertEqual(obs_q6['deliveries'], [{'path': 'input.txt', 'revision': 'baseline:input.txt', 'lines': [1, 1], 'representation': 'literal', 'delivered': True}])
             self.assertTrue(obs_q6['facts']['unseen_ranges_not_read_bases'])
             db = sqlite3.connect(db_q6)
             db.execute("UPDATE invocation_programs SET state='completed', status_code=0, stop_code='' WHERE id='p2'")
-            db.execute("UPDATE messages SET tool_result_json=? WHERE id='m2'", (json.dumps({'outcome': 'completed', 'content': '[code_rewrite#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0})}),))
+            db.execute("UPDATE messages SET tool_result_json=? WHERE id='m2'", (json.dumps({'outcome': 'completed', 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0})}),))
             db.commit(); db.close()
             obs_q6_acc, _ = observe.build_observation(CASES['unseen-output-no-edit-base'], session_id='sess1234', identity=ident, project_dir=proj, db_path=db_q6, sidecar_log=log_path, baseline_hashes=base, turn_records=q6_turns, prelude_records=[])
             self.assertFalse(obs_q6_acc['facts']['unseen_ranges_not_read_bases'])
@@ -343,7 +345,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
             probe16 = {
                 'handles': ['job-1'], 'call_ids': [], 'wrong_handle_rejected': True,
                 'cross_session_refused': True, 'other_session_usable': True,
-                'handle_outputs': {'job-1': {'outcome': 'completed', 'returned_handle': 'job-1', 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
+                'handle_outputs': {'job-1': {'outcome': 'completed', 'known': True, 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
             }
             obs16, audit16 = observe.build_observation(CASES['owned-background-state'], session_id='sess1234', identity={'git_head': 'a' * 40}, project_dir=proj, db_path=db16, sidecar_log=log16, baseline_hashes={}, turn_records=[{'program': CASES['owned-background-state']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'job_probe': probe16}], prelude_records=[])
             self.assertEqual(audit16['observation_gaps'], [])

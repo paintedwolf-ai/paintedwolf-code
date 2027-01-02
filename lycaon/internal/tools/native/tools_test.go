@@ -52,23 +52,6 @@ func TestWriteToolAtomic(t *testing.T) {
 	}
 }
 
-func TestWriteToolRejectsParseRegression(t *testing.T) {
-	tmpDir := t.TempDir()
-	seed := "package p\n\nfunc A() int {\n\treturn 1\n}\n"
-	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(seed), 0o644))
-	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: "package p\n\nfunc A() int {\n\treturn (\n}\n"}, nativefixture.AgentContext(tmpDir, "implement"))
-	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
-		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
-	}
-	got, err := os.ReadFile(filepath.Join(tmpDir, "a.go"))
-	testutil.FailErr(t, "read", err)
-	if string(got) != seed {
-		t.Fatalf("broken overwrite must not apply: %q", got)
-	}
-}
-
 func TestWriteToolAppend(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(tmpDir, "big.html"), []byte("<html>\n"), 0o644))

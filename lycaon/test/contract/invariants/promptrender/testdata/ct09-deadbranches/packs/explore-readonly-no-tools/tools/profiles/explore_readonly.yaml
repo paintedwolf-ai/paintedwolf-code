@@ -4,4 +4,3 @@ command_effects: [read_only]
 tools: {}
 deny_tools:
   - command
-wait_conditions: []

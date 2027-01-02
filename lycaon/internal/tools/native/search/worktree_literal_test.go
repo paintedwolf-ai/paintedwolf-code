@@ -61,12 +61,10 @@ type draftTestDocuments struct {
 	docs map[string]tools.EditorDocumentText
 }
 
-func (d *draftTestDocuments) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (d *draftTestDocuments) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 func (d *draftTestDocuments) RememberAgentRead(string, string, tools.EditorDocumentText) {}
-func (d *draftTestDocuments) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
-}
 func (d *draftTestDocuments) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
 }
 func (d *draftTestDocuments) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
@@ -83,7 +81,7 @@ func (d *draftTestDocuments) OpenDocument(_ context.Context, _ string, _ sourceb
 }
 func (d *draftTestDocuments) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	for key, doc := range d.docs {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		prefix := rootID + "/"
@@ -103,9 +101,23 @@ func (d *draftTestDocuments) VisitUnsavedDocuments(_ context.Context, _ string, 
 	}
 	return nil
 }
+func (d *draftTestDocuments) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (d *draftTestDocuments) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (d *draftTestDocuments) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (d *draftTestDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
+}
+func (d *draftTestDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	for _, doc := range d.docs {
+		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
+			return tools.EditorDraftFile{Document: doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
 func (d *draftTestDocuments) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
@@ -276,7 +288,6 @@ func TestWorktreeLiteralRevisionCorrectnessAndEditorDrafts(t *testing.T) {
 				SHA256:   textfile.StringSHA256(editText),
 				Encoding: textfile.UTF8,
 				EOL:      "lf",
-				Dirty:    true,
 			},
 		},
 	}

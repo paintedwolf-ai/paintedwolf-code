@@ -3,14 +3,14 @@ package page
 import (
 	"context"
 	"fmt"
-	"github.com/go-rod/rod/lib/proto"
+	"strings"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
-	"strings"
-	"time"
 )
 
 // A loader ID identifies the actual loaded document. Reload or navigation
@@ -21,11 +21,11 @@ func documentVersion(ctx context.Context, entry *pagesession.Entry) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	tree, err := (proto.PageGetFrameTree{}).Call(entry.Held.Page.Context(ctx))
-	if err != nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
+	document, err := browser.ShownDocument(entry.Held.Page.Context(ctx))
+	if err != nil {
 		return ""
 	}
-	return string(tree.FrameTree.Frame.LoaderID)
+	return string(document)
 }
 
 type pageTransition struct {
@@ -46,20 +46,21 @@ func prepareTransition(ctx context.Context, stores []progress.Store, registry *p
 	if err != nil {
 		return nil, err
 	}
-	var o progress.VerificationObjective
+	var declared progress.VerificationRecord
 	for _, r := range snap.Rows {
 		if r.ID == id && r.Verification != nil {
-			o = r.Verification.Objective
+			declared = *r.Verification
 			break
 		}
 	}
+	o := declared.Objective
 	if o.Predicate.Kind != progress.VerificationPredicateTransition || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
 		return nil, fmt.Errorf("transition does not address this session and page")
 	}
 	if o.Predicate.ActionSelector == "" || len(actions) != 1 || actions[0].Type != browser.ActionClick || actions[0].Selector != o.Predicate.ActionSelector || actions[0].Testid != "" {
 		return nil, fmt.Errorf("transition requires its declared click selector")
 	}
-	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: progress.VerificationMethodBrowserTransition, Selector: o.Predicate.Selector}}
+	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{CheckID: declared.CheckID, ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: progress.VerificationMethodBrowserTransition, Selector: o.Predicate.Selector}}
 	if check.currentArtifact(ctx) != o.Artifact {
 		return nil, fmt.Errorf("transition requires the declared document version")
 	}
@@ -90,16 +91,11 @@ func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDeci
 			p.observed.Observed = p.objective.Predicate.Expected
 		}
 	}
-	res, err := p.store.Apply(ctx, p.objective.SessionID, progress.Mutation{}, progress.ApplyOptions{Observation: &p.observed, CurrentArtifact: actual})
+	check, err := p.store.Observe(ctx, p.objective.SessionID, progress.Observed{Observation: p.observed, Artifact: actual})
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range res.Snapshot.Rows {
-		if r.ID == p.objective.ItemID {
-			return &r.Verification.Decision, nil
-		}
-	}
-	return nil, fmt.Errorf("transition objective disappeared")
+	return &check.Record.Decision, nil
 }
 
 func (p *pageTransition) currentArtifact(ctx context.Context) progress.VerificationArtifact {

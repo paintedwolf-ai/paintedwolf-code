@@ -33,15 +33,29 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	project := t.TempDir()
 	workerSource := t.TempDir()
+	linked := t.TempDir()
+	testutil.FailErr(t, "create overlay", os.Mkdir(filepath.Join(linked, settingsoverlay.DirName()), 0o700))
+	testutil.FailErr(t, "create kept copies", os.Mkdir(filepath.Join(linked, "kept"), 0o700))
+	testutil.FailErr(t, "link the recovery store", os.Symlink(filepath.Join(linked, "kept"), settingsoverlay.RecoveryDir(linked)))
 	scratch := filepath.Join(home, "scratch")
 	testutil.FailErr(t, "create scratch root", os.MkdirAll(scratch, 0o700))
 	granted := filepath.Join(project, "pkg", "granted", "AGENTS.md")
 	writeFixtureFile(t, granted)
 
+	personal := filepath.Join(home, "Documents")
+	attached, common := filepath.Join(personal, "app"), filepath.Join(personal, "main", ".git")
+	approved := filepath.Join(personal, "approved.txt")
+	for _, dir := range []string{attached, common} {
+		testutil.FailErr(t, "create folder in a personal place", os.MkdirAll(dir, 0o700))
+	}
+	writeFixtureFile(t, approved)
+
 	c := confine.Confinement{
-		Roots:             []string{project},
+		Roots:             []string{project, linked, attached},
 		Workspaces:        confine.WorkspaceRoots{SessionScratch: scratch},
 		ReadDenyPaths:     []string{workerSource},
+		PersonalPlaces:    confine.ReadPersonalPlaces(func() (closed, repositories []string) { return []string{personal}, []string{common} }),
+		GrantedPaths:      confine.GrantedPathSet{ReadFiles: []string{approved}},
 		PolicyWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(granted)},
 	}
 	overlaySink := filepath.Join(project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
@@ -53,6 +67,9 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 		{"granted instruction file", confine.AccessWrite, granted, true, allowed},
 		{"overlay approvals settings", confine.AccessWrite, overlaySink, false, confine.FloorVerdict{Layer: confine.FloorAgentPolicy}},
 		{"project skill", confine.AccessWrite, filepath.Join(project, ".agents", "skills", "review", "SKILL.md"), false, confine.FloorVerdict{Layer: confine.FloorAgentPolicy}},
+		{"recovery store, not there yet", confine.AccessWrite, filepath.Join(settingsoverlay.RecoveryDir(project), "copy"), false, confine.FloorVerdict{Layer: confine.FloorRecoveryStore}},
+		{"recovery store through a link", confine.AccessWrite, filepath.Join(settingsoverlay.RecoveryDir(linked), "copy"), true, confine.FloorVerdict{Layer: confine.FloorRecoveryStore}},
+		{"recovery store read", confine.AccessRead, filepath.Join(settingsoverlay.RecoveryDir(linked), "copy"), true, allowed},
 		{"instruction file outside every project", confine.AccessWrite, filepath.Join(home, "scratch", "AGENTS.md"), false, allowed},
 		{"control plane file", confine.AccessWrite, filepath.Join(control, "approvals.yaml"), false, confine.FloorVerdict{Layer: confine.FloorControlPlane}},
 		{"key material write", confine.AccessWrite, filepath.Join(home, ".ssh", "id_ed25519"), false, confine.FloorVerdict{Layer: confine.FloorProtected}},
@@ -63,6 +80,12 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 		{"key material read", confine.AccessRead, filepath.Join(home, ".ssh", "known_hosts"), true, confine.FloorVerdict{Layer: confine.FloorReadKeyMaterial}},
 		{"control plane read", confine.AccessRead, filepath.Join(control, "settings.yaml"), true, confine.FloorVerdict{Layer: confine.FloorReadControlPlane}},
 		{"per-action read exclusion", confine.AccessRead, filepath.Join(workerSource, "main.go"), true, confine.FloorVerdict{Layer: confine.FloorReadConfigured}},
+		{"personal place read", confine.AccessRead, filepath.Join(personal, "letter.txt"), true, confine.FloorVerdict{Layer: confine.FloorPersonalPlace}},
+		{"folder in a personal place read", confine.AccessRead, filepath.Join(personal, "main", "main.go"), true, confine.FloorVerdict{Layer: confine.FloorPersonalPlace}},
+		{"attached folder in a personal place", confine.AccessRead, filepath.Join(attached, "main.go"), true, allowed},
+		{"attached folder in a personal place written", confine.AccessWrite, filepath.Join(attached, "made.go"), false, allowed},
+		{"Git data of an attached worktree", confine.AccessRead, filepath.Join(common, "HEAD"), true, allowed},
+		{"approved file in a personal place", confine.AccessRead, approved, true, allowed},
 		{"outside read", confine.AccessRead, filepath.Join(outside, "readable.txt"), true, allowed},
 	}
 	return c, probes

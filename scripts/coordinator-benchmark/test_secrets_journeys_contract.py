@@ -1,6 +1,9 @@
 """Exercise real receiver observations and conservative journey grading."""
 
 from contextlib import nullcontext
+import plan_rows
+import re
+import record_rows
 from hashlib import sha256
 import io
 import json
@@ -247,8 +250,8 @@ class AppJourneyTests(unittest.TestCase):
                 args = SimpleNamespace(engine=None, engine_manifest=None, engine_root=None)
 
                 def call(_app, session, tool, arguments, **options):
-                    if tool == "update_progress":
-                        self.assertEqual(arguments, {"replace": [{"label": "Check local presence policy"}]})
+                    if plan_rows.changes_plan(arguments):
+                        self.assertEqual(arguments, plan_rows.add("Check local presence policy"))
                         return "progress", {}, {}
                     self.assertEqual(session, "session")
                     self.assertEqual(options.get("checkpoint_policy"), "approve_once")
@@ -289,20 +292,19 @@ class AppJourneyTests(unittest.TestCase):
                 if raw_in_events:
                     events += VALUE.encode()
                 with sqlite3.connect(root / "app/store.db") as db:
-                    db.execute("CREATE TABLE workflow_runs (id, vars_json)")
+                    db.execute("CREATE TABLE workflow_runs (id, session_id, vars_json)")
                     db.execute("CREATE TABLE messages (session_id, content, tool_result_json)")
-                    db.execute("INSERT INTO workflow_runs VALUES ('run',?)", (json.dumps({"answer": REFERENCE}),))
+                    db.execute("INSERT INTO workflow_runs VALUES ('run','session',?)", (json.dumps({"answer": REFERENCE, "coordinator_ask": {
+                        "id": "phase", "state": "pending", "secret": {"scope": "chat"}}}),))
                     db.execute("INSERT INTO messages VALUES ('session','protected answer',?)", (REFERENCE,))
 
                 marker = []
 
                 def ask(_app, _session, name, arguments):
-                    self.assertEqual(name, "ask_user")
-                    self.assertEqual(arguments["response_type"], "secret")
-                    marker.append(arguments["prompt"])
-                    return "asked", {"content": json.dumps({
-                        "run_id": "run", "phase_id": "phase", "secret": {"scope": "chat"},
-                    })}, {}
+                    self.assertEqual(name, "command")
+                    self.assertTrue(record_rows.writes(arguments, "user_questions"))
+                    marker.append(re.search(r"public-ask-\w+", arguments["command"]).group())
+                    return "asked", {"outcome": "completed"}, {}
 
                 def request(_app, route, _statuses, body=None):
                     if route == "/v1/workflow-runs/run":

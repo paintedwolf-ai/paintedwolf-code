@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -39,6 +40,8 @@ type Owners struct {
 	// Regex is the shared POSIX BRE/ERE engine sed compiles with. Without
 	// it sed refuses rather than run on another engine.
 	Regex PosixRegexEngine
+	// Write is the shared host write door used by the managed-secret sed sink.
+	Write *native.WriteTool
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -168,11 +171,14 @@ type Prepared struct {
 	Review         commandprogram.ArgvReview
 	Mode           string
 	DeferredSource bool
-	owners         *Owners
-	request        commandprogram.OperationRequest
-	spec           toolcontract.CommandSpecification
-	run            utility
-	sed            *preparedSed
+	ManagedWrite   *managedwrite.Request
+	// PlacesSecrets reports secrets in the words that the run only places.
+	PlacesSecrets bool
+	owners        *Owners
+	request       commandprogram.OperationRequest
+	spec          toolcontract.CommandSpecification
+	run           utility
+	sed           *preparedSed
 }
 
 // Close releases any admitted resources retained by the prepared invocation.
@@ -193,6 +199,25 @@ func (p Prepared) RecordSourceRead(ctx context.Context) error {
 	}
 	p.sed.pinsRecorded = true
 	return nil
+}
+
+// SecretWriteTools are the older writing tools whose denial in a profile also
+// covers a file edit with a secret.
+func (p Prepared) SecretWriteTools() []string {
+	if denied, ok := p.ManagedWrite.LegacyDeniedTools(); ok {
+		return denied
+	}
+	if !p.PlacesSecrets || p.sed == nil || !p.sed.source.InPlace {
+		return nil
+	}
+	return managedwrite.LineWriteTools()
+}
+
+// managedSed is a sed -i that replaces a secret it names.
+func (p Prepared) managedSed(edit *managedwrite.Request) Prepared {
+	p.Mode, p.ManagedWrite = "-i", edit
+	p.Review.PathTargets = []commandprogram.PathTarget{{Path: edit.Target, Write: true}}
+	return p
 }
 
 // Prepare binds a reached command. The operation identity is the command name.
@@ -217,9 +242,32 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 	}
 	prepared := Prepared{Argv: bound, Review: bound.Review(spec.Name), owners: o, request: request, spec: spec, run: utilities[command]}
 	if command == "sed" {
+		_, inPlace := bound.Last("-i")
+		switch complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); {
+		case malformed:
+			return Prepared{}, managedwrite.MalformedReference("sed")
+		case complete && request.Marked == nil:
+			return Prepared{}, sedSecretOutside("found_text", "sed")
+		case complete:
+			if edit, ok := managedwrite.ParseSedRotation(bound); ok && inPlace {
+				return prepared.managedSed(edit), nil
+			}
+			// The output carries the marks on to whatever takes it.
+			request.Argv = request.Marked.Argv
+			if bound, err = (commandprogram.CatalogBinder{}).Bind(spec, numericOperands(command, request.Argv)); err != nil {
+				return Prepared{}, nativeutility.ArgvRejection(err, spec)
+			}
+			prepared.PlacesSecrets, prepared.request, prepared.Argv = true, request, bound
+		}
 		sedPlan, mode, err := o.prepareSed(ctx, spec, request, bound)
 		if err != nil {
 			return Prepared{}, tools.CommandResourceRejection(err)
+		}
+		if prepared.PlacesSecrets {
+			if err := checkSedPlaces(request, sedPlan); err != nil {
+				sedPlan.close()
+				return Prepared{}, err
+			}
 		}
 		prepared.sed = sedPlan
 		prepared.Mode = mode
@@ -242,7 +290,7 @@ func (o *Owners) SelectMode(ctx context.Context, memory *toolcontract.ProgramMem
 	}
 	owners := *o
 	owners.Revisions.Memory = memory
-	prepared, err := owners.Prepare(ctx, commandprogram.OperationRequest{OperationID: argv[0].Value, Argv: argv})
+	prepared, err := owners.Prepare(ctx, statedRequest(argv))
 	if err != nil {
 		return "", false
 	}
@@ -381,7 +429,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 	}
 	err = tools.CommandResourceRejection(err)
 	result := nativeutility.Settle(err, inv.status, false)
-	if effect, ok := p.spec.Effect(p.Mode); ok && effect.Mutates() && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 {
+	if effect, ok := p.spec.Effect(p.Mode); ok && effect.Mutates() && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 && p.ManagedWrite == nil {
 		result.EffectCertainty = toolcontract.EffectCompleted
 	}
 	if inv.uncertain {

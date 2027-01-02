@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,7 +25,7 @@ import (
 func ObserveTurnWorkerRoster(t *testing.T, ctx context.Context, h *Harness, sessionID string) tools.TurnWorkerRoster {
 	t.Helper()
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor, workerops.AffordanceScope{})
+	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor)
 	testutil.FailErr(t, "observe turn worker roster", err)
 	return tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 }
@@ -87,8 +90,8 @@ func MockWorkerCompletionJSON(legStatus, brief string, objectives []string) stri
 	return string(raw)
 }
 
-// PromotePendingWriteOverlays merges completed write workers onto primary for wiring tests.
-func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, parentSessionID string) error {
+// PromotePendingWriteOverlays lands completed write workers as the coordinator does, by their result handles.
+func PromotePendingWriteOverlays(t testing.TB, ctx context.Context, h *Harness, projectID, parentSessionID string) error {
 	if h == nil || h.Workers.Queue == nil || h.Sessions.Manager == nil || strings.TrimSpace(parentSessionID) == "" {
 		return nil
 	}
@@ -109,10 +112,20 @@ func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, par
 		if strings.TrimSpace(job.WorkspaceRoot) == "" {
 			continue
 		}
-		if _, err := h.Sessions.Manager.ProjectControl.PromoteOverlay(ctx, parentSessionID, job.ID, api.PromoteOverlayInput{Detail: "hunks"}); err != nil {
+		names, ok, err := h.Boards.WorkerRecords.NamesByJob(ctx, job.ID)
+		if err != nil {
+			return err
+		}
+		if !ok || names.Handle == "" {
+			return fmt.Errorf("worker task %s has no result handle", job.ID)
+		}
+		call := WiringToolContext(parentSessionID, job.WorkspacePath)
+		call.Identity.ToolCallID = "promote-" + job.ID
+		if _, err := h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": names.Handle}); err != nil {
 			return err
 		}
 	}
+	h.Sessions.Manager.Coordinator.Batch.Reconcile(ctx, parentSessionID)
 	return nil
 }
 
@@ -123,9 +136,11 @@ func DrainPendingWorkerJobs(ctx context.Context, h *Harness, projectID, parentSe
 		return errors.New("harness worker queue or session manager missing")
 	}
 	exec := WiringWorkerExecutor(h)
-	bridge := &worker.SessionOutcomeBridge{Workers: h.Sessions.Manager.Coordinator.Workers, Loop: h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: h.Sessions.Manager.Workers.Results, State: h.Sessions.Manager.Workers.State, Closure: h.Sessions.Manager.Coordinator.ProgressClosure}
 	for {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := h.Workers.Outcomes.DeliverPending(ctx); err != nil {
 			return err
 		}
 		task, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
@@ -163,20 +178,19 @@ func DrainPendingWorkerJobs(ctx context.Context, h *Harness, projectID, parentSe
 		if err != nil {
 			return err
 		}
-		won, err := h.Workers.Queue.Complete(ctx, task, result)
+		settle := h.Workers.Queue.Complete
+		if result.Status == string(api.WorkerStatusWaiting) {
+			settle = func(ctx context.Context, task *api.WorkerTask, _ api.WorkerResult) (bool, error) {
+				return h.Workers.Queue.Park(ctx, task)
+			}
+		}
+		won, err := settle(ctx, task, result)
 		if err != nil {
 			return err
 		}
 		if !won {
 			return worker.ErrClaimLost
 		}
-		if err := bridge.OnWorkerComplete(ctx, task.ID, result); err != nil {
-			return err
-		}
-		if err := h.Workers.Queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
-			return err
-		}
-		bridge.OnOutcomeDelivered(ctx, *task)
 	}
 }
 
@@ -224,11 +238,7 @@ func workerQueueQuiescent(ctx context.Context, h *Harness, projectID string) boo
 		return false
 	}
 	for _, job := range pending {
-		if len(job.AfterWorkers) == 0 || h.Workers.Records == nil {
-			return false
-		}
-		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.LatestRoundJob, h.Workers.Tasks.Get, job)
-		if wErr != nil || !waiting {
+		if api.PrerequisitesReady(&job) || len(job.AfterWorkers) != len(job.Dependencies) {
 			return false
 		}
 	}
@@ -260,5 +270,76 @@ func FailOnEndedWorker(t testing.TB, h *Harness, ctx context.Context, projectID 
 	testutil.FailErr(t, "list ended worker jobs", err)
 	for _, task := range ended {
 		t.Fatalf("worker job %s (%s) ended %s: %s", task.ID, task.AgentType, task.Status, task.Error)
+	}
+}
+
+// WaitForIntegrate waits until the worker batch of sess has changes to
+// integrate. It fails as soon as the batch went past that step, or settled
+// with nothing to integrate.
+func WaitForIntegrate(ctx context.Context, t testing.TB, h *Harness, sess *api.Session) {
+	t.Helper()
+	phases := batch.AllPhases()
+	testutil.WaitFor(t, "the batch reaches integrate", func() bool {
+		FailOnEndedWorker(t, h, ctx, sess.ProjectID)
+		reading := h.Sessions.Manager.Workers.State.ForSessionWithReading(ctx, sess)
+		state := reading.State
+		testutil.FailErr(t, "read the worker batch", errors.Join(state.WorkersUnread, state.WorkflowUnread))
+		if state.BatchPhase == batch.PhaseIntegrate {
+			return true
+		}
+		past := slices.Index(phases, state.BatchPhase) > slices.Index(phases, batch.PhaseIntegrate)
+		settled := len(reading.Parent.SettledWorkers()) > 0 && reading.Parent.WholeSetWait("").Satisfied
+		if past || settled && len(state.PendingOverlayIDs) == 0 {
+			t.Fatalf("the batch is in %s with nothing to integrate\n%s", state.BatchPhase, describeWorkers(ctx, h, sess.ProjectID))
+		}
+		return false
+	})
+}
+
+// waitForRunEnd waits until the workflow run ended and fails when it ended in
+// another way than want.
+func waitForRunEnd(ctx context.Context, t testing.TB, h *Harness, runID string, want api.WorkflowRunStatus) *api.WorkflowRun {
+	t.Helper()
+	var run *api.WorkflowRun
+	testutil.WaitFor(t, "the workflow run ends", func() bool {
+		var err error
+		run, err = h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+		testutil.FailErr(t, "read the workflow run", err)
+		return run.Status.IsTerminal()
+	})
+	if run.Status != want {
+		t.Fatalf("workflow run ended %s in phase %s, want %s\n%s", run.Status, run.CurrentPhase, want, describeWorkers(ctx, h, run.ProjectID))
+	}
+	return run
+}
+
+// describeWorkers tells how each worker job of the project ended.
+func describeWorkers(ctx context.Context, h *Harness, projectID string) string {
+	tasks, err := h.Workers.Tasks.List(ctx, projectID)
+	if err != nil {
+		return err.Error()
+	}
+	var out strings.Builder
+	for _, task := range tasks {
+		result, err := json.Marshal(task.Result)
+		fmt.Fprintf(&out, "job %s (%s): %s, merge %q, overlay %q, result %s %v\nlast tool result: %s\n",
+			task.ID, task.AgentType, task.Status, task.MergeStatus, task.OverlayID, result, err, lastToolResult(ctx, h, task.ChildSessionID))
+	}
+	return out.String()
+}
+
+// FailOnFruitlessWorker also fails t when a job completed with a failed result and no change
+// to land. It is for waits that need what the worker produced, not only the end of its round.
+func FailOnFruitlessWorker(t testing.TB, h *Harness, ctx context.Context, projectID string) {
+	t.Helper()
+	FailOnEndedWorker(t, h, ctx, projectID)
+	completed, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusComplete)
+	testutil.FailErr(t, "list completed worker jobs", err)
+	for _, task := range completed {
+		succeeded := task.Result != nil && api.WorkerSummaryStatus(task.Result.Status).IsSucceeded()
+		if !succeeded && !api.WorkerTaskOverlayOpen(&task) {
+			result, _ := json.Marshal(task.Result)
+			t.Fatalf("worker job %s (%s) completed with a failed result and no change to land: %s", task.ID, task.AgentType, result)
+		}
 	}
 }

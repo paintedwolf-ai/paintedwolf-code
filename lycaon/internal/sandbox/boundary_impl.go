@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -17,11 +15,16 @@ import (
 // ErrToolNotAllowedByProfile classifies a profile allow-list rejection.
 var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 
+// ReconcilePath is the recorded destination of one contested change.
+type ReconcilePath struct {
+	Root string
+	Rel  string
+}
+
 // MergeReconcileAllowlister permits writes on active overlay-promote conflict
 // paths by a profile that declares merge_reconcile_writes.
-// Implemented by session.Manager; wired from app (sandbox must not import session).
 type MergeReconcileAllowlister interface {
-	Allowed(sessionID, relPath string) bool
+	Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error)
 }
 
 // ProfileSource resolves tool profiles for one session evaluation.
@@ -95,6 +98,11 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	if b == nil {
 		return ctx, nil
 	}
+	// A nested capture must preserve the identity of the original lookup,
+	// even if the caller has since changed its context session.
+	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID && !snap.missing {
+		return ctx, nil
+	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
 		return ctx, fmt.Errorf("unknown tool profile %q", profileID)
@@ -104,18 +112,7 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
 		return ctx, nil
 	}
-	prof.Tools = maps.Clone(prof.Tools)
-	prof.StickyTools = maps.Clone(prof.StickyTools)
-	prof.DeferredTools = maps.Clone(prof.DeferredTools)
-	prof.DenyTools = slices.Clone(prof.DenyTools)
-	prof.MCPDeny = slices.Clone(prof.MCPDeny)
-	prof.ReadGlobs = slices.Clone(prof.ReadGlobs)
-	prof.WriteGlobs = slices.Clone(prof.WriteGlobs)
-	prof.WaitConditions = slices.Clone(prof.WaitConditions)
-	prof.WatchConditions = slices.Clone(prof.WatchConditions)
-	prof.Records = slices.Clone(prof.Records)
-	prof.RootRelations = slices.Clone(prof.RootRelations)
-	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof}), nil
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof.clone()}), nil
 }
 
 // WithListingProfile pins both successful and missing profile lookups for one tool list.
@@ -138,13 +135,13 @@ func (b *Boundary) AssertNamedWriteScope(ctx context.Context, projectDir, relPat
 	if err := b.AssertPathAllowed(ctx, projectDir, relPath, PathOpWrite); err != nil {
 		return err
 	}
-	return b.AssertNamedWriteGlobs(relPath, scopeName)
+	return b.AssertNamedWriteGlobs(ctx, relPath, scopeName)
 }
 
 // AssertNamedWriteGlobs enforces a named path scope's globs alone, for a path
 // whose parent containment the caller already verified without following the
 // final component.
-func (b *Boundary) AssertNamedWriteGlobs(relPath, scopeName string) error {
+func (b *Boundary) AssertNamedWriteGlobs(ctx context.Context, relPath, scopeName string) error {
 	if strings.ContainsRune(relPath, 0) {
 		return fmt.Errorf("path contains NUL byte")
 	}
@@ -158,7 +155,7 @@ func (b *Boundary) AssertNamedWriteGlobs(relPath, scopeName string) error {
 	if !ok {
 		return fmt.Errorf("unknown path scope %q", scopeName)
 	}
-	return CheckWriteInScope(scope, scopeName, relPath)
+	return CheckWriteInScope(scope, scopeName, branchFoldersFromContext(ctx).within(relPath))
 }
 
 // AssertPathAllowed validates a relative path for read/write/edit within projectDir.
@@ -219,14 +216,14 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 		return fmt.Errorf("path contains NUL byte")
 	}
 	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
-		return newOutsideReadScope(relPath, profileID)
+		return newOutsideReadScope(relPath, profileID, nil)
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if !resolveScope(ctx, prof.ReadGlobs).allows(relPath) {
-		return newOutsideReadScope(relPath, profileID)
+	if scope := resolveScope(ctx, prof.ReadGlobs); !scope.allows(relPath) {
+		return newOutsideReadScope(relPath, profileID, scope.patterns)
 	}
 	return nil
 }
@@ -269,7 +266,14 @@ func (b *Boundary) AssertWriteGlobs(ctx context.Context, projectDir, relPath, pr
 	if !scope.allows(relPath) {
 		sid := SessionIDFromContext(ctx)
 		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil ||
-			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
+			sid == "" {
+			return newOutsideWriteScope(relPath, profileID)
+		}
+		allowed, err := b.mergeReconcile.Allowed(ctx, sid, projectDir, relPath)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return newOutsideWriteScope(relPath, profileID)
 		}
 	}
@@ -311,24 +315,6 @@ func (b *Boundary) ToolDeferred(profileID, toolName string, access ToolAccess) b
 		return true
 	}
 	return false
-}
-
-// WaitConditions returns the profile's closed condition vocabulary.
-func (b *Boundary) WaitConditions(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.WaitConditions...)
-}
-
-// WatchConditions returns the profile's closed watch condition vocabulary.
-func (b *Boundary) WatchConditions(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.WatchConditions...)
 }
 
 // ResolveAbs returns the absolute path for relPath under projectDir after sandbox checks.
@@ -426,7 +412,7 @@ func canonicalizeWithMissingTail(full, relPath string) (string, error) {
 		if _, err := os.Lstat(existing); err == nil {
 			break
 		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("symlink evaluation failed: %w", err)
+			return "", fmt.Errorf("resolve path: %w", err)
 		}
 		parent := filepath.Dir(existing)
 		if parent == existing {
@@ -435,7 +421,7 @@ func canonicalizeWithMissingTail(full, relPath string) (string, error) {
 		existing = parent
 	}
 	if _, err := os.Stat(existing); err != nil {
-		return "", fmt.Errorf("symlink evaluation failed: %w", err)
+		return "", fmt.Errorf("resolve path: %w", err)
 	}
 	resolved := fspath.CanonicalPath(full)
 	if resolved == "" {

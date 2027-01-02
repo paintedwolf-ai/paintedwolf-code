@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -159,12 +160,12 @@ func TestWorkerJobLedgerBindsNativeSourceToItsActualCommandResponse(t *testing.T
 	})}
 	for _, mode := range []string{"current", "assistant", "uninvoked", "wrong-call", "blank-call", "wrong-tool"} {
 		t.Run(mode, func(t *testing.T) {
-			message := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-current", Invocation: &api.InvocationReceipt{ID: "current-response", Tool: "command", ToolCallID: "call-current", Invoked: true}}}
+			message := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-current", Invocation: &api.InvocationReceipt{ID: "current-response", Tool: "command", ToolCallID: "call-current", Invoked: new(true)}}}
 			switch mode {
 			case "assistant":
 				message.Role = api.MessageRoleAssistant
 			case "uninvoked":
-				message.ToolResult.Invocation.Invoked = false
+				message.ToolResult.Invocation.Invoked = new(false)
 			case "wrong-call":
 				message.ToolResult.Invocation.ToolCallID = "other-call"
 			case "blank-call":
@@ -200,5 +201,16 @@ func TestLedgerReaderScopesOnlyToolMessageHandles(t *testing.T) {
 		if _, ok := ledger.Handles["read#1"]; ok != (role == api.MessageRoleTool) {
 			t.Fatalf("role %q: handle in scoped ledger = %v", role, ok)
 		}
+	}
+}
+
+// The files a worker wrote stay its own over its rounds.
+func TestLedgerReaderForWorkerMessagesKeepsOwnWrites(t *testing.T) {
+	ledger := evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Path: "old.go"}})
+	ledger.SetOwnWrites(map[string][]string{"new.go": {"digest"}}, projectroot.SessionAreas{})
+	round, err := LedgerForMessages(fixedEvidenceLedger{ledger: ledger}, nil).LoadLedger(t.Context(), "child")
+	testutil.FailErr(t, "load scoped ledger", err)
+	if _, digests, ok := evidence.OwnWrite(evidence.CitationRoots{}, round, "new.go"); !ok || len(digests) != 1 {
+		t.Fatalf("own writes = %v, %v", digests, ok)
 	}
 }

@@ -74,7 +74,7 @@ func replyWriter(t *testing.T, state string) func() {
 	st.SetDataDir(state)
 	session, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	iteration := 0
 	return func() {

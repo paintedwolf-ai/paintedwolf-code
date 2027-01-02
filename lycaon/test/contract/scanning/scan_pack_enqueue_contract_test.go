@@ -27,11 +27,13 @@ func TestScanPackEnqueueFansOutBundledEngines(t *testing.T) {
 	coord := scantest.Coordinator(t, scan.NewSQLStore(sqlDB), nil)
 	projectDir := filepath.Join(root, "lycaon", "test", "testdata", "scan")
 
-	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, reg, scan.EnqueueRequest{
+	req := scan.EnqueueRequest{
 		ProjectDir: projectDir,
 		Categories: scan.PackScanCategories(),
 		Trigger:    wire.ScanTriggerScanPack,
-	})
+	}
+	selection := scan.SelectedScanners(t.Context(), reg, req.ProjectDir).ForCategories(req.Categories)
+	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
 	contractcheck.FailErr(t, "EnqueueMatchingScanners failed", err)
 
 	if len(recs) != 3 {

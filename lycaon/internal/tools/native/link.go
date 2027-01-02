@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,9 +27,6 @@ type LinkInput struct {
 func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext) error {
 	if err := assertProfileWriteScope(ctx, t.Boundary, tc, in.Path, "write"); err != nil {
 		return writeScopeReject(ctx, t.Boundary, tc, in.Path, tc.ProfileID(), "write", err)
-	}
-	if err := beforeWorkerMutation(ctx, tc, in.Path); err != nil {
-		return err
 	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tc, in.Path)
 	if err != nil {
@@ -50,6 +48,10 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	}
 	if before.exists && !in.Force {
 		return os.ErrExist
+	}
+	taken, err := checkTaken(ctx, tc, in.Memory, taking{}, resolvedMutationTarget(resolved))
+	if err != nil {
+		return err
 	}
 	content := []byte(in.Target)
 	op := api.SourceChangeOpCreate
@@ -112,6 +114,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err != nil {
 		return err
 	}
+	sourceview.ReportReplaced(ctx, tc, taken...)
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return nil
 }

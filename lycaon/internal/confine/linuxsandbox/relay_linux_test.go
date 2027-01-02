@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"reflect"
 	"runtime"
 	"strings"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -24,16 +26,16 @@ func TestReadReport(t *testing.T) {
 		written         []byte
 		wantReady       bool
 		want            syscall.Signal
-		wantSettled     int
+		wantSettled     osprocess.Ended
 		wantUnavailable bool
 	}{
-		{"ready then signal", []byte{reportReady, byte(syscall.SIGSYS)}, true, syscall.SIGSYS, 0, false},
-		{"ready then settled count", []byte{reportReady, reportSettled, 3, 0, 0, 0}, true, 0, 3, false},
-		{"ready then settled then signal", []byte{reportReady, reportSettled, 1, 0, 0, 0, byte(syscall.SIGTERM)}, true, syscall.SIGTERM, 1, false},
-		{"ready then settled unavailable", []byte{reportReady, reportSettledUnavailable}, true, 0, 0, true},
-		{"ready only", []byte{reportReady}, true, 0, 0, false},
-		{"nothing written", nil, false, 0, 0, false},
-		{"zero and out of range", []byte{0, 200}, false, 0, 0, false},
+		{"ready then signal", []byte{reportReady, byte(syscall.SIGSYS)}, true, syscall.SIGSYS, osprocess.Ended{}, false},
+		{"ready then settled count", []byte{reportReady, reportSettled, 3, 0, 0, 0, 8, 0, 'n', 'o', 'd', 'e', '\n', 'v', 'i', 'm'}, true, 0, osprocess.Ended{Count: 3, Names: []string{"node", "vim"}}, false},
+		{"ready then settled then signal", []byte{reportReady, reportSettled, 1, 0, 0, 0, 0, 0, byte(syscall.SIGTERM)}, true, syscall.SIGTERM, osprocess.Ended{Count: 1}, false},
+		{"ready then settled unavailable", []byte{reportReady, reportSettledUnavailable}, true, 0, osprocess.Ended{}, true},
+		{"ready only", []byte{reportReady}, true, 0, osprocess.Ended{}, false},
+		{"nothing written", nil, false, 0, osprocess.Ended{}, false},
+		{"zero and out of range", []byte{0, 200}, false, 0, osprocess.Ended{}, false},
 	} {
 		ready := make(chan struct{})
 		got, settled, unavailable := readReport(bytes.NewReader(tc.written), ready)
@@ -43,8 +45,8 @@ func TestReadReport(t *testing.T) {
 			closed = true
 		default:
 		}
-		if got != tc.want || closed != tc.wantReady || settled != tc.wantSettled || unavailable != tc.wantUnavailable {
-			t.Fatalf("%s: signal %v ready %v settled %d unavailable %v, want %v ready %v settled %d unavailable %v",
+		if got != tc.want || closed != tc.wantReady || !reflect.DeepEqual(settled, tc.wantSettled) || unavailable != tc.wantUnavailable {
+			t.Fatalf("%s: signal %v ready %v settled %v unavailable %v, want %v ready %v settled %v unavailable %v",
 				tc.name, got, closed, settled, unavailable, tc.want, tc.wantReady, tc.wantSettled, tc.wantUnavailable)
 		}
 	}
@@ -106,7 +108,7 @@ func TestRelayReturnsSignalsTheChildNeverTook(t *testing.T) {
 	}
 }
 
-func TestCountLiveNamespaceProcesses(t *testing.T) {
+func TestLiveNamespaceProcesses(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeStat := func(pid, line string) {
@@ -123,27 +125,27 @@ func TestCountLiveNamespaceProcesses(t *testing.T) {
 	// Benign disappearing process: PID directory exists, stat file vanished (ENOENT).
 	testutil.FailErr(t, "mkdir vanishing proc entry", os.MkdirAll(root+"/7", 0o700))
 
-	got, err := countLiveNamespaceProcesses(root, 2)
+	got, err := liveNamespaceProcesses(root, 2)
 	testutil.FailErr(t, "count live namespace processes", err)
-	if got != 1 {
-		t.Fatalf("countLiveNamespaceProcesses = %d, want 1", got)
+	if got.Count != 1 {
+		t.Fatalf("liveNamespaceProcesses = %v, want 1", got)
 	}
-	got, err = countLiveNamespaceProcesses(root, 0)
+	got, err = liveNamespaceProcesses(root, 0)
 	testutil.FailErr(t, "count live namespace processes without performer exclusion", err)
-	if got != 2 {
-		t.Fatalf("countLiveNamespaceProcesses without performer exclusion = %d, want 2", got)
+	if got.Count != 2 {
+		t.Fatalf("liveNamespaceProcesses without performer exclusion = %v, want 2", got)
 	}
 
 	// Unreadable/missing proc root must report an error rather than an observed zero.
-	if n, err := countLiveNamespaceProcesses(root+"/missing-proc", 2); err == nil || n != 0 {
-		t.Fatalf("missing proc root = (%d, %v), want (0, non-nil error)", n, err)
+	if n, err := liveNamespaceProcesses(root+"/missing-proc", 2); err == nil || n.Count != 0 {
+		t.Fatalf("missing proc root = (%v, %v), want (none, non-nil error)", n, err)
 	}
 
 	// Non-ENOENT stat error (directory at stat -> EISDIR) must report an error.
 	badRoot := t.TempDir()
 	testutil.FailErr(t, "mkdir bad stat dir", os.MkdirAll(badRoot+"/9/stat", 0o700))
-	if n, err := countLiveNamespaceProcesses(badRoot, 2); err == nil || n != 0 {
-		t.Fatalf("unreadable stat entry = (%d, %v), want (0, non-nil error)", n, err)
+	if n, err := liveNamespaceProcesses(badRoot, 2); err == nil || n.Count != 0 {
+		t.Fatalf("unreadable stat entry = (%v, %v), want (none, non-nil error)", n, err)
 	}
 }
 
@@ -164,7 +166,7 @@ func runRelaunchErrorMarkerHelper() int {
 	var openBeforeClose bool
 	relaunchErr := func() error {
 		defer func() { _ = marker.Close() }()
-		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, marker, nil, nil)
+		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, Channels{Marker: marker})
 		runtime.GC()
 		runtime.GC()
 		_, fdErr := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0)
@@ -206,7 +208,7 @@ func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
 
 func TestRelaunchRejectsMalformedPlan(t *testing.T) {
 	t.Parallel()
-	_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{not-json"), Network{Mode: NetworkDeny}, nil, nil, nil)
+	_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{not-json"), Network{Mode: NetworkDeny}, Channels{})
 	if err == nil {
 		t.Fatal("Relaunch accepted malformed plan JSON")
 	}

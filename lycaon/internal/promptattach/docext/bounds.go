@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/promptattach/attacherr"
 )
 
 // Bounds limits document extraction.
@@ -45,4 +47,8 @@ func (b Bounds) WithTimeout(parent context.Context) (context.Context, context.Ca
 		parent = context.Background()
 	}
 	return context.WithTimeout(parent, b.MaxParse)
+}
+
+func (b Bounds) overTime() error {
+	return attacherr.OverLimit(attacherr.Limit{Kind: attacherr.LimitSeconds, Allowed: int64(b.MaxParse.Seconds())}, "document parse exceeded time bound")
 }

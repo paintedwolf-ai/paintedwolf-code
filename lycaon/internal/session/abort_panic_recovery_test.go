@@ -54,7 +54,7 @@ func TestAbortRecoversPanicAndClearsStopState(t *testing.T) {
 		t.Fatal("Abort returned no error; want the panic surfaced as an error, not swallowed or left to crash the process")
 	}
 
-	if mgr.Chats.Gate.InProgress(ctx, sess.ID) {
+	if stopping, err := mgr.Chats.Gate.InProgress(ctx, sess.ID); err != nil || stopping {
 		t.Fatal("stop state stuck active after panic recovery; finishSessionStop did not run")
 	}
 
@@ -134,7 +134,7 @@ func TestAbortStopsEntireSessionTreeAndClearsQueuedTurns(t *testing.T) {
 	for _, id := range []string{root.ID, child.ID} {
 		testutil.FailErr(t, "mark tree busy", st.Sessions.SetSessionStatus(ctx, id, api.SessionStatusBusy))
 	}
-	before := mgr.Resources.Queue.AppendOrdered(root.ID, queuedReceiptID, testutil.HostOwner().ID, "next turn", 0, time.Time{}, nil)
+	before := mgr.RewindRuntime.Queue.AppendOrdered(root.ID, queuedReceiptID, testutil.HostOwner().ID, "next turn", 0, time.Time{}, nil)
 
 	testutil.FailErr(t, "abort child tree", mgr.Stops.Abort(ctx, child.ID, "user stopped"))
 	for _, id := range []string{root.ID, child.ID} {
@@ -190,7 +190,7 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put queued prompt receipt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, queuedReceiptID, testutil.HostOwner().ID, "use the new direction", 1, time.Now(), nil)
+	draft := mgr.RewindRuntime.Queue.AppendOrdered(sess.ID, queuedReceiptID, testutil.HostOwner().ID, "use the new direction", 1, time.Now(), nil)
 
 	const runningReceiptID = "running-old-direction"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
@@ -313,8 +313,7 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 	if err := <-done; !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("stopped prompt returned %v", err)
 	}
-	head, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
-	status := head.Status
+	last, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read turn journal", err)
 	var message string
 	testutil.FailErr(t, "read persisted interruption attribution", st.DB().QueryRowContext(ctx, "SELECT error FROM turns WHERE session_id=?", sess.ID).Scan(&message))
@@ -322,7 +321,7 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 		t.Fatalf("failure reports=%d journal reason=%s", failures.Load(), message)
 	}
 	turns := mgr.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Turns.Snapshot()
-	if status != store.TurnStatusInterrupted || len(turns) != 1 || turns[0].Outcome != api.TurnOutcomeKindCanceled || turns[0].CanceledBy != api.TurnCancellationSourceUser {
-		t.Fatalf("journal=%s outcomes=%+v", status, turns)
+	if last.Status != store.TurnStatusInterrupted || last.StoppedBy != store.TurnStopPerson || len(turns) != 1 || turns[0].Outcome != api.TurnOutcomeKindCanceled || turns[0].CanceledBy != api.TurnCancellationSourceUser {
+		t.Fatalf("journal=%s outcomes=%+v", last.Status, turns)
 	}
 }

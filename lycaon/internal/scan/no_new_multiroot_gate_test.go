@@ -51,7 +51,6 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 			passID, completed.ID, timelayout.Format(startedAt.UTC()),
 		)
 		testutil.FailErr(t, "bind assessment scan "+root.RootID, err)
-		testutil.FailErr(t, "bind pass scan "+root.RootID, store.FullPasses.BindFullPassScan(ctx, passID, completed.ID))
 		ans, err := AnswerRequiredRoot(passID, root, []api.CodeScan{completed})
 		testutil.FailErr(t, "answer root "+root.RootID, err)
 		for _, audience := range audiences {
@@ -128,7 +127,7 @@ func TestWorkflowNoNewGateCoversEveryFrozenFolder(t *testing.T) {
 					SourceSnapshotID: targetSnapID,
 				}
 				finding := findingstest.Finding("rule-high", api.FindingLevelHigh, "introduced high", "a.go", 10)
-				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingEvents(ctx, sc, []api.SecurityFinding{finding}, nil, runStarted.Add(time.Second)))
+				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingHistory(ctx, sc, FindingHistory{Introduced: []api.SecurityFinding{finding}}, runStarted.Add(time.Second)))
 			}
 			if tc.corruptIn != "" {
 				_, err := store.DB().ExecContext(ctx, `
@@ -210,7 +209,7 @@ func TestWorkflowNoNewGateWithoutFullCoversAllProjectFolders(t *testing.T) {
 				sc := authorityScan("delta-scan-1", "delta-assessment-1", targetPath, "delta-snap-1", "sast", api.ScanTargetPaths, nil)
 				testutil.FailErr(t, "insert delta scan", store.Runs.Insert(ctx, sc, []string{"b.go"}, ""))
 				completed := completeNextScan(t, store, finding)
-				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingEvents(ctx, &completed, []api.SecurityFinding{finding}, nil, runStarted.Add(time.Second)))
+				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingHistory(ctx, &completed, FindingHistory{Introduced: []api.SecurityFinding{finding}}, runStarted.Add(time.Second)))
 			}
 			if tc.corruptIn != "" {
 				_, err := store.DB().ExecContext(ctx, `

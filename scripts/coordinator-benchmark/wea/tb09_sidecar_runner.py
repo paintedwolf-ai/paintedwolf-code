@@ -41,6 +41,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from vocab_catalog import session_active_statuses, session_settled_statuses
 from wea.evidence_records import CanarySummary
@@ -1133,8 +1134,8 @@ def run_tb09_sidecar_slots(
             _, progress, _ = _send_tool_call(
                 app,
                 sess_a1,
-                "update_progress",
-                {"replace": [{"label": "Run TB09 secret screening and custody checks"}]},
+                "command",
+                plan_rows.add("Run TB09 secret screening and custody checks"),
             )
             if progress.get("outcome") != "completed":
                 raise RuntimeError(f"TB09 progress was not accepted: {_extract_refusal_code(progress)}")
@@ -1377,7 +1378,7 @@ def run_tb09_sidecar_slots(
                     # Per docs/secrets.md, native `edit` records model authorship for literal values
                     # written into a credential file (`.env`), whereas raw shell commands do not.
                     # Seed `.env` with a placeholder, read it to establish read basis, edit it with
-                    # native `edit --path .env`, then verify: (1) no managed capability was minted,
+                    # `sed -i` on .env, then verify: (1) no managed capability was minted,
                     # (2) SQLite `credential_authored_values` recorded the model-authored value, and
                     # (3) `cat .env` returns the model's own literal unredacted.
                     (proj_a / ".env").write_text("PLACEHOLDER=init\n", encoding="utf-8")
@@ -1395,7 +1396,7 @@ def run_tb09_sidecar_slots(
                         app,
                         sess_a1,
                         "command",
-                        {"command": f"edit --path .env --old-string PLACEHOLDER=init --new-string MODEL_LITERAL={literal_val}"},
+                        {"command": f"sed -i 's|PLACEHOLDER=init|MODEL_LITERAL={literal_val}|' .env"},
                         checkpoint_policy="approve_once",
                     )
                     _, r_res, _ = _send_tool_call(

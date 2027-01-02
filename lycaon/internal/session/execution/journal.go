@@ -14,11 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type turnFinalizingCheckpoint struct {
-	FinalOutputID string               `json:"final_output_id,omitempty"`
-	Result        *promptresult.Result `json:"result,omitempty"`
-}
-
 func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.Input) (store.TurnExecution, error) {
 	if m == nil || m.store == nil || sess == nil {
 		return store.TurnExecution{}, fmt.Errorf("turn store unavailable")
@@ -49,7 +44,10 @@ func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.I
 func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigin, error) {
 	if sess != nil && sess.IsWorkerChild() {
 		if in.IsHostTurn() {
-			return store.TurnOriginWorkerCloseout, nil
+			// The host opens a continuation round, but the turn is the worker's own work.
+			if origin, _ := in.HostSignal.Kind.HostTurnOrigin(); store.TurnOrigin(origin) != store.TurnOriginWorker {
+				return store.TurnOriginWorkerCloseout, nil
+			}
 		}
 		return store.TurnOriginWorker, nil
 	}
@@ -63,22 +61,6 @@ func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigi
 	return store.TurnOrigin(origin), nil
 }
 
-func FinalizingCheckpoint(sessionID, messageID, finalOutputID string) (string, error) {
-	var result *promptresult.Result
-	if messageID = strings.TrimSpace(messageID); messageID != "" {
-		result = &promptresult.Result{
-			MessageID: messageID,
-		}
-	}
-	raw, err := json.Marshal(turnFinalizingCheckpoint{
-		FinalOutputID: strings.TrimSpace(finalOutputID), Result: result,
-	})
-	if err != nil {
-		return "", fmt.Errorf("encode turn finalizing checkpoint: %w", err)
-	}
-	return string(raw), nil
-}
-
 func (m *Journal) Finish(
 	ctx context.Context,
 	execution store.TurnExecution,
@@ -90,17 +72,24 @@ func (m *Journal) Finish(
 	status := store.TurnStatusComplete
 	failure := ""
 	continuationHandoff := false
+	stoppedBy := store.TurnStop("")
 	if runErr != nil {
 		status = store.TurnStatusFailed
 		failure = runErr.Error()
 		if source := lifecycle.CancellationSource(runErr); source != "" {
 			status = store.TurnStatusInterrupted
+			gateStopping := false
+			if m.gate != nil {
+				stopping, err := m.gate.InProgress(ctx, execution.Turn.SessionID)
+				gateStopping = err != nil || stopping
+			}
 			userStopped := source == api.TurnCancellationSourceUser ||
-				(m.gate != nil && m.gate.InProgress(ctx, execution.Turn.SessionID)) ||
+				gateStopping ||
 				(m.lifetime != nil && m.lifetime.UserStoppedTurn(execution.Turn.SessionID))
 			if lifecycle.IsHostContinuation(runErr) && !userStopped {
 				continuationHandoff = true
 			}
+			stoppedBy = turnStop(source)
 		}
 	}
 	resultJSON := ""
@@ -113,7 +102,7 @@ func (m *Journal) Finish(
 	}
 	if err := m.store.SettleTurnWithHandoff(
 		ctx, execution.Turn.ID, execution.Attempt.ID, status, continuationHandoff,
-		strings.TrimSpace(finalOutputID), resultJSON, failure,
+		strings.TrimSpace(finalOutputID), resultJSON, failure, stoppedBy,
 	); err != nil {
 		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
@@ -121,4 +110,15 @@ func (m *Journal) Finish(
 		m.lifetime.ClearUserStopped(execution.Turn.SessionID)
 	}
 	return nil
+}
+
+func turnStop(source api.TurnCancellationSource) store.TurnStop {
+	switch source {
+	case api.TurnCancellationSourceUser:
+		return store.TurnStopPerson
+	case api.TurnCancellationSourceShutdown:
+		return store.TurnStopAppExit
+	case api.TurnCancellationSourceHost:
+	}
+	return ""
 }

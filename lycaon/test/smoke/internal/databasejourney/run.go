@@ -444,8 +444,8 @@ func runScript(ctx context.Context, workDir, scriptPath string, args ...string) 
 	// start returns and holds the leader unreaped until group cleanup completes.
 	cmd.Cancel = func() error {
 		addCleanupEr(sup.killAll())
-		if inc := leader.Load(); inc != nil {
-			return osprocess.SignalGroup(*inc, syscall.SIGKILL)
+		if inc := leader.Load(); inc != nil && inc.Phase().Reserves() {
+			_ = syscall.Kill(-inc.PID, syscall.SIGKILL) //nolint:forbidigo // The leader is unreaped, so its group number is not reused.
 		}
 		return cmd.Process.Kill()
 	}

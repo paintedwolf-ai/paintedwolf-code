@@ -63,7 +63,7 @@ func csharpRecoverWrappedStatementNodeFromRange(source []byte, start, end uint32
 	if stmt == nil {
 		return csharpRecoverSimpleTypePatternSwitchStatementFromRange(source, start, end, p, arena)
 	}
-	if !shiftNodeBytes(stmt, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(stmt, len(prefix), start, end) {
 		return nil, false
 	}
 	recomputeNodePointsFromBytes(stmt, source)
@@ -126,7 +126,7 @@ func csharpRecoverLocalDeclarationStatementFromRange(source []byte, start, end u
 	if stmt == nil || stmt.Type(p.language) != "local_declaration_statement" {
 		return nil, false
 	}
-	if !shiftNodeBytes(stmt, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(stmt, len(prefix), start, end) {
 		return nil, false
 	}
 	expr, ok := csharpRecoverExpressionNodeFromRange(source, valueStart, valueEnd, p, arena)
@@ -481,7 +481,7 @@ func csharpRecoverTopLevelLocalFunctionStatementFromRange(source []byte, start, 
 	if fn == nil {
 		return nil, false
 	}
-	if !shiftNodeBytes(fn, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(fn, len(prefix), start, end) {
 		return nil, false
 	}
 	statements, ok := csharpRecoverMethodBlockStatementsFromRange(source, openBrace+1, uint32(closeBrace), p, arena)
@@ -1207,4 +1207,11 @@ func csharpConvertMethodToLocalFunctionStatement(n *Node, lang *Language) bool {
 	n.setHasError(false)
 	populateParentNode(n, n.children)
 	return true
+}
+
+// csharpUnwrapRecovered moves a node recovered inside a synthetic wrapper back
+// to source[start:end). A node that took wrapper text, such as the brace that
+// closes an unfinished block, is not in the source and is refused.
+func csharpUnwrapRecovered(node *Node, prefix int, start, end uint32) bool {
+	return shiftNodeBytes(node, int64(start)-int64(prefix)) && node.startByte >= start && node.endByte <= end
 }

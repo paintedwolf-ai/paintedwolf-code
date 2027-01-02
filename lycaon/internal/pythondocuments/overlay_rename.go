@@ -9,6 +9,7 @@ import (
 )
 
 func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	oldTarget, errno := a.mounts.resolvePath(oldPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -43,9 +44,9 @@ func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) py
 	oldKey := a.mounts.canonicalKey(oldTarget)
 	newKey := a.mounts.canonicalKey(newTarget)
 	if oldTarget.Namespace == pythonruntime.NamespaceScratch {
-		return a.renameScratchLocked(oldKey, newKey, newTarget)
+		return renameScratchLocked(a, oldKey, newKey, newTarget)
 	}
-	return a.renameWorkspaceLocked(ctx, pythonruntime.ParentOperationID(ctx), oldKey, newKey, oldTarget, newTarget)
+	return renameWorkspaceLocked(a, ctx, pythonruntime.ParentOperationID(ctx), oldKey, newKey, oldTarget, newTarget)
 }
 
 func isDescendantKey(cand, dir CanonicalKey) bool {
@@ -74,7 +75,7 @@ func relocateRelPath(rel, oldDir, newDir string) string {
 	return newDir + "/" + suffix
 }
 
-func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
+func renameScratchLocked(a *OverlayAdapter, oldKey, newKey CanonicalKey, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
 	n, ok := a.scratch[oldKey]
 	if !ok || n.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
@@ -116,7 +117,7 @@ func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTar
 	return pythonruntime.ErrnoSuccess
 }
 
-func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
+func materializeHostSubtreeLocked(a *OverlayAdapter, ctx context.Context, dirTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
 	if a.store == nil || dirTarget.Namespace != pythonruntime.NamespaceWorkspace {
 		return pythonruntime.ErrnoSuccess
 	}
@@ -137,7 +138,7 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 		childKey := a.mounts.canonicalKey(childTarget)
 		if existing, ok := a.overlay[childKey]; ok {
 			if existing.kind == nodeDir && existing.host != nil && !existing.materialized {
-				if subErr := a.materializeHostSubtreeLocked(ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
+				if subErr := materializeHostSubtreeLocked(a, ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
 					return subErr
 				}
 				existing.materialized = true
@@ -163,7 +164,7 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 		if kind == nodeDir {
 			// A folder that cannot be read stays unmaterialized, so later
 			// operations ask the host again instead of finding it empty.
-			if subErr := a.materializeHostSubtreeLocked(ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
+			if subErr := materializeHostSubtreeLocked(a, ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
 				return subErr
 			}
 			child.materialized = true
@@ -173,7 +174,7 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 }
 
 // replaceableLocked reports whether a rename may put an entry of kind at target.
-func (a *OverlayAdapter) replaceableLocked(ctx context.Context, kind nodeKind, target pythonruntime.CanonicalTarget) pythonruntime.Errno {
+func replaceableLocked(a *OverlayAdapter, ctx context.Context, kind nodeKind, target pythonruntime.CanonicalTarget) pythonruntime.Errno {
 	info, errno := a.statTargetLocked(ctx, target)
 	if errno == pythonruntime.ErrnoENOENT {
 		return pythonruntime.ErrnoSuccess
@@ -196,7 +197,7 @@ func (a *OverlayAdapter) replaceableLocked(ctx context.Context, kind nodeKind, t
 	return pythonruntime.ErrnoSuccess
 }
 
-func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID string, oldKey, newKey CanonicalKey, oldTarget, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
+func renameWorkspaceLocked(a *OverlayAdapter, ctx context.Context, parentOpID string, oldKey, newKey CanonicalKey, oldTarget, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
 	oldNode, inOverlay := a.overlay[oldKey]
 	if inOverlay && oldNode.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
@@ -204,35 +205,60 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	sameExactPath := oldTarget.RootID == newTarget.RootID &&
 		oldTarget.Branch == newTarget.Branch &&
 		cleanRelPath(oldTarget.RelPath) == cleanRelPath(newTarget.RelPath)
+	var snap DocumentSnapshot
+	var oldKind nodeKind
 	if !inOverlay {
 		if a.hasShadowingAncestorLocked(oldKey) {
 			return pythonruntime.ErrnoENOENT
 		}
-		snap, snapErrno := a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
+		var snapErrno pythonruntime.Errno
+		snap, snapErrno = a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return snapErrno
 		}
 		if sameExactPath {
+			_ = snap.Text.Close()
 			return pythonruntime.ErrnoSuccess
 		}
-		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
-			delete(a.readObjects, oldKey)
-			oldNode = ro
-		} else {
-			oldNode = newNodeFromSnapshot(snap, snapshotKind(snap), a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
-			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
+		oldKind = snapshotKind(snap)
+	} else {
+		if sameExactPath {
+			return pythonruntime.ErrnoSuccess
 		}
-		a.overlay[oldKey] = oldNode
+		oldKind = oldNode.kind
 	}
-	if sameExactPath {
-		return pythonruntime.ErrnoSuccess
+	closeSnap := func() {
+		if !inOverlay {
+			_ = snap.Text.Close()
+		}
 	}
-	if oldNode.kind == nodeDir && isDescendantKey(newKey, oldKey) {
+	if oldKind == nodeDir && isDescendantKey(newKey, oldKey) {
+		closeSnap()
 		return pythonruntime.ErrnoEINVAL
 	}
 
+	var dstSnap DocumentSnapshot
+	var dstErrno pythonruntime.Errno
 	if oldKey != newKey {
-		if errno := a.replaceableLocked(ctx, oldNode.kind, newTarget); errno != pythonruntime.ErrnoSuccess {
+		if errno := replaceableLocked(a, ctx, oldKind, newTarget); errno != pythonruntime.ErrnoSuccess {
+			closeSnap()
+			return errno
+		}
+		if !a.hasShadowingAncestorLocked(newKey) {
+			dstSnap, dstErrno = a.pinHostStateLocked(ctx, newTarget, PinOriginBlindWrite)
+			_ = dstSnap.Text.Close()
+			if dstErrno != pythonruntime.ErrnoSuccess && dstErrno != pythonruntime.ErrnoENOENT {
+				closeSnap()
+				return dstErrno
+			}
+			if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
+				closeSnap()
+				return errno
+			}
+		}
+	}
+	if inOverlay && oldNode.lazyHostTarget != nil {
+		if errno := a.pinHostRevisionLocked(ctx, *oldNode.lazyHostTarget); errno != pythonruntime.ErrnoSuccess {
 			return errno
 		}
 	}
@@ -240,22 +266,45 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	// Bring the untouched content of a host folder into the overlay before it
 	// moves, so the program finds it at the new path. Settlement still moves
 	// the folder in one step.
-	if oldNode.kind == nodeDir && oldNode.host != nil && !oldNode.materialized {
-		if matErr := a.materializeHostSubtreeLocked(ctx, oldTarget); matErr != pythonruntime.ErrnoSuccess {
+	needMaterialize := oldKind == nodeDir && (!inOverlay || (oldNode.host != nil && !oldNode.materialized))
+	if needMaterialize {
+		if matErr := materializeHostSubtreeLocked(a, ctx, oldTarget); matErr != pythonruntime.ErrnoSuccess {
+			closeSnap()
 			return matErr
 		}
+	}
+
+	if !inOverlay {
+		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
+			delete(a.readObjects, oldKey)
+			_ = snap.Text.Close()
+			oldNode = ro
+		} else {
+			_ = snap.Text.Release()
+			oldNode = newNodeFromSnapshot(snap, oldKind, a.now().UTC(), snap.Inode, snap.Text)
+			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
+		}
+		a.overlay[oldKey] = oldNode
+	}
+	if needMaterialize {
 		oldNode.materialized = true
 	}
-	if oldNode.lazyHostTarget != nil {
-		_, _ = a.pinHostStateLocked(ctx, *oldNode.lazyHostTarget, PinOriginBlindWrite)
-	}
 	if oldKey != newKey {
-		a.removeLocked(ctx, parentOpID, newKey, newTarget)
+		dstNode := a.overlay[newKey]
+		if dstNode == nil && !a.hasShadowingAncestorLocked(newKey) {
+			if dstErrno == pythonruntime.ErrnoSuccess {
+				dstNode = newNodeFromSnapshot(dstSnap, snapshotKind(dstSnap), a.now().UTC(), dstSnap.Inode, nil)
+			} else {
+				a.recordVanishedLocked(parentOpID, newKey, newTarget)
+			}
+		}
+		a.removeNodeLocked(ctx, parentOpID, newKey, newTarget, dstNode)
 		a.overlay[oldKey] = &overlayNode{kind: nodeTombstone, target: oldTarget}
 	}
 
 	oldNode.mu.Lock()
 	oldNode.target = newTarget
+	oldNode.named = true
 	if parentOpID != "" {
 		oldNode.parentOpID = parentOpID
 	}

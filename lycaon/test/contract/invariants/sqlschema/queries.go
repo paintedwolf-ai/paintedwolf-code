@@ -11,6 +11,38 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
+	{
+		Name:  "worker-instructions-have-one-reader-per-row",
+		Claim: "Worker and job instructions have one decoder per stored row.",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/workerrecords", "Worker.readInstructions"),
+			invariants.Func("internal/worker/jobstate", "Reader.fromRow"),
+		},
+		Check: workerInstructionReaders,
+	},
+	{
+		Name:  "only-the-effective-worker-round-decides-producer-readiness",
+		Claim: "Only the effective producer round determines readiness.",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/worker/jobstate", "Prerequisite"),
+			invariants.Func("pkg/api", "WorkerAssignmentState"),
+			invariants.Func("pkg/api", "WorkerAssignmentReady"),
+			invariants.Func("pkg/api", "WorkerOutputState"),
+			invariants.Func("pkg/api", "WorkerOutputReady"),
+			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
+			invariants.Func("internal/worker/jobstate", "Reader.EnqueueJobEventTx"),
+			invariants.Func("internal/app", "newBlockedPrerequisites"),
+			invariants.Func("internal/worker", "latestAcceptedReport"),
+		},
+		Check: workerOutputOwner,
+	},
+	{
+		Name:    "sql-queries-guard-json-extract-with-json-valid",
+		Claim:   "Stored JSON is validated before extraction.",
+		Anchors: []invariants.Anchor{invariants.Dir(queriesDir)},
+		Exempt:  reviewedExtractions(),
+		Check:   sqlQueriesGuardJSONExtractWithJSONValid,
+	},
 	{Name: "production-go-does-not-return-err-no-rows", Claim: "Stores translate sql.ErrNoRows before returning to callers.", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
 	{Name: "err-no-rows-is-matched-with-errors-is", Claim: "Code matches sql.ErrNoRows through a wrapper-aware check.", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
 	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
@@ -164,5 +196,96 @@ func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "inline SQL in a store package, add the query to internal/db/queries and call the generated method")
 			}
 		}, targets...)
+	}
+}
+
+// Observers of a dependent must use its recorded dependency states. A second
+// read of a producer can cross a round transition and undo that observation.
+func workerOutputOwner(r *invariants.Run) {
+	const wire = "github.com/lycaon/lycaon/pkg/api"
+	const database = "github.com/lycaon/lycaon/internal/db"
+	owner := r.FuncDecl("internal/worker/jobstate", "Prerequisite")
+	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
+	events := r.FuncDecl("internal/worker/jobstate", "Reader.EnqueueJobEventTx")
+	poller := r.FuncDecl("internal/app", "newBlockedPrerequisites")
+	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
+	reads := map[string]int{}
+	for _, f := range production(r) {
+		if !f.Imports(wire) && !f.Imports(database) {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			inside := func(fn *ast.FuncDecl) bool { return fn.Pos() <= ref.Pos && ref.Pos < fn.End() }
+			name := ref.Object.Name
+			reads[name]++
+			switch name {
+			case "WorkerAssignmentState":
+				if inside(owner) {
+					return
+				}
+			case "WorkerPrerequisiteStates":
+				if inside(reader) || inside(poller) || inside(events) {
+					return
+				}
+			case "LatestAcceptedWorkerReport":
+				if inside(report) {
+					return
+				}
+			}
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s bypasses the typed worker observation", name)
+		},
+			invariants.Identity{Pkg: wire, Name: "WorkerAssignmentState"},
+			invariants.Identity{Pkg: wire, Name: "WorkerAssignmentReady"},
+			invariants.Identity{Pkg: wire, Name: "WorkerOutputState"},
+			invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"},
+			invariants.Identity{Pkg: database, Recv: "Queries", Name: "WorkerPrerequisiteStates"},
+			invariants.Identity{Pkg: database, Recv: "Queries", Name: "LatestAcceptedWorkerReport"},
+		)
+	}
+	for _, name := range []string{"WorkerAssignmentState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
+		r.Expect(reads[name], name+" observations")
+	}
+}
+
+// Match the generated fields themselves, so aliases, embedded rows and
+// pointers cannot introduce a second reader with different damage handling.
+func workerInstructionReaders(r *invariants.Run) {
+	database := r.TypedPackage("internal/db").Types
+	owners := map[types.Object]*ast.FuncDecl{}
+	register := func(row string, owner *ast.FuncDecl, fields ...string) {
+		obj := database.Scope().Lookup(row)
+		if obj == nil {
+			r.Fatalf("missing row %s", row)
+		}
+		for _, name := range fields {
+			field, _, _ := types.LookupFieldOrMethod(obj.Type(), false, database, name)
+			if field == nil {
+				r.Fatalf("missing field %s.%s", row, name)
+			}
+			owners[field] = owner
+		}
+	}
+	register("Workers", r.FuncDecl("internal/workerrecords", "Worker.readInstructions"), "CharterJson", "FilesJson", "CriteriaJson")
+	register("WorkerJobs", r.FuncDecl("internal/worker/jobstate", "Reader.fromRow"), "FilesJson")
+	reads := map[types.Object]int{}
+	for _, pkg := range r.TypedPackages("internal") {
+		if pkg.Types == database {
+			continue
+		}
+		for sel, use := range pkg.Info.Selections {
+			field := use.Obj()
+			owner := owners[field]
+			if owner == nil {
+				continue
+			}
+			if sel.Pos() < owner.Pos() || sel.Pos() >= owner.End() {
+				r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: pkg.Types.Path() + ":" + field.Name() + ":" + owner.Name.Name}, "%s bypasses %s", field.Name(), owner.Name.Name)
+				continue
+			}
+			reads[field]++
+		}
+	}
+	for field, owner := range owners {
+		r.Expect(reads[field], owner.Name.Name+" reads "+field.Name())
 	}
 }

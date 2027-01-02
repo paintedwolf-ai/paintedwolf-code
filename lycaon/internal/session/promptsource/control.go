@@ -11,18 +11,39 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type Control struct {
-	Batch          *batchcontrol.Service
-	GracefulCancel *workerresults.GracefulCancel
-	Approvals      WorkflowApprovals
-	Obligations    WorkflowObligations
-	Processes      *processcontrol.Service
-	Runtime        *coordinator.Runtime
-	Workflow       WorkflowRunnable
-	WorkerCycles   WorkflowWorkerCycles
+	Batch        *batchcontrol.Service
+	Stops        WorkerStops
+	Instructions WorkerInstructions
+	Approvals    WorkflowApprovals
+	Obligations  WorkflowObligations
+	Processes    *processcontrol.Service
+	Runtime      *coordinator.Runtime
+	Workflow     WorkflowRunnable
+	WorkerCycles WorkflowWorkerCycles
+}
+
+// WorkerStops reads the coordinator's stop that a worker child has yet to close
+// out for.
+type WorkerStops interface {
+	RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error)
+}
+
+// WorkerInstructions reads the instructions a running round has yet to read.
+type WorkerInstructions interface {
+	InstructionWaiting(ctx context.Context, jobID string) (bool, error)
+}
+
+// workerStopPending reports whether a worker child should end its tool loop.
+// A failed read is returned as an error rather than treated as no stop.
+func (m *Control) workerStopPending(ctx context.Context, sess *api.Session) (string, bool, error) {
+	if m.Stops == nil || sess == nil || !sess.IsWorkerChild() {
+		return "", false, nil
+	}
+	return m.Stops.RequestedStop(ctx, sess.ID)
 }
 
 func (m *Control) Build() promptloop.ControlDeps {
@@ -32,20 +53,21 @@ func (m *Control) Build() promptloop.ControlDeps {
 		},
 	}
 	deps.AssertRunnable = m.AssertRunnable
-	deps.WorkerGracefulCancelPending = m.GracefulCancel.Pending
-	deps.HumanApprovalAwaiting = func(ctx context.Context, sessionID string) bool {
-		if m == nil || m.Approvals == nil {
-			return false
-		}
-		awaiting, err := m.Approvals.HumanApprovalAwaiting(ctx, sessionID)
-		return err == nil && awaiting
+	deps.WorkerGracefulCancelPending = m.workerStopPending
+	if m.Instructions != nil {
+		deps.WorkerInstructionWaiting = m.Instructions.InstructionWaiting
 	}
-	deps.HostObligationHeld = func(ctx context.Context, sessionID string) bool {
-		if m == nil || m.Obligations == nil {
-			return false
+	deps.HumanApprovalAwaiting = func(ctx context.Context, sessionID string) (bool, error) {
+		if m == nil || m.Approvals == nil {
+			return false, nil
 		}
-		held, err := m.Obligations.HostObligationHeld(ctx, sessionID)
-		return err == nil && held
+		return m.Approvals.HumanApprovalAwaiting(ctx, sessionID)
+	}
+	deps.HostObligationHeld = func(ctx context.Context, sessionID string) (bool, error) {
+		if m == nil || m.Obligations == nil {
+			return false, nil
+		}
+		return m.Obligations.HostObligationHeld(ctx, sessionID)
 	}
 	deps.ParkBlockedLiveCommands = m.ParkBlockedLiveCommands
 

@@ -7,6 +7,21 @@ import {
   type SessionSwitchDeps,
 } from "./session-switch.ts";
 import { SESSION_CREATE_PENDING_ID } from "./session-scope.ts";
+import type { GitRepoEntry, Session } from "../../api/types.ts";
+import { stageSwitchKind } from "../../components/shell/session-creation.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { createShellStore } from "../../store/shell-store.ts";
+
+const sessionOf = (id: string, projectId: string): Session => ({
+  root_session_id: id, id, owner_person_id: "person-1", project_id: projectId,
+  mode: "agent", started: true, status: "idle", posture: "build", workspace_path: `/${projectId}`,
+  created_at: "t", activity_at: "t", updated_at: "t",
+});
+
+const repoOf = (repoId: string): GitRepoEntry => ({
+  repo_id: repoId, label: repoId, root_ids: ["root-1"], available: true, ahead: 0, behind: 0,
+  dirty: false, staged_count: 0, unstaged_count: 0, changed_count: 0,
+});
 
 function makeDeps(): SessionSwitchDeps & { calls: string[] } {
   const calls: string[] = [];
@@ -35,6 +50,41 @@ function makeDeps(): SessionSwitchDeps & { calls: string[] } {
 }
 
 describe("runResumeSession", () => {
+  it.each([
+    { target: "p2", keepsGit: false },
+    { target: "p1", keepsGit: true },
+  ])("opens a chat of $target from Home with only that project's Git state", async ({ target, keepsGit }) => {
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+    appStore.actions.setCurrentSession(sessionOf("s1", "p1"));
+    appStore.actions.setGitRepos([repoOf("repo-1")], "repo-1", "p1");
+    appStore.actions.setGitScopePin({ kind: "repo", repoId: "repo-1" });
+    shell.clearToHome();
+
+    const reposWhenOpened: unknown[] = [];
+    const deps: SessionSwitchDeps = {
+      ...makeDeps(),
+      beginSessionResumeSwitch: appStore.actions.beginSessionResumeSwitch,
+      openSession: () => reposWhenOpened.push(appStore.state.gitRepos?.map((repo) => repo.repo_id)),
+    };
+    await runResumeSession({
+      generation: createSessionSwitchGeneration(),
+      kind: stageSwitchKind(shell, target),
+      scope: { projectId: target, sessionId: "s2" },
+      deps,
+      hasClient: true,
+      hydrate: async () => {
+        // A read of the opened project can land before its chat does.
+        if (!keepsGit) appStore.actions.setGitRepos([repoOf("repo-2")], "repo-2", target);
+        appStore.actions.setCurrentSession(sessionOf("s2", target));
+      },
+    });
+
+    expect(reposWhenOpened).toEqual([keepsGit ? ["repo-1"] : undefined]);
+    expect(appStore.state.gitActiveRepoId).toBe(keepsGit ? "repo-1" : "repo-2");
+    expect(appStore.state.gitScopePin).toEqual(keepsGit ? { kind: "repo", repoId: "repo-1" } : undefined);
+  });
+
   it("same-project restores cache, resume-switches, opens, prepares, then hydrates", async () => {
     const deps = makeDeps();
     await runResumeSession({

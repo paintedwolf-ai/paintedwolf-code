@@ -19,7 +19,8 @@ const DoomLoopMaxAttempts = 8
 // DoomLoopMaxSameCodeRejects bounds consecutive rejected responses with identical arguments.
 const DoomLoopMaxSameCodeRejects = 2
 
-// DoomLoopMaxCodeRepeats bounds a tool's rejected responses for one code.
+// DoomLoopMaxCodeRepeats bounds a tool's rejected responses for one code with no
+// success in between.
 const DoomLoopMaxCodeRepeats = 3
 
 // DoomLoopGuard supplies repetition checks and observations for OAR.
@@ -36,8 +37,6 @@ type DoomLoopGuard interface {
 var doomLoopQuestionArgs = map[string][]string{
 	toolcontract.ToolGrep: {"pattern", "case_insensitive", "structural", "lang"},
 	toolcontract.ToolFind: {"name_glob", "pattern", "type"},
-	// recall splits the same way: query is the question, widen and limit scope it.
-	toolcontract.ToolRecall: {"query"},
 }
 
 // doomLoopQuestionKey excludes scope and pagination from tracked search identity.
@@ -68,23 +67,10 @@ func doomLoopQuestionKey(tool string, args map[string]any) (string, bool) {
 func doomLoopFingerprintArgs(tool string, args map[string]any) map[string]any {
 	name := strings.ToLower(strings.TrimSpace(tool))
 	switch name {
-	case toolcontract.ToolSummarize:
-		if args == nil {
-			return map[string]any{}
-		}
-		out := make(map[string]any, 4)
-		for _, key := range []string{"path", "paths", "content", "pattern"} {
-			if v, ok := args[key]; ok {
-				out[key] = v
-			}
-		}
-		return out
 	case toolcontract.ToolCapturePage, toolcontract.ToolMeasurePage, toolcontract.ToolPageAct, toolcontract.ToolPageSnapshot:
 		return doomLoopVisualDriveArgs(args)
 	case toolcontract.ToolRenderView:
 		return doomLoopRenderViewArgs(args)
-	case toolcontract.ToolUpdateProgress:
-		return doomLoopUpdateProgressArgs(args)
 	case toolcontract.ToolPython:
 		if args == nil {
 			return map[string]any{}
@@ -102,48 +88,6 @@ func doomLoopFingerprintArgs(tool string, args map[string]any) map[string]any {
 	default:
 		return args
 	}
-}
-
-// doomLoopUpdateProgressArgs normalizes terminal label edits while keeping row IDs and handles distinct.
-func doomLoopUpdateProgressArgs(args map[string]any) map[string]any {
-	if args == nil {
-		return map[string]any{}
-	}
-	m, err := progress.PrepareMutation(args)
-	if err != nil {
-		return args
-	}
-	if mutationAllTerminal(m) {
-		fingerprint := map[string]any{"all_terminal": true}
-		if len(m.AcknowledgeResults) > 0 {
-			fingerprint["acknowledge_results"] = m.AcknowledgeResults
-		}
-		return fingerprint
-	}
-	return args
-}
-
-func mutationAllTerminal(m progress.Mutation) bool {
-	if len(m.Add) > 0 || len(m.Remove) > 0 {
-		return false
-	}
-	if len(m.Replace) > 0 {
-		for _, r := range m.Replace {
-			if r.State == "" || r.State == progress.ProgressStatePending {
-				return false
-			}
-		}
-		return true
-	}
-	if len(m.Update) > 0 {
-		for _, u := range m.Update {
-			if u.State == nil || *u.State == progress.ProgressStatePending {
-				return false
-			}
-		}
-		return true
-	}
-	return false
 }
 
 // doomLoopPageTargetArg groups reopened pages by target, using ids for unresolved handles.

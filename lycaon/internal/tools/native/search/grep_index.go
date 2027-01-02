@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -48,6 +49,10 @@ func (index grepContentIndex) target(inv *invocation, e entry) (string, sourceca
 		return "", sourcecatalog.Entry{}, fspath.FileObservation{}, false
 	}
 	if inv != nil {
+		if _, closed := inv.tc.Files.ClosedPlaces.At(e.bound.Resolved.Abs, pathrule.Read); closed {
+			// The open refuses it and reports it; the index would do neither.
+			return "", sourcecatalog.Entry{}, fspath.FileObservation{}, false
+		}
 		if unsaved, err := sourceview.HoldsUnsavedText(inv.ctx, inv.tc, e.bound.Resolved); err != nil || unsaved {
 			return "", sourcecatalog.Entry{}, fspath.FileObservation{}, false
 		}

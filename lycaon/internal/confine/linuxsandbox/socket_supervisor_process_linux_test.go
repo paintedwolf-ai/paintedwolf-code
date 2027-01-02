@@ -130,7 +130,7 @@ func runSocketSupervisorProcess(t *testing.T) {
 	testutil.FailErr(t, "decode supervisor arguments", json.Unmarshal([]byte(os.Getenv("PW_SOCKET_SUPERVISOR_ARGS")), &args))
 	self, err := os.Executable()
 	testutil.FailErr(t, "supervisor executable", err)
-	code, signal, _, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, nil, nil, nil)
+	code, signal, _, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, linuxsandbox.Channels{})
 	testutil.FailErr(t, "actual Relaunch owner", err)
 	if code != 0 || signal != 0 {
 		t.Fatalf("target exit %d, signal %v", code, signal)

@@ -8,38 +8,30 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
+func TestCurrentFailedVerificationRowIDsNeedAMatchingSettlement(t *testing.T) {
 	ctx := t.Context()
-	db := testdbfixture.Open(t, "verification.db")
-	testdbseed.InsertSession(t, db, "sess-1", "project")
-	testdbseed.InsertSession(t, db, "sess-other", "project")
-	testdbseed.InsertChildSession(t, db, "sess-child-1", "sess-1")
-	rec := invocation.NewSQLRecorder(db).VerificationBindings()
-
 	now := time.Now().UTC()
 	baseSettlement := func(objID, rcptID string, mutate func(*invocation.VerificationSettlement)) invocation.VerificationSettlement {
 		s := invocation.VerificationSettlement{
-			ProgramID:            "prog-" + objID,
-			TerminalOccurrenceID: "occ-" + objID,
-			SessionID:            "sess-1",
-			RootSessionID:        "sess-1",
-			TurnID:               "turn-1",
-			ObjectiveID:          objID,
-			ToolCallID:           "call-" + objID,
-			ChildReceiptID:       rcptID,
-			RunDisposition:       "exact",
-			ExecutionState:       "executed",
-			ObservedVerdict:      "failed",
-			ObjectiveDecision:    "failed",
-			SourceRevision:       "rev-1",
-			SourceRootDigest:     "root-1",
-			SettledAt:            now,
+			ProgramID:         "prog-" + objID,
+			SessionID:         "sess-1",
+			RootSessionID:     "sess-1",
+			TurnID:            "turn-1",
+			ObjectiveID:       objID,
+			CheckID:           checkOf(objID),
+			ToolCallID:        "call-" + objID,
+			ChildReceiptID:    rcptID,
+			RunDisposition:    "exact",
+			ExecutionState:    "executed",
+			ObservedVerdict:   "failed",
+			ObjectiveDecision: "failed",
+			SourceRevision:    "rev-1",
+			SourceRootDigest:  "root-1",
+			SettledAt:         now,
 		}
 		if mutate != nil {
 			mutate(&s)
@@ -47,7 +39,7 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 		return s
 	}
 
-	fixtures := []invocation.VerificationSettlement{
+	fixtures := settlementReader{
 		baseSettlement("p2", "rcpt-1", nil),
 		baseSettlement("p3", "rcpt-other", func(s *invocation.VerificationSettlement) {
 			s.SessionID, s.RootSessionID = "sess-other", "sess-other"
@@ -72,14 +64,10 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 			s.TurnID = "turn-other"
 		}),
 	}
-	for _, s := range fixtures {
-		_, err := rec.RecordVerificationSettlement(ctx, s)
-		testutil.FailErr(t, "record settlement "+s.ObjectiveID, err)
-	}
 
 	currentRev, currentRoot := "rev-1", "root-1"
 	svc := New(nil, nil, nil, nil)
-	svc.SetSettlementReader(rec)
+	svc.SetSettlementReader(fixtures)
 	svc.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentRoot
 	})
@@ -100,7 +88,8 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 		makeRow("p8", "rcpt-child-1"),
 		makeRow("p9", "rcpt-turn-other"),
 	}}
-	got := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap)
+	got, err := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap)
+	testutil.FailErr(t, "read failed rows", err)
 	if len(got) != 1 {
 		t.Fatalf("CurrentFailedVerificationRowIDs = %v, want only p2", got)
 	}
@@ -109,8 +98,8 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 	}
 
 	currentRev, currentRoot = "rev-2", "root-2"
-	if stale := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); len(stale) != 0 {
-		t.Fatalf("stale source revision must admit 0 rows, got %v", stale)
+	if stale, err := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); err != nil || len(stale) != 0 {
+		t.Fatalf("stale source revision must admit 0 rows, got %v, %v", stale, err)
 	}
 
 	currentRev, currentRoot = "rev-1", "root-1"
@@ -118,16 +107,16 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 	svcNoSett.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentRoot
 	})
-	if gotNoSett := svcNoSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); len(gotNoSett) != 0 {
-		t.Fatalf("missing settlement reader must fail closed, got %v", gotNoSett)
+	if gotNoSett, err := svcNoSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); err != nil || len(gotNoSett) != 0 {
+		t.Fatalf("missing settlement reader must admit 0 rows, got %v, %v", gotNoSett, err)
 	}
 	svcErrSett := New(nil, nil, nil, nil)
 	svcErrSett.SetSettlementReader(failingSettlementReader{})
 	svcErrSett.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentRoot
 	})
-	if gotErrSett := svcErrSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); len(gotErrSett) != 0 {
-		t.Fatalf("settlement lookup error must fail closed, got %v", gotErrSett)
+	if gotErrSett, err := svcErrSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); err == nil || len(gotErrSett) != 0 {
+		t.Fatalf("settlement read error must be reported, got %v, %v", gotErrSett, err)
 	}
 
 	revCalls := 0
@@ -142,25 +131,31 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 		{ID: "p-open", State: progress.ProgressStatePending, Label: "Normal task"},
 		{ID: "p-done", State: progress.ProgressStateDone, Label: "Finished task"},
 	}}
-	if got := svcFast.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, ordinarySnap); len(got) != 0 {
-		t.Fatalf("ordinary snap must return 0 blocked rows, got %v", got)
+	if got, err := svcFast.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, ordinarySnap); err != nil || len(got) != 0 {
+		t.Fatalf("ordinary snap must return 0 blocked rows, got %v, %v", got, err)
 	}
 	if revCalls != 0 || settReader.calls != 0 {
 		t.Fatalf("expected 0 revision and settlement reads when no candidate row exists, got revCalls=%d settCalls=%d", revCalls, settReader.calls)
 	}
 }
 
+type settlementReader []invocation.VerificationSettlement
+
+func (r settlementReader) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return nil, r, nil
+}
+
 type failingSettlementReader struct{}
 
-func (failingSettlementReader) ListVerificationSettlements(context.Context, string) ([]invocation.VerificationSettlement, error) {
-	return nil, errors.New("settlement store unavailable")
+func (failingSettlementReader) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return nil, nil, errors.New("settlement store unavailable")
 }
 
 type countingSettlementReader struct {
 	calls int
 }
 
-func (c *countingSettlementReader) ListVerificationSettlements(context.Context, string) ([]invocation.VerificationSettlement, error) {
+func (c *countingSettlementReader) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
 	c.calls++
-	return nil, nil
+	return nil, nil, nil
 }

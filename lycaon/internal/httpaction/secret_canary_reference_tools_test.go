@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -32,7 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 // echoScript prints the value it receives in every form the canary checks and
@@ -63,6 +65,8 @@ func echoForms(value string) string {
 // canaryCall is one invocation that hands the resolved canary to a consumer
 // which echoes it back; received reports what the consumer saw.
 type canaryCall struct {
+	// program sends the call through the program runtime.
+	program  bool
 	scheme   string
 	args     map[string]any
 	received func() string
@@ -157,7 +161,7 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	review := &canaryReview{t: t, authority: authority}
 	registry := tools.NewDefaultRegistry()
-	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	executor := toolexecution.NewExecutor(toolstest.OpenPolicy{}, registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), review, authority)
 	t.Cleanup(func() { restoreResolver() })
 	executor.Secrets.SetSecretResolver(service)
@@ -176,13 +180,13 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	background.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	runner := hostcmd.NewRunner()
 	capturedCommand := &command.CommandTool{Runner: runner, Boundary: boundary, Background: background}
-	verify := &native.VerifyTool{Programs: program.Runtime}
-	verifyExecutor := program.Runtime.Executor
-	verifyExecutor.Approvals.SetCheckpointManager(t.Context(), review, authority)
-	verifyExecutor.Secrets.SetSecretResolver(service)
-	verifyExecutor.Secrets.SetSecretMatcher(matcher)
-	verifyExecutor.Capabilities.SetLoopbackConnectGate(review)
-	verifyExecutor.Boundary.SetSessionLoopbackGrant(review.SessionLoopbackGrant)
+	programCommand := &command.CommandTool{Programs: program.Runtime, Runner: runner}
+	programExecutor := program.Runtime.Executor
+	programExecutor.Approvals.SetCheckpointManager(t.Context(), review, authority)
+	programExecutor.Secrets.SetSecretResolver(service)
+	programExecutor.Secrets.SetSecretMatcher(matcher)
+	programExecutor.Capabilities.SetLoopbackConnectGate(review)
+	programExecutor.Boundary.SetSessionLoopbackGrant(review.SessionLoopbackGrant)
 	var evidenceMu sync.Mutex
 	var evidence []secretmatch.HarvestedValue
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
@@ -208,11 +212,9 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	})
 	program.Runtime.Projector.SetManagedSecretGeneration(service.ScreeningGeneration)
 	program.Background.Output.SetCaptureProjector(program.Runtime.Projector)
-	testutil.FailErr(t, "register command output", registry.Register("command_output", (&command.CommandOutputTool{Registry: program.Background}).Run))
-	verifyExecutor.SetProgramEntry("verify", nil)
-	testutil.FailErr(t, "register program verify", program.Runtime.Registry.Register("verify", verify.Run))
+	programExecutor.SetProgramEntry("command", command.CaptureInvocation)
+	testutil.FailErr(t, "register program command", program.Runtime.Registry.Register("command", programCommand.Run))
 	testutil.FailErr(t, "register command", registry.Register("command", capturedCommand.Run))
-	testutil.FailErr(t, "register verify", registry.Register("verify", verify.Run))
 	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(registry, background))
 
 	mcpReceived := registerCanaryMCP(t, registry, matcher, executor.Secrets.AskSecretScreen)
@@ -253,7 +255,7 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 		}
 		for i, call := range calls {
 			t.Run(tool+"/"+call.scheme, func(t *testing.T) {
-				runCanaryHarnessCall(t, tool, i, call, root, meta.Reference, program, completions, executor, verifyExecutor, &terminal)
+				runCanaryHarnessCall(t, tool, i, call, root, meta.Reference, program, completions, executor, programExecutor, &terminal)
 			})
 		}
 	}
@@ -271,12 +273,10 @@ func buildCanaryHarnesses(
 	return map[string][]canaryCall{
 		"command": {
 			{scheme: "argument", args: map[string]any{"command": "sh echo.sh " + reference, "terminal_capture": map[string]any{}}, received: seen("seen.txt")},
-		},
-		"verify": {
-			{scheme: "environment", args: map[string]any{"command": "TOKEN=" + reference + " SEEN=seen-verify.txt sh echo.sh"}, received: seen("seen-verify.txt")},
-			{scheme: "argument", args: map[string]any{"command": "SEEN=seen-verify-argument.txt sh echo.sh " + reference}, received: seen("seen-verify-argument.txt")},
-			{scheme: "pipeline", args: map[string]any{"command": `sh -c 'printf %s "$1"' canary ` + reference + ` | sh -c 'v=$(cat); printf %s "$v" > seen-pipeline.txt; printf %s "$v"'`}, received: seen("seen-pipeline.txt")},
-			{scheme: "poll", args: map[string]any{"command": "SEEN=seen-verify-poll.txt sh echo.sh " + reference + " &"}, received: seen("seen-verify-poll.txt")},
+			{scheme: "environment", program: true, args: map[string]any{"command": "TOKEN=" + reference + " SEEN=seen-program.txt sh echo.sh"}, received: seen("seen-program.txt")},
+			{scheme: "checked argument", program: true, args: map[string]any{"command": "SEEN=seen-program-argument.txt sh echo.sh " + reference + " | verify"}, received: seen("seen-program-argument.txt")},
+			{scheme: "pipeline", program: true, args: map[string]any{"command": `sh -c 'printf %s "$1"' canary ` + reference + ` | sh -c 'v=$(cat); printf %s "$v" > seen-pipeline.txt; printf %s "$v"'`}, received: seen("seen-pipeline.txt")},
+			{scheme: "poll", program: true, args: map[string]any{"command": "SEEN=seen-program-poll.txt sh echo.sh " + reference + " &"}, received: seen("seen-program-poll.txt")},
 		},
 		"terminal_open": {
 			{scheme: "environment", args: map[string]any{"command": "sh echo.sh", "env": map[string]any{"TOKEN": reference, "SEEN": "seen-terminal-open.txt"}}, received: seen("seen-terminal-open.txt")},
@@ -309,7 +309,7 @@ func runCanaryHarnessCall(
 	program *programtest.Fixture,
 	completions <-chan bgprocess.Completion,
 	executor *toolexecution.Executor,
-	verifyExecutor *toolexecution.Executor,
+	programExecutor *toolexecution.Executor,
 	terminal *string,
 ) {
 	t.Helper()
@@ -324,32 +324,36 @@ func runCanaryHarnessCall(
 	var originCallID string
 	var out string
 	var err error
-	if tool == "verify" {
+	if call.program {
 		out, err = program.Invoke(t, ctx, tool, call.args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			originCallID = tc.Identity.ToolCallID
-			return verifyExecutor.Invoke(ctx, tool, args, tc)
+			return programExecutor.Invoke(ctx, tool, args, tc)
 		})
 	} else {
 		out, err = executor.Invoke(ctx, tool, call.args, tctx)
 	}
-	if tool == "verify" && call.scheme == "poll" && err == nil {
+	if call.program && call.scheme == "poll" && err == nil {
 		jobs := program.Background.Output.List(ctx, program.Session)
 		if len(jobs) != 1 {
 			t.Fatalf("background jobs=%+v", jobs)
 		}
 		_, _, waitErr := program.Background.Lifecycle.Wait(ctx, program.Session, jobs[0].ProcessID)
-		testutil.FailErr(t, "wait for verification job", waitErr)
+		testutil.FailErr(t, "wait for program job", waitErr)
 		select {
 		case completion := <-completions:
-			if completion.OriginTool != "verify" || completion.ToolCallID != originCallID {
+			if completion.OriginTool != tool || completion.ToolCallID != originCallID {
 				t.Fatalf("completion origin=%+v", completion)
 			}
 		case <-ctx.Done():
-			t.Fatal("verification completion not published")
+			t.Fatal("program completion not published")
 		}
-		out, err = program.Invoke(t, ctx, "command_output", map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return executor.Invoke(ctx, "command_output", args, tc)
-		})
+		read, readErr := program.Background.Output.ReadCommandOutput(ctx, program.Session, jobs[0].ProcessID, 0)
+		testutil.FailErr(t, "read program job", readErr)
+		out = ""
+		for _, chunk := range read.Output.Chunks {
+			out += chunk.Text
+		}
+
 	}
 	if err != nil && toolrejection.AsToolReject(err) == nil && !strings.HasPrefix(tool, "mcp_") {
 		t.Fatalf("%s (%s): %v", tool, call.scheme, err)

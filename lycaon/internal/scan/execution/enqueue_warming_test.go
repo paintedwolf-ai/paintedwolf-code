@@ -39,8 +39,9 @@ func TestWarmingScansAreListableButNotClaimable(t *testing.T) {
 	if _, err := sqlStore.Runs.ClaimNext(t.Context()); !errors.Is(err, scanbase.ErrNoPendingScans) {
 		t.Fatalf("ClaimNext = %v, want ErrNoPendingScans while warming", err)
 	}
-	listed, err := coord.List(t.Context(), []string{canonical}, 10)
+	listedPage, err := coord.ListPage(t.Context(), []string{canonical}, scanbase.PageQuery{Limit: 10})
 	testutil.FailErr(t, "list warming", err)
+	listed := listedPage.Scans
 	if len(listed) != 1 || listed[0].SourceSnapshotID != api.SourceSnapshotWarming {
 		t.Fatalf("list = %+v", listed)
 	}

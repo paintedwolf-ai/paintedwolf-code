@@ -31,6 +31,7 @@ var gitReadSpellings = map[string][]string{
 	"git stash list":      {"git", "stash", "list"},
 	"git worktree list":   {"git", "worktree", "list"},
 	"git ls-files":        {"git", "ls-files"},
+	"git check-ignore":    {"git", "check-ignore", "src/main.go"},
 	"git grep":            {"git", "grep", "needle"},
 	"git describe":        {"git", "describe"},
 	"git reflog":          {"git", "reflog"},
@@ -53,7 +54,7 @@ type writeLegBranch struct{}
 
 func (writeLegBranch) ValidateMeta(context.Context) error { return nil }
 
-func (writeLegBranch) EnsureParents(context.Context, string) error { return nil }
+func (writeLegBranch) Watch(func()) func() { return func() {} }
 
 // watchNoRepository installs the program's shared record on the harness.
 func watchNoRepository(h *harness) *atomic.Bool {
@@ -67,6 +68,7 @@ func newWriteLegHarness(t *testing.T) (*harness, *atomic.Bool) {
 	t.Helper()
 	h := newUninitializedHarness(t)
 	h.tc.Source.SourceWorkspaceKind, h.tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+	h.tc.Source.WorkerBranchID = "job-1"
 	h.tc.Source.WorkerBranchRoot, h.tc.Source.BranchWorkspace = h.root, tools.BranchWorkspace(writeLegBranch{})
 	h.owners.PrivateGit = AdoptPlainWorkerView(t, h.root, "job-1")
 	paths, err := projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, "")

@@ -72,34 +72,45 @@ var approvals = []invariants.Invariant{{
 	Claim:   "A project's rules are read from its folder, so an action that names its project names the folder too; without it the action is judged as if the project had no rules.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ActionScope.ProjectID"), invariants.Decl("internal/hitl", "ActionScope.ProjectDir")},
 	Check: func(r *invariants.Run) {
-		const hitl = "github.com/lycaon/lycaon/internal/hitl"
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || lit.Type == nil || invariants.TypeName(lit.Type) != "ActionScope" {
-					return true
-				}
-				if _, local := lit.Type.(*ast.Ident); !local || !invariants.Under(f, "internal/hitl") {
-					if id, ok := r.Qualified(f, lit.Type); !ok || !id.Is(hitl, "ActionScope") {
-						return true
-					}
-				}
-				named := map[string]bool{}
-				for _, element := range lit.Elts {
-					if field, ok := element.(*ast.KeyValueExpr); ok {
-						if key, ok := field.Key.(*ast.Ident); ok {
-							named[key.Name] = true
-						}
-					}
-				}
-				if named["ProjectID"] && !named["ProjectDir"] {
-					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope")
-				}
-				return true
-			})
-		}
+		reportFieldWithoutItsPair(r, fieldPair{
+			dir: "internal/hitl", typeName: "ActionScope", with: "ProjectID", needs: "ProjectDir",
+			message: "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope",
+		})
 	},
 }}
+
+// fieldPair is a field of a struct that says less than it seems to without another.
+type fieldPair struct{ dir, typeName, with, needs, message string }
+
+// reportFieldWithoutItsPair reports literals that name pair.with and leave out
+// pair.needs. It sees literals that name their type and their fields.
+func reportFieldWithoutItsPair(r *invariants.Run, pair fieldPair) {
+	for _, f := range r.GoFiles(invariants.Production, "internal") {
+		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok || lit.Type == nil || invariants.TypeName(lit.Type) != pair.typeName {
+				return true
+			}
+			if _, local := lit.Type.(*ast.Ident); !local || !invariants.Under(f, pair.dir) {
+				if id, ok := r.Qualified(f, lit.Type); !ok || !id.Is("github.com/lycaon/lycaon/"+pair.dir, pair.typeName) {
+					return true
+				}
+			}
+			named := map[string]bool{}
+			for _, element := range lit.Elts {
+				if field, ok := element.(*ast.KeyValueExpr); ok {
+					if key, ok := field.Key.(*ast.Ident); ok {
+						named[key.Name] = true
+					}
+				}
+			}
+			if named[pair.with] && !named[pair.needs] {
+				r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s", pair.message)
+			}
+			return true
+		})
+	}
+}
 
 var concurrency = []invariants.Invariant{{
 	Name:  "loop-admission-deps-read-through-accessor",

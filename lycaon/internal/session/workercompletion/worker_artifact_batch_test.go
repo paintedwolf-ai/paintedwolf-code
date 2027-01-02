@@ -1,33 +1,60 @@
 package workercompletion
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestArtifactProofPairsResultWithItsMutationCall(t *testing.T) {
-	for _, tc := range []struct {
-		name, firstID, secondID     string
-		mutationID, mutationTool    string
-		firstOutcome, secondOutcome api.ToolResultOutcome
-		want                        bool
-	}{
-		{"successful read and rejected edit", "read-1", "edit-1", "edit-1", "edit", api.ToolResultOutcomeCompleted, api.ToolResultOutcomeRejected, false},
-		{"rejected edit before successful read", "edit-1", "read-1", "edit-1", "edit", api.ToolResultOutcomeRejected, api.ToolResultOutcomeCompleted, false},
-		{"successful edit after read", "read-1", "edit-1", "edit-1", "edit", api.ToolResultOutcomeCompleted, api.ToolResultOutcomeCompleted, true},
-		{"successful restore_version", "read-1", "restore-1", "restore-1", "restore_version", api.ToolResultOutcomeCompleted, api.ToolResultOutcomeCompleted, true},
-		{"unknown and missing result identities", "unknown", "", "edit-1", "edit", api.ToolResultOutcomeCompleted, api.ToolResultOutcomeCompleted, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+// What a worker's call changed is there, whether or not the call completed.
+func TestArtifactProofFollowsTheRecordedChange(t *testing.T) {
+	for _, outcome := range []api.ToolResultOutcome{api.ToolResultOutcomeCompleted, api.ToolResultOutcomeError, api.ToolResultOutcomeRejected} {
+		for _, changed := range []bool{true, false} {
 			messages := []api.Message{
-				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "read-1", Name: "read"}, {ID: tc.mutationID, Name: tc.mutationTool}}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: tc.firstID, Outcome: tc.firstOutcome}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: tc.secondID, Outcome: tc.secondOutcome}},
+				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "read-1", Name: "read"}, {ID: "run-1", Name: "command"}}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "read-1", Outcome: api.ToolResultOutcomeCompleted}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "run-1", Outcome: outcome, FilesChanged: &changed}},
 			}
-			if got := childHadSuccessfulMutationTool(messages); got != tc.want {
-				t.Fatalf("mutation proof = %v, want %v", got, tc.want)
+			if got := childChangedFiles(messages); got != changed {
+				t.Errorf("%s command with files changed %t: proof = %t", outcome, changed, got)
 			}
-		})
+		}
+	}
+}
+
+// A result stored before the host recorded files_changed shows a change by its edits alone.
+func TestArtifactProofReadsAResultStoredBeforeTheField(t *testing.T) {
+	for stored, want := range map[string]bool{
+		`{"tool_call_id":"run-1","outcome":"completed","file_edits":[{"root_id":"r1","path":"a.go","before":"a","after":"b"}]}`: true,
+		`{"tool_call_id":"run-1","outcome":"completed","file_edits_omitted":1}`:                                                 true,
+		`{"tool_call_id":"run-1","outcome":"completed"}`:                                                                        false,
+	} {
+		var result api.ToolResult
+		testutil.FailErr(t, "decode the stored result", json.Unmarshal([]byte(stored), &result))
+		messages := []api.Message{
+			{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "run-1", Name: "edit"}}},
+			{Role: api.MessageRoleTool, ToolResult: &result},
+		}
+		if got := childChangedFiles(messages); got != want {
+			t.Errorf("%s: proof = %t, want %t", stored, got, want)
+		}
+	}
+}
+
+// Nothing proves that a worker made no change when the record of its call is lost.
+func TestArtifactProofKeepsALostRecordOpen(t *testing.T) {
+	for unknown, want := range map[bool]artifactProof{true: artifactUndetermined, false: artifactAbsent} {
+		messages := []api.Message{
+			{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "run-1", Name: "command"}}},
+			{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "run-1", Outcome: api.ToolResultOutcomeError, FilesChangedUnknown: unknown}},
+		}
+		if got := childHadImplementerArtifact(t.Context(), "", "", messages, nil, nil); got != want {
+			t.Errorf("changes unknown %t: proof = %v, want %v", unknown, got, want)
+		}
+		if got := childHadImplementerArtifact(t.Context(), "", "", messages, nil, &WorkspaceChangeObservation{}); got != artifactAbsent {
+			t.Errorf("changes unknown %t, compared tree without a change: proof = %v, want absent", unknown, got)
+		}
 	}
 }

@@ -5,17 +5,19 @@ import (
 	"strings"
 )
 
+// HeadBytes is how much of a file Detect looks at.
+const HeadBytes = 8192
+
 const (
-	headSampleMaxBytes  = 8192
 	maxParseCandidates  = 4
 	parseConfidenceTieE = 0.02
 )
 
 func truncateHeadSample(sample []byte) []byte {
-	if len(sample) <= headSampleMaxBytes {
+	if len(sample) <= HeadBytes {
 		return sample
 	}
-	return sample[:headSampleMaxBytes]
+	return sample[:HeadBytes]
 }
 
 func firstLine(sample []byte) string {

@@ -2,10 +2,6 @@ components:
   schemas:
     CommandProgramState:
       $ref: ../command-program-state.generated.yaml#/components/schemas/CommandProgramState
-    CommandProgramProgressState:
-      $ref: ../command-program-progress-state.generated.yaml#/components/schemas/CommandProgramProgressState
-    CommandProgressReceiptState:
-      $ref: ../command-progress-receipt-state.generated.yaml#/components/schemas/CommandProgressReceiptState
     CommandExecutionState:
       $ref: ../command-execution-state.generated.yaml#/components/schemas/CommandExecutionState
     CommandActivityState:
@@ -16,7 +12,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, progress_state, detail_ref, started_at]
+      required: [id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, detail_ref, started_at]
       properties:
         id: {type: string, format: uuid}
         parent_receipt_id: {type: string, format: uuid}
@@ -28,8 +24,6 @@ components:
         status_code: {type: integer, minimum: 0, maximum: 255, x-go-pointer: true}
         stop_code: {type: string}
         detail_ref: {type: string}
-        progress_state: {$ref: '#/components/schemas/CommandProgramProgressState'}
-        progress_ref: {type: string}
         started_at: {type: string, format: date-time}
         settled_at: {type: string, format: date-time, x-go-pointer: true}
         activities:
@@ -44,6 +38,31 @@ components:
           description: Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
           items:
             $ref: '#/components/schemas/CommandProgramOutputWindow'
+        message_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandMessageReads'
+    CommandMessageReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+      required: [stdout_digest, messages]
+      properties:
+        stdout_digest: {type: string, description: SHA-256 of the stdout text delivered with this result.}
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandMessageRead'
+    CommandMessageRead:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [worker_id, seq, state]
+      properties:
+        worker_id: {type: string, format: uuid}
+        seq: {type: integer, format: int64, minimum: 1}
+        state: {type: string, enum: [read_complete, read_incomplete, read_blocked], description: "Whether the message body arrived whole, was cut, or had text replaced by a screening notice."}
+        read_command: {type: string, description: Command that reads this one message whole. Present when the body was cut and fits one result.}
     CommandProgramOutputWindow:
       x-go-generate: true
       type: object
@@ -141,6 +160,73 @@ components:
         transport:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandExecutionTransport'
+        database_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandDatabaseReads'
+    CommandDatabaseReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
+      required: [statements]
+      properties:
+        statements:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseStatement'
+        omitted: {type: integer, minimum: 0, description: Later statements left out at the receipt's size ceiling.}
+        writes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseWrite'
+          description: Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
+    CommandDatabaseWrite:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [operation, rows]
+      properties:
+        operation: {type: string, description: 'Declared operation on a record relation, such as plan.insert.'}
+        rows: {type: integer, minimum: 1, description: Rows the operation was asked for.}
+    CommandDatabaseStatement:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [index, rows]
+      properties:
+        index: {type: integer, minimum: 1}
+        relations:
+          type: array
+          description: Host record relations the statement read, in name order.
+          items: {type: string}
+        other_tables: {type: boolean, description: The statement also read a table that is not a record relation.}
+        reshaped: {type: boolean, description: 'The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join.'}
+        limited: {type: boolean, description: The query has a LIMIT on the rows it delivers.}
+        uncredited:
+          type: array
+          description: Relations that can be cited but whose rows earned no credit here.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        missing:
+          type: array
+          description: Evidence the statement could not read. Its rows are then not all there are.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        output_cut: {type: boolean, description: The output limit left out rows.}
+        rows: {type: integer, minimum: 0, description: Rows delivered.}
+        totals:
+          type: object
+          additionalProperties: {type: integer, format: int64}
+          description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandRelationGap:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [relation, reason]
+      properties:
+        relation: {type: string}
+        reason: {type: string}
+        count: {type: integer, format: int64, minimum: 0, description: How much is missing; absent when the source does not know.}
     CommandExecutionTransport:
       x-go-generate: true
       type: object
@@ -231,9 +317,6 @@ components:
       properties:
         program:
           $ref: '#/components/schemas/CommandProgramReceipt'
-        progress:
-          x-go-pointer: true
-          $ref: '#/components/schemas/CommandProgramProgressReceipt'
         executions:
           type: array
           items:
@@ -261,10 +344,11 @@ components:
         text:
           type: string
           description: >-
-            One JSON record without its line break. type is program, execution or node. A program
-            record holds program, progress when recorded, activity for an activity scope,
-            execution_count and node_count. An execution record holds program_id, activity_id for
-            an activity scope, and execution. A node record holds program_id and node.
+            One JSON record without its line break. type is program, execution, node or credited. A
+            program record holds program, progress when recorded, activity for an activity scope,
+            execution_count, node_count and credited_count. An execution record holds program_id, activity_id for
+            an activity scope, and execution. A node record holds program_id and node. A
+            credited record holds program_id and one credited range.
     CommandReceiptDocumentPage:
       x-go-generate: true
       type: object
@@ -301,23 +385,6 @@ components:
           items:
             $ref: '#/components/schemas/CommandReceiptMatch'
         next_cursor: {type: string, description: Opaque cursor for the next search page; absent when the search reached the end of the document.}
-    CommandProgramProgressReceipt:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Existing progress owner's envelope invocation, independent of shell effects.
-      required: [execution_id, program_id, root_session_id, state, owner_invoked, arguments_digest, arguments_ref, detail_ref]
-      properties:
-        execution_id: {type: string, format: uuid}
-        program_id: {type: string, format: uuid}
-        root_session_id: {type: string, format: uuid}
-        state: {$ref: '#/components/schemas/CommandProgressReceiptState'}
-        owner_invoked: {type: boolean}
-        arguments_representation:
-          type: string
-        arguments_digest: {type: string}
-        arguments_ref: {type: string}
-        detail_ref: {type: string}
     CommandActivity:
       x-go-generate: true
       type: object
@@ -350,6 +417,10 @@ components:
         execution_count: {type: integer, description: All executions represented by this activity.}
         failed_count: {type: integer, description: "Executions reporting failure, refusal or interruption, independent of the enclosing outcome."}
         waiting_count: {type: integer}
+        found:
+          x-go-pointer: true
+          $ref: actions.yaml#/components/schemas/ActionFact
+          description: What one complete read of records found. Absent when the read was partial or repeated.
         uncertain_effects: {type: integer}
         completed_effects: {type: integer}
         steps:

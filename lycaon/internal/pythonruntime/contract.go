@@ -121,7 +121,7 @@ type Invocation struct {
 	Stdout         io.Writer
 	Stderr         io.Writer
 	Limits         ResourceLimits
-	Workspace      WorkspaceAdapter
+	Workspace      SettledWorkspace
 	Mounts         []MountSpec
 	ViewGate       *ViewGate
 	TempGuestPath  string
@@ -197,7 +197,10 @@ type ExecutionResult struct {
 	Settlement      *SettlementReport   `json:"settlement,omitempty"`
 	OutsidePaths    *OutsidePathSummary `json:"-"`
 	GuestStderr     string              `json:"guest_stderr,omitempty"`
-	Diagnostics     []string            `json:"diagnostics,omitempty"`
+	// StdoutCut and StderrCut say the guest wrote more than was captured.
+	StdoutCut   bool     `json:"-"`
+	StderrCut   bool     `json:"-"`
+	Diagnostics []string `json:"diagnostics,omitempty"`
 }
 
 // Runtime executes isolated Portable Python invocations against a compiled
@@ -288,9 +291,11 @@ func ResolveImagePaths(imageDir string, m *ImageManifest) (wasmPath, stdlibPath,
 	return wasmPath, stdlibPath, packagesPath, nil
 }
 
-func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res *ExecutionResult, latch *StopLatch) {
+// settlePythonWorkspace settles under the caller's context: the time limit of a
+// program does not count while its changes wait for an answer.
+func settlePythonWorkspace(ctx context.Context, workspace SettledWorkspace, res *ExecutionResult, latch *StopLatch) {
 	if workspace != nil {
-		report, settleErr := workspace.Settle(context.WithoutCancel(ctx), res.CleanCompletion)
+		report, settleErr := workspace.Settle(ctx, res.CleanCompletion)
 		res.Settlement = report
 		if settleErr != nil {
 			res.CleanCompletion = false

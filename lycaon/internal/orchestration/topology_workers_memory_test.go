@@ -111,7 +111,7 @@ func (m *MemoryTopologyWorkers) GetBatch(_ context.Context, batchID string) (*To
 	defer m.mu.Unlock()
 	b, ok := m.batches[strings.TrimSpace(batchID)]
 	if !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
 	}
 	out := *b
 	return &out, nil
@@ -122,7 +122,7 @@ func (m *MemoryTopologyWorkers) GetUnit(_ context.Context, batchID, unitID strin
 	defer m.mu.Unlock()
 	list, ok := m.units[strings.TrimSpace(batchID)]
 	if !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
 	}
 	for i := range list {
 		if list[i].ID == unitID {
@@ -130,7 +130,7 @@ func (m *MemoryTopologyWorkers) GetUnit(_ context.Context, batchID, unitID strin
 			return &out, nil
 		}
 	}
-	return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+	return nil, fmt.Errorf("%w: unit %q in batch %q", ErrTopologyUnitNotFound, unitID, batchID)
 }
 
 func (m *MemoryTopologyWorkers) ListUnits(_ context.Context, batchID string) ([]TopologyUnit, error) {
@@ -138,17 +138,17 @@ func (m *MemoryTopologyWorkers) ListUnits(_ context.Context, batchID string) ([]
 	defer m.mu.Unlock()
 	list, ok := m.units[strings.TrimSpace(batchID)]
 	if !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
 	}
 	return append([]TopologyUnit(nil), list...), nil
 }
 
-func (m *MemoryTopologyWorkers) UpdateUnit(_ context.Context, batchID string, unit TopologyUnit) error {
+func (m *MemoryTopologyWorkers) UpdateUnit(_ context.Context, _, batchID string, unit TopologyUnit) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list, ok := m.units[strings.TrimSpace(batchID)]
 	if !ok {
-		return fmt.Errorf("topology batch %q not found", batchID)
+		return fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
 	}
 	for i := range list {
 		if list[i].ID == unit.ID {
@@ -157,7 +157,7 @@ func (m *MemoryTopologyWorkers) UpdateUnit(_ context.Context, batchID string, un
 			return nil
 		}
 	}
-	return fmt.Errorf("topology unit %q not found in batch %q", unit.ID, batchID)
+	return fmt.Errorf("%w: unit %q in batch %q", ErrTopologyUnitNotFound, unit.ID, batchID)
 }
 
 func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
@@ -167,7 +167,7 @@ func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitI
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.batches[strings.TrimSpace(batchID)]; !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
 	}
 	list := m.units[batchID]
 	for i := range list {
@@ -185,7 +185,7 @@ func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitI
 			return &out, nil
 		}
 	}
-	return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+	return nil, fmt.Errorf("%w: unit %q in batch %q", ErrTopologyUnitNotFound, unitID, batchID)
 }
 
 // SettleUnit records a terminal worker outcome on an in-memory topology unit.
@@ -193,7 +193,7 @@ func (m *MemoryTopologyWorkers) SettleUnit(batchID, unitID string, result api.Wo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.batches[strings.TrimSpace(batchID)]; !ok {
-		return nil, fmt.Errorf("topology batch %q not found", batchID)
+		return nil, fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
 	}
 	list := m.units[batchID]
 	for i := range list {
@@ -214,7 +214,7 @@ func (m *MemoryTopologyWorkers) SettleUnit(batchID, unitID string, result api.Wo
 		out := list[i]
 		return &out, nil
 	}
-	return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+	return nil, fmt.Errorf("%w: unit %q in batch %q", ErrTopologyUnitNotFound, unitID, batchID)
 }
 
 func (m *MemoryTopologyWorkers) WorkflowWorkStatuses(

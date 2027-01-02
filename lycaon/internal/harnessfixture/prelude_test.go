@@ -24,7 +24,7 @@ func TestPreludeUsesDurableToolIdentityAndSurvivesRestart(t *testing.T) {
 	root, session := t.TempDir(), uuid.NewString()
 	c, err := NewPreludeController(root, rows)
 	testutil.FailErr(t, "create preparation", err)
-	plan := Prelude{OperationID: uuid.NewString(), Steps: []PreludeStep{{ID: "baseline", Tool: "verify", Args: map[string]any{"command": "python3 -B check.py"}, Outcome: api.ToolResultOutcomeCompleted, JSON: map[string]any{"outcome": "passed"}}}}
+	plan := Prelude{OperationID: uuid.NewString(), Steps: []PreludeStep{{ID: "baseline", Tool: "python", Args: map[string]any{"program": "python3 -B check.py"}, Outcome: api.ToolResultOutcomeCompleted, JSON: map[string]any{"outcome": "passed"}}}}
 	testutil.FailErr(t, "install plan", c.Install(t.Context(), session, plan))
 	request := modelcall.CompletionRequest{Debug: modelcall.RequestDebug{SessionID: session}}
 	first, err := c.next(t.Context(), request)
@@ -105,7 +105,7 @@ func TestPreludeInitialWorkflowAndRealFollowUpBoundary(t *testing.T) {
 	controller, err := NewPreludeController(t.TempDir(), rows)
 	testutil.FailErr(t, "create preparation", err)
 	session := uuid.NewString()
-	plan := Prelude{OperationID: uuid.NewString(), Final: "The original check passed.", Steps: []PreludeStep{{ID: "baseline", Tool: "verify", Args: map[string]any{"count": 1}, Outcome: api.ToolResultOutcomeCompleted, JSON: map[string]any{"count": 1}}}}
+	plan := Prelude{OperationID: uuid.NewString(), Final: "The original check passed.", Steps: []PreludeStep{{ID: "baseline", Tool: "python", Args: map[string]any{"count": 1}, Outcome: api.ToolResultOutcomeCompleted, JSON: map[string]any{"count": 1}}}}
 	testutil.FailErr(t, "install after workflow initialization", controller.Install(t.Context(), session, plan))
 	testutil.FailErr(t, "idempotent numeric plan", controller.Install(t.Context(), session, plan))
 	rows.rows = append(rows.rows, api.Message{Role: api.MessageRoleUser}, api.Message{ToolResult: &api.ToolResult{ToolCallID: plan.CallID(plan.Steps[0]), Outcome: api.ToolResultOutcomeCompleted, Content: `{"count":1}`}})

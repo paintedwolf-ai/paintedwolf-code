@@ -139,7 +139,7 @@ var testInfrastructure = []invariants.Invariant{{
 	Exempt: directDatabaseScenarios(
 		"internal/api/recovery_snapshot_baseline_test.go",
 		"internal/app/recovery_boot_test.go",
-		"internal/app/recovery_failed_restore_test.go",
+		"internal/app/recovery_registration_test.go",
 		"internal/app/recovery_startup_protocol_test.go",
 		"internal/app/persistence/upgrade_recovery_test.go",
 		"internal/backup/backup_test.go",
@@ -233,13 +233,21 @@ func checkFixtureHelperNames(r *invariants.Run, f *invariants.GoFile) {
 	})
 }
 
-// callsFunction reports a call in expr, whose value no constant can hold.
-// string("git") is a conversion.
-func callsFunction(expr ast.Expr) bool {
+// neverConstant reports an expression that is no constant string whatever the
+// types are: it calls a function or reads a variable. StringValue would
+// type-check a whole test package to say the same, and the program keeps what it
+// learned about that package. string("git") is a conversion.
+func neverConstant(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
 	found := false
 	ast.Inspect(expr, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok && invariants.TypeName(call.Fun) != "string" {
-			found = true
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			found = found || invariants.TypeName(n.Fun) != "string"
+		case *ast.SelectorExpr:
+			found = found || neverConstant(r, f, n.X)
+			return false
+		case *ast.Ident:
+			found = found || namesOf(r, f).variables[r.Go().Fset.Position(n.Pos()).Offset]
 		}
 		return !found
 	})
@@ -248,7 +256,7 @@ func callsFunction(expr ast.Expr) bool {
 
 func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, first int) bool {
 	name := r.Argument(call, first)
-	if callsFunction(name) {
+	if neverConstant(r, f, name) {
 		return false
 	}
 	args := call.Args[first+1:]
@@ -267,7 +275,7 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 	// a call that can pass init is worth.
 	if !slices.ContainsFunc(args, func(arg ast.Expr) bool {
 		value, literal := invariants.LiteralString(arg)
-		return !literal && !callsFunction(arg) || value == "init"
+		return !literal && !neverConstant(r, f, arg) || value == "init"
 	}) {
 		return false
 	}
@@ -277,6 +285,9 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 		return false
 	}
 	for _, arg := range args {
+		if neverConstant(r, f, arg) {
+			continue
+		}
 		if value, _ := r.StringValue(f, arg, dynamic); value == "init" {
 			return true
 		}
@@ -617,12 +628,10 @@ func directDatabaseScenarios(files ...string) []invariants.Exemption {
 	return out
 }
 
-// isEnvelopeOnlyTool selects the envelope-only analysis tools, find, grep
-// and jq, which take path resolution, confinement and caps from safecmd.
+// isEnvelopeOnlyTool selects the envelope-only analysis tool jq,
+// which takes path resolution, confinement and caps from safecmd.
 func isEnvelopeOnlyTool(f *invariants.GoFile) bool {
-	base := path.Base(f.Rel)
-	return !f.IsTest && (invariants.Under(f, "internal/tools/native/jq") ||
-		f.Dir == "internal/tools/native/survey" && (strings.HasPrefix(base, "find") || strings.HasPrefix(base, "grep")))
+	return !f.IsTest && invariants.Under(f, "internal/tools/native/jq")
 }
 
 // capNameParts mark a host cap constant safecmd declares.
@@ -632,9 +641,6 @@ var surveyTools = []invariants.Invariant{{
 	Name:  "envelope-only-tools-use-safecmd",
 	Claim: "Envelope-only tools use safecmd so they operate within the command envelope.",
 	Anchors: append(goPaths([]string{
-		"internal/tools/native/survey/find.go",
-		"internal/tools/native/survey/find_walk.go",
-		"internal/tools/native/survey/grep.go",
 		"internal/tools/native/jq/decode.go",
 	}), invariants.Package("internal/tools/safecmd")),
 	Check: func(r *invariants.Run) {
@@ -643,7 +649,7 @@ var surveyTools = []invariants.Invariant{{
 			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
 			{Pkg: "github.com/lycaon/lycaon/internal/tools/native/toolkit", Name: "PathEscapeReject"},
 		}
-		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/survey", "internal/tools/native/jq") {
+		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/jq") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s; take it from safecmd", ref.Object)
 			}, bannedTargets...)

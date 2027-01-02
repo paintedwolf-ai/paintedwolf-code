@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // ListOperationPromptAttachmentRetentions returns one operation's claims.
@@ -122,6 +123,9 @@ func (sub *sqlSubmissions) InterruptPromptSubmissionsBySession(ctx context.Conte
 	if err := interruptCanceledTurns(ctx, queries); err != nil {
 		return err
 	}
+	if err := queries.ReleaseSessionQueue(ctx, sessionID); err != nil {
+		return fmt.Errorf("release the queue of a stopped session: %w", err)
+	}
 	if _, err := queries.InterruptRunningPromptSubmissionsBySession(ctx, db.InterruptRunningPromptSubmissionsBySessionParams{
 		CompletedAt: now, SessionID: sessionID,
 	}); err != nil {
@@ -155,19 +159,30 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 
 // ReturnStoppedPromptSubmissions lets every claimed prompt wait again that a stop
 // met before its turn was at work. It returns those that had opened nothing; the
-// others wait to run an interrupted turn again.
-func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
+// others wait to run an interrupted turn again. When one of the unopened prompts
+// holds the queue, the same write stores that. A waiting host turn has no text of
+// a person to keep, so it is canceled here and its turn ends.
+func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error) {
 	tx, err := sub.core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin the return of stopped prompts: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := sub.core.queries.WithTx(tx)
+	if _, err := queries.CancelQueuedHostPromptSubmissionsBySession(ctx, db.CancelQueuedHostPromptSubmissionsBySessionParams{
+		CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())), SessionID: sessionID,
+	}); err != nil {
+		return nil, fmt.Errorf("cancel waiting host turns: %w", err)
+	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return nil, err
+	}
 	pending, err := queries.ListPendingPromptOpenings(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list what the stopped prompts opened: %w", err)
 	}
 	var unopened []string
+	held := false
 	for _, row := range pending {
 		if row.Status != string(PromptSubmissionRunning) || row.Opening != "" && row.TurnStatus != string(TurnStatusRecovering) {
 			continue
@@ -177,6 +192,18 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 		}
 		if row.Opening == "" {
 			unopened = append(unopened, row.ID)
+			if holds != nil && !held {
+				opened, err := sub.core.openJournal(ctx, "submission", row.ID, row.ProjectID, sessionID, row.InputJson)
+				if err != nil {
+					return nil, fmt.Errorf("open stopped prompt %s: %w", row.ID, err)
+				}
+				held = holds(opened)
+			}
+		}
+	}
+	if held {
+		if err := queries.HoldSessionQueue(ctx, sessionID); err != nil {
+			return nil, fmt.Errorf("hold the queue of stopped prompts: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -185,12 +212,72 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 	return unopened, nil
 }
 
-// RecoverPromptSubmissions returns runnable queued user turns.
-func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context) ([]string, error) {
+// QueuedPrompt is a prompt or host turn that waited through a restart.
+type QueuedPrompt struct{ ID, SessionID, ChatID string }
+
+// QueueHold reports the stored pause and per-window arranging holders for the session's queue.
+func (sub *sqlSubmissions) QueueHold(ctx context.Context, sessionID string) (QueueHoldState, error) {
+	holders, err := sub.core.queries.ListSessionQueueHolders(ctx, sessionID)
+	if err != nil {
+		return QueueHoldState{}, fmt.Errorf("read whether the queue is held: %w", err)
+	}
+	var state QueueHoldState
+	for _, holder := range holders {
+		if holder == "" {
+			state.Paused = true
+		} else {
+			state.ArrangingClients = append(state.ArrangingClients, holder)
+		}
+	}
+	return state, nil
+}
+
+// SetQueueHold stores that the person holds the session's queue or lets it go.
+func (sub *sqlSubmissions) SetQueueHold(ctx context.Context, sessionID string, hold bool) error {
+	var err error
+	if hold {
+		err = sub.core.queries.HoldSessionQueue(ctx, sessionID)
+	} else {
+		err = sub.core.queries.ReleaseSessionQueue(ctx, sessionID)
+	}
+	if err != nil {
+		return fmt.Errorf("store the hold of the queue: %w", err)
+	}
+	return nil
+}
+
+// SetQueueArranging stores or clears one window's arranging hold without touching
+// any explicit pause or another window's hold.
+func (sub *sqlSubmissions) SetQueueArranging(ctx context.Context, sessionID, clientID string, arranging bool) error {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return fmt.Errorf("store the arranging hold of the queue: client_id required")
+	}
+	var err error
+	if arranging {
+		err = sub.core.queries.SetSessionQueueArranging(ctx, db.SetSessionQueueArrangingParams{
+			SessionID: sessionID,
+			Holder:    clientID,
+		})
+	} else {
+		err = sub.core.queries.ClearSessionQueueArranging(ctx, db.ClearSessionQueueArrangingParams{
+			SessionID: sessionID,
+			Holder:    clientID,
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("store the arranging hold of the queue: %w", err)
+	}
+	return nil
+}
+
+// RecoverPromptSubmissions returns the person prompts and host turns that run
+// again after a restart.
+func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context) ([]QueuedPrompt, error) {
 	return recoverPromptSubmissionsSQL(ctx, sub.core)
 }
 
-func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, error) {
+func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]QueuedPrompt, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -201,18 +288,25 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 	if err := interruptUnpublishedAttempts(ctx, q, "", now); err != nil {
 		return nil, err
 	}
-	if err := q.RequeueRunningUserPromptSubmissions(ctx); err != nil {
-		return nil, fmt.Errorf("requeue interrupted user prompts: %w", err)
+	if err := q.InterruptLostTurnSubmissions(ctx, db.NullString(now)); err != nil {
+		return nil, fmt.Errorf("interrupt prompts of lost turns: %w", err)
 	}
 	if err := q.InterruptRecoveringHostPromptSubmissions(ctx, db.NullString(now)); err != nil {
 		return nil, fmt.Errorf("interrupt host prompts: %w", err)
 	}
-	ids, err := q.ListQueuedUserPromptSubmissionIDs(ctx)
+	if err := q.RequeueRecoveredPromptSubmissions(ctx); err != nil {
+		return nil, fmt.Errorf("requeue recovered prompts: %w", err)
+	}
+	rows, err := q.ListRunnablePrompts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list queued prompt submissions: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit prompt recovery: %w", err)
 	}
-	return ids, nil
+	queued := make([]QueuedPrompt, len(rows))
+	for i, row := range rows {
+		queued[i] = QueuedPrompt{ID: row.ID, SessionID: row.SessionID, ChatID: row.RootSessionID}
+	}
+	return queued, nil
 }

@@ -2,6 +2,9 @@ package promptloop
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -10,6 +13,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -20,19 +25,24 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 	tests := []struct {
 		name       string
 		tool       string
+		turn       *tools.TurnEffect
+		parks      bool
 		toolOutput string
 	}{
-		{name: "worker decision", tool: "request_decision", toolOutput: `{"status":"decision_requested"}`},
-		{name: "worker completion", tool: "complete_leg", toolOutput: `{"recorded":true}`},
-		{name: "ask user", tool: "ask_user", toolOutput: `{"status":"pending","phase_id":"ask-1"}`},
-		{name: "wait", tool: "wait", toolOutput: `{"status":"sleeping"}`},
+		{name: "worker decision", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"}, toolOutput: "asked"},
+		{name: "worker delivery", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"}, toolOutput: "delivered"},
+		{name: "question to the person", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnParks, Operation: "user_questions.insert"}, toolOutput: "asked"},
+		{name: "wait", tool: "command", parks: true, toolOutput: `{"status":"sleeping"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
 			err := reg.Register(tt.tool, func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if tt.tool == "wait" && tctx.Effects.Out != nil {
+				if tt.parks && tctx.Effects.Out != nil {
 					tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
+				}
+				if tt.turn != nil {
+					tctx.Effects.Out.SetTurnEffect(*tt.turn)
 				}
 				return tt.toolOutput, nil
 			})
@@ -53,7 +63,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 				Tools: ToolsDeps{
 					PolicyCode: stockPolicyCode,
 					EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, completion *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
-						if tt.tool == "wait" && (completion == nil || completion.State != "parked") {
+						if tt.parks && (completion == nil || completion.State != "parked") {
 							t.Fatalf("enrichment lost parked completion: %+v", completion)
 						}
 						hostArgs := make(map[string]any, len(args)+1)
@@ -75,7 +85,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 								ChecklistHash:     "intake-1",
 							},
 						})
-						return enriched.Output, enriched.Facts
+						return enriched.Body, enriched.Facts
 					},
 				},
 			})
@@ -91,7 +101,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 			breakLoop := batchResult.breakToolLoop
 			testutil.FailErr(t, "execute decorated cycle terminator", err)
 			if !breakLoop {
-				t.Fatalf("%s result did not end the tool cycle", tt.tool)
+				t.Fatalf("%s did not end the tool cycle", tt.name)
 			}
 		})
 	}
@@ -116,7 +126,7 @@ func TestExecuteToolCallsInTurnHumanApprovalEndsCycle(t *testing.T) {
 			},
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return awaiting },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return awaiting, nil },
 		},
 	})
 	sess := &api.Session{ID: "sess-hitl"}
@@ -132,6 +142,115 @@ func TestExecuteToolCallsInTurnHumanApprovalEndsCycle(t *testing.T) {
 	testutil.FailErr(t, "execute write while awaiting approval", err)
 	if !breakLoop {
 		t.Fatal("landing on human_approval must end the tool cycle")
+	}
+}
+
+// While it is not known whether an approval is awaited or the host holds the
+// phase, the turn ends with that reason: before any call when the read fails at
+// the start, and before the model goes on when it fails later.
+func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
+	unread := errors.New("run cannot be read")
+	for name, control := range map[string]func(read func() (bool, error)) ControlDeps{
+		"approval": func(read func() (bool, error)) ControlDeps {
+			return ControlDeps{HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return read() }}
+		},
+		"host hold": func(read func() (bool, error)) ControlDeps {
+			return ControlDeps{HostObligationHeld: func(context.Context, string) (bool, error) { return read() }}
+		},
+	} {
+		for failFrom, wantRan := range map[int]int{0: 0, 1: 1} {
+			t.Run(fmt.Sprintf("%s unread after %d calls", name, failFrom), func(t *testing.T) {
+				ran := 0
+				reg := toolstest.NewRegistry()
+				testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					ran++
+					return `{"results":[]}`, nil
+				}))
+				loop := NewPromptLoopForTest(PromptLoopDeps{
+					Context:    ContextDeps{Tools: reg},
+					Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
+					Control: control(func() (bool, error) {
+						if ran >= failFrom {
+							return false, unread
+						}
+						return false, nil
+					}),
+				})
+				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceAwaitHost}, 1)
+				testutil.FailErr(t, "compile surface", err)
+				calls := []api.ToolCall{{ID: "call-1", Name: "command", Args: map[string]any{}}}
+				_, err = loop.Batch.executeToolCallsInTurn(
+					t.Context(), &api.Session{ID: "unread"}, "unread", calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "unread"}},
+					[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", toolcontract.SurfaceAwaitHost,
+					&promptLoopTurnState{turnBatchState: turnBatchState{turnToolPlan: plan}},
+				)
+				if !errors.Is(err, unread) || ran != wantRan {
+					t.Fatalf("batch = %v after %d calls, want the failed read after %d", err, ran, wantRan)
+				}
+			})
+		}
+	}
+}
+
+// A call written before an instruction was read does not start, and the worker
+// goes on to read it.
+func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		arrivesAfter int
+		tools        []string
+		ran          int
+	}{
+		"before the first call":    {0, []string{"web_search", "web_search"}, 0},
+		"between two calls":        {1, []string{"command", "command"}, 1},
+		"after calls run together": {1, []string{"web_search", "web_search", "command"}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var started atomic.Int32
+			reg := toolstest.NewRegistry()
+			for _, tool := range []string{"web_search", "command"} {
+				testutil.FailErr(t, "register "+tool, reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					started.Add(1)
+					return `{"recorded":true}`, nil
+				}))
+			}
+			loop := NewPromptLoopForTest(PromptLoopDeps{
+				Context:    ContextDeps{Tools: reg},
+				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
+				Control: ControlDeps{WorkerInstructionWaiting: func(_ context.Context, jobID string) (bool, error) {
+					return jobID == "job" && int(started.Load()) >= tc.arrivesAfter, nil
+				}},
+			})
+			var calls []api.ToolCall
+			for i, tool := range tc.tools {
+				calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%d", i), Name: tool, Args: map[string]any{"n": i}})
+			}
+			sess := &api.Session{ID: "child", ParentSessionID: "parent"}
+			out, err := loop.Batch.executeToolCallsInTurn(
+				t.Context(), sess, sess.ID, calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
+				[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", "",
+				&promptLoopTurnState{turnProvenanceState: turnProvenanceState{workerJobID: "job"}},
+			)
+			testutil.FailErr(t, "run batch", err)
+			if ran := int(started.Load()); ran != tc.ran {
+				t.Fatalf("%d calls ran, want %d", ran, tc.ran)
+			}
+			results, withheld := 0, 0
+			for _, msg := range out.history {
+				if msg.ToolResult == nil {
+					continue
+				}
+				results++
+				if slices.Contains(msg.ToolResult.Codes, policycode.ToolBatchNotRun.String()) {
+					withheld++
+				}
+			}
+			if results != len(calls) || withheld != len(calls)-tc.ran {
+				t.Fatalf("%d results, %d of them withheld, for %d calls of which %d ran", results, withheld, len(calls), tc.ran)
+			}
+			if withheld > 0 && out.breakToolLoop {
+				t.Fatal("the worker must go on to the request that carries the instruction")
+			}
+		})
 	}
 }
 
@@ -169,11 +288,11 @@ func TestExecuteToolCallsInTurnEnteringHostHoldEndsCycle(t *testing.T) {
 func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall func()) bool {
 	t.Helper()
 	reg := toolstest.NewRegistry()
-	err := reg.Register("scan_list", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	err := reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		onCall()
-		return `{"scans":[{"status":"pending"}]}`, nil
+		return `{"results":[]}`, nil
 	})
-	testutil.FailErr(t, "register scan_list", err)
+	testutil.FailErr(t, "register command", err)
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -185,13 +304,13 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 			},
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return false },
-			HostObligationHeld:    func(context.Context, string) bool { return held.Load() },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return false, nil },
+			HostObligationHeld:    func(context.Context, string) (bool, error) { return held.Load(), nil },
 		},
 	})
 	sess := &api.Session{ID: "sess-obligation"}
 	assistantID := "assistant-1"
-	calls := []api.ToolCall{{ID: "call-1", Name: "scan_list", Args: map[string]any{}}}
+	calls := []api.ToolCall{{ID: "call-1", Name: "command", Args: map[string]any{}}}
 	history := []api.Message{{ID: assistantID, Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	var st *promptLoopTurnState
 	if surfaceID != "" {
@@ -205,7 +324,7 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 		history, "continue", assistantID, surfaceID, st,
 	)
 	breakLoop := batchResult.breakToolLoop
-	testutil.FailErr(t, "execute scan_list around a host hold", err)
+	testutil.FailErr(t, "execute the call around a host hold", err)
 	return breakLoop
 }
 
@@ -226,7 +345,7 @@ func TestExecuteToolCallsInTurnWriteContinuesWhenNotAwaiting(t *testing.T) {
 			},
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return false },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return false, nil },
 		},
 	})
 	sess := &api.Session{ID: "sess-write"}
@@ -247,11 +366,12 @@ func TestExecuteToolCallsInTurnWriteContinuesWhenNotAwaiting(t *testing.T) {
 
 func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register decision", reg.Register("request_decision", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{ "status": "decision_requested" }`, nil
+	testutil.FailErr(t, "register decision", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"})
+		return "asked", nil
 	}))
 	completed := false
-	testutil.FailErr(t, "register completion", reg.Register("complete_leg", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register completion", reg.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		completed = true
 		return `{ "recorded": true }`, nil
 	}))
@@ -263,7 +383,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 	})
-	calls := []api.ToolCall{{ID: "decision", Name: "request_decision"}, {ID: "completion", Name: "complete_leg"}}
+	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "skills_read"}}
 	sess := &api.Session{ID: "worker", ParentSessionID: "parent"}
 	history := []api.Message{{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	batchResult, err := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, tools.ToolContext{}, history, "implement", "assistant", "", nil)

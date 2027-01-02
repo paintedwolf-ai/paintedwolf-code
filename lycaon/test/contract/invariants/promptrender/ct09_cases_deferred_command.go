@@ -17,8 +17,8 @@ func deferredCommandWorkerCases() []hoststate.CustomizationCase {
 	withScratch.TempState = hoststate.TempScratchOnly
 	return []hoststate.CustomizationCase{
 		{
-			ID: "own-implement-deferred-command-with-verify", Packs: []string{deferredCommandFixture("packs", "implement-deferred-command-with-verify")},
-			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-deferred-command-with-verify"},
+			ID: "own-implement-full-deferred-command", Packs: []string{deferredCommandFixture("packs", "implement-full-deferred-command")},
+			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-full-deferred-command"},
 			WorkerAgents: []string{"implementer"},
 			Workers:      []hoststate.WorkerSeed{withScratch},
 		},

@@ -66,6 +66,8 @@ func (redactingScreener) ScreenText(text string) (string, int) {
 	return text, 0
 }
 
+func (redactingScreener) ScreenableEnd(_ string, end int) int { return end }
+
 type capturedWarnRecord struct {
 	level slog.Level
 	msg   string
@@ -188,17 +190,13 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 				ExitCode:        0,
 				Stdout:          "ok\n",
 			}
-			svc.finalizeResponse(t.Context(), settledRun{
-				req: ToolRequest{
-					SessionID: "sess-1",
-					CallID:    "call-1",
-					Actor:     "agent",
-					View:      "workspace",
-					Code:      "print('ok')",
-				},
-				memAdm: memAdm,
-				memDoc: memDoc,
-			}, resp, time.Now().UTC())
+			svc.finalizeResponse(t.Context(), ToolRequest{
+				SessionID: "sess-1",
+				CallID:    "call-1",
+				Actor:     "agent",
+				View:      "workspace",
+				Code:      "print('ok')",
+			}, resp, time.Now().UTC(), memAdm, memDoc)
 
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != "ok\n" {
 				t.Fatalf("run result altered on save failure: %+v", resp)
@@ -261,17 +259,13 @@ func assertNormalReopenPreservesCompletedRun(t *testing.T) {
 		ExitCode:        0,
 		Stdout:          "hello\n",
 	}
-	svc.finalizeResponse(t.Context(), settledRun{
-		req: ToolRequest{
-			SessionID: "sess-reopen",
-			CallID:    "call-reopen",
-			Actor:     "agent",
-			View:      "workspace",
-			Code:      "print('hello')",
-		},
-		memAdm: memAdm,
-		memDoc: memDoc,
-	}, resp, time.Now().UTC())
+	svc.finalizeResponse(t.Context(), ToolRequest{
+		SessionID: "sess-reopen",
+		CallID:    "call-reopen",
+		Actor:     "agent",
+		View:      "workspace",
+		Code:      "print('hello')",
+	}, resp, time.Now().UTC(), memAdm, memDoc)
 
 	if len(handler.snapshot()) != 0 {
 		t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
@@ -327,9 +321,10 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 		clk := pythonruntime.NewSystemClock()
 		scr := pythonevidence.TestSecretScreener{}
 		retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{
-			Screener:   scr,
-			Now:        clk.Now,
-			StreamPort: port,
+			Screener:     scr,
+			Now:          clk.Now,
+			StreamPort:   port,
+			MaxArtifacts: 2,
 		})
 		svc := &Service{
 			receiptSink:     store,
@@ -349,13 +344,16 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          longStdout,
 			Stderr:          longStderr,
 		}
-		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
+		req := ToolRequest{
 			SessionID: "sess-long-err",
 			CallID:    "call-long-err",
 			Actor:     "agent",
 			View:      "workspace",
 			Code:      "import sys; sys.stderr.write('x'*90)",
-		}}, resp, time.Now().UTC())
+		}
+		earlier := &ToolResponse{ExecutionID: "earlier", Stdout: "earlier-" + longStdout, Stderr: "earlier-" + longStderr}
+		svc.finalizeResponse(t.Context(), req, earlier, time.Now().UTC(), nil, nil)
+		svc.finalizeResponse(t.Context(), req, resp, time.Now().UTC(), nil, nil)
 
 		if resp.RetainedStdoutArtifactID == "" || resp.RetainedStderrArtifactID == "" {
 			t.Fatalf("expected both retained artifact IDs, got stdout=%q stderr=%q", resp.RetainedStdoutArtifactID, resp.RetainedStderrArtifactID)
@@ -374,6 +372,29 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			SessionID: "sess-long-err",
 			Actor:     "agent",
 			View:      "workspace",
+		}
+		worker := scope
+		worker.Role = pythonevidence.RoleWorker
+		old, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), worker, earlier.RetainedStdoutArtifactID)
+		if err != nil || string(old) != "earlier-"+longStdout {
+			t.Fatalf("released stream after restart: %q, %v", old, err)
+		}
+		for _, role := range []pythonevidence.VisibilityRole{pythonevidence.RoleCoordinator, pythonevidence.RoleReadOnly, pythonevidence.RoleWorker} {
+			other := scope
+			other.Role = role
+			if role == pythonevidence.RoleWorker {
+				other.Actor, other.View = "different-worker", "worktree"
+			} else {
+				other.SessionID = "another-session"
+			}
+			if data, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), other, earlier.RetainedStdoutArtifactID); data != nil || !errors.Is(err, pythonevidence.ErrAccessDenied) {
+				t.Fatalf("foreign viewer %s received %d bytes, err %v", role, len(data), err)
+			}
+		}
+		incomplete := scope
+		incomplete.Actor = ""
+		if _, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), incomplete, earlier.RetainedStdoutArtifactID); !errors.Is(err, pythonevidence.ErrIncompleteScope) {
+			t.Fatalf("incomplete viewer: %v", err)
 		}
 		gotOut, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), scope, resp.RetainedStdoutArtifactID)
 		if err != nil || string(gotOut) != longStdout {
@@ -412,12 +433,12 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          "0123456789abcdef",
 			Stderr:          "fedcba9876543210",
 		}
-		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
+		svc.finalizeResponse(t.Context(), ToolRequest{
 			SessionID: "sess-persist-err",
 			CallID:    "call-persist-err",
 			Actor:     "agent",
 			View:      "workspace",
-		}}, resp, time.Now().UTC())
+		}, resp, time.Now().UTC(), nil, nil)
 
 		records := handler.snapshot()
 		if len(records) != 2 {

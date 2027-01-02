@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -21,22 +18,38 @@ import (
 // host review of every file effect, source history, and the Git owner's
 // rehearsed, revalidated operation.
 type GitMutations struct {
-	Git        git.GitManager
-	Boundary   *sandbox.Boundary
-	PrivateGit *privategit.Manager
+	Git      git.GitManager
+	Boundary *sandbox.Boundary
+	View     tools.GitView
 	// BeforeWorktree publishes admitted inputs before Git inspects the tree.
 	BeforeWorktree func(context.Context) error
+	// SessionStaged names the paths that a session staged in the repository at root.
+	SessionStaged func(sessionID, root string) []string
+}
+
+// stagedHere names the paths below root that the session of tc staged.
+func (m GitMutations) stagedHere(tc tools.ToolContext, root string) []string {
+	if m.SessionStaged == nil {
+		return nil
+	}
+	return m.SessionStaged(tc.ChatSessionID(), root)
+}
+
+// CheckUnstaging stops a command that would take staged text out of the index
+// which the session has not read and nothing else holds. The returned function
+// reports, once the command has ended, what it took away.
+func (m GitMutations) CheckUnstaging(ctx context.Context, tc tools.ToolContext, root string, paths []string) (settle func(), err error) {
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: "git_stage", root: root, stagedHere: m.stagedHere(tc, root)}
+	err = review.check(ctx, nil, paths)
+	return func() { review.settle(ctx, git.OperationResult{}) }, err
 }
 
 // Operate runs one reviewed repository operation in the active root. A
 // precondition refusal returns before any effect; an attempted operation
 // returns its observed result, with an error only when Git could not finish.
-func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git.OperationRequest) (git.OperationResult, error) {
-	cwd, managed, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git.OperationRequest) (result git.OperationResult, err error) {
+	cwd, err := m.View.MutationRoot(tc)
 	if err != nil {
-		return git.OperationResult{}, err
-	}
-	if err := workerGitPrecondition(tc, managed); err != nil {
 		return git.OperationResult{}, err
 	}
 	root, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, ".")
@@ -48,33 +61,29 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		if filepath.Clean(path) == "." {
 			continue
 		}
-		if _, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, path); err != nil {
+		if _, err := projectpaths.ResolveReviewEntry(ctx, m.Boundary, tc, path); err != nil {
 			return git.OperationResult{}, err
 		}
 		if err := assertGitCommitPath(ctx, m.Boundary, tc, path, tc.ProfileID()); err != nil {
 			return git.OperationResult{}, err
 		}
 	}
-	req.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tc, m.Boundary, tool, files)
+	target := root.Abs
+	if tc.Identity.WorkerJobID != "" {
+		target = cwd
 	}
-	ctx, historyErr := tools.GitHistoryContext(ctx, tc)
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool, root: target, keeps: req.Kind == "stash",
+		stages: req.Kind == "add" || req.Kind == "stage", stagedHere: m.stagedHere(tc, target)}
+	req.Review, req.Approved, req.ReviewSaved = review.review, review.approved, review.checkDiscarded
+	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {
 		return git.OperationResult{}, historyErr
 	}
-	target := root.Abs
-	if managed {
-		target = cwd
-	}
 	req.BeforeWorktree = m.BeforeWorktree
-	result, err := m.Git.Operate(ctx, target, req)
+	result, err = m.Git.Operate(ctx, target, req)
+	review.settle(ctx, result)
 	if err != nil && !result.Attempted {
-		var precondition *git.OperationError
-		if errors.As(err, &precondition) {
-			paths := precondition.Paths[:min(len(precondition.Paths), 80)]
-			return result, &toolrejection.ToolReject{Code: precondition.Code(), Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(paths, ", "), "tool": tool}}
-		}
-		return result, err
+		return result, preconditionReject(err, tool)
 	}
 	for _, path := range result.Paths {
 		tc.RecordSourcePath(path, api.NavigationEntryKindFile)
@@ -82,11 +91,14 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	return result, err
 }
 
-// workerGitPrecondition admits a worker's Git only through its managed prepared view. A session has
-// no such constraint: its repository effects run in its own addressed root.
-func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
-	if tc.Identity.WorkerJobID == "" || managed {
-		return nil
+// preconditionReject names an unmet Git precondition for the agent; any other
+// error stays as it is.
+func preconditionReject(err error, tool string) error {
+	var precondition *git.OperationError
+	if !errors.As(err, &precondition) {
+		return err
 	}
-	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
+	data := precondition.Data()
+	data["tool"] = tool
+	return &toolrejection.ToolReject{Code: precondition.Code(), Data: data}
 }

@@ -97,7 +97,7 @@ func TestHarvestSkipsHeldBytes(t *testing.T) {
 	values := rt.Harvest(secretharvest.ContainerRead{
 		RootSessionID: "root", Container: ".env",
 		Content: []byte("OIDC_CLIENT_ID=todo-web-client\nSESSION_SECRET=zebra-purple-42\n"),
-		Held:    func(value secretmatch.SecretFingerprint) bool { return value == authored },
+		Held:    func(value string) bool { return value == "todo-web-client" },
 	})
 	if len(values) != 1 || values[0].Name != "SESSION_SECRET" {
 		t.Fatalf("harvested %+v, want only the unheld binding", values)

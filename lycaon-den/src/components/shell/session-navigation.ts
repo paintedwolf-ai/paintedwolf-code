@@ -82,10 +82,10 @@ export function createSessionNavigation(options: Pick<ShellScope,
       options.shell.clearToHome();
       options.showProjects();
     },
-    clearChatForSessionSwitch: (hydrationLock) =>
-      options.appStore.actions.clearChatForSessionSwitch(hydrationLock),
-    beginSessionResumeSwitch: (hydrationLock) =>
-      options.appStore.actions.beginSessionResumeSwitch(hydrationLock),
+    clearChatForSessionSwitch: (hydrationLock, projectId) =>
+      options.appStore.actions.clearChatForSessionSwitch(hydrationLock, projectId),
+    beginSessionResumeSwitch: (hydrationLock, projectId) =>
+      options.appStore.actions.beginSessionResumeSwitch(hydrationLock, projectId),
     completeChatSessionHydration: () =>
       completeChatHydrationAndReplay(options.appStore),
     resetChat: () => options.appStore.actions.resetChatForSessionSwitch(),

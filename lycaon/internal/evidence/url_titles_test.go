@@ -6,9 +6,9 @@ import "testing"
 // of that URL can name the page.
 func TestBuildEvidenceRecord_CarriesObservedPageTitles(t *testing.T) {
 	search := BuildEvidenceRecord(CitationRoots{}, "web_search", map[string]any{"query": "pytorch pickle"},
-		`{"ok":true,"query":"pytorch pickle","results":[`+
-			`{"title":"Serialization semantics","url":"https://docs.pytorch.org/notes/serialization.html"},`+
-			`{"title":"","url":"https://example.test/untitled"}]}`)
+		ToolOutput{Body: `{"ok":true,"query":"pytorch pickle","results":[` +
+			`{"title":"Serialization semantics","url":"https://docs.pytorch.org/notes/serialization.html"},` +
+			`{"title":"","url":"https://example.test/untitled"}]}`})
 
 	titles := search.URLTitles()
 	if got := titles["https://docs.pytorch.org/notes/serialization.html"]; got != "Serialization semantics" {
@@ -23,7 +23,7 @@ func TestBuildEvidenceRecord_CarriesObservedPageTitles(t *testing.T) {
 // tool reports, which differ after a redirect.
 func TestBuildEvidenceRecord_FetchTitleCoversRedirects(t *testing.T) {
 	rec := BuildEvidenceRecord(CitationRoots{}, "fetch_url", map[string]any{"url": "https://ffmpeg.org/security"},
-		`{"url":"https://ffmpeg.org/security.html","status":200,"title":"FFmpeg security","text":"…"}`)
+		ToolOutput{Body: `{"url":"https://ffmpeg.org/security.html","status":200,"title":"FFmpeg security","text":"…"}`})
 
 	titles := rec.URLTitles()
 	for _, u := range []string{"https://ffmpeg.org/security", "https://ffmpeg.org/security.html"} {
@@ -37,10 +37,10 @@ func TestBuildEvidenceRecord_FetchTitleCoversRedirects(t *testing.T) {
 // appendix states these in place of a path and line.
 func TestGrepMatchStats_CountsLinesAndFiles(t *testing.T) {
 	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: t.TempDir()}, "grep", map[string]any{"pattern": "torch.load"},
-		`{"matches":[`+
-			`{"path":"a.py","line":3,"content":"torch.load(p)"},`+
-			`{"path":"a.py","line":9,"content":"torch.load(q)"},`+
-			`{"path":"b.py","line":1,"content":"torch.load(r)"}]}`)
+		ToolOutput{Body: `{"matches":[` +
+			`{"path":"a.py","line":3,"content":"torch.load(p)"},` +
+			`{"path":"a.py","line":9,"content":"torch.load(q)"},` +
+			`{"path":"b.py","line":1,"content":"torch.load(r)"}]}`})
 
 	lines, paths := GrepMatchStats(rec)
 	if lines != 3 || paths != 2 {

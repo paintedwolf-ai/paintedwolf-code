@@ -14,7 +14,7 @@ func TestCommandJournalRetainsEarlyRetriesPastFormerLimit(t *testing.T) {
 	t.Cleanup(commands.Close)
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) (int, error) { calls++; return calls, nil }
+	commit := func() (int, bool, error) { calls++; return calls, true, nil }
 	for i := range 4097 {
 		_, _, err := commands.Apply(t.Context(), fmt.Sprint(i), commands.Revision(), []byte("disclose"), commit)
 		testutil.FailErr(t, "apply retained command", err)
@@ -23,6 +23,47 @@ func TestCommandJournalRetainsEarlyRetriesPastFormerLimit(t *testing.T) {
 	testutil.FailErr(t, "retry earliest command", err)
 	if result != 1 || calls != 4097 {
 		t.Fatalf("retry result=%d, commits=%d", result, calls)
+	}
+}
+
+// A command without effect invalidates nothing that names the revision, and its
+// answer stays the same when it is asked for again later.
+func TestCommandWithoutEffectKeepsTheRevision(t *testing.T) {
+	commands := NewCommands[int](nil)
+	t.Cleanup(commands.Close)
+	initial := commands.Revision()
+	type answer struct {
+		result   int
+		revision string
+	}
+	answers := map[string]answer{}
+	calls := 0
+	commit := func(changed bool) func() (int, bool, error) {
+		return func() (int, bool, error) { calls++; return calls, changed, nil }
+	}
+	for _, id := range []string{"first", "second", "third"} {
+		result, revision, err := commands.Apply(t.Context(), id, initial, []byte(id), commit(false))
+		testutil.FailErr(t, "apply a command without effect", err)
+		if revision != initial {
+			t.Fatalf("revision moved from %s to %s", initial, revision)
+		}
+		answers[id] = answer{result, revision}
+	}
+	result, moved, err := commands.Apply(t.Context(), "change", initial, []byte("change"), commit(true))
+	testutil.FailErr(t, "apply a change at the kept revision", err)
+	if moved == initial {
+		t.Fatal("a change kept the revision")
+	}
+	answers["change"] = answer{result, moved}
+	for id, want := range answers {
+		result, revision, err := commands.Apply(t.Context(), id, initial, []byte(id), commit(true))
+		testutil.FailErr(t, "repeat a command", err)
+		if (answer{result, revision}) != want {
+			t.Fatalf("%s repeated = %d at %s, want %+v", id, result, revision, want)
+		}
+	}
+	if calls != len(answers) {
+		t.Fatalf("commands ran %d times, want %d", calls, len(answers))
 	}
 }
 
@@ -53,7 +94,7 @@ func TestCommandJournalRejectsOversizedReceiptWithoutReplayingMutation(t *testin
 	t.Cleanup(commands.Close)
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) ([]byte, error) { calls++; return make([]byte, receiptPayloadBytes), nil }
+	commit := func() ([]byte, bool, error) { calls++; return make([]byte, receiptPayloadBytes), true, nil }
 	for range 2 {
 		_, _, err := commands.Apply(t.Context(), "request", initial, []byte("intent"), commit)
 		if !errors.Is(err, ErrExpired) {
@@ -63,9 +104,9 @@ func TestCommandJournalRejectsOversizedReceiptWithoutReplayingMutation(t *testin
 	if calls != 1 {
 		t.Fatalf("uncertain mutation ran %d times", calls)
 	}
-	_, _, err := commands.Apply(t.Context(), "next", commands.Revision(), []byte("next intent"), func(string) ([]byte, error) {
+	_, _, err := commands.Apply(t.Context(), "next", commands.Revision(), []byte("next intent"), func() ([]byte, bool, error) {
 		calls++
-		return []byte("accepted"), nil
+		return []byte("accepted"), true, nil
 	})
 	testutil.FailErr(t, "continue after uncertain receipt", err)
 	if calls != 2 {
@@ -79,7 +120,7 @@ func TestAcceptedReceiptSurvivesRequestCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) (int, error) { calls++; cancel(); return calls, nil }
+	commit := func() (int, bool, error) { calls++; cancel(); return calls, true, nil }
 	result, _, err := commands.Apply(ctx, "accepted", initial, []byte("expand"), commit)
 	testutil.FailErr(t, "record canceled response", err)
 	retried, _, err := commands.Apply(t.Context(), "accepted", initial, []byte("expand"), commit)

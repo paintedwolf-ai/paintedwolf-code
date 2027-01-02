@@ -25,6 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -61,12 +63,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 
 	const sid = "sess-1"
 	progressStore := progresstest.New(t, sid)
-	progresstest.SeedRows(t, progressStore, sid, progress.RowSpec{Label: "task"})
+	progresstest.SeedRows(t, progressStore, sid, progresstest.Item{Label: "task"})
 	m.SetProgressStore(progressStore)
-	m.Coordinator.ProgressClosure.SetNames(closureTestNames{
-		"job-closure": {Worker: "fixture", Handle: "fixture#1"},
-	})
-	m.Coordinator.ProgressClosure.Arm(t.Context(), sid, "job-closure")
 	m.Runner.Closeouts.RecordGroundingFriction(t.Context(), sid)
 	m.Runner.Closeouts.NoteCloseoutGroundingReject(t.Context(), sid, "citation", "offender", guidance.ParseCloseoutDraft("draft", citationmd.Options{}), nil)
 	m.Coordinator.Batch.AcceptSynthesis(t.Context(), sid)
@@ -75,26 +73,27 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, checkpointSessions.DB(), sid, testdbseed.DefaultProjectID, checkpointRoot)
 	checkpoints := sessioncheckpoint.New(t.TempDir(), checkpointRoot, checkpointSessions.Checkpoints)
 	testutil.FailErr(t, "open checkpoint capture", m.Chats.Captures.Capture.Open(t.Context(), checkpoints, sid, "anchor"))
-	m.Promotion.SetMergeReconcilePaths(sid, []string{"a.go"})
+	root := t.TempDir()
+	m.Promotion.SetMergeReconcilePaths(sid, "job", []sandbox.ReconcilePath{{Root: root, Rel: "a.go"}})
 	calibrationSession := &api.Session{ID: sid}
 	providerID, model := m.Runner.History.Model(t.Context(), calibrationSession)
 	m.Runner.History.ObserveTokens(sid, providerID, model, 150, 100)
 	if !m.Runner.History.Calibration(t.Context(), calibrationSession).Calibrated() {
 		t.Fatal("missing calibration before disposal")
 	}
-	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
-	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
+	cacheKey, err := approvalstate.WritePathAskKey("/opt/cache")
+	testutil.FailErr(t, "WritePathAskKey", err)
+	writeRootRuntime.Begin(sid, cacheKey, "call-1")
 
-	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	progress.TurnStarted(sid)
 	m.Runner.SubmissionState.LeaveOpen(sid, "receipt", func(context.Context) error { return context.DeadlineExceeded })
 	if _, err := m.Runner.SubmissionState.PromptOpen(t.Context(), sid); err == nil {
 		t.Fatal("a receipt that cannot close was not reported before disposal")
 	}
 
-	m.Resources.Dispose(t.Context(), sid)
+	testutil.FailErr(t, "dispose the chat", m.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope(sid)))
 	if open, err := m.Runner.SubmissionState.PromptOpen(t.Context(), sid); open || err != nil {
 		t.Errorf("a left open receipt survived disposal: open %v, err %v", open, err)
 	}
@@ -107,13 +106,11 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	}
 
 	held := map[string]func() bool{
-		"progressClosureExpect": func() bool { _, ok := m.Coordinator.ProgressClosure.Baseline(sid); return ok },
-		"coordinatorBatchTurn":  func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
-		"mergeReconcile":        func() bool { return m.Promotion.Allowed(sid, "a.go") },
+		"coordinatorBatchTurn": func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
+		"mergeReconcile":       func() bool { return len(m.Promotion.Conflicts(sid, root, "a.go")) > 0 },
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},
-		"promotePathStatus": func() bool { return len(m.Promotion.PromotePathBoardLines(sid)) > 0 },
 	}
 	for name, stillThere := range held {
 		if stillThere() {
@@ -126,13 +123,10 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if len(forgot) != 1 || forgot[0] != sid {
 		t.Fatalf("approval gate release = %v, want [%s]", forgot, sid)
 	}
-	if begin, _ := writeRootRuntime.Begin(sid, "/opt/cache", "call-1"); begin != approvalstate.SandboxAskMint {
+	if begin, _ := writeRootRuntime.Begin(sid, cacheKey, "call-1"); begin != approvalstate.SandboxAskMint {
 		t.Fatalf("write-root runtime pending state survived ForgetSession: %v", begin)
 	}
 
-	if got := m.Chats.Drafts.Snapshot(sid); len(got.QueueItems) != 0 || got.Revision != 0 {
-		t.Fatalf("queue survived ForgetSession: %+v", got)
-	}
 	if clock := progress.Clock(sid); clock.Running() {
 		t.Fatalf("turn clock survived ForgetSession: %+v", clock)
 	}
@@ -175,24 +169,12 @@ func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 		t.Fatalf("Stop ran release %v and disposal %v, want release only", released, disposed)
 	}
 
-	m.Resources.Dispose(t.Context(), sid)
+	testutil.FailErr(t, "dispose the chat", m.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope(sid)))
 	if roots := writeRootRuntime.SessionWriteRoots(sid, ""); len(roots) != 0 {
 		t.Fatalf("roots after delete = %v", roots)
 	}
 	if len(disposed) != 1 || disposed[0] != sid {
 		t.Fatalf("disposal = %v, want [%s]", disposed, sid)
-	}
-}
-
-func TestForgetJobClearsUnclaimedWakePayloads(t *testing.T) {
-	m := newForgetTestManager(t)
-	const job = "job-1"
-	m.Workers.Digests.Put(job, "digest")
-
-	m.Workers.Digests.Forget(job)
-
-	if digest := m.Workers.Digests.Take(job); digest != "" {
-		t.Error("workerDigests survived ForgetJob")
 	}
 }
 
@@ -288,6 +270,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 	reachable := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"fetch_url"}))
 
 	out, facts := mgr.ToolPolicy.AfterTool(reachable, sess, "http_request", args, `{"status":200}`, 1, raised())
+	out += facts.HostNote
 	for _, want := range []string{
 		`{"status":200}`,
 		"Code: HTTP_REQUEST_WEB_PAGE",
@@ -303,12 +286,14 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 	}
 
 	loadable := toolreach.WithRequest(context.Background(), toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"fetch_url"})))
-	deferred, _ := mgr.ToolPolicy.AfterTool(loadable, sess, "http_request", args, `{"status":200}`, 1, raised())
+	deferred, deferredFacts := mgr.ToolPolicy.AfterTool(loadable, sess, "http_request", args, `{"status":200}`, 1, raised())
+	deferred += deferredFacts.HostNote
 	if !strings.Contains(deferred, "`request_tools(") {
 		t.Fatalf("deferred fetch_url card omits request_tools:\n%s", deferred)
 	}
 
-	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "http_request", args, `{"status":200}`, 1, guidance.ToolResultFacts{})
+	plain, plainFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "http_request", args, `{"status":200}`, 1, guidance.ToolResultFacts{})
+	plain += plainFacts.HostNote
 	if strings.Contains(plain, "HTTP_REQUEST_WEB_PAGE") {
 		t.Fatalf("an exchange with no stated web page carried the card:\n%s", plain)
 	}
@@ -409,13 +394,19 @@ agent_pool:
 	mgr.Limits.SetProvider(settings.ProjectLimitsAdapter{Store: limStore})
 
 	sess := &api.Session{WorkspacePath: tmp}
-	got := mgr.Limits.Effective(t.Context(), sess)
+	got, lookupErr := mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if got.MaxToolResultBytes != 524288 || got.MaxCoordinatorLoopCycles != 256 {
 		t.Fatalf("kimi derived limits = bytes %d cycles %d", got.MaxToolResultBytes, got.MaxCoordinatorLoopCycles)
 	}
 
 	testutil.FailErr(t, "PutGlobal overlay", limStore.PutGlobal(settings.SessionLimits{MaxToolResultBytes: 99999}))
-	got = mgr.Limits.Effective(t.Context(), sess)
+	got, lookupErr = mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if got.MaxToolResultBytes != 99999 {
 		t.Fatalf("overlay MaxToolResultBytes = %d want 99999", got.MaxToolResultBytes)
 	}
@@ -436,6 +427,7 @@ func TestHTTPRequestLoopbackOtherSessionCardAdvisesReportingToUser(t *testing.T)
 	}, &api.FeedbackSubject{Kind: "host", ID: "127.0.0.1:8000"})
 
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "http_request", args, `{"status":200}`, 1, raised)
+	out += facts.HostNote
 	for _, want := range []string{`{"status":200}`, "Code: HTTP_REQUEST_LOOPBACK_OTHER_SESSION", detail} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output missing %q:\n%s", want, out)

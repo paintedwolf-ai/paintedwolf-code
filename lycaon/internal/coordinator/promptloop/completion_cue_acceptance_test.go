@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -24,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,8 +76,8 @@ type completionCueToolPolicy struct {
 	tools []tools.ToolMeta
 }
 
-func (p completionCueToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.tools
+func (p completionCueToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.tools, nil
 }
 
 func (completionCueToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -129,13 +129,19 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	}
 
 	reg := toolstest.NewRegistry()
-	scopeKey := func(_ context.Context, id string) string { return id }
-	progressHandler := reporting.ProgressHandler(prog, scopeKey, nil)
-	_ = reg.Register("update_progress", progressHandler)
+	planCommand := progresstest.Command(prog)
 	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		return "file content", nil
 	})
-	_ = reg.Register("verify", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	_ = reg.Register("command", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if commitThenFail, _ := args["commit_progress_then_fail"].(bool); commitThenFail {
+			_, err := planCommand(ctx, map[string]any{"update": args["update"]}, tctx)
+			testutil.FailErr(t, "apply nested row update", err)
+			return "", errors.New("later operation failed")
+		}
+		if progresstest.IsEdit(args) {
+			return planCommand(ctx, args, tctx)
+		}
 		if launchOnly, _ := args["launch_only"].(bool); launchOnly {
 			return "launched", nil
 		}
@@ -143,44 +149,22 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 		if fail, _ := args["fail"].(bool); fail {
 			verdict = api.SourceVerdictFailed
 		}
-		isCheck := true
-		if raw, ok := args["is_check"].(bool); ok {
-			isCheck = raw
-		}
 		intentID := tctx.Turn.UserIntentID
 		if override, _ := args["intent_id"].(string); override != "" {
 			intentID = override
 		}
+		// Whether the call is a check comes from its text, as in the product.
+		text, isCheck := commandprogram.RecordedCheck(ctx, "command", args, "")
 		tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
 			CheckID:          tctx.Identity.ToolCallID,
 			IsCheck:          isCheck,
-			Command:          "go test ./...",
+			Command:          text,
 			ExitCode:         0,
 			Verdict:          verdict,
 			SourceRevision:   "rev-1",
 			SourceRootDigest: "root-1",
 			Cwd:              ".",
 			UserIntentID:     intentID,
-			WorkflowRunID:    tctx.Turn.WorkflowRunID,
-		}
-		return "verify ok", nil
-	})
-	_ = reg.Register("command", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		if commitThenFail, _ := args["commit_progress_then_fail"].(bool); commitThenFail {
-			_, err := progressHandler(ctx, map[string]any{"update": args["update"]}, tctx)
-			testutil.FailErr(t, "apply nested row update", err)
-			return "", errors.New("later operation failed")
-		}
-		tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-			CheckID:          tctx.Identity.ToolCallID,
-			IsCheck:          false,
-			Command:          "echo ok",
-			ExitCode:         0,
-			Verdict:          api.SourceVerdictPassed,
-			SourceRevision:   "rev-1",
-			SourceRootDigest: "root-1",
-			Cwd:              ".",
-			UserIntentID:     tctx.Turn.UserIntentID,
 			WorkflowRunID:    tctx.Turn.WorkflowRunID,
 		}
 		return "ok", nil
@@ -190,14 +174,9 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	deps := promptloop.StoreDeps(st)
 	deps.Model.LLM = h.llm
 	deps.Context.Tools = reg
-	deps.Context.LoadedTools = func(string) map[string]bool {
-		return map[string]bool{"verify": true}
-	}
 	deps.Context.Policy = completionCueToolPolicy{
 		tools: []tools.ToolMeta{
-			{Name: "update_progress"},
 			{Name: "read"},
-			{Name: "verify"},
 			{Name: "command"},
 		},
 	}
@@ -235,7 +214,7 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 		deps.Context.CompletionCues = h.tracker
 		deps.Context.CompletionCueRules = func(context.Context, string) *oar.RuleSet { return rules }
 		deps.Tools.RecordSourceRunEvidence = func(_ context.Context, sessionID string, _ *api.Session, producer string, run tools.SourceRunCapture) {
-			if (producer != "verify" && producer != "command") || !run.IsCheck || run.Verdict != api.SourceVerdictPassed || run.CheckID == "" || run.UserIntentID == "" {
+			if producer != "command" || !run.IsCheck || run.Verdict != api.SourceVerdictPassed || run.CheckID == "" || run.UserIntentID == "" {
 				return
 			}
 			h.tracker.RecordPassingCheck(completioncue.CheckFact{
@@ -305,13 +284,13 @@ func TestCompletionCueAcceptanceRequestSequenceAndBaselineParity(t *testing.T) {
 		var h *completionCueHarness
 		steps := []scriptedStep{
 			// Decision 0 (initial request): seed 3 pending rows -> no cue on decision 0.
-			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedThree}}},
+			{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedThree}}},
 			// Decision 1 (after seed): ordinary read -> no cue on decision 1.
 			{toolCalls: []api.ToolCall{{ID: "tc-read", Name: "read", Args: map[string]any{}}}},
-			// Decision 2 (after read): launch-only verify -> no cue on decision 2.
-			{toolCalls: []api.ToolCall{{ID: "tc-launch", Name: "verify", Args: map[string]any{"launch_only": true}}}},
+			// Decision 2 (after read): launch-only check -> no cue on decision 2.
+			{toolCalls: []api.ToolCall{{ID: "tc-launch", Name: "command", Args: map[string]any{"command": "go test ./... | verify", "launch_only": true}}}},
 			// Decision 3 (after launch): fresh passing check -> no cue on decision 3.
-			{toolCalls: []api.ToolCall{{ID: "tc-chk", Name: "verify", Args: map[string]any{}}}},
+			{toolCalls: []api.ToolCall{{ID: "tc-chk", Name: "command", Args: map[string]any{"command": "go test ./... | verify"}}}},
 			// Decision 4 (after passing check with 3 pending): expects PLAN_OUTCOME_COVERAGE.
 			{toolCalls: []api.ToolCall{{ID: "tc-read2", Name: "read", Args: map[string]any{}}}},
 			// Decision 5 (unrelated decision): no cue. Close item 1 leaving 2 pending.
@@ -332,17 +311,17 @@ func TestCompletionCueAcceptanceRequestSequenceAndBaselineParity(t *testing.T) {
 				switch stepIdx {
 				case 5:
 					origLLM.steps[5] = scriptedStep{toolCalls: []api.ToolCall{{
-						ID: "tc-close1", Name: "update_progress",
+						ID: "tc-close1", Name: "command",
 						Args: map[string]any{"update": closeOne},
 					}}}
 				case 6:
 					origLLM.steps[6] = scriptedStep{toolCalls: []api.ToolCall{{
-						ID: "tc-close2", Name: "update_progress",
+						ID: "tc-close2", Name: "command",
 						Args: map[string]any{"update": closeTwo},
 					}}}
 				case 7:
 					origLLM.steps[7] = scriptedStep{toolCalls: []api.ToolCall{{
-						ID: "tc-close3", Name: "update_progress",
+						ID: "tc-close3", Name: "command",
 						Args: map[string]any{"update": closeAll},
 					}}}
 				}
@@ -449,7 +428,7 @@ func TestCompletionCueNestedProgramFailurePreservesCommittedProgress(t *testing.
 
 	var h *completionCueHarness
 	steps := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedTwo}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedTwo}}},
 		{toolCalls: []api.ToolCall{{ID: "tc-prog", Name: "command", Args: map[string]any{"commit_progress_then_fail": true, "update": closeOne}}}},
 		{content: "handled failure"},
 	}
@@ -490,13 +469,13 @@ func TestCompletionCueIneligibleEventsProduceNoCue(t *testing.T) {
 
 	var h *completionCueHarness
 	steps := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedTwo}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedTwo}}},
 		{}, // descope only
 		{}, // rename only
-		{toolCalls: []api.ToolCall{{ID: "tc-cmd", Name: "command", Args: map[string]any{}}}},                           // ordinary command (is_check=false)
-		{toolCalls: []api.ToolCall{{ID: "tc-fail", Name: "verify", Args: map[string]any{"fail": true}}}},               // failed check
-		{toolCalls: []api.ToolCall{{ID: "tc-old", Name: "verify", Args: map[string]any{"intent_id": "other-intent"}}}}, // unrelated intent
-		{toolCalls: []api.ToolCall{{ID: "tc-stale", Name: "verify", Args: map[string]any{}}}},                          // stale source
+		{toolCalls: []api.ToolCall{{ID: "tc-cmd", Name: "command", Args: map[string]any{"command": "echo ok"}}}},                                             // ordinary command (is_check=false)
+		{toolCalls: []api.ToolCall{{ID: "tc-fail", Name: "command", Args: map[string]any{"command": "go test ./... | verify", "fail": true}}}},               // failed check
+		{toolCalls: []api.ToolCall{{ID: "tc-old", Name: "command", Args: map[string]any{"command": "go test ./... | verify", "intent_id": "other-intent"}}}}, // unrelated intent
+		{toolCalls: []api.ToolCall{{ID: "tc-stale", Name: "command", Args: map[string]any{"command": "go test ./... | verify"}}}},                            // stale source
 		{content: "done"},
 	}
 	h = newCompletionCueHarness(t, true, steps)
@@ -507,12 +486,12 @@ func TestCompletionCueIneligibleEventsProduceNoCue(t *testing.T) {
 			switch stepIdx {
 			case 1:
 				origLLM.steps[1] = scriptedStep{toolCalls: []api.ToolCall{{
-					ID: "tc-descope", Name: "update_progress",
+					ID: "tc-descope", Name: "command",
 					Args: map[string]any{"update": descopeOne},
 				}}}
 			case 2:
 				origLLM.steps[2] = scriptedStep{toolCalls: []api.ToolCall{{
-					ID: "tc-rename", Name: "update_progress",
+					ID: "tc-rename", Name: "command",
 					Args: map[string]any{"update": renameOne},
 				}}}
 			case 6:
@@ -545,8 +524,8 @@ func TestCompletionCueOneItemPlanCheckVsInspectionOnly(t *testing.T) {
 	// Case A: one-item plan, passing check while item open -> PLAN_FINAL_ITEM_COVERAGE before final write.
 	var hA *completionCueHarness
 	stepsA := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedOne}}},
-		{toolCalls: []api.ToolCall{{ID: "tc-chk", Name: "verify", Args: map[string]any{}}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedOne}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-chk", Name: "command", Args: map[string]any{"command": "go test ./... | verify"}}}},
 		{}, // final checklist write
 		{content: "done"},
 	}
@@ -557,7 +536,7 @@ func TestCompletionCueOneItemPlanCheckVsInspectionOnly(t *testing.T) {
 		beforeStep: func(stepIdx int) {
 			if stepIdx == 2 {
 				origA.steps[2] = scriptedStep{toolCalls: []api.ToolCall{{
-					ID: "tc-done", Name: "update_progress",
+					ID: "tc-done", Name: "command",
 					Args: map[string]any{"update": doneOne},
 				}}}
 			}
@@ -576,7 +555,7 @@ func TestCompletionCueOneItemPlanCheckVsInspectionOnly(t *testing.T) {
 	// Case B: one-item plan, inspection only, final checklist write -> None.
 	var hB *completionCueHarness
 	stepsB := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedOne}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedOne}}},
 		{toolCalls: []api.ToolCall{{ID: "tc-read", Name: "read", Args: map[string]any{}}}},
 		{}, // final checklist write
 		{content: "done"},
@@ -588,7 +567,7 @@ func TestCompletionCueOneItemPlanCheckVsInspectionOnly(t *testing.T) {
 		beforeStep: func(stepIdx int) {
 			if stepIdx == 2 {
 				origB.steps[2] = scriptedStep{toolCalls: []api.ToolCall{{
-					ID: "tc-done", Name: "update_progress",
+					ID: "tc-done", Name: "command",
 					Args: map[string]any{"update": doneOne},
 				}}}
 			}
@@ -609,7 +588,7 @@ func TestCompletionCueOneItemPlanCheckVsInspectionOnly(t *testing.T) {
 func TestCompletionCueProseFinishForcedCloseoutSuppressesCue(t *testing.T) {
 	ctx := t.Context()
 	h := newCompletionCueHarness(t, true, []scriptedStep{{content: "forced final answer"}})
-	progresstest.SeedRows(t, h.progress, h.sess.ID, progress.RowSpec{Label: "Step 1"}, progress.RowSpec{Label: "Step 2"})
+	progresstest.SeedRows(t, h.progress, h.sess.ID, progresstest.Item{Label: "Step 1"}, progresstest.Item{Label: "Step 2"})
 	hist := intentHistory("u-intent-forced", "Forced closeout")
 	h.tracker.RecordPlanItemCompleted(h.sess.ID, "", hist[0].ID)
 
@@ -652,7 +631,7 @@ func TestCompletionCueBackgroundAndWorkerChecks(t *testing.T) {
 	ctx := t.Context()
 	seedThree := progressSeedArgs("Step 1", "Step 2", "Step 3")
 	steps := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedThree}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedThree}}},
 		{content: "done"},
 	}
 	h := newCompletionCueHarness(t, true, steps)
@@ -660,7 +639,7 @@ func TestCompletionCueBackgroundAndWorkerChecks(t *testing.T) {
 
 	// Simulate a background check settling during step 0's tool batch before decision 1 builds its request.
 	h.loop.Context.Deps.ToolObserved = func(_ context.Context, _ *api.Session, _ tools.ToolContext, tool string) {
-		if tool == "update_progress" {
+		if tool == "command" {
 			// Worker-only check (different session) must not trigger coordinator cue.
 			h.tracker.RecordPassingCheck(completioncue.CheckFact{
 				CheckID: "chk-worker", SessionID: "worker-child-session", IntentID: "u-intent-bg",
@@ -695,8 +674,8 @@ func TestCompletionCueRebuildStability(t *testing.T) {
 	// Verify that on a retryable stream error, the rebuilt request emits the exact same cue bytes.
 	seedThree := progressSeedArgs("Step 1", "Step 2", "Step 3")
 	steps := []scriptedStep{
-		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedThree}}},
-		{toolCalls: []api.ToolCall{{ID: "tc-chk", Name: "verify", Args: map[string]any{}}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedThree}}},
+		{toolCalls: []api.ToolCall{{ID: "tc-chk", Name: "command", Args: map[string]any{"command": "go test ./... | verify"}}}},
 		{content: "done"},
 	}
 	h := newCompletionCueHarness(t, true, steps)
@@ -754,10 +733,10 @@ func TestCompletionCueReadsCommittedCountAtDecisionAfterIntermediateChange(t *te
 			// leaving 1 or 0 pending. Decision 2 must read the committed count at the
 			// decision through PendingProgressCount.
 			steps := []scriptedStep{
-				{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedThree}}},
+				{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "command", Args: seedThree}}},
 				{toolCalls: []api.ToolCall{
-					{ID: "tc-done-1", Name: "update_progress", Args: map[string]any{"update": closeFirst}},
-					{ID: "tc-change-2", Name: "update_progress", Args: map[string]any{"update": tc.secondUpdate}},
+					{ID: "tc-done-1", Name: "command", Args: map[string]any{"update": closeFirst}},
+					{ID: "tc-change-2", Name: "command", Args: map[string]any{"update": tc.secondUpdate}},
 				}},
 				{content: "done"},
 			}

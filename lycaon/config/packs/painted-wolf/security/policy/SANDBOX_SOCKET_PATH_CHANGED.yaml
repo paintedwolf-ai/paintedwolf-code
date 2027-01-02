@@ -3,18 +3,18 @@ id: SANDBOX_SOCKET_PATH_CHANGED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
 x-paintedwolf-families: [isolation]
 message: socket grant changed before use
-what: A host-approved socket grant is no longer usable for this invocation.
-cause: The approved enforcement mode, live socket binding, or pathname is no longer available. A retained binding cannot be reconstructed from its saved pathname.
-why: The operation must use the authority and local-service recipient that the person approved.
-fix: Request the socket again with a fresh `capability_request` or the same socket argument after confirming the intended service is running. Preserve completed effects; retry only the operation still needed. A retained-object grant needs fresh approval after the service or engine restarts. Saved intent and stored credentials remain available; approve their new recipient when asked.
-instead: Branch on Code; re-request after the socket path is stable
+what: The approval for the socket at {{ paintedwolf.path }} does not hold for this call.
+cause: The approval names one running socket. That socket has gone or another one stands at the path, as after a restart of its service or of this app.
+why: The person approved one service, and another program could listen at the same path.
+fix: Once the service is running, request {{ paintedwolf.path }} again the way this call did; that asks the person again. Keep completed effects and repeat only the operation still needed.
+instead: Request the socket again after its service has started
 x-paintedwolf-scenarios:
   - id: default
-    vars: {}
+    vars: {path: /var/run/service.sock}

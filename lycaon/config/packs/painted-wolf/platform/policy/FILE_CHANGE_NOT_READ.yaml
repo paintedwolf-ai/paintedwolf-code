@@ -1,0 +1,71 @@
+spec_version: "1.0"
+id: FILE_CHANGE_NOT_READ
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.change_author_unknown, paintedwolf.change_by_person, paintedwolf.change_first_line, paintedwolf.change_last_line, paintedwolf.change_lines_left_out, paintedwolf.change_only_removes, paintedwolf.change_outside, paintedwolf.change_staged, paintedwolf.change_text, paintedwolf.changing_agents, paintedwolf.file_removal, paintedwolf.other_unread_files, paintedwolf.other_unread_staged, paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FILE_CHANGE_NOT_READ"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:file_change_not_read
+message: the command takes away a change that was not read
+what: 'The command stopped before it {% if paintedwolf.change_staged %}took the staged text of {{ paintedwolf.path }} out of the index. You have not read that text, and neither the saved file nor the current commit holds it.{% else %}{% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read.{% endif %}'
+cause: '{% if paintedwolf.change_by_person %}The person changed it.{% endif %}{% if paintedwolf.changing_agents %} Changed by {{ paintedwolf.changing_agents }}.{% endif %}{% if paintedwolf.change_outside %} Changed outside Painted Wolf Code.{% endif %}{% if paintedwolf.change_author_unknown %}The record does not show who wrote it.{% endif %}'
+why: |-
+  {% if paintedwolf.change_only_removes %}Lines were taken out. Around that place, lines{% else %}Lines{% endif %} {{ paintedwolf.change_first_line }} to {{ paintedwolf.change_last_line }} {% if paintedwolf.change_staged %}of the staged text{% else %}now{% endif %} read:
+  {{ paintedwolf.change_text }}{% if paintedwolf.change_lines_left_out %}
+  More changed lines follow these.{% endif %}
+fix: '{% if paintedwolf.change_staged %}Keep what is needed of this text, or run the same command again to take it out of the index.{% else %}Keep what is needed of this change, or run the same command again to {% if paintedwolf.file_removal %}remove{% else %}replace{% endif %} the file as it is now.{% endif %}{% if paintedwolf.other_unread_files %} The command also takes away changes that you have not read in {{ paintedwolf.other_unread_files }}. Read those first.{% endif %}{% if paintedwolf.other_unread_staged %} The command also takes away staged text that you have not read of {{ paintedwolf.other_unread_staged }}.{% endif %}'
+instead: '{% if paintedwolf.change_staged %}Leave the staged text in the index{% else %}Edit only the lines that you want to change{% endif %}'
+x-paintedwolf-scenarios:
+  - id: person_replaced
+    vars:
+      tool: command
+      path: src/main.go
+      change_by_person: true
+      change_first_line: 3
+      change_last_line: 3
+      change_text: 'const limit = 20'
+    expect_contains:
+      - 'const limit = 20'
+  - id: agent_removed
+    vars:
+      tool: command
+      path: src/main.go
+      file_removal: true
+      changing_agents: [implement-1]
+      change_first_line: 3
+      change_last_line: 40
+      change_text: 'const limit = 20'
+      change_lines_left_out: true
+      other_unread_files: [src/b.go]
+  - id: outside_lines_gone
+    vars:
+      tool: command
+      path: src/main.go
+      change_outside: true
+      change_only_removes: true
+      change_first_line: 3
+      change_last_line: 4
+      change_text: 'const limit = 20'
+  - id: staged_by_person
+    vars:
+      tool: command
+      path: src/main.go
+      change_staged: true
+      change_by_person: true
+      change_first_line: 3
+      change_last_line: 3
+      change_text: 'const limit = 20'
+      other_unread_staged: [src/b.go]
+    expect_contains:
+      - 'const limit = 20'
+  - id: staged_by_unknown
+    vars:
+      tool: command
+      path: src/main.go
+      change_staged: true
+      change_author_unknown: true
+      change_first_line: 3
+      change_last_line: 3
+      change_text: 'const limit = 20'

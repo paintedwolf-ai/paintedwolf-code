@@ -27,6 +27,54 @@ func TestExecutionCapabilityMarksInCatalog(t *testing.T) {
 	}
 }
 
+// A reader may read a relation exactly when a row of its own could reach it.
+func TestReadableRelationsCanHaveRows(t *testing.T) {
+	own := map[string]any{"session_id": "s-1", "worker_id": "w-1", "leg_id": "l-1", "root_id": "root-1", "assignment_id": "a-1"}
+	coordinator := recordrelations.Topology{SessionID: "s-1", ChildWorkerSessions: map[string]string{"w-1": "s-1"}}
+	worker := recordrelations.Topology{SessionID: "s-1", WorkerID: "w-1", LegID: "l-1", IsWorker: true}
+	reviewer := worker
+	reviewer.ReviewAssignments = map[string]bool{"a-1": true}
+	readable := map[string]map[recordrelations.Name]bool{}
+	for name, topology := range map[string]recordrelations.Topology{"coordinator": coordinator, "worker": worker, "reviewer": reviewer} {
+		reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true, Topology: topology}
+		readable[name] = map[recordrelations.Name]bool{}
+		for _, rel := range recordrelations.All() {
+			row := make([]any, len(rel.Columns))
+			for i, column := range rel.Columns {
+				row[i] = own[column]
+			}
+			allowed, refusal := reach.CanReadObject(string(rel.Name), rel.Database == recordrelations.RootDatabase)
+			if prepared, _ := reach.ForPreparing().CanReadObject(string(rel.Name), rel.Database == recordrelations.RootDatabase); prepared != allowed {
+				t.Errorf("%s: %s readable=%t, and for preparing %t", name, rel.Name, allowed, prepared)
+			}
+			filtered, _ := reach.FilterReadRows(rel.Name, []recordrelations.ReadRow{{Values: row}}, recordrelations.Request{}, "")
+			if has := len(filtered) == 1; allowed != has {
+				t.Errorf("%s: %s readable=%t, its own row arrives=%t", name, rel.Name, allowed, has)
+			}
+			if !allowed && (refusal.Reason == "" || refusal.Reader != "coordinator") {
+				t.Errorf("%s: %s refused as %+v, want a reason and the reader that has the rows", name, rel.Name, refusal)
+			}
+			readable[name][rel.Name] = allowed
+		}
+	}
+	gained := 0
+	for _, rel := range recordrelations.All() {
+		if !readable["coordinator"][rel.Name] {
+			t.Errorf("the coordinator cannot read %s", rel.Name)
+		}
+		if readable["worker"][rel.Name] == readable["reviewer"][rel.Name] {
+			continue
+		}
+		gained++
+		if rel.Kind != recordrelations.ReviewKind || readable["worker"][rel.Name] {
+			t.Errorf("a review assignment changes %s to readable=%t", rel.Name, readable["reviewer"][rel.Name])
+		}
+	}
+	if gained == 0 {
+		t.Error("a review assignment opens no relation")
+	}
+}
+
 func TestReachRulesAndWidening(t *testing.T) {
 	if !recordrelations.ValidCommandScope(recordrelations.CommandScopeUnscoped) || !recordrelations.ValidCommandScope(recordrelations.CommandScopeRecords) || recordrelations.ValidCommandScope("bogus") {
 		t.Fatal("ValidCommandScope mismatch")
@@ -52,28 +100,28 @@ func TestReachRulesAndWidening(t *testing.T) {
 		},
 	}
 
-	// Observations scope widening: worker refused, root session granted.
-	if err := worker.CheckWidening(recordrelations.Observations, ""); err != nil {
-		t.Fatalf("empty scope refused: %v", err)
-	}
-	if err := worker.CheckWidening(recordrelations.Observations, "session"); err != nil {
-		t.Fatalf("session scope refused: %v", err)
-	}
-	for _, wide := range []string{"project", "all"} {
-		err := worker.CheckWidening(recordrelations.Observations, wide)
-		if err == nil || err.Scope != wide || err.Reader != "coordinator" || err.Kind != recordrelations.SessionKind {
-			t.Fatalf("worker widening %q = %+v, want refused", wide, err)
-		}
-	}
+	// Requested widening: a worker is refused and a root session granted, for
+	// the listed results and for their lines alike.
 	rootSess := worker
 	rootSess.Topology.IsWorker = false
-	for _, wide := range []string{"project", "all"} {
-		if err := rootSess.CheckWidening(recordrelations.Observations, wide); err != nil {
-			t.Fatalf("root session widening %q refused: %v", wide, err)
+	for _, rel := range []recordrelations.Name{recordrelations.Observations, recordrelations.ObservationLines} {
+		for _, own := range []string{"", "session"} {
+			if err := worker.CheckWidening(rel, own); err != nil {
+				t.Fatalf("%s scope %q refused: %v", rel, own, err)
+			}
 		}
-	}
-	if err := rootSess.CheckWidening(recordrelations.Observations, "bogus"); err == nil {
-		t.Fatal("unknown scope accepted")
+		for _, wide := range []string{"subtree", "project", "all"} {
+			err := worker.CheckWidening(rel, wide)
+			if err == nil || err.Scope != wide || err.Reader != "coordinator" || err.Kind != recordrelations.SessionKind {
+				t.Fatalf("worker widening %s to %q = %+v, want refused", rel, wide, err)
+			}
+			if err := rootSess.CheckWidening(rel, wide); err != nil {
+				t.Fatalf("root session widening %s to %q refused: %v", rel, wide, err)
+			}
+		}
+		if err := rootSess.CheckWidening(rel, "bogus"); err == nil {
+			t.Fatalf("unknown scope of %s accepted", rel)
+		}
 	}
 
 	// Topology row filtering on observations: worker sees only own leg, root sees subtree or widened.
@@ -95,21 +143,18 @@ func TestReachRulesAndWidening(t *testing.T) {
 		makeObs("h2", "sess-w2", "worker-2", "leg-2", "root-a"),
 		makeObs("h3", "sess-w1", "worker-1", "leg-1", "root-hidden"),
 	}
-	gotWorker, covWorker := worker.FilterReadRows(recordrelations.Observations, rows, "")
+	gotWorker, _ := worker.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "")
 	if len(gotWorker) != 1 || gotWorker[0].Values[0] != "h1" {
 		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
 	}
-	if len(covWorker) != 0 {
-		t.Fatalf("delivery_only observations coverage = %+v, want empty", covWorker)
-	}
-	gotWide, covWide := rootSess.FilterReadRows(recordrelations.Observations, rows, "project")
+	gotWide, withheldWide := rootSess.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "project")
 	if len(gotWide) != 2 || gotWide[0].Values[0] != "h1" || gotWide[1].Values[0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
 	}
-	if len(covWide) != 0 {
-		t.Fatalf("delivery_only observations widened coverage = %+v, want empty", covWide)
+	if !withheldWide {
+		t.Fatalf("observations with hidden root dropped withheld = false, want true")
 	}
-	// On a retained_body relation (workers), dropping another worker's row reports withheld with constant count 1.
+	// Only an exact ID query discloses that another worker's row was withheld.
 	wMeta, ok := recordrelations.Lookup(string(recordrelations.Workers))
 	if !ok {
 		t.Fatal("workers missing")
@@ -120,12 +165,16 @@ func TestReachRulesAndWidening(t *testing.T) {
 		return recordrelations.ReadRow{Values: row}
 	}
 	wRows := []recordrelations.ReadRow{makeWorkerRow("worker-1"), makeWorkerRow("worker-2"), makeWorkerRow("worker-3")}
-	gotWorkers, covWorkers := worker.FilterReadRows(recordrelations.Workers, wRows, "")
+	gotWorkers, withheldUnfiltered := worker.FilterReadRows(recordrelations.Workers, wRows, recordrelations.Request{}, "")
 	if len(gotWorkers) != 1 || gotWorkers[0].Values[0] != "worker-1" {
 		t.Fatalf("worker filtered workers = %v, want only worker-1", gotWorkers)
 	}
-	if len(covWorkers) != 1 || covWorkers[0].Reason != recordrelations.ReasonWithheld || covWorkers[0].Count != 1 || covWorkers[0].Relation != recordrelations.Workers {
-		t.Fatalf("workers dropped-row coverage = %+v, want single withheld entry with count 1", covWorkers)
+	if withheldUnfiltered {
+		t.Fatalf("workers unfiltered dropped-row withheld = true, want false")
+	}
+	_, withheldByID := worker.FilterReadRows(recordrelations.Workers, wRows, recordrelations.Request{Equal: map[string]any{"worker_id": "worker-2"}}, "")
+	if !withheldByID {
+		t.Fatalf("workers exact-id dropped-row withheld = false, want true")
 	}
 }
 
@@ -150,21 +199,8 @@ func TestStrictTopologyFailClosed(t *testing.T) {
 
 	// Empty-ID worker fails closed (never skips comparisons).
 	emptyWorker := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true}}
-	if got, cov := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 || len(cov) != 0 {
-		t.Fatalf("empty-ID worker admitted %d observations rows (cov=%+v), want 0 with no coverage on delivery_only", len(got), cov)
-	}
-	// Relation-level withholding reports withheld even with zero rows and never leaks existence.
-	for _, rel := range []recordrelations.Name{recordrelations.Workflows, recordrelations.Workers, recordrelations.WorkerPaths, recordrelations.OverlayPaths, recordrelations.ReviewSubjects} {
-		_, cov := emptyWorker.FilterReadRows(rel, nil, "")
-		if len(cov) != 1 || cov[0].Reason != recordrelations.ReasonWithheld || cov[0].Count != 1 || cov[0].Relation != rel {
-			t.Fatalf("empty-ID worker on %s with 0 rows: cov=%+v, want single withheld entry", rel, cov)
-		}
-	}
-	// delivery_only relations stay without withheld coverage even when rows are dropped.
-	rrMeta, _ := recordrelations.Lookup(string(recordrelations.ReviewRuns))
-	rrRow := make([]any, len(rrMeta.Columns))
-	if got, cov := emptyWorker.FilterReadRows(recordrelations.ReviewRuns, []recordrelations.ReadRow{{Values: rrRow}}, ""); len(got) != 0 || len(cov) != 0 {
-		t.Fatalf("delivery_only review_runs filtered = %d rows, cov=%+v, want 0 rows and no coverage", len(got), cov)
+	if got, _ := emptyWorker.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, ""); len(got) != 0 {
+		t.Fatalf("empty-ID worker admitted %d rows, want 0", len(got))
 	}
 
 	// Root session sees only its own session and declared child lineage, never
@@ -188,21 +224,21 @@ func TestStrictTopologyFailClosed(t *testing.T) {
 			},
 		},
 	}
-	gotRoot, _ := root.FilterReadRows(recordrelations.Observations, rows, "")
+	gotRoot, _ := root.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "")
 	if len(gotRoot) != 3 || gotRoot[0].Values[0] != "h-root" || gotRoot[1].Values[0] != "h-child" || gotRoot[2].Values[0] != "h-child-b" {
 		t.Fatalf("root filtered = %v, want [h-root h-child h-child-b] (swapped siblings and mismatched pairs must be excluded)", gotRoot)
 	}
 	// Explicit root observations widening preserves all rows.
-	if widened, cov := root.FilterReadRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) || len(cov) != 0 {
-		t.Fatalf("root widened filtered = %d rows (cov=%+v), want %d with no coverage", len(widened), cov, len(rows))
+	if widened, _ := root.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "project"); len(widened) != len(rows) {
+		t.Fatalf("root widened filtered = %d rows, want %d", len(widened), len(rows))
 	}
 	// Shared findings remain visible whichever worker wrote them.
 	sfMeta, _ := recordrelations.Lookup(string(recordrelations.SharedFindings))
 	sfRow := make([]any, len(sfMeta.Columns))
 	sfRow[slices.Index(sfMeta.Columns, "finding_id")] = "f-1"
 	sfRow[slices.Index(sfMeta.Columns, "agent")] = "w-other"
-	if gotSF, cov := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, ""); len(gotSF) != 1 || len(cov) != 0 {
-		t.Fatalf("shared_findings filtered = %d (cov=%+v), want 1 with no coverage", len(gotSF), cov)
+	if gotSF, _ := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, recordrelations.Request{}, ""); len(gotSF) != 1 {
+		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
 	}
 }
 
@@ -252,15 +288,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			VisibleRoots:  map[string]bool{"root-vis": true},
 		},
 	}
-	workerMissingID := recordrelations.Reach{
-		Kinds: recordrelations.AllKinds(),
-		Topology: recordrelations.Topology{
-			SessionID:     "sess-w1",
-			RootSessionID: "sess-coord",
-			IsWorker:      true,
-			VisibleRoots:  map[string]bool{"root-vis": true},
-		},
-	}
 	reviewer := recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
 		Topology: recordrelations.Topology{
@@ -293,20 +320,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 		{
-			name:  "worker_missing_id",
-			reach: workerMissingID,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{
-				recordrelations.Workflows:      true,
-				recordrelations.Workers:        true,
-				recordrelations.WorkerPaths:    true,
-				recordrelations.OverlayPaths:   true,
-				recordrelations.ReviewSubjects: true,
-			},
-		},
-		{
 			name:  "reviewer",
 			reach: reviewer,
 			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
@@ -318,45 +331,91 @@ func withheldRoleFixtures() []withheldRoleFixture {
 }
 
 // TestFilterReadRowsWithheldEveryRelationByRole checks every catalog relation
-// for coordinator, worker, incomplete-identity worker, and reviewer roles,
-// asserting exact single withheld coverage (count 1) wherever Reach limits the
-// relation or drops rows on a relation whose completeness allows withheld, and
-// zero coverage on delivery_only relations or unlimited reads.
+// for coordinator, worker, and reviewer roles.
 func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
-	checkSingleWithheld := func(t *testing.T, label string, rel recordrelations.Name, cov []recordrelations.CoverageEntry, want bool) {
-		t.Helper()
-		if !want {
-			if len(cov) != 0 {
-				t.Errorf("%s: got coverage %+v, want none", label, cov)
-			}
-			return
-		}
-		if len(cov) != 1 || cov[0].Relation != rel || cov[0].Reason != recordrelations.ReasonWithheld || cov[0].Count != 1 {
-			t.Errorf("%s: got coverage %+v, want single withheld entry with count 1", label, cov)
-		}
-	}
-
 	for _, role := range withheldRoleFixtures() {
 		for _, meta := range recordrelations.All() {
 			allowsWithheld := meta.Completeness.Allows(recordrelations.ReasonWithheld)
 			whole := role.wholeWithheld[meta.Name]
 
-			// Empty input: only whole-relation withholding emits withheld (when allowed).
-			gotEmpty, covEmpty := role.reach.FilterReadRows(meta.Name, nil, "")
-			if len(gotEmpty) != 0 {
-				t.Errorf("%s/%s empty: got %d rows, want 0", role.name, meta.Name, len(gotEmpty))
+			gotEmpty, withheldEmpty := role.reach.FilterReadRows(meta.Name, nil, recordrelations.Request{}, "")
+			if len(gotEmpty) != 0 || withheldEmpty {
+				t.Errorf("%s/%s empty: got %d rows withheld=%t, want 0 false", role.name, meta.Name, len(gotEmpty), withheldEmpty)
 			}
-			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/empty", meta.Name, covEmpty, whole && allowsWithheld)
 
-			// Own + foreign row: withheld iff whole-relation withheld OR a row was dropped, and allowed by completeness.
 			foreign := makeReachRow(meta, "sess-foreign", "w-foreign", "leg-foreign", "root-hidden", "assign-foreign", "sb-foreign")
 			input := []recordrelations.ReadRow{role.ownRow(meta), foreign}
-			got, cov := role.reach.FilterReadRows(meta.Name, input, "")
+			got, withheld := role.reach.FilterReadRows(meta.Name, input, recordrelations.Request{}, "")
 			if whole && len(got) != 0 {
 				t.Errorf("%s/%s whole-withheld: got %d rows, want 0", role.name, meta.Name, len(got))
 			}
-			wantWithheld := allowsWithheld && (whole || len(got) < len(input))
-			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/mixed", meta.Name, cov, wantWithheld)
+			if !allowsWithheld && withheld {
+				t.Errorf("%s/%s: withheld=true on relation that does not allow withheld", role.name, meta.Name)
+			}
+		}
+	}
+}
+
+// TestFilterReadRowsWorkerNarrowedExactIDOnUnfilteredRows verifies that when
+// Reach filters unfiltered rows of a worker-narrowed relation, withheld is true
+// only when a dropped peer row actually matches the requested exact id (never
+// for own-id, nonexistent-id, or non-id queries).
+func TestFilterReadRowsWorkerNarrowedExactIDOnUnfilteredRows(t *testing.T) {
+	meta, ok := recordrelations.Lookup(string(recordrelations.Workers))
+	if !ok {
+		t.Fatal("workers relation missing")
+	}
+	makeWorker := func(wid, taskID, childSess string) recordrelations.ReadRow {
+		vals := make([]any, len(meta.Columns))
+		vals[slices.Index(meta.Columns, "worker_id")] = wid
+		vals[slices.Index(meta.Columns, "latest_task_id")] = taskID
+		vals[slices.Index(meta.Columns, "child_session_id")] = childSess
+		return recordrelations.ReadRow{Values: vals}
+	}
+	unfiltered := []recordrelations.ReadRow{
+		makeWorker("w1", "task-w1", "chat-w1"),
+		makeWorker("w2", "task-w2", "chat-w2"),
+	}
+	reach := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID: "chat-w1",
+			WorkerID:  "w1",
+			IsWorker:  true,
+		},
+	}
+	cases := []struct {
+		name         string
+		req          recordrelations.Request
+		wantWithheld bool
+	}{
+		{name: "no_id", req: recordrelations.Request{}, wantWithheld: false},
+		{name: "own_id", req: recordrelations.Request{Equal: map[string]any{"worker_id": "w1"}}, wantWithheld: false},
+		{name: "peer_id", req: recordrelations.Request{Equal: map[string]any{"worker_id": "w2"}}, wantWithheld: true},
+		{name: "peer_task_id", req: recordrelations.Request{Equal: map[string]any{"latest_task_id": "task-w2"}}, wantWithheld: true},
+		{name: "nonexistent_id", req: recordrelations.Request{Equal: map[string]any{"worker_id": "w-missing"}}, wantWithheld: false},
+	}
+	for _, tc := range cases {
+		got, withheld := reach.FilterReadRows(recordrelations.Workers, unfiltered, tc.req, "")
+		if len(got) != 1 || got[0].Values[slices.Index(meta.Columns, "worker_id")] != "w1" {
+			t.Errorf("%s: got %v, want only w1", tc.name, got)
+		}
+		if withheld != tc.wantWithheld {
+			t.Errorf("%s: withheld = %t, want %t", tc.name, withheld, tc.wantWithheld)
+		}
+	}
+}
+
+func TestMixedRelationsRequireAtLeastOneGrantedKind(t *testing.T) {
+	for _, rel := range recordrelations.All() {
+		if len(rel.FurtherKinds) == 0 {
+			continue
+		}
+		for kind := range recordrelations.AllKinds() {
+			reach := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{kind: true}}
+			if ok, _ := reach.CanReadObject(string(rel.Name), false); ok != slices.Contains(rel.Kinds(), kind) {
+				t.Errorf("%s with only %s granted is readable: %v", rel.Name, kind, ok)
+			}
 		}
 	}
 }

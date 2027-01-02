@@ -6,16 +6,25 @@ import (
 )
 
 // WaitState is what a program waits on while every live statement and job is
-// blocked: a timer, exact job handles, or both. The evaluator derives it from
+// blocked: a timer, exact job handles, the host's records, or several of them. The evaluator derives it from
 // its own and supervision state, never from the program's text.
 type WaitState struct {
 	process bool
 	// Statement is the waiting statement's source text; it names the wait.
 	Statement string
-	// Until is the earliest timer wake. Zero means only jobs can wake it.
+	// Until is the earliest timer wake. Zero means no timer wakes it.
 	Until time.Time
 	// Jobs are the session job handles whose settlement wakes the program.
 	Jobs []string
+	// Records holds while a change of the host's records can wake the program.
+	Records bool
+	// Relations are the relations whose records those are.
+	Relations []string
+	// Workers holds if those records are about the session's workers.
+	Workers bool
+	// Resume plans how to continue the program if the host loses it in this
+	// wait. It may be called only while the wait still holds the program.
+	Resume func() ResumePlan
 }
 
 // ProgramWaits receives a program's wait states. Block records that the

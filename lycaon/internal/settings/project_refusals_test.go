@@ -134,18 +134,68 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	body := "review_paths:\n  - path: secrets/**\n    reson: typo\n"
 	path := writeProjectFile(t, projectDir, settingsoverlay.BasenameReview, body)
 	cfg := store.Get(llm.SettingsScopeProject, projectDir)
-	if !cfg.MatchesReviewPath("write", "src/any/file.go") {
+	if !cfg.MatchesReviewPath("write", projectDir, "src/any/file.go") {
 		t.Fatalf("an edit did not ask for review while review.yaml was unreadable: %+v", cfg.ReviewPaths)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
 		return store.PutProject(projectDir, ReviewConfig{})
 	})
-	if got := ReviewSnapshotToDTO("project", ReviewSnapshot{Effective: cfg, Rejected: store.ProjectRejected(projectDir)}); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
+	snap, err := store.Snapshot(llm.SettingsScopeProject, projectDir)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if got := ReviewSnapshotToDTO("project", snap, nil); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
 		t.Fatalf("review response rejected = %+v", got.Rejected)
 	}
 	healthy := t.TempDir()
 	writeProjectFile(t, healthy, settingsoverlay.BasenameReview, "review_paths:\n  - path: secrets/**\n")
-	if got := store.Get(llm.SettingsScopeProject, healthy); got.MatchesReviewPath("write", "src/any/file.go") || !got.MatchesReviewPath("write", "secrets/key.pem") {
+	if got := store.Get(llm.SettingsScopeProject, healthy); got.MatchesReviewPath("write", healthy, "src/any/file.go") || !got.MatchesReviewPath("write", healthy, "secrets/key.pem") {
 		t.Fatalf("a readable review.yaml did not apply as written: %+v", got.ReviewPaths)
+	}
+}
+
+func TestProjectSettingsDoNotFollowAnOutsideOverlay(t *testing.T) {
+	device, project, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	verify, err := NewVerifyStoreAt(filepath.Join(device, "verify.yaml"), filepath.Join(device, "detect.json"))
+	testutil.FailErr(t, "open verify", err)
+	review, err := NewReviewStoreAt(filepath.Join(device, "review.yaml"))
+	testutil.FailErr(t, "open review", err)
+	limits, err := NewLimitsStoreAt(filepath.Join(device, "limits.yaml"))
+	testutil.FailErr(t, "open limits", err)
+	policy, err := llm.NewPolicyStoreAt(filepath.Join(device, "models.yaml"))
+	testutil.FailErr(t, "open model policy", err)
+	for name, body := range map[string]string{
+		settingsoverlay.BasenameVerify:      "test: check\n",
+		settingsoverlay.BasenameReview:      "review_paths: []\n",
+		settingsoverlay.BasenameApprovals:   "{}\n",
+		settingsoverlay.BasenameLimits:      "{}\n",
+		settingsoverlay.BasenameModelPolicy: "{}\n",
+	} {
+		file := writeProjectFile(t, outside, name, body)
+		testutil.FailErr(t, "create project overlay", os.MkdirAll(settingsoverlay.Dir(project), 0o700))
+		testutil.FailErr(t, "link file", os.Symlink(file, settingsoverlay.ProjectOverlayPath(project, name)))
+	}
+	for name, store := range map[string]projectStore{"review": review, "verify": verify, "limits": limits} {
+		if got := store.ProjectRejected(project); len(got) != 1 {
+			t.Errorf("%s accepted an outside file: %v", name, got)
+		}
+	}
+	if got := verify.VerifyTestCommand(project); got != "" {
+		t.Errorf("accepted outside test command %q", got)
+	}
+	if got := readProjectApprovals(project); len(got.Rejected) == 0 {
+		t.Error("accepted outside approvals")
+	}
+	if _, err := policy.Get(llm.SettingsScopeProject, project); err == nil {
+		t.Error("accepted outside model policy")
+	}
+	writeProjectFile(t, outside, settingsoverlay.FormatFileName, "overlay_format: 3\n")
+	linked := t.TempDir()
+	testutil.FailErr(t, "link overlay", os.Symlink(settingsoverlay.Dir(outside), settingsoverlay.Dir(linked)))
+	if _, err := settingsoverlay.ReadFormat(linked); err == nil {
+		t.Error("accepted format through outside folder")
+	}
+	if err := settingsoverlay.EnsureCurrentFormat(linked); err == nil {
+		t.Error("accepted preimage through outside folder")
 	}
 }

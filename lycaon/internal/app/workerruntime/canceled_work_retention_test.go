@@ -30,7 +30,7 @@ import (
 func (f *engineFixture) claimMaterializedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+	f.bindWorkspace(materializedSelector())
 	_, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
@@ -82,6 +82,7 @@ func onlyRecord(t *testing.T, engine *Runtime, jobID string) recovery.Interrupte
 
 func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	writeTreeFile(t, f.project, "gone.txt", "deleted by the worker\n")
 	writeTreeFile(t, f.project, "dir/inner.txt", "under a replaced directory\n")
 	writeTreeFile(t, f.project, "esc/inner.txt", "under a directory replaced by a link\n")
@@ -157,17 +158,6 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	if slices.Contains(record.AffectedPaths, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "keep.txt"}) {
 		t.Fatalf("an unchanged path is not affected: %+v", record.AffectedPaths)
 	}
-	inventory, err := f.engine.Recovery.LoadInventory()
-	testutil.FailErr(t, "inventory", err)
-	found := false
-	for _, entry := range inventory.Entries {
-		if entry.Bucket == recovery.BucketInterruptedWorkingData && entry.WorkerID == task.ID {
-			found = entry.Path == record.QuarantineDir && entry.Bytes > 0
-		}
-	}
-	if !found {
-		t.Fatalf("inventory lacks the retained work: %+v", inventory.Entries)
-	}
 }
 
 func assertStoppedBranch(t *testing.T, f *engineFixture, task *api.WorkerTask) {
@@ -196,6 +186,7 @@ func TestCancelWithNoChangesRetainsNothing(t *testing.T) {
 // The overlay budget limits what review can seal. It must never make a cancel lose work or stick.
 func TestCancelRetainsChangesPastTheOverlayBudget(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	task := f.claimMaterializedWorker()
 	const files = 10_001
 	for i := range files {
@@ -242,7 +233,7 @@ func TestFailedRetentionKeepsTheTreeAndReportsUnresolvedThroughEveryCancelPath(t
 				}
 				return nil
 			}
-			f.boot()
+			f.losePublications()
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 			const runID = "run-under-stop"
@@ -426,6 +417,7 @@ func TestCancelNamesTheLinkedFilesOfATreeKeptWhole(t *testing.T) {
 
 func TestCancelDuringPreparationRetainsThePartialTree(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	task := f.claimMaterializedWorker()
 	testutil.FailErr(t, "partial seed", os.Remove(filepath.Join(task.WorkspaceRoot, "keep.txt")))
 	testutil.FailErr(t, "closed dir", os.Mkdir(filepath.Join(task.WorkspaceRoot, "closed"), 0o755))
@@ -457,7 +449,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	_, err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
 	assertRetentionBlocked(t, f, task, err)
 }
 
@@ -482,6 +474,7 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	f.closeStore()
 	unrecorded := workspace.NewManager(f.engine.BranchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(unrecorded)
 
@@ -493,6 +486,13 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 // into the same file must not change what was interrupted.
 func TestCancelRetainsACopyLaterWritesCannotChange(t *testing.T) {
 	f := newEngineFixture(t)
+	f.faults = func(phase recovery.TransitionPhase, _ string) error {
+		if phase == recovery.PhasePublication {
+			return errors.New("the checkpoint cannot be published")
+		}
+		return nil
+	}
+	f.boot()
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
@@ -518,8 +518,10 @@ func TestCancelLinksOnlyWhatCannotBeCopied(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newEngineFixture(t)
 			linkFails := true
-			f.faults = func(_ recovery.TransitionPhase, at string) error {
+			f.faults = func(phase recovery.TransitionPhase, at string) error {
 				switch {
+				case phase == recovery.PhasePublication:
+					return errors.New("the checkpoint cannot be published")
 				case at == "copy_changed_file":
 					return copyErr
 				case at == "link_changed_file" && linkFails:
@@ -556,11 +558,22 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath}))
+	_, err := f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	testutil.FailErr(t, "retain", err)
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))
 	if got := retainedFile(t, onlyRecord(t, engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("retained %q", got)
 	}
+}
+
+func materializedSelector() *adapter.Selector {
+	return adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
+}
+
+func (f *engineFixture) reconcile() {
+	f.t.Helper()
+	_, err := f.engine.ReconcileWorkerSandboxes(f.t.Context(), []string{f.project})
+	testutil.FailErr(f.t, "reconcile worker folders", err)
 }

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"sync"
 	"syscall"
 
@@ -91,7 +89,7 @@ func (inv *invocation) operands() []string { return inv.argv.Operands().Values()
 
 // fail reports one operand's ordinary failure on stderr and keeps going, as
 // the utilities do; the final status records it.
-func (inv *invocation) fail(status int, operand string, reason failureReason) {
+func (inv *invocation) fail(status int, operand string, reason string) {
 	switch {
 	case operand == "":
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s\n", inv.name(), reason)
@@ -119,56 +117,16 @@ func (inv *invocation) usage(word, reason string) error {
 	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
 
-// pinOpened records the published revision of a file a domain owner opens.
-func (inv *invocation) pinOpened(resolved projectpaths.Resolved, file *os.File) error {
-	revision, ok, err := inv.owners.Revisions.PinOpened(inv.ctx, resolved, file)
-	if err != nil || !ok {
-		return err
-	}
-	return inv.recordPin(revision)
-}
-
 // platformUnavailable refuses metadata this platform cannot observe; it never
 // substitutes another representation.
 func platformUnavailable(command, capability string) error {
 	return &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"command": command, "capability": capability}}
 }
 
-// failureReason is the cause a utility prints for an operand it skips. The
-// ordinary causes are the operating system's errno messages; utilities that
-// word a cause differently switch on these values.
-type failureReason string
-
 var (
-	reasonNotFound    = failureReason(projectpaths.UtilityMessage(syscall.ENOENT))
-	reasonIsDirectory = failureReason(projectpaths.UtilityMessage(syscall.EISDIR))
-	reasonPermission  = failureReason(projectpaths.UtilityMessage(syscall.EACCES))
+	reasonNotFound    = projectpaths.UtilityMessage(syscall.ENOENT)
+	reasonIsDirectory = projectpaths.UtilityMessage(syscall.EISDIR)
 )
-
-// ordinary classifies an input failure the utility reports on stderr and
-// survives. Authority, budget and platform refusals stay typed stops.
-func ordinary(err error) (failureReason, bool) {
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		switch reject.Code {
-		case policycode.ReadPathNotFound:
-			return reasonNotFound, true
-		case policycode.ReadIsDirectory:
-			return reasonIsDirectory, true
-		}
-		return "", false
-	}
-	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) {
-		return "", false
-	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return reasonNotFound, true
-	case errors.Is(err, fs.ErrPermission):
-		return reasonPermission, true
-	}
-	return "", false
-}
 
 // settle projects the run onto the producer contract.
 func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {

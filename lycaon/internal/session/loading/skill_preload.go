@@ -28,6 +28,11 @@ func (m *Service) SkillPointer(sessionID string) *turnload.SkillRank {
 	return m.Ledger.Pointer(sessionID)
 }
 
+// SkillTurn names the message that opened the turn the skill was given to.
+func (m *Service) SkillTurn(sessionID string) string {
+	return m.Ledger.TurnMessageID(sessionID)
+}
+
 func (m *Service) selectSkillPreload(ctx context.Context, sess *api.Session, profileID, text string, decision *Decision) {
 	if decision.decision.Failure.RequiresFullCatalog() || decision.catalog.Turn.Skills.PreloadAt <= 0 || m.skillBody == nil || m.skills == nil {
 		return
@@ -52,12 +57,18 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 	if m == nil || m.hostFacts == nil {
 		return prompts.Reader{}, fmt.Errorf("turn load: session host facts not configured")
 	}
-	host, err := m.hostFacts(ctx, sess)
-	if err != nil {
-		return prompts.Reader{}, err
-	}
 	if profileID == "" {
 		return prompts.Reader{}, fmt.Errorf("skill preload: profile id required")
+	}
+	var host prompts.HostFacts
+	if decision.workerHost != nil {
+		host = *decision.workerHost
+	} else {
+		var err error
+		host, err = m.hostFacts(ctx, sess, profileID)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
 	}
 	loaded := nameSet(decision.loadable)
 	if m.Ledger != nil && sess != nil {

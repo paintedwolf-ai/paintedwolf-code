@@ -115,7 +115,7 @@ func TestHTTPRequestRejectsImplicitGETBodyAsInvalidArguments(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &public) != nil || public.Reason != want {
 		t.Fatal("native body refusal lost its public reason")
 	}
-	if !strings.Contains(toolrejection.RenderReject(reject, nil).Error(), want) {
+	if !strings.Contains(toolrejection.RenderReject(t.Context(), reject, nil).Error(), want) {
 		t.Fatal("native guidance lost its body constraint")
 	}
 }

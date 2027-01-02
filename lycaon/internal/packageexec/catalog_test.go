@@ -316,8 +316,10 @@ func TestPackageRunIsRecognizedBehindEveryWrapper(t *testing.T) {
 	starts := []string{"env CI=1 %s", "env -C web %s", "timeout -k 5 -- 60 %s", "nice -n 5 %s", "xargs -n 1 %s", "bash -xc '%s'", "bash -eo pipefail -c '%s'"}
 	for name, w := range cat.wrappers {
 		switch w.Mode {
-		case "module_command":
-		case "shell_command", "posix_shell_command":
+		case wrapperModule:
+		case wrapperExpression:
+			starts = append(starts, name+" . "+w.CommandFlags[0]+" %s ';'")
+		case wrapperShell, wrapperPOSIXShell:
 			starts = append(starts, name+" "+w.CommandFlags[0]+" '%s'")
 		default:
 			starts = append(starts, name+" "+strings.Repeat("60 ", w.Operands)+"%s")

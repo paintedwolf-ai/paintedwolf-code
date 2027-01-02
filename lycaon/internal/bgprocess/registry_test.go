@@ -514,7 +514,7 @@ func TestExecutionDeadlinePublishesOneTerminalCompletion(t *testing.T) {
 	handle, err := reg.StartPipeline(context.Background(), bgprocess.PipelineSpec{
 		SessionID: "sess-1", Runner: runner, Mode: bgprocess.JobModeBackground,
 		// The execution deadline covers native launch handoff as well as payload time.
-		OriginTool: "verify", Timeout: time.Second,
+		OriginTool: "command", Timeout: time.Second,
 		Request: hostcmd.Request{Launch: exec.HostLaunch("bgprocess test"),
 			ProjectDir: t.TempDir(),
 			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},

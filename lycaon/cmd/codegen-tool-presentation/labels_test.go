@@ -111,7 +111,7 @@ func TestRenderedTSCarriesActionLabelsAndActivities(t *testing.T) {
 		"update_progress": 0,
 		"read":            1,
 		"command":         3,
-		"edit":            6,
+		"write":           6,
 	} {
 		if got := activities[tool].Weight(); got != wantWeight {
 			t.Fatalf("authored weight for %q = %d, want %d", tool, got, wantWeight)

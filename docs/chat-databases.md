@@ -47,13 +47,23 @@ The tables show what the caller's file tools show: its own worktree or worker br
 | The chat's agent | Reads, and saves when its tool profile allows changes |
 | A worker | The same, in databases of its own; it does not see its parent's saved tables, nor the parent the worker's |
 | Ask mode | Reads project tables and saved tables; saves nothing |
-| Python | Reads; temporary tables last for one connection |
+| Python | Uses the same permissions as its chat or worker. Temporary tables last for one connection |
 
 A [protected folder](projects.md#protected-paths-in-attached-folders) has no database.
 
 A saved file belongs to one view of a folder: the chat or worker attempt, its worktree, its tool profile and its read scope. A different view opens a different database, so changing permissions never exposes rows gathered under wider ones. Each saved table also records the folders it was read from, and is readable only while the caller can still read all of them.
 
+A watch follows the same database, view definition, table keys and columns it reads, so rebuilding a table in the same form or adding an unused column leaves it running.
+
 A writable command can create, change and remove saved rows. SQLite commits a standalone statement as one transaction. If input ends with unsaved changes, the command reports a stop and rolls them back. Earlier commits stand. Each commit stores its receipt in the same transaction, so replay of the same operation cannot repeat the write.
+
+## What a Python program saves
+
+A Python program works on private copies of the chat databases. A commit keeps the change in the copy. An open transaction rolls back when the connection closes. Only a clean exit allows publication.
+
+The host checks the databases the program used and reviews the file changes together. Before saving anything it holds the database writers, seals the new images and records the decision in the main store. A refusal before that decision saves nothing. After it, the host replaces each database and then applies the file changes. A reader can see one replacement before another.
+
+After a stop, the host resumes unfinished work at startup and before the next program in that chat. If a target has changed in the meantime, the host leaves it alone and reports which changes could not be made.
 
 ## Names across folder changes
 

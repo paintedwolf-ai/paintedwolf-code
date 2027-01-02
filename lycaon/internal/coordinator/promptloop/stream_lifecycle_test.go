@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -69,11 +68,7 @@ func TestAssistantStreamSuccessClearsActiveProjectionBeforeCommit(t *testing.T) 
 				cachereplay: func(_, _ string, _ []string) {
 					lifecycle = append(lifecycle, "replay-cache")
 				},
-				project: func(_ context.Context, _ string, _ api.Message) error {
-					lifecycle = append(lifecycle, "project")
-					return nil
-				},
-				finish: func(_ context.Context, _ string) {
+				finish: func(string) {
 					lifecycle = append(lifecycle, "clear")
 				},
 			},
@@ -134,11 +129,7 @@ func TestAssistantStreamFailureClearsActiveProjectionAfterPartialContent(t *test
 				cachelive: func(_, _, _ string, _ []string, _ int) {
 					lifecycle = append(lifecycle, "live-cache")
 				},
-				project: func(_ context.Context, _ string, _ api.Message) error {
-					lifecycle = append(lifecycle, "project")
-					return nil
-				},
-				finish: func(_ context.Context, _ string) {
+				finish: func(string) {
 					lifecycle = append(lifecycle, "clear")
 				},
 			},
@@ -186,11 +177,7 @@ func TestCoordinatorStreamFailureWithdrawsPartialDraftAfterLiveFlush(t *testing.
 				cachelive: func(_, _, _ string, _ []string, _ int) {
 					lifecycle = append(lifecycle, "live-cache")
 				},
-				project: func(_ context.Context, _ string, _ api.Message) error {
-					lifecycle = append(lifecycle, "project")
-					return nil
-				},
-				finish: func(_ context.Context, _ string) {
+				finish: func(string) {
 					lifecycle = append(lifecycle, "clear")
 				},
 			},
@@ -262,13 +249,6 @@ func TestOps8StreamDecisionPrecedesEveryContentDelivery(t *testing.T) {
 								t.Fatalf("[OAR-OPS-6] replay content=%q tokens=%v", content, tokens)
 							}
 						},
-						project: func(_ context.Context, _ string, message api.Message) error {
-							if message.Content != "" {
-								t.Fatal("[OAR-OPS-6] live projection exposed content")
-							}
-							return nil
-						},
-						finish: func(context.Context, string) {},
 					},
 					UpdateMessage: func(_ context.Context, _, _ string, message api.Message) error {
 						updates++
@@ -323,7 +303,7 @@ func TestStreamedRowCarriesLiveDraftStatusOutsideWorkers(t *testing.T) {
 	for _, profile := range profiles {
 		for _, sess := range sessions {
 			for _, hostTurn := range []bool{false, true} {
-				var appended, projected []api.Message
+				var appended []api.Message
 				loop := NewPromptLoopForTest(PromptLoopDeps{
 					Model: ModelDeps{LLM: successStreamLLM{}},
 					Context: ContextDeps{
@@ -336,12 +316,7 @@ func TestStreamedRowCarriesLiveDraftStatusOutsideWorkers(t *testing.T) {
 							appended = append(appended, msgs...)
 							return nil
 						},
-						Streams: &testMessageStreams{
-							project: func(_ context.Context, _ string, msg api.Message) error {
-								projected = append(projected, msg)
-								return nil
-							},
-						},
+						Streams:       &testMessageStreams{},
 						UpdateMessage: func(context.Context, string, string, api.Message) error { return nil },
 					},
 				})
@@ -355,11 +330,10 @@ func TestStreamedRowCarriesLiveDraftStatusOutsideWorkers(t *testing.T) {
 				if !sess.IsWorkerChild() {
 					want = api.DraftStatusLive
 				}
-				rows := slices.Concat(appended, projected)
-				if len(rows) == 0 {
+				if len(appended) == 0 {
 					t.Fatalf("%s/%s: no streamed row", profile.ID, sess.ID)
 				}
-				for _, row := range rows {
+				for _, row := range appended {
 					if row.Role == api.MessageRoleAssistant && row.DraftStatus != want {
 						t.Fatalf("%s/%s/host=%v: streamed row draft_status = %q, want %q", profile.ID, sess.ID, hostTurn, row.DraftStatus, want)
 					}

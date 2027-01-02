@@ -15,18 +15,18 @@ import (
 
 func TestPromptPreviewTypedVariables(t *testing.T) {
 	args := []string{
-		"guidance/tool-procedures", "--var", "profile_has_verify=true",
-		"--var", "profile_has_command=false", "--var", "count=3",
-		"--var", `offered_tools=["verify"]`, "--var", `literal="false"`,
-		"--var", "label=plain text", "--var", `row={"name":"verify"}`,
+		"guidance/tool-procedures", "--var", "profile_has_command=true", "--var", "profile_command_external_exec=true",
+		"--var", "profile_has_terminal_open=false", "--var", "count=3",
+		"--var", `runner_capability_request_tools=["command"]`, "--var", `literal="false"`,
+		"--var", "label=plain text", "--var", `row={"name":"command"}`,
 		"--var", "missing=null",
 	}
 	flags, err := parsePromptsRenderFlags(args)
 	testutil.FailErr(t, "parse preview flags", err)
 	want := map[string]any{
-		"profile_has_verify": true, "profile_has_command": false, "count": float64(3),
-		"offered_tools": []any{"verify"}, "literal": "false", "label": "plain text",
-		"row": map[string]any{"name": "verify"}, "missing": nil,
+		"profile_has_command": true, "profile_command_external_exec": true, "profile_has_terminal_open": false, "count": float64(3),
+		"runner_capability_request_tools": []any{"command"}, "literal": "false", "label": "plain text",
+		"row": map[string]any{"name": "command"}, "missing": nil,
 	}
 	if !reflect.DeepEqual(flags.vars, want) {
 		t.Fatalf("typed vars = %#v, want %#v", flags.vars, want)
@@ -41,10 +41,10 @@ func TestPromptPreviewTypedVariables(t *testing.T) {
 	var result promptsRenderJSON
 	testutil.FailErr(t, "decode typed preview JSON", json.Unmarshal(stdout.Bytes(), &result))
 	if !strings.Contains(result.Output, "VERIFY_UNVERIFIABLE") {
-		t.Fatalf("preview did not select verify-only procedures: %s", result.Output)
+		t.Fatalf("preview did not select the command procedures: %s", result.Output)
 	}
 
-	disabledArgs := append(append([]string(nil), args...), "--var", "profile_has_verify=false", "--json")
+	disabledArgs := append(append([]string(nil), args...), "--var", "profile_command_external_exec=false", "--json")
 	stdout.Reset()
 	stderr.Reset()
 	exitCode, err = executePromptsRender(t.Context(), disabledArgs, &stdout, &stderr)
@@ -54,8 +54,8 @@ func TestPromptPreviewTypedVariables(t *testing.T) {
 	}
 	result = promptsRenderJSON{}
 	testutil.FailErr(t, "decode disabled preview JSON", json.Unmarshal(stdout.Bytes(), &result))
-	if strings.TrimSpace(result.Output) != "" {
-		t.Fatalf("false flags must disable procedures: %s", result.Output)
+	if strings.Contains(result.Output, "VERIFY_UNVERIFIABLE") {
+		t.Fatalf("a false flag must leave its text out: %s", result.Output)
 	}
 }
 

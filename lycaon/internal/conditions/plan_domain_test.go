@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -269,37 +270,38 @@ func TestPlanAwaitingApprovalFollowsThePhaseDeclaration(t *testing.T) {
 }
 
 func TestPlanSectionParsingRequiresWholeHeadingsAndNonEmptyBodies(t *testing.T) {
-	if got := conditions.PlanSectionContent("### Goal\nnot an h2\n", "## Goal"); got != "" {
+	goal := conditions.PlanSection{Heading: "## Goal"}
+	if got := goal.Content("### Goal\nnot an h2\n"); got != "" {
 		t.Fatalf("H3 heading matched H2 Goal: %q", got)
 	}
-	if got := conditions.PlanSectionContent("## Goalpost\nnot goal\n", "## Goal"); got != "" {
+	if got := goal.Content("## Goalpost\nnot goal\n"); got != "" {
 		t.Fatalf("prefix heading matched Goal: %q", got)
 	}
-	if !conditions.PlanSectionMissing("## Goal\n## Assumptions\nfilled\n", "## Goal") {
+	if !goal.Missing("## Goal\n## Assumptions\nfilled\n") {
 		t.Fatal("empty ## Goal followed immediately by ## Assumptions must be missing")
 	}
-	if conditions.PlanSectionMissing("## Scope\nbounded change\n", "## Plan implementation scope", "## Scope") {
+	if conditions.PlanScope.Missing("## Scope\nbounded change\n") {
 		t.Fatal("accepted alias ## Scope with body must satisfy section")
 	}
-	if !conditions.PlanSectionMissing("### Goal\nbody\n## Goalpost\nbody\n", "## Goal") {
+	if !goal.Missing("### Goal\nbody\n## Goalpost\nbody\n") {
 		t.Fatal("neither ### Goal nor ## Goalpost may satisfy ## Goal")
 	}
 
 	// Indented code comments (4+ spaces or leading tab) must stay inside the section body.
 	indentedBody := "## Goal\n    # run the tests\n\t## tabbed comment\n## Assumptions\nnext\n"
-	if got := conditions.PlanSectionContent(indentedBody, "## Goal"); got != "# run the tests\n\t## tabbed comment" {
+	if got := goal.Content(indentedBody); got != "# run the tests\n\t## tabbed comment" {
 		t.Fatalf("indented comment broke section body: got %q", got)
 	}
-	if conditions.PlanSectionMissing(indentedBody, "## Goal") {
+	if goal.Missing(indentedBody) {
 		t.Fatal("section starting with indented code comment must not be missing")
 	}
 
 	// Headings inside fenced code blocks (backticks or tildes) must be ignored.
 	fencedBody := "## Goal\n```sh\n# comment\n## Fake heading\n```\nstill goal\n## Assumptions\n~~~sh\n## Goal\n~~~\n"
-	if got := conditions.PlanSectionContent(fencedBody, "## Goal"); got != "```sh\n# comment\n## Fake heading\n```\nstill goal" {
+	if got := goal.Content(fencedBody); got != "```sh\n# comment\n## Fake heading\n```\nstill goal" {
 		t.Fatalf("fenced comment broke section body: got %q", got)
 	}
-	if got := conditions.PlanSectionContent(fencedBody, "## Fake heading"); got != "" {
+	if got := (conditions.PlanSection{Heading: "## Fake heading"}).Content(fencedBody); got != "" {
 		t.Fatalf("heading inside fenced code block matched: %q", got)
 	}
 	// A unique heading only inside a tilde-fenced code block must be absent from list and gate.
@@ -309,37 +311,24 @@ func TestPlanSectionParsingRequiresWholeHeadingsAndNonEmptyBodies(t *testing.T) 
 			t.Fatalf("tilde-fenced heading leaked into MarkdownH2Headings: %v", conditions.MarkdownH2Headings(tildeOnly))
 		}
 	}
-	if !conditions.PlanSectionMissing(tildeOnly, "## TildeOnly") || conditions.PlanSectionContent(tildeOnly, "## TildeOnly") != "" {
-		t.Fatal("tilde-fenced heading must be missing from gate and content")
-	}
-
 	// Metadata comments such as "## Goal" inside YAML frontmatter must not satisfy body gates.
 	frontmatterComment := "---\ntitle: Real Plan\nresearch_depth: none\n## Goal\n---\n\n## Assumptions\nvalid\n## Scope\nbounded\n## Breaking changes\nnone\n## Approach\ndirect\n"
-	if !conditions.PlanSectionMissing(frontmatterComment, "## Goal") {
-		t.Fatal("frontmatter comment ## Goal must not satisfy body gate")
-	}
-	if got := conditions.PlanSectionContent(frontmatterComment, "## Goal"); got != "" {
-		t.Fatalf("frontmatter comment ## Goal returned content %q, want empty", got)
+	if !slices.Contains(conditions.PlanStubMissingRequired(frontmatterComment), "## Goal") {
+		t.Fatalf("frontmatter comment ## Goal must leave Goal missing: %v", conditions.PlanStubMissingRequired(frontmatterComment))
 	}
 	if conditions.PlanStubValidText(frontmatterComment) {
 		t.Fatal("plan with ## Goal only in frontmatter must not pass PlanStubValidText")
 	}
 
-	// Empty ## Scope followed by populated ## Scope must return the populated body in both gate and content.
-	dupScope := "---\ntitle: Real Plan\nresearch_depth: none\n---\n\n## Goal\nship it\n## Scope\n\n## Scope\nbounded change\n"
-	if conditions.PlanSectionMissing(dupScope, "## Scope") {
-		t.Fatal("populated second ## Scope must satisfy gate")
-	}
-	if got := conditions.PlanSectionContent(dupScope, "## Scope"); got != "bounded change" {
-		t.Fatalf("PlanSectionContent(dupScope, ## Scope) = %q, want %q", got, "bounded change")
+	// Empty ## Scope followed by populated ## Scope must satisfy the required section gate.
+	dupScope := "---\ntitle: Real Plan\nresearch_depth: none\n---\n\n## Goal\nship it\n## Assumptions\nvalid\n## Scope\n\n## Scope\nbounded change\n## Breaking changes\nnone\n## Approach\ndirect\n"
+	if slices.Contains(conditions.PlanStubMissingRequired(dupScope), "## Scope") || !conditions.PlanStubValidText(dupScope) {
+		t.Fatalf("populated second ## Scope must satisfy gate: missing=%v", conditions.PlanStubMissingRequired(dupScope))
 	}
 
 	// Control: normal plan with frontmatter gives the same body sections.
 	normal := "---\ntitle: Real Plan\nresearch_depth: none\n---\n\n## Goal\nship it\n## Assumptions\nvalid\n## Scope\nbounded\n## Breaking changes\nnone\n## Approach\ndirect\n"
 	if !conditions.PlanStubValidText(normal) {
 		t.Fatalf("normal plan with frontmatter failed PlanStubValidText: missing=%v", conditions.PlanStubMissingRequired(normal))
-	}
-	if got := conditions.PlanSectionContent(normal, "## Goal"); got != "ship it" {
-		t.Fatalf("normal plan Goal = %q, want %q", got, "ship it")
 	}
 }

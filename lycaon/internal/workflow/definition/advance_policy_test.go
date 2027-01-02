@@ -129,9 +129,6 @@ func TestEffectiveAdvancePolicy(t *testing.T) {
 			if got := workflowdef.EffectiveAdvancePolicy(m, phase); got != tc.want {
 				t.Fatalf("EffectiveAdvancePolicy = %q want %q", got, tc.want)
 			}
-			if got := workflowdef.PhaseHostPhaseAdvance(m, "x"); got != (tc.want == api.AdvanceWhenGateMetAuto) {
-				t.Fatalf("PhaseHostPhaseAdvance = %v for policy %q", got, tc.want)
-			}
 		})
 	}
 }

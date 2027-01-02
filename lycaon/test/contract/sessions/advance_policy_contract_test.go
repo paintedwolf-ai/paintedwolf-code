@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -17,8 +16,7 @@ import (
 )
 
 // Gate feedback renders under both advance policies, and every tool it names
-// is one the phase's coordinator surface offers under that policy: the host
-// refuses workflow_advance on an auto phase and promotes it on a coordinator one.
+// is one the phase's coordinator surface offers.
 func TestGateFeedbackSatisfySplitByAdvancePolicy(t *testing.T) {
 	t.Parallel()
 	catalog, err := feedback.LoadGateFeedbackCatalog()
@@ -85,22 +83,13 @@ func renderGateFeedback(t *testing.T, catalog *feedback.GateFeedbackCatalog, gat
 }
 
 // offeredCoordinatorTools resolves the turn's surface as the prompt loop does from
-// the run frame's phase binding, and applies the advance policy's effect on workflow_advance.
+// the run frame's phase binding.
 func offeredCoordinatorTools(t *testing.T, runCtx api.CoordinatorRunContext) func(string) bool {
 	t.Helper()
 	profile := surface.ResolveTurnProfile(runCtx, &api.Session{Posture: api.SessionPostureBuild}, nil)
 	plan, err := surface.CompileToolPlan(profile, 1)
 	contractcheck.FailErr(t, "CompileToolPlan "+profile.SurfaceID, err)
-	coordinator := runCtx.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator)
-	if coordinator {
-		plan = plan.Promote(toolcontract.ToolWorkflowAdvance)
-	}
-	return func(name string) bool {
-		if name == toolcontract.ToolWorkflowAdvance && !coordinator {
-			return false
-		}
-		return plan.Addressable(name)
-	}
+	return plan.Addressable
 }
 
 func gateFeedbackToolCatalog(t *testing.T) *toolvocab.Catalog {

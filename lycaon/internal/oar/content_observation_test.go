@@ -2,6 +2,7 @@ package oar
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
@@ -81,12 +82,13 @@ func TestTextActionFactsFollowTheFrozenRequest(t *testing.T) {
 
 func TestRouteToolMatchesTheFrozenRequest(t *testing.T) {
 	retired, forms := retiredWithForms(t)
-	reach := toolreach.Freeze([]string{"command", toolreach.LoaderTool}, toolsurface.Compile([]string{"command", toolreach.LoaderTool}, []string{"task"}))
+	reach := toolreach.Freeze([]string{"command", toolreach.LoaderTool}, toolsurface.Compile([]string{"command", toolreach.LoaderTool}, []string{"skills_read"})).
+		WithPrograms(func(name string) bool { return slices.Contains(forms, name) })
 	for name, want := range map[string]ToolRoute{
-		"command": {Status: toolreach.Callable},
-		"task":    {Status: toolreach.Loadable},
-		retired:   {Status: toolreach.Absent, Retired: true, Forms: forms},
-		"nowhere": {Status: toolreach.Absent},
+		"command":     {Status: toolreach.Callable, Forms: []string{}},
+		"skills_read": {Status: toolreach.Loadable, Forms: []string{}},
+		retired:       {Status: toolreach.Absent, Retired: true, Forms: forms},
+		"nowhere":     {Status: toolreach.Absent, Forms: []string{}},
 	} {
 		if got := RouteTool(reach, name); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s route = %+v, want %+v", name, got, want)

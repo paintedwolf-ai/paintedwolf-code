@@ -86,7 +86,7 @@ func TestStatusRuntimeDerivedNeverPersisted(t *testing.T) {
 			}
 		}
 
-		mgr.Runner.Transcript.Streams.Finish(ctx, sess.ID)
+		mgr.Runner.Transcript.Streams.Finish(sess.ID)
 		settled, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{})
 		failErr(t, "settled page", err)
 		if len(settled.Messages) != count {

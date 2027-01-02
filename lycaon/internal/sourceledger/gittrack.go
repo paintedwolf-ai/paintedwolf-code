@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -52,9 +54,9 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 	var failures []error
 	for _, root := range roots {
 		attribution := gitAttribution{}
-		if window := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
+		if window, _ := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
 			attribution = gitAttribution{actor: Contributor{SessionID: window.sessionID, Turn: window.turn,
-				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id}
+				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id, started: window.started}
 		}
 		transitionID, err := s.observeRootGitState(ctx, projectID, root, attribution)
 		if err != nil {
@@ -70,6 +72,21 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 	}
 	failures = append(failures, sourcefeed.EmitGitSignal(ctx, projectID, rootRefsOf(roots)))
 	return terminal, errors.Join(failures...)
+}
+
+// positions reads where each root's checkout is now, by root ID. It leaves out a
+// root whose position cannot be read and records nothing.
+func (s *Git) positions(ctx context.Context, roots []RootSpec) map[string]gitstate.State {
+	out := make(map[string]gitstate.State, len(roots))
+	if s.gitReader == nil {
+		return out
+	}
+	for _, root := range roots {
+		if state := s.gitReader.HeadState(ctx, root.Path); state.Repo != gitstate.RepoUnreadable {
+			out[root.ID] = state
+		}
+	}
+	return out
 }
 
 func (s *Git) observeRootGitState(ctx context.Context, projectID string, root RootSpec, attribution gitAttribution) (string, error) {
@@ -90,18 +107,35 @@ func (s *Git) observeRootGitState(ctx context.Context, projectID string, root Ro
 		HeadCommit: prevRow.HeadCommit,
 		HeadRef:    prevRow.HeadRef,
 	}
+	observed := now.Format(time.RFC3339Nano)
+	if next.Repo == gitstate.RepoUnreadable {
+		if prev.Repo == gitstate.RepoAbsent {
+			// A repository being created appears once it can be read.
+			return "", nil
+		}
+		// The next position that can be read is compared with the one last seen.
+		next.HeadCommit, next.HeadRef, observed = prev.HeadCommit, prev.HeadRef, prevRow.ObservedTs
+	}
 	if prev.Equal(next) {
 		return "", nil
 	}
+	if next.Repo == gitstate.RepoUnreadable {
+		slog.WarnContext(ctx, "the Git position of a folder cannot be read", "project_id", projectID, "root_id", root.ID, "reason", next.Reason)
+	}
 	// The reflog read is external work and stays outside any transaction.
 	var reflog []gitstate.RefLogEntry
-	if prev.Repo == gitstate.RepoPresent && next.Repo == gitstate.RepoPresent {
+	if prev.Repo != gitstate.RepoAbsent && next.Repo == gitstate.RepoPresent {
 		if entries, logErr := s.gitReader.RefLogHead(ctx, root.Path, gitstate.MaxTransitionsPerObservation*4); logErr == nil {
 			reflog = entries
 		}
+		attribution = attribution.within(reflog)
 	}
-	transitions := gitstate.Classify(prev, next, reflog)
-	return s.commitGitTransitions(ctx, projectID, root.ID, prevRow, next, transitions, now, attribution)
+	since, err := time.Parse(time.RFC3339Nano, prevRow.ObservedTs)
+	if err != nil {
+		return "", fmt.Errorf("read the time of a Git position: %w", err)
+	}
+	transitions := gitstate.Classify(prev, next, since, reflog)
+	return s.commitGitTransitions(ctx, projectID, root.ID, prevRow, next, transitions, observed, attribution)
 }
 
 // A concurrent head update makes this pass a no-op.
@@ -111,7 +145,7 @@ func (s *Git) commitGitTransitions(
 	prevRow db.GetSourceGitHeadRow,
 	next gitstate.State,
 	transitions []gitstate.Transition,
-	now time.Time,
+	observed string,
 	attribution gitAttribution,
 ) (string, error) {
 	s.recordMu.Lock()
@@ -144,7 +178,7 @@ func (s *Git) commitGitTransitions(
 			FromCommit: transition.FromCommit, ToCommit: transition.ToCommit,
 			FromRef: transition.FromRef, ToRef: transition.ToRef,
 			Detail: transition.Detail, Ordinal: ordinal,
-			ObservedTs: now.Format(time.RFC3339Nano),
+			ObservedTs: observed,
 			SessionID:  attribution.actor.SessionID, Turn: int64(attribution.actor.Turn),
 			ToolCallID: attribution.actor.ToolCallID, ToolName: attribution.actor.ToolName,
 			CommandWindowID: db.NullString(attribution.commandWindowID),
@@ -155,7 +189,7 @@ func (s *Git) commitGitTransitions(
 	if err := q.UpsertSourceGitHead(ctx, db.UpsertSourceGitHeadParams{
 		ProjectID: projectID, BranchID: prevRow.BranchID, RootID: rootID, RepoState: string(next.Repo),
 		HeadCommit: next.HeadCommit, HeadRef: next.HeadRef,
-		ObservedTs: now.Format(time.RFC3339Nano),
+		ObservedTs: observed,
 	}); err != nil {
 		return "", err
 	}
@@ -262,10 +296,11 @@ type Git struct {
 	sqlDB           db.Handle
 	commands        gitCommandsPort
 	inventory       gitInventoryPort
+	withheld        func(ctx context.Context, projectID, rootID, rel string) (bool, error)
 }
 
 type gitCommandsPort interface {
-	attributionWindow(projectID string, roots []RootSpec) *openCommandWindow
+	attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool)
 }
 
 type gitInventoryPort interface {

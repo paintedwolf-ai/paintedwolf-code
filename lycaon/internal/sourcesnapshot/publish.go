@@ -2,6 +2,9 @@ package sourcesnapshot
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,8 +44,12 @@ func (s *Store) publish(ctx context.Context, req Request, roots []publishedRoot,
 		return out.Boundaries[i].Path < out.Boundaries[j].Path
 	})
 	out.MerkleSHA256 = snapshotHash(out.Roots, contentIDs)
-	out.ID = out.MerkleSHA256
+	out.ID = observationHash(out.MerkleSHA256, out.Boundaries)
 
+	now := time.Now().UTC()
+	if known, err := s.publishedAlready(ctx, req, out, now); err != nil || known {
+		return out, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Snapshot{}, err
@@ -75,10 +82,7 @@ func (s *Store) publish(ctx context.Context, req Request, roots []publishedRoot,
 		}
 	}
 	if !req.Unwatched {
-		now := time.Now().UTC()
 		publishedTS := timelayout.Format(now)
-		// Renew once half of Retention has elapsed so watched heads keep at least
-		// Retention/2 of liveness after publication without per-read writes.
 		if err := q.InsertSourceSnapshotHead(ctx, db.InsertSourceSnapshotHeadParams{
 			RootsKey:    out.RootsKey,
 			SnapshotID:  out.ID,
@@ -90,10 +94,37 @@ func (s *Store) publish(ctx context.Context, req Request, roots []publishedRoot,
 			RootsKey:      out.RootsKey,
 			SnapshotID:    out.ID,
 			PublishedTs:   publishedTS,
-			RefreshBefore: timelayout.Format(now.Add(-Retention / 2)),
+			RefreshBefore: headRefreshBefore(now),
 		}); err != nil {
 			return Snapshot{}, err
 		}
 	}
 	return out, tx.Commit()
+}
+
+// headRefreshBefore renews a head once half of Retention has elapsed, so watched
+// heads keep at least Retention/2 of liveness after publication without per-read
+// writes.
+func headRefreshBefore(now time.Time) string { return timelayout.Format(now.Add(-Retention / 2)) }
+
+// publishedAlready reports whether the store records this publication in full, so
+// that a capture of an unchanged tree writes nothing.
+func (s *Store) publishedAlready(ctx context.Context, req Request, next Snapshot, now time.Time) (bool, error) {
+	if !req.Unwatched {
+		head, err := s.queries.GetSourceSnapshotHead(ctx, next.RootsKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil || head.SnapshotID != next.ID || head.PublishedTs < headRefreshBefore(now) {
+			return false, err
+		}
+	}
+	held, _, err := s.load(ctx, next.ID)
+	if errors.Is(err, ErrSnapshotNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return (held.Quality == CaptureExact || held.Quality == next.Quality) && slices.Equal(held.Boundaries, next.Boundaries), nil
 }

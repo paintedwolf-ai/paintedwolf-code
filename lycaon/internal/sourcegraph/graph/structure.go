@@ -59,7 +59,7 @@ func (d *document) link(i int, to *document, target int, name string) {
 		d.gap(i, "refs", "unresolved_reference")
 		d.gap(i, "edges", "unresolved_reference")
 	}
-	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.enclosing[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), resolution)
+	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), resolution)
 }
 
 func linkStages(d *document) {
@@ -315,22 +315,29 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 	return prefix
 }
 
+// messageImports lists the files that a Protocol Buffers file imports.
+func (d *document) messageImports() {
+	for i, n := range d.unit.nodes {
+		if n.Kind == "import" {
+			d.links.bound = append(d.links.bound, boundImport{node: i, module: d.unit.name(d.unit.field(i, "path"))})
+		}
+	}
+}
+
 func (idx *structuralIndex) linkMessageTypes(d *document) {
 	visible := map[*document]bool{d: true}
-	for i, n := range d.unit.nodes {
-		if n.Kind != "import" {
-			continue
-		}
-		file := d.unit.name(d.unit.field(i, "path"))
+	d.messageImports()
+	for _, imp := range d.links.bound {
+		i, file, n := imp.node, imp.module, d.unit.nodes[imp.node]
 		target := idx.byPath[file]
 		if target == nil {
-			d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, nil, nil, "unresolved")
+			d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, "", nil, nil, nil, "unresolved")
 			d.gap(i, "imports", "missing_import")
 			d.gap(i, "refs", "missing_import")
 			d.gap(i, "edges", "missing_import")
 			continue
 		}
-		d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, nil, target.unit.file.Path, "resolved")
+		d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, "", nil, target.unit.file.Path, nil, "resolved")
 		visible[target] = true
 	}
 	for i, n := range d.unit.nodes {

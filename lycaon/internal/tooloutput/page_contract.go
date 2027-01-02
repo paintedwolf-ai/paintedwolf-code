@@ -3,8 +3,6 @@ package tooloutput
 import (
 	"encoding/json"
 	"maps"
-
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // PageContract declares a contiguous, offset-addressed host result collection.
@@ -31,32 +29,35 @@ func fitPageJSON(original map[string]any, prefix, suffix string, maxBytes int) (
 	if !ok || !offsetOK || err != nil || start < 0 || revision == "" {
 		return "", false, true
 	}
+	// Rows are budgeted from their own top level, one below the page.
+	widest, longest := 2, 0
+	for _, row := range page {
+		if item, ok := row.(map[string]any); ok {
+			window, text := budgetExtent(item, 0)
+			widest, longest = max(widest, window), max(longest, text)
+		}
+	}
 	// A singleton keeps its identity even when its descriptive body needs a spill.
 	for count := len(page); count >= 1; count-- {
-		for _, textBytes := range []int{1024, 256, 64, 0} {
+		out, fitted := fillRoom(maxBytes-len(prefix)-len(suffix), []int{2}, widest, longest, func(window, textBytes int) map[string]any {
 			projected := maps.Clone(original)
 			rows := make([]any, count)
 			for i := range rows {
 				if item, ok := page[i].(map[string]any); ok {
-					rows[i] = budgetObject(item, 2, textBytes, 0)
+					rows[i] = budgetObject(item, window, textBytes, 0)
 				} else {
 					rows[i] = page[i]
 				}
 			}
 			projected[key] = rows
-			projected["wire_compacted"] = true
 			if count < len(page) {
 				projected["next_offset"] = start + int64(count)
 				projected["truncated"] = true
 			}
-			raw, err := literaljson.Marshal(projected)
-			if err != nil {
-				return "", false, true
-			}
-			out := prefix + string(raw) + suffix
-			if len(out) <= maxBytes {
-				return out, true, true
-			}
+			return projected
+		})
+		if fitted {
+			return prefix + out + suffix, true, true
 		}
 	}
 	return "", false, true

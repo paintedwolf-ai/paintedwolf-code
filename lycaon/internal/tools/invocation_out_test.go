@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -25,40 +26,43 @@ const (
 	wholeProgramFact
 	// outerEnvelope describes the child's own call and never crosses.
 	outerEnvelope
+	// shownByResult crosses no merge and stays when a program leaves its call:
+	// whoever returns the result that shows it takes it.
+	shownByResult
 )
 
 // Every exported field of ToolInvocationOut has exactly one merge rule.
 var invocationOutRules = map[string]mergeRule{
-	"SourceContext":         committedEffect,
-	"ChangedFiles":          committedEffect,
-	"FileEdits":             committedEffect,
-	"FileEditsOmitted":      committedEffect,
-	"SourceReads":           committedEffect,
-	"SourceDeliveries":      committedEffect,
-	"RecordDeliveries":      committedEffect,
-	"Listener":              committedEffect,
-	"ExternalAccess":        committedEffect,
-	"Facts":                 advisoryFact,
-	"DisplaySubject":        outerEnvelope,
-	"OwnerInvoked":          outerEnvelope,
-	"OwnerRef":              outerEnvelope,
-	"Dispatch":              outerEnvelope,
-	"WorkerReport":          outerEnvelope,
-	"Instruction":           outerEnvelope,
-	"Completion":            outerEnvelope,
-	"OverlayPromotion":      outerEnvelope,
-	"Visual":                outerEnvelope,
-	"Skill":                 outerEnvelope,
-	"Process":               outerEnvelope,
-	"Verdict":               outerEnvelope,
-	"CommandProgram":        outerEnvelope,
-	"PythonReceiptID":       outerEnvelope,
-	"ProgramRefusal":        outerEnvelope,
-	"CommandStarted":        wholeProgramFact,
-	"CommandDeliveryReject": wholeProgramFact,
-	"SourceRun":             outerEnvelope,
-	"RetrievedFrom":         outerEnvelope,
-	"CardFacts":             outerEnvelope,
+	"SourceContext":    committedEffect,
+	"ChangedFiles":     committedEffect,
+	"FileEdits":        committedEffect,
+	"OmittedEdits":     committedEffect,
+	"SourceReads":      committedEffect,
+	"SourceDeliveries": committedEffect,
+	"RecordDeliveries": committedEffect,
+	"ShownEnds":        shownByResult,
+	"Listener":         committedEffect,
+	"ExternalAccess":   committedEffect,
+	"TurnEffect":       committedEffect,
+	"Facts":            advisoryFact,
+	"DisplaySubject":   outerEnvelope,
+	"OwnerInvoked":     outerEnvelope,
+	"OwnerRef":         outerEnvelope,
+	"WorkerReport":     committedEffect,
+	"Completion":       outerEnvelope,
+	"OverlayPromotion": outerEnvelope,
+	"Visual":           outerEnvelope,
+	"Skill":            outerEnvelope,
+	"Process":          outerEnvelope,
+	"Verdict":          outerEnvelope,
+	"CommandProgram":   outerEnvelope,
+	"PythonReceiptID":  outerEnvelope,
+	"ProgramRefusal":   outerEnvelope,
+	"Command":          wholeProgramFact,
+	"ShownFires":       wholeProgramFact,
+	"SourceRun":        outerEnvelope,
+	"Retrieval":        outerEnvelope,
+	"CardFacts":        outerEnvelope,
 }
 
 func sourceTarget(path string) api.NavigationTarget {
@@ -91,16 +95,35 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 			t.Fatalf("field %s has kind %s; teach filledOut to set it", info.Name, field.Kind())
 		}
 	}
+	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
+	out.Command = tools.CommandOutcome{Started: true}
+	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
+	out.ShownEnds = []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}}
 	out.RecordDeliveries = tools.RecordDeliveries{
 		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
 		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
+		Ends:       []tools.EmittedEnd{{End: api.ShownEnd{Kind: "scan", SourceID: "scan-1"}, Sink: tools.RecordSinkStdout}},
+	}
+	if missing := emptyFields(out.RecordDeliveries); len(missing) != 0 {
+		t.Fatalf("teach filledOut to set RecordDeliveries %v", missing)
 	}
 	out.Facts.Confine.Applied = true
 	return out
+}
+
+// emptyFields names the fields of a struct that hold nothing.
+func emptyFields(of any) (names []string) {
+	value := reflect.ValueOf(of)
+	for i := range value.NumField() {
+		if value.Field(i).IsZero() {
+			names = append(names, value.Type().Field(i).Name)
+		}
+	}
+	return names
 }
 
 func TestToolInvocationOutFieldsEachHaveOneMergeRule(t *testing.T) {
@@ -134,11 +157,11 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 				switch rule {
 				case committedEffect:
 					if !merged {
-						t.Errorf("committed effect %s did not cross", name)
+						t.Errorf("effect %s did not cross", name)
 					}
-				case outerEnvelope:
+				case outerEnvelope, shownByResult:
 					if merged {
-						t.Errorf("envelope field %s crossed", name)
+						t.Errorf("own field %s crossed", name)
 					}
 				case wholeProgramFact:
 					if merged != (scope == tools.MergeProgram) {
@@ -146,6 +169,9 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 					}
 				case advisoryFact:
 				}
+			}
+			if lost := emptyFields(parent.RecordDeliveries); len(lost) != 0 {
+				t.Errorf("record deliveries %v did not cross", lost)
 			}
 			facts := parent.Facts
 			wantFeedback := scope != tools.MergeStageFailed
@@ -169,12 +195,16 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 		},
 		FolderVars: []string{"repo"},
 	}
-	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside)
+	lost := &guidance.LostVersion{Path: "a.go", VersionPath: "@output/versions/v1/app/a.go"}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside).WithLostVersion(lost)
 	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
 		var parent tools.ToolInvocationOut
 		parent.MergeChild(t.Context(), child, scope)
 		if parent.Facts.PythonOutsidePaths.Empty() || parent.Facts.PythonOutsidePaths.Summary.Attempts != 2 {
 			t.Fatalf("scope %v lost PythonOutsidePaths: %+v", scope, parent.Facts.PythonOutsidePaths)
+		}
+		if !reflect.DeepEqual(parent.Facts.LostVersion, lost) {
+			t.Fatalf("scope %v: lost version = %+v, want %+v", scope, parent.Facts.LostVersion, lost)
 		}
 	}
 	var parent tools.ToolInvocationOut

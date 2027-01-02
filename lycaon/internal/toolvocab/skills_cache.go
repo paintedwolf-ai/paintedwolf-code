@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/flosch/pongo2/v6"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/scopedstore"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 type compiledSkillTemplate struct {
@@ -21,7 +21,7 @@ type compiledSkillTemplate struct {
 
 type skillTextAnalysis struct {
 	toolsIn             []string
-	hyphenForms         []string
+	mutatingCommands    []string
 	hasEmptyHandle      bool
 	handleTokens        []string
 	blockCalls          [][]Call
@@ -110,11 +110,7 @@ func analyzeSkillText(c *Catalog, checkText string) skillTextAnalysis {
 	analysis := skillTextAnalysis{
 		toolsIn:             ToolsIn(c, checkText),
 		hasUnloadedCmdSpans: len(UnloadedCommandSpans(c, checkText)) > 0,
-	}
-	for _, name := range toolcontract.HyphenatedCommandFormsIn(checkText) {
-		if !c.registered[name] && !c.operations[name] {
-			analysis.hyphenForms = append(analysis.hyphenForms, name)
-		}
+		mutatingCommands:    commandmode.MutatingMixedModeInvocationsIn(checkText),
 	}
 	if strings.IndexByte(checkText, '#') >= 0 {
 		analysis.hasEmptyHandle = emptyHandle.MatchString(checkText)

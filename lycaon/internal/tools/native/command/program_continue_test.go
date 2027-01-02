@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,16 +16,17 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -98,9 +100,6 @@ func TestProgramContinuationPreservesSequenceAndOutput(t *testing.T) {
 			}
 			if _, err := f.Background.Snapshot(t.Context(), "another-session", running.Handle, 4096); err == nil {
 				t.Fatal("another session inspected the handle")
-			}
-			if !worksInMovedFolder(t, f, "r1", running.Handle) {
-				t.Fatal("the continued program is not in its folder")
 			}
 			cancel()
 			select {
@@ -374,34 +373,185 @@ func awaitProgramResult(t *testing.T, done <-chan callResult) callResult {
 	}
 }
 
-// worksInMovedFolder reports whether a command is found in a project folder after
-// the folder has moved.
-func worksInMovedFolder(t *testing.T, f *programtest.Fixture, rootID, handle string) bool {
-	t.Helper()
-	sessions := map[string]struct{}{f.Session: {}}
-	commands := f.Background.ProjectProcessesUnderRoot(t.Context(), "", sessions, bgprocess.Folder{RootID: rootID, Dir: t.TempDir()})
-	return slices.ContainsFunc(commands, func(command bgprocess.ProjectProcess) bool { return command.Handle == handle })
+// listenerLease is the sandbox of a program whose listeners the test sets.
+type listenerLease struct {
+	refusedLease
+	// complete says that every listener is reported.
+	complete bool
+	changed  func()
+	open     atomic.Pointer[[]uint16]
 }
 
-func TestABackgroundJobBelongsToTheFolderItStartsIn(t *testing.T) {
-	docs := t.TempDir()
-	for source, want := range map[string]string{"sleep 60 &": "r1", "cd " + docs + "; sleep 60 &": "docs"} {
-		t.Run(want, func(t *testing.T) {
-			f := programtest.New(t, programtest.Options{})
-			f.Configure = func(tc *tools.ToolContext) {
-				tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "docs", Label: "docs", Path: docs})
-			}
-			raw, err := f.Call(t, t.Context(), source)
-			testutil.FailErr(t, "start job", err)
-			started := f.Background.ProjectProcessesUnderRoot(t.Context(), "", map[string]struct{}{f.Session: {}}, bgprocess.Folder{})
-			if len(started) != 1 {
-				t.Fatalf("running commands = %+v after %s", started, raw)
-			}
-			for _, folder := range []string{"r1", "docs"} {
-				if got := worksInMovedFolder(t, f, folder, started[0].Handle); got != (folder == want) {
-					t.Errorf("job in folder %s: %v", folder, got)
+func (l *listenerLease) OnListening(changed func()) bool {
+	l.changed = changed
+	return l.complete
+}
+
+func (l *listenerLease) Listening(context.Context) ([]uint16, error) {
+	if open := l.open.Load(); open != nil {
+		return *open, nil
+	}
+	return nil, nil
+}
+
+// A program that listens on every port approved for it is handed over at once.
+// Until then the inline wait holds it, and a call that asked for the end gets the end.
+func TestAProgramIsHandedOverOnceItListensOnEveryApprovedPort(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		listens []uint16
+		// closes are the ports it listened on and closed again.
+		closes []uint16
+		// anyPort is a grant that names no port.
+		anyPort       bool
+		limit         bool
+		untilComplete bool
+		lost          bool
+	}{
+		{name: "every port", listens: []uint16{9000, 8000}},
+		{name: "one of two at the limit", listens: []uint16{9000}, limit: true},
+		{name: "none at the limit", limit: true},
+		{name: "every port and no report", listens: []uint16{8000, 9000}, lost: true},
+		{name: "one of them closed again", listens: []uint16{9000}, closes: []uint16{8000}, limit: true},
+		{name: "a free port of a grant for any", listens: []uint16{9000}, anyPort: true, limit: true},
+		{name: "every port of a call that waits for the end", listens: []uint16{8000, 9000}, untilComplete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramFixture(t)
+			clock := programtest.NewManualClock()
+			f.Runtime.Clock = clock
+			reported, release := make(chan struct{}), make(chan struct{})
+			f.Runtime.Evaluate = func(ctx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+				if !tc.lost {
+					fmt.Fprint(ports.Streams.Output, "serving\n")
 				}
+				lease := &listenerLease{complete: !tc.lost}
+				report := confine.Report{ListenGranted: true, ListenPorts: []uint16{8000, 9000}}
+				if tc.anyPort {
+					report.ListenPorts = nil
+				}
+				settle := programstages.Attach(ctx, bgprocess.ProgramStage{
+					Boundary: confine.Boundary{Applied: true}, Lease: lease,
+					Report: report,
+				})
+				for _, port := range tc.closes {
+					lease.open.Store(&[]uint16{port})
+					lease.changed()
+				}
+				lease.open.Store(&tc.listens)
+				switch {
+				case tc.lost:
+					fmt.Fprint(ports.Streams.Output, "serving\n")
+				case lease.changed != nil:
+					lease.changed()
+				}
+				close(reported)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				settle(bgprocess.StageEnd{})
+				fmt.Fprint(ports.Streams.Output, "stopped\n")
+				return commandprogram.ProgramOutcome{}, nil
 			}
+			done := make(chan callResult, 1)
+			go func() {
+				defer close(done)
+				content, err := f.CallArgs(t, t.Context(), map[string]any{"command": "server", "until_complete": tc.untilComplete})
+				done <- callResult{content, err}
+			}()
+			awaitProgramSignal(t, "listener reports", reported, done)
+			if tc.limit {
+				clock.Advance(toolcontract.ProgramInlineWait)
+			}
+			if tc.untilComplete {
+				close(release)
+			}
+			got := awaitProgramResult(t, done)
+			testutil.FailErr(t, "return from the server", got.err)
+			if tc.untilComplete {
+				if outcome := decodeOutcome(t, got.content); outcome.State != "completed" || outcome.Stdout != "serving\nstopped\n" {
+					t.Fatalf("result = %s, want the program's end", got.content)
+				}
+				return
+			}
+			var running command.RunningProgramResult
+			testutil.FailErr(t, "decode running server", json.Unmarshal([]byte(got.content), &running))
+			want := slices.Sorted(slices.Values(tc.listens))
+			if tc.anyPort {
+				want = nil
+			}
+			if running.State != "running" || !slices.Equal(running.ListeningPorts, want) {
+				t.Fatalf("result = %s, want a running program on ports %v", got.content, want)
+			}
+			if len(running.Chunks) != 1 || running.Chunks[0].Text != "serving\n" || running.UnreadBytes != 0 {
+				t.Fatalf("output so far = %+v", running)
+			}
+			close(release)
+			_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+			testutil.FailErr(t, "join the server", err)
+			rest, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, running.OutputCursor)
+			testutil.FailErr(t, "read on from the cursor", err)
+			if len(rest.Output.Chunks) != 1 || rest.Output.Chunks[0].Text != "stopped\n" {
+				t.Fatalf("output after the cursor = %+v", rest.Output.Chunks)
+			}
+		})
+	}
+}
+
+// However much a program printed, the shown output and a read from its cursor
+// give every byte once.
+func TestHandedOverOutputContinuesAtItsCursor(t *testing.T) {
+	for _, tc := range []struct{ name, output string }{
+		{"none", ""},
+		{"lines past the window", strings.Repeat("a line of start-up output\n", 8000)},
+		{"one line past the window", strings.Repeat("\u00e9", 100_000)},
+		{"bytes that are no text past the window", strings.Repeat("\u00e9\x80\xff", 30_000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramFixture(t)
+			clock := programtest.NewManualClock()
+			f.Runtime.Clock = clock
+			printed, release := make(chan struct{}), make(chan struct{})
+			f.Runtime.Evaluate = func(ctx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+				_, err := io.WriteString(ports.Streams.Output, tc.output)
+				close(printed)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return commandprogram.ProgramOutcome{}, err
+			}
+			done := make(chan callResult, 1)
+			go func() {
+				defer close(done)
+				content, err := f.call(t, t.Context(), "server")
+				done <- callResult{content, err}
+			}()
+			awaitProgramSignal(t, "start-up output", printed, done)
+			clock.Advance(toolcontract.ProgramInlineWait)
+			got := awaitProgramResult(t, done)
+			testutil.FailErr(t, "hand over the program", got.err)
+			var running command.RunningProgramResult
+			testutil.FailErr(t, "decode running program", json.Unmarshal([]byte(got.content), &running))
+			close(release)
+			rest, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, running.OutputCursor)
+			testutil.FailErr(t, "read on from the cursor", err)
+			var shown, later strings.Builder
+			for _, chunk := range running.Chunks {
+				shown.WriteString(chunk.Text)
+			}
+			for _, chunk := range rest.Output.Chunks {
+				later.WriteString(chunk.Text)
+			}
+			// JSON carries a byte that is no text as the replacement character.
+			carried := func(text string) string { return string([]rune(text)) }
+			before, after := tc.output[:running.OutputCursor], tc.output[running.OutputCursor:]
+			if len(before) > command.CommandOutputBudget(0) || carried(shown.String()) != carried(before) || carried(later.String()) != carried(after) || running.UnreadBytes != int64(len(after)) {
+				t.Fatalf("shown %d bytes, %d after the cursor, %d said to be unread, of %d cut at %d", shown.Len(), later.Len(), running.UnreadBytes, len(tc.output), running.OutputCursor)
+			}
+			_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+			testutil.FailErr(t, "join the program", err)
 		})
 	}
 }

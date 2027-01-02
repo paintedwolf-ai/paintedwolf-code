@@ -63,8 +63,16 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
+	ctx, err = m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return false, false, nil
+	}
 	reader := compactionReader{transcript: m.transcriptStore, compaction: m.compactionStore}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return false, false, nil
+	}
+	m.viewRepair(sc.WithConfig(cfg)).run(ctx, sess)
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := reader.loadPage(ctx, sess, cfg, false)
 	if err != nil {
 		return false, false, nil
@@ -76,22 +84,23 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
-	info := m.sessionInfo(ctx, sess, originals)
+	info, err := m.sessionInfo(ctx, sess, originals)
+	if err != nil {
+		return false, false, nil
+	}
 	if priorOK {
 		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
 	}
 	sc = sc.WithConfig(cfg)
-	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5)))))
+	base := api.FilterSummaryHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
 	report := compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(ctxMsgs)}
 
 	// Baseline publication does not wait for optional provider work.
 	baseline := sc.Baseline()
-	working, chunks := baseline.CompactOversizedChunksOnly(ctx, info, ctxMsgs)
-	report.ChunksCompacted = chunks
-	changed := chunks > 0
+	working, changed := ctxMsgs, false
 
-	// Full summaries run only above the session watermark.
+	// Below the session watermark the rows a request already carried stay as sent.
 	cfg = sc.Config()
 	bounds := canonicalTailBounds(cfg)
 	budgetEst := m.BudgetTokens(ctx, sess, compaction.EstimateMessagesTokens(working))
@@ -122,7 +131,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 			report.Continuation = sessionReport.Continuation
 			report.SynthesisSources = sessionReport.SynthesisSources
 			report.SessionCompacted = sessionReport.SessionCompacted
-			report.ChunksCompacted += sessionReport.ChunksCompacted
+			report.ChunksCompacted = sessionReport.ChunksCompacted
 			changed = true
 		}
 	}
@@ -146,7 +155,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 		attempts.settlePage(ctx, sc, info, attempt, needed, report, compactErr, coveredThroughOrd)
 	}
 	return hasMore, changed, func() {
-		if m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, snapshot, attempt) {
+		if m.reductionSynthesis().scheduleProjection(ctx, sc, info, originals, working, report, snapshot, attempt) {
 			return
 		}
 		if info.PriorContinuation != nil {
@@ -174,9 +183,16 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 			return
 		}
 	}
-	info := m.sessionInfo(ctx, sess, view.Messages)
+	info, err := m.sessionInfo(ctx, sess, view.Messages)
+	if err != nil {
+		return
+	}
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return
+	}
 	info.PriorContinuation = snapshot.Continuation
-	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), info, nil, snapshot)
+	m.continuationEnricher().schedule(ctx, sc.WithConfig(cfg), info, nil, snapshot)
 }
 
 func effectivePriorContinuation(view *store.CompactionView, pending *store.PendingCompactionEnrichment) *messageview.Continuation {
@@ -268,15 +284,9 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 			view.Continuation = prior.Continuation
 			if pending != nil {
 				if candidate, replaced := replaceCarriedCompactionSummary(view.Messages, prior.Messages, pending.Messages); replaced {
-					fits, fitErr := compaction.ProjectionDoesNotGrow(m.sessionInfo(ctx, sess, originals), view.Messages, candidate)
-					if fitErr != nil {
-						return fitErr
-					}
-					if fits {
-						view.Messages = candidate
-						view.Continuation = pending.Continuation
-						view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(candidate))
-					}
+					view.Messages = candidate
+					view.Continuation = pending.Continuation
+					view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(candidate))
 				}
 			}
 		}
@@ -285,6 +295,7 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 	if err := m.compactionStore.PutCompactionView(ctx, sess.ID, view); err != nil {
 		return err
 	}
+	m.enrichment.prefixReplaced(sess.ID)
 	slog.DebugContext(ctx, "compaction generation applied", "session_id", sess.ID, "generation", generation,
 		"chunks_compacted", report.ChunksCompacted, "session_compacted", report.SessionCompacted,
 		"tokens_before", report.TokensBefore, "tokens_after", report.TokensAfter)
@@ -300,33 +311,43 @@ func (m *Service) ScheduleChunks(ctx context.Context, sess *api.Session) error {
 	return nil
 }
 
-// Wait blocks until in-flight baseline compaction passes finish. Callers that
-// require asynchronous continuation synthesis to settle use Runner.WaitContext.
-func (m *Service) Wait() {
-	if m != nil && m.Runner != nil {
-		m.Runner.Wait()
+func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) (compaction.SessionInfo, error) {
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
 	}
-}
-
-func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) compaction.SessionInfo {
-	projectDir, _ := m.Workspace.ActivePath(ctx, sess)
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	roots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	limits, err := m.Limits.Effective(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
 	info := compaction.SessionInfo{
 		ID:                   sess.ID,
 		AgentType:            sess.AgentType,
 		ParentSessionID:      sess.ParentSessionID,
 		ProjectID:            sess.ProjectID,
 		ProjectDir:           projectDir,
-		SettingsRoots:        m.Workspace.SettingsRoots(ctx, sess),
+		SettingsRoots:        roots,
 		HostDataDir:          project.HostDataDir(m.dataDir, sess.ProjectID),
-		MaxToolSpillBytes:    m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+		MaxToolSpillBytes:    limits.MaxToolSpillBytes,
 		Posture:              sess.Posture,
 		CompactionGeneration: sess.CompactionGeneration,
-		RecallAvailable:      m.recallAvailable(ctx, sess),
 		ChunkProjections:     m.compactionStore,
 		Attempts:             m.compactionStore,
 		Model:                sess.Model,
 		ProviderID:           sess.ProviderID,
-		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
+		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(cfg), m.cutoffs.heldWorkingSet(sess.ID)),
 	}
 	info.ReadSource = func(ctx context.Context, messageID string) (api.Message, bool, error) {
 		row, err := m.transcriptStore.GetMessage(ctx, sess.ID, messageID)
@@ -336,28 +357,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		return row, err == nil, err
 	}
 	info.ReadSourcesAfter = func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
-		if limit <= 0 {
-			limit = UncompactedLimit
-		}
-		page, err := m.transcriptStore.ReadMessageWindow(ctx, sess.ID, messageview.MessageWindow{
-			After:    true,
-			AfterOrd: afterOrd,
-			Limit:    limit + 1,
-		})
-		if err != nil {
-			return nil, 0, err
-		}
-		var out []api.Message
-		for _, msg := range page {
-			if msg.Ord > throughOrd {
-				break
-			}
-			if len(out) >= limit {
-				return out, msg.Ord, nil
-			}
-			out = append(out, msg)
-		}
-		return out, 0, nil
+		return readCoveredRows(ctx, m.transcriptStore, sess.ID, afterOrd, throughOrd, limit)
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
@@ -374,7 +374,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		info.CurrentRequest = &request
 		info.LatestUserRequestID = request.ID
 	}
-	return info
+	return info, nil
 }
 
 // model uses the same routed selection as the receiving coordinator.
@@ -385,7 +385,11 @@ func (m *Service) Model(ctx context.Context, sess *api.Session) (string, string)
 	if m.router != nil {
 		var roots []string
 		if m.Workspace != nil {
-			roots = m.Workspace.SettingsRoots(ctx, sess)
+			var err error
+			roots, err = m.Workspace.SettingsRoots(ctx, sess)
+			if err != nil {
+				return "", ""
+			}
 		}
 		selection, err := m.router.WithOverlayRoots(roots).ResolveSession(ctx, sess)
 		if err == nil && selection != nil {
@@ -406,9 +410,15 @@ func (m *Service) SessionContext(ctx context.Context, sessionID string) (api.Ses
 	if err != nil {
 		return api.SessionContextResponse{}, err
 	}
-	_, report := m.Assemble(ctx, sess, history, "")
+	_, report, err := m.Assemble(ctx, sess, history)
+	if err != nil {
+		return api.SessionContextResponse{}, err
+	}
 	est := m.BudgetTokens(ctx, sess, report.TokensAfter)
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return api.SessionContextResponse{}, err
+	}
 	remaining := 0
 	if m.Compactor != nil {
 		remaining = compaction.BudgetRemaining(cfg.TargetTokens, est)
@@ -421,25 +431,34 @@ func (m *Service) SessionContext(ctx context.Context, sessionID string) (api.Ses
 	}, nil
 }
 
-func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) compaction.CompactionConfig {
+func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error) {
 	if m == nil {
-		return compaction.DefaultCompactionConfig()
+		return compaction.DefaultCompactionConfig(), nil
 	}
 	if m.Limits == nil || sess == nil {
 		cfg := compaction.DefaultCompactionConfig()
 		if m.Compactor != nil {
 			cfg = m.Compactor.Config()
 		}
+		cfg = m.refused(ctx, sess).within(cfg)
 		if sess != nil && sess.IsWorkerChild() {
 			cfg = compaction.WorkerChildCompactionConfig(cfg)
 		}
-		return cfg
+		return cfg, nil
+	}
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return compaction.CompactionConfig{}, err
 	}
 	resolved := *sess
 	resolved.ProviderID, resolved.Model = m.Model(ctx, sess)
-	cfg := m.Limits.Compaction(ctx, &resolved)
+	cfg, err := m.Limits.Compaction(ctx, &resolved)
+	if err != nil {
+		return compaction.CompactionConfig{}, err
+	}
+	cfg = m.refused(ctx, sess).within(cfg)
 	if sess.IsWorkerChild() {
 		cfg = compaction.WorkerChildCompactionConfig(cfg)
 	}
-	return cfg
+	return cfg, nil
 }

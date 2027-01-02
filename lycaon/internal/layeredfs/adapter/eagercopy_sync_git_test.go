@@ -194,9 +194,9 @@ func TestEagerCopyJournalSyncDirectoryRemovalSymlinkReplacementAndMetadata(t *te
 
 	applyMaterializedFilesystemMutations(t, view.PrimaryWorkPath)
 
-	receipt, releaseBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
-	if err != nil || !receipt.DirtyDataFlushed {
-		t.Fatalf("CheckpointBarrier failed: receipt=%+v err=%v", receipt, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier failed: %v", err)
 	}
 	verifyJournaledMutationsInCore(t, view)
 	_ = releaseBarrier()

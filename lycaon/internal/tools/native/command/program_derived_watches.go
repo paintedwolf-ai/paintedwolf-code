@@ -2,74 +2,80 @@ package command
 
 import (
 	"context"
+	"log/slog"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// DerivedCommandHandoff carries the derived one-shot watch registration for an unjoined job or continued program.
-type DerivedCommandHandoff struct {
-	Handle        string
-	WatchHandle   string
-	WaitCondition awaitstore.Condition
-	OutputCursor  int64
-}
-
-// DerivedWatchRegistrar registers derived command observations and reconciles shell joins.
+// DerivedWatchRegistrar watches for the end of a job no one waited for.
 type DerivedWatchRegistrar interface {
-	HandoffCommand(ctx context.Context, tc tools.ToolContext, commandHandle string, outputCursor int64) (DerivedCommandHandoff, bool, error)
-	// HandoffBound is the widest handoff HandoffCommand can return.
-	HandoffBound(commandHandle string, outputCursor int64) DerivedCommandHandoff
-	ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error
+	WatchCommand(ctx context.Context, tc tools.ToolContext, commandHandle string) error
 }
 
-// SetDerivedWatches wires derived watch handoff and shell join reconciliation onto the runtime and supervisor.
+// SetDerivedWatches wires derived watch handoff onto the runtime.
 func (r *ProgramRuntime) SetDerivedWatches(registrar DerivedWatchRegistrar) {
 	if r == nil {
 		return
 	}
 	r.DerivedWatches = registrar
-	if r.Supervisor != nil {
-		r.Supervisor.SetDerivedWatches(registrar)
-	}
 }
 
-func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, outcome *ProgramOutcome) {
-	if e == nil || outcome == nil || supervisor == nil {
-		return
+// handoffBackgroundJobs names the jobs the program did not wait for. With watched
+// set, each has the watch that tells of its end. A job whose watch cannot be
+// registered is still named.
+func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, watched bool) []ProgramBackgroundJob {
+	if e == nil || supervisor == nil || registrar == nil {
+		return nil
 	}
 	jobs := supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
-	unjoined := jobs.UnjoinedFromCall(e.ctx) //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
-	if len(unjoined) == 0 || registrar == nil {
-		return
-	}
-	handoffs := make([]ProgramBackgroundJob, 0, len(unjoined))
-	for _, handle := range unjoined {
-		h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
-		if err != nil || !ok {
+	var handoffs []ProgramBackgroundJob
+	for _, handle := range jobs.UnjoinedFromCall(e.ctx) { //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
+		if !watched {
+			handoffs = append(handoffs, ProgramBackgroundJob{Handle: handle})
 			continue
 		}
-		handoffs = append(handoffs, backgroundJob(handle, h))
+		if err := registrar.WatchCommand(context.WithoutCancel(ctx), e.callTC, handle); err != nil {
+			slog.WarnContext(ctx, "a background job is named without a watch", "handle", handle, "error", err)
+			handoffs = append(handoffs, ProgramBackgroundJob{Handle: handle})
+			continue
+		}
+		job := ProgramBackgroundJob{Handle: handle}
+		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
+		handoffs = append(handoffs, job)
 	}
-	if len(handoffs) > 0 {
-		outcome.BackgroundJobs = handoffs
-	}
+	return handoffs
 }
 
 // reserveBackgroundJobs is the widest background_jobs handoffBackgroundJobs
 // can state for the call's unjoined jobs, for the receipt fit.
-func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
+func reserveBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
 	if e == nil || supervisor == nil || registrar == nil {
 		return nil
 	}
 	var reserved []ProgramBackgroundJob
-	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) {
-		reserved = append(reserved, backgroundJob(handle, registrar.HandoffBound(handle, 0)))
+	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) { //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
+		job := ProgramBackgroundJob{Handle: handle}
+		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
+		reserved = append(reserved, job)
 	}
 	return reserved
 }
 
-func backgroundJob(handle string, h DerivedCommandHandoff) ProgramBackgroundJob {
-	wc := h.WaitCondition
-	return ProgramBackgroundJob{Handle: handle, WatchHandle: h.WatchHandle, WaitCondition: &wc, OutputCursor: h.OutputCursor}
+func jobControls(ctx context.Context, supervisor *ProgramSupervisor, tc tools.ToolContext, handle string) []toolreach.Call {
+	known, running := supervisor.Background.State(tc.Identity.SessionID, handle)
+	if !known {
+		return nil
+	}
+	reach := tools.TurnReach(tc)
+	var calls []toolreach.Call
+	for _, program := range []string{"wait", "kill"} {
+		if program == "kill" && !running {
+			continue
+		}
+		if reach.ProgramInvocation(ctx, program, handle) {
+			calls = append(calls, toolreach.ProgramCall(program, handle))
+		}
+	}
+	return calls
 }

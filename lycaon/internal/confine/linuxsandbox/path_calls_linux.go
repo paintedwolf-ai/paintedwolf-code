@@ -17,6 +17,9 @@ import (
 // handoffPerformer carries the performer's socket from the inner helper.
 const handoffPerformer = "performer"
 
+// handoffPerformerProcess carries a handle on the performer itself.
+const handoffPerformerProcess = "performer_process"
+
 // isPathCall reports whether nr is a notified name-creating call.
 func isPathCall(nr int32) bool {
 	n := uint32(nr)
@@ -94,7 +97,7 @@ func (s *supervisor) performPath(target *targetProcess, n seccompNotif) (int64, 
 	if errno != 0 {
 		return 0, errno, true
 	}
-	if call.Op == callOpen && call.Flags&openWriteFlags == 0 && !args.how {
+	if call.Op == callOpen && call.Flags&openWriteFlags == 0 && !args.how && !s.fs.supervisesReads() {
 		return 0, unix.EINVAL, true
 	}
 	if !target.valid() {
@@ -321,11 +324,29 @@ func selfRelative(path string, pid, tid int) string {
 		{"/dev/stdout", own + "/fd/1"},
 		{"/dev/stderr", own + "/fd/2"},
 	} {
+		if path+"/" == r.prefix {
+			return strings.TrimSuffix(r.replacement, "/")
+		}
 		if rest, ok := strings.CutPrefix(path, r.prefix); ok {
 			return r.replacement + rest
 		}
 	}
 	return path
+}
+
+// observeExec lets the kernel start the program unless a path rule keeps its
+// file from being read. The kernel reads the name again, so a caller that
+// changes it meanwhile starts another file.
+func (s *supervisor) observeExec(t *targetProcess, n seccompNotif) (int64, unix.Errno, bool) {
+	if s.performer == nil {
+		return 0, unix.EACCES, false
+	}
+	file := metadatacall.Operand{Operation: refusalRead, Directory: unix.AT_FDCWD, Address: n.Args[0]}
+	if n.Nr == unix.SYS_EXECVEAT {
+		file.Directory, file.Address = int32(n.Args[0]), n.Args[1]
+		file.Empty, file.NoFollow = n.Args[4]&unix.AT_EMPTY_PATH != 0, n.Args[4]&unix.AT_SYMLINK_NOFOLLOW != 0
+	}
+	return s.observeMetadata(t, file)
 }
 
 const callMetadata = "metadata"

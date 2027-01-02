@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 
@@ -43,6 +44,10 @@ func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []project
 	if err != nil {
 		return nil, err
 	}
+	// The branch's own record says how its change lists are spelled.
+	if recorded, err := workspace.LoadBranchRoots(task.WorkspaceRoot); err == nil && len(recorded) > 0 {
+		roots = recorded
+	}
 	r := &WorkerResult{task: task, evidence: workspace.BranchEvidence{
 		StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots,
 	}}
@@ -63,7 +68,11 @@ func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []project
 	if published {
 		return CheckpointResult(task, roots, store, manifest), nil
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
 		return nil, errors.New("worker overlay unavailable")
 	}
 	r.evidence.StartCheckpointID = selected.start
@@ -142,11 +151,11 @@ func (r *WorkerResult) Changes(ctx context.Context) (workspace.BranchChanges, er
 	return changes, nil
 }
 
-// PublishedBytes distinguishes explicit deletions from paths missing in a publication.
-func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) ([]byte, bool, error) {
+// PublishedContent distinguishes explicit deletions from paths missing in a publication.
+func (r *WorkerResult) PublishedContent(ctx context.Context, rootID, rel string) (checkpoint.Content, bool, error) {
 	if !r.capture {
 		if r.Live() {
-			return nil, false, errors.New("worker result is not published")
+			return checkpoint.Content{}, false, errors.New("worker result is not published")
 		}
 		path := layeredfs.QualifiedPath{RootID: rootID, Rel: rel}
 		for _, entry := range r.evidence.Checkpoint.Entries {
@@ -154,33 +163,39 @@ func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) (
 				continue
 			}
 			if entry.Deleted {
-				return nil, false, nil
+				return checkpoint.Content{}, false, nil
 			}
 			if entry.Kind != layeredfs.EntryRegular {
-				return nil, false, fmt.Errorf("no regular file for %q in worker checkpoint", rel)
+				return checkpoint.Content{}, false, fmt.Errorf("no regular file for %q in worker checkpoint", rel)
 			}
-			data, err := r.store.ReadBlob(entry.Final.SHA256)
-			return data, err == nil, err
+			content, err := r.store.Content(entry.Final.SHA256, checkpoint.MaxMergeBytes)
+			return content, err == nil, err
 		}
-		return nil, false, fmt.Errorf("path %q absent from worker checkpoint", rel)
+		return checkpoint.Content{}, false, fmt.Errorf("path %q absent from worker checkpoint", rel)
 	}
 	state, err := r.capturedState(ctx)
 	if err != nil {
-		return nil, false, err
+		return checkpoint.Content{}, false, err
 	}
 	change, ok := state.byPath[layeredfs.QualifiedPath{RootID: rootID, Rel: rel}]
 	if !ok {
-		return nil, false, fmt.Errorf("path %q absent from worker capture", rel)
+		return checkpoint.Content{}, false, fmt.Errorf("path %q absent from worker capture", rel)
 	}
 	if change.Final.Deleted {
-		return nil, false, nil
+		return checkpoint.Content{}, false, nil
 	}
 	if change.Final.Opaque || change.Final.SHA256 == "" {
-		return nil, false, fmt.Errorf("no captured regular file for %q", rel)
+		return checkpoint.Content{}, false, fmt.Errorf("no captured regular file for %q", rel)
+	}
+	blobs := workspacebaseline.ContentStore(r.task.WorkspaceBaselinePath)
+	if change.Final.Size > checkpoint.MaxMergeBytes {
+		return checkpoint.Content{SHA256: change.Final.SHA256, Large: true, Source: func(to io.Writer) error {
+			return blobs.CopySHA(context.WithoutCancel(ctx), change.Final.SHA256, to)
+		}}, true, nil
 	}
 	var content bytes.Buffer
-	if err := workspacebaseline.ContentStore(r.task.WorkspaceBaselinePath).CopySHA(ctx, change.Final.SHA256, &content); err != nil {
-		return nil, false, err
+	if err := blobs.CopySHA(ctx, change.Final.SHA256, &content); err != nil {
+		return checkpoint.Content{}, false, err
 	}
-	return content.Bytes(), true, nil
+	return checkpoint.HeldContent(content.Bytes()), true, nil
 }

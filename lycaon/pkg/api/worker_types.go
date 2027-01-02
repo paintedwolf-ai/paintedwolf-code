@@ -43,21 +43,20 @@ const (
 	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
 )
 
-// WorkerResultStatusReactable reports whether a terminal result wakes the
-// coordinator. A result that declares no status wakes it too.
-func WorkerResultStatusReactable(status string) bool {
-	status = strings.TrimSpace(status)
-	return status == "" || WorkerSummaryStatus(status).IsReactable()
+// WorkerCarriesOn reports a settled round that the worker's next round follows.
+func WorkerCarriesOn(nextRound int, nextRefused WorkerRoundNextRefused) bool {
+	return nextRound > 0 && nextRefused == ""
 }
 
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
-	SharedContext string   `json:"shared_context,omitempty"`
-	Goal          string   `json:"goal"`
-	KnownFacts    []string `json:"known_facts,omitempty"`
-	Constraints   []string `json:"constraints,omitempty"`
-	DoneWhen      []string `json:"done_when"`
-	ContextRefs   []string `json:"context_refs,omitempty"`
+	SharedContext string             `json:"shared_context,omitempty"`
+	Goal          string             `json:"goal"`
+	KnownFacts    []string           `json:"known_facts,omitempty"`
+	Constraints   []string           `json:"constraints,omitempty"`
+	DoneWhen      []string           `json:"done_when"`
+	ContextRefs   []string           `json:"context_refs,omitempty"`
+	Supplement    *WorkerTaskCharter `json:"supplement,omitempty"`
 }
 
 // ResolveExecutionTarget applies the documented local target only to an
@@ -173,21 +172,18 @@ const (
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
 	WorkerPromoteReasonSharedTarget       = "shared_target"
+	WorkerPromoteReasonUnreadable         = "unreadable"
 )
 
-// WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.
-type WorkerPromoteOrderKind string
-
-const (
-	// WorkerPromoteOrderIndependent — 3-way clean; sibling order does not change outcome.
-	WorkerPromoteOrderIndependent WorkerPromoteOrderKind = "independent"
-	// WorkerPromoteOrderSequential shares paths with siblings.
-	WorkerPromoteOrderSequential WorkerPromoteOrderKind = "sequential"
-	// WorkerPromoteOrderCleanIfFirst conflicts after listed siblings land.
-	WorkerPromoteOrderCleanIfFirst WorkerPromoteOrderKind = "clean_if_first"
-	// WorkerPromoteOrderCleanAfter becomes clean after listed siblings land.
-	WorkerPromoteOrderCleanAfter WorkerPromoteOrderKind = "clean_after"
-)
+// Clone gives the recipient its own list of worker names.
+func (u *WorkerUnknownOverlap) Clone() *WorkerUnknownOverlap {
+	if u == nil {
+		return nil
+	}
+	out := *u
+	out.Workers = slices.Clone(u.Workers)
+	return &out
+}
 
 // WorkerPromoteConflictTier classifies why a path conflicts (language-agnostic).
 type WorkerPromoteConflictTier string
@@ -236,10 +232,26 @@ type overlayChangedEntry struct {
 	Deleted bool   `json:"-"`
 }
 
+// LandedText is one file that a promotion wrote, with its content before and
+// after.
+type LandedText struct {
+	Path    string `json:"-"`
+	Before  []byte `json:"-"`
+	Existed bool   `json:"-"`
+	After   []byte `json:"-"`
+	// BeforeLarge means that the earlier content is too large to be here.
+	BeforeLarge bool `json:"-"`
+}
+
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.
 type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
+	LandedTexts      []LandedText      `json:"-"`
+	// LandedPaths are the absolute paths of what the landing changed.
+	LandedPaths []string `json:"-"`
+	// Repositories says where commits are that the landing could not bring into the project.
+	Repositories string `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).
 	ChangedEntries []overlayChangedEntry `json:"-"`
 	SuggestedPaths []string              `json:"-"`
@@ -258,15 +270,9 @@ type WorkerMergeResult struct {
 	CleanPaths   []string                  `json:"clean_paths,omitempty"`
 	Applied      []string                  `json:"applied,omitempty"`
 	PathStatus   []WorkerPromotePathStatus `json:"path_status,omitempty"`
-	// OverlapJobIDs are the sibling jobs whose pending changes share paths.
-	OverlapJobIDs       []string              `json:"-"`
-	UnreadSiblingJobIDs []string              `json:"-"`
-	SiblingsUnread      *WorkerSiblingsUnread `json:"siblings_unread,omitempty"`
-	// OverlapOverlayIDs are the result handles of those siblings.
+	// OverlapOverlayIDs are the result handles of pending siblings that share paths.
 	OverlapOverlayIDs []string                      `json:"overlap_overlay_ids,omitempty"`
-	PromoteOrder      WorkerPromoteOrderKind        `json:"promote_order,omitempty"`
-	PromoteAfter      []string                      `json:"promote_after,omitempty"`
-	BlockedBy         []string                      `json:"blocked_by,omitempty"`
+	UnknownOverlap    *WorkerUnknownOverlap         `json:"unknown_overlap,omitempty"`
 	ConflictDigest    []WorkerPromoteConflictDigest `json:"conflict_digest,omitempty"`
 	Conflicts         []WorkerMergeConflict         `json:"conflicts,omitempty"`
 	OverlayIntent     *WorkerOverlayIntent          `json:"overlay_intent,omitempty"`
@@ -275,6 +281,10 @@ type WorkerMergeResult struct {
 	Error             string                        `json:"error,omitempty"`
 	// Rebased lists children rebased after this overlay lands.
 	Rebased []OverlayRebaseOutcome `json:"rebased,omitempty"`
+	// CarriedJobIDs are the earlier pending jobs of the same worker landed with this result.
+	CarriedJobIDs []string `json:"-"`
+	// CarriedResults are the earlier result handles of the same worker landed with this result.
+	CarriedResults []string `json:"carried_results,omitempty"`
 	// SourceEvidence describes current verification requirements.
 	SourceEvidence *WorkerSourceEvidence `json:"source_evidence,omitempty"`
 }
@@ -302,8 +312,23 @@ type OverlayRejectOutcome struct {
 	// carried these changes.
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
-	Orphaned       []string `json:"orphaned_overlay_ids,omitempty"`
+	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	// Unchecked names open results whose lineage could not be read, so the
+	// rejection left them open.
+	Unchecked      []string `json:"unchecked_overlay_ids,omitempty"`
 	CleanupPending bool     `json:"cleanup_pending,omitempty"`
+	// MergedFiles names files that an interrupted merge of these changes left
+	// changed and that could not be restored.
+	MergedFiles []string `json:"merged_files,omitempty"`
+	ResultWorkerState
+}
+
+// ResultWorkerState tells a coordinator that acted on a result whether its worker stopped before
+// finishing. WorkerStateUnavailable means that the worker could not be read.
+type ResultWorkerState struct {
+	Worker                    string `json:"worker,omitempty"`
+	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
+	WorkerStateUnavailable    bool   `json:"worker_state_unavailable,omitempty"`
 }
 
 // WorkspaceProvisionStrategy is selected from successful clone operations.
@@ -320,16 +345,27 @@ type WorkerSourceCall struct {
 	ArgsDigest string `json:"-"`
 }
 
-// WorkerFolders pairs the physical branch with the installation that holds
-// its records, the sealed record of its changes, and whether an isolated
-// folder was requested at admission.
+// WorkerFolders is where the host keeps a worker's branch: its folder, the installation that
+// holds its records, and the records themselves. IsolatedWorkspace is the request at admission.
 type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
-	// WorkspaceOverlayPath is the sealed record of a completed write worker's
-	// changes; with the baseline it rebuilds the branch tree on demand.
-	WorkspaceOverlayPath string `json:"-"`
+	// WorkspaceBaselinePath is the project as the branch began. WorkspaceOverlayPath is the
+	// sealed record of a completed write worker's changes; together they rebuild the branch tree.
+	WorkspaceBaselinePath string `json:"-"`
+	WorkspaceOverlayPath  string `json:"-"`
+}
+
+// WorkerJobRoot records one resolved folder captured when a worker job is created.
+type WorkerJobRoot struct {
+	ID        string `json:"id"`
+	Label     string `json:"label,omitempty"`
+	Variable  string `json:"variable,omitempty"`
+	Path      string `json:"path"`
+	IsPrimary bool   `json:"is_primary,omitempty"`
+	External  bool   `json:"external,omitempty"`
+	Outside   bool   `json:"outside,omitempty"`
 }
 
 type WorkerTask struct {
@@ -352,6 +388,7 @@ type WorkerTask struct {
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
 	WorkspaceKind     WorkerWorkspaceKind     `json:"workspace_kind,omitempty"`
+	WorkspaceRoots    []WorkerJobRoot         `json:"-"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
@@ -378,6 +415,8 @@ type WorkerTask struct {
 	Files []string   `json:"files,omitempty"`
 
 	WorkerFolders `json:"-"`
+	// KeptWorkspace is the folder that still holds a failed or stopped round's changes.
+	KeptWorkspace string `json:"kept_workspace,omitempty"`
 
 	MergeStatus WorkerMergeStatus `json:"merge_status,omitempty"`
 	// MergeStatusUnreadable is set when a stored merge status is not a known one. MergeStatus is then empty.
@@ -385,7 +424,6 @@ type WorkerTask struct {
 	Result                *WorkerResult  `json:"result,omitempty"`
 	Failure               *WorkerFailure `json:"failure,omitempty"`
 	Error                 string         `json:"error,omitempty"`
-	WorkspaceBaselinePath string         `json:"-"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`
@@ -412,6 +450,13 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 		return t.Scope.Normalized()
 	}
 	return readScope()
+}
+
+// SameStart reports whether both jobs come from one request of one tool call. A
+// command can start several workers, so the call alone does not say it.
+func (t WorkerTask) SameStart(other WorkerTask) bool {
+	return t.SourceCall.ID != "" && t.SourceCall.ID == other.SourceCall.ID &&
+		t.SourceCall.ArgsDigest == other.SourceCall.ArgsDigest && t.ParentSessionID == other.ParentSessionID
 }
 
 // PrimaryRootPath returns the active workspace root path denormalized on the job row.
@@ -449,6 +494,24 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
+// HasLandableOverlay reports whether an ended write worker has a folder and
+// pending changes that can still be landed (whether or not a disposition has
+// shelved them). It mirrors the landable_worker_overlays SQL view.
+func (t WorkerTask) HasLandableOverlay() bool {
+	return t.Status.IsTerminal() &&
+		t.EffectiveScope().IsWrite() &&
+		strings.TrimSpace(t.WorkspaceRoot) != "" &&
+		t.MergeStatus == WorkerMergeStatusPending
+}
+
+// ChangesCanLand reports whether the job still works or has left changes that
+// can land: a result that waits, or a folder that alone holds them. Otherwise
+// nothing of it can meet the changes of another worker.
+func (t WorkerTask) ChangesCanLand() bool {
+	return !t.Status.IsTerminal() || t.MergeStatusUnreadable || t.MergeStatus.IsInFlight() ||
+		t.Result != nil && t.Result.ChangeReport != nil && t.Result.ChangeReport.ChangesInWorkspace != ""
+}
+
 // HasUnreadableChange reports an ended job that cannot be read in full and whose
 // changes are not known to be decided.
 func (t WorkerTask) HasUnreadableChange() bool {
@@ -457,9 +520,10 @@ func (t WorkerTask) HasUnreadableChange() bool {
 		(t.MergeStatusUnreadable || t.MergeStatus.IsInFlight())
 }
 
-// WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
+// WorkerTaskOverlayOpen reports ended write workers whose branch changes are
+// not yet decided on primary, however the round ended.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete {
+	if task == nil || !task.Status.IsTerminal() {
 		return false
 	}
 	// Omitted means no overlay. An unfamiliar nonempty phase is not proof
@@ -483,17 +547,17 @@ type OverlayRebaseOutcome struct {
 }
 
 type WorkerMergeConflict struct {
-	Path             string                    `json:"path"`
-	Reason           string                    `json:"reason"`
-	Base             string                    `json:"base,omitempty"`
-	Primary          string                    `json:"primary,omitempty"`
-	Branch           string                    `json:"branch,omitempty"`
-	BranchDelta      string                    `json:"branch_delta,omitempty"`
-	BaseDelta        string                    `json:"base_delta,omitempty"`
-	Summary          []string                  `json:"summary,omitempty"`
-	Hunks            []WorkerMergeHunk         `json:"hunks,omitempty"`
-	OverlapWorkerIDs []string                  `json:"overlap_worker_ids,omitempty"`
-	ConflictTier     WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
+	Path              string                    `json:"path"`
+	Reason            string                    `json:"reason"`
+	Base              string                    `json:"base,omitempty"`
+	Primary           string                    `json:"primary,omitempty"`
+	Branch            string                    `json:"branch,omitempty"`
+	BranchDelta       string                    `json:"branch_delta,omitempty"`
+	BaseDelta         string                    `json:"base_delta,omitempty"`
+	Summary           []string                  `json:"summary,omitempty"`
+	Hunks             []WorkerMergeHunk         `json:"hunks,omitempty"`
+	OverlapOverlayIDs []string                  `json:"overlap_overlay_ids,omitempty"`
+	ConflictTier      WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
 }
 
 type WorkerMergeHunk struct {
@@ -545,7 +609,53 @@ type WorkerSourceEvidence struct {
 	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
-// WorkerOutputReady reports a successful result whose writes are available on primary.
+// WorkerAssignmentFacts holds the facts that decide whether a producer's
+// assignment is ready for its dependents.
+type WorkerAssignmentFacts struct {
+	LatestJob            *WorkerTask `json:"-"`
+	LatestRoundUnsettled bool        `json:"-"`
+	HasUnlandedChanges   bool        `json:"-"`
+	// LatestChangedState is the change state of the producer's latest settled
+	// result that changed anything: "", "landed", "open", "shelved", or "rejected".
+	LatestChangedState string `json:"-"`
+}
+
+// WorkerAssignmentReady reports whether a producer's assignment is complete
+// and all of its changes have landed, including when its final round changed
+// nothing. A producer whose latest result that changed anything was not landed
+// (for example, rejected) is not ready even if a later round changed nothing.
+func WorkerAssignmentReady(facts WorkerAssignmentFacts) bool {
+	if facts.LatestRoundUnsettled || facts.HasUnlandedChanges {
+		return false
+	}
+	if facts.LatestChangedState != "" && facts.LatestChangedState != "landed" {
+		return false
+	}
+	return WorkerOutputReady(facts.LatestJob)
+}
+
+// WorkerAssignmentState distinguishes ready, waiting, and blocked producers.
+func WorkerAssignmentState(facts WorkerAssignmentFacts) WorkerDependencyState {
+	if WorkerAssignmentReady(facts) {
+		return WorkerDependencyStateReady
+	}
+	if facts.LatestRoundUnsettled {
+		return WorkerDependencyStateWaiting
+	}
+	state := WorkerOutputState(facts.LatestJob)
+	if state == WorkerDependencyStateReady {
+		if facts.LatestChangedState == "rejected" {
+			return WorkerDependencyStateBlocked
+		}
+		if facts.HasUnlandedChanges || (facts.LatestChangedState != "" && facts.LatestChangedState != "landed") {
+			return WorkerDependencyStateWaiting
+		}
+	}
+	return state
+}
+
+// WorkerOutputReady reports a successful result whose writes are available on
+// primary, including a completed write round that changed nothing.
 func WorkerOutputReady(task *WorkerTask) bool {
 	if task == nil || task.WorkspaceKind == WorkerWorkspaceKindUnreadable || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
@@ -553,7 +663,7 @@ func WorkerOutputReady(task *WorkerTask) bool {
 	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 		return false
 	}
-	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
+	return !task.EffectiveScope().IsWrite() || task.MergeStatus.IsAvailable()
 }
 
 // WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
@@ -571,7 +681,7 @@ func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 			return WorkerDependencyStateBlocked
 		}
-		if task.MergeStatus.IsUnlanded() {
+		if task.MergeStatus.IsRefused() {
 			return WorkerDependencyStateBlocked
 		}
 	}
@@ -586,14 +696,14 @@ func WorkerTaskLegStatus(task WorkerTask) string {
 	if task.Status != WorkerStatusComplete {
 		return string(task.Status)
 	}
-	if task.Result == nil || task.Result.CompletionReport == nil {
+	if task.Result == nil || task.Result.CompletionReport == nil || task.Result.CompletionReport.LegStatus == "" {
 		return WorkerLegUnreported
 	}
 	return string(task.Result.CompletionReport.LegStatus)
 }
 
 // WorkerLegUnreported is the leg status of a completed worker that returned
-// no completion report.
+// no completion report, or one without a status.
 const WorkerLegUnreported = "unreported"
 
 // WorkerLegOutcomes lists every leg status WorkerTaskLegStatus gives a
@@ -612,7 +722,8 @@ func WorkerLegOutcomes() []string {
 	return append(out, WorkerLegUnreported)
 }
 
-// WorkerReviewSucceeded requires a completed review and its accepted full closeout.
+// WorkerReviewSucceeded requires a completed review and its accepted full closeout,
+// read from an undamaged job.
 func WorkerReviewSucceeded(task WorkerTask) bool {
-	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
+	return task.WorkspaceKind != WorkerWorkspaceKindUnreadable && WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }

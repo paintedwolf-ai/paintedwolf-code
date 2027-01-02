@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/litprefilter"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -60,6 +61,31 @@ func TestLiveWatcherRefreshesCatalogForExternalFileLifecycle(t *testing.T) {
 	assertPaths([]string{".gitignore", ".hidden", "ignored.log"})
 }
 
+func TestLiveWatcherRefreshesWarmDeclarationsForExternalEdit(t *testing.T) {
+	root := t.TempDir()
+	writeDeclFile(t, root, "a.go", "DECL function Before\n")
+	catalog := liveTestCatalog(t, root)
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain live catalog", catalog.Drain(context.Background())) })
+	enumerate := func() declindex.DeclarationResult {
+		t.Helper()
+		result, err := catalog.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
+			ProjectID: "project",
+			Root:      Root{ID: "root", Path: root},
+			Scope:     FileScope{IncludeHidden: true},
+			Extractor: &stubDeclExtractor{version: "live-v1"},
+		})
+		testutil.FailErr(t, "enumerate live declarations", err)
+		return result
+	}
+	testutil.WaitFor(t, "a lookup answers without walking the tree", func() bool { return enumerate().TreeWalks == 0 })
+	writeDeclFile(t, root, "a.go", "DECL function After\n")
+	testutil.WaitFor(t, "a lookup shows the edited declaration", func() bool {
+		rows := enumerate().Rows
+		return len(rows) == 1 && rows[0].Name == "After"
+	})
+}
+
 func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testing.T) {
 	root := t.TempDir()
 	writeLiteralFixture(t, root, "source.txt", "AlphaNeedle")
@@ -82,7 +108,7 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	observation.Commit()
 	observation.Close()
 	require := litprefilter.AnyOf("OmegaNeedle")
-	if pruned := catalog.Literals.CanPrune(root, require, entry); pruned != (version.Known && version.Links == 1) {
+	if pruned := catalog.Literals.CanPruneBytes(root, require, entry, version); pruned != (version.Known && version.Links == 1) {
 		t.Fatalf("initial pruning=%t for version=%+v", pruned, version)
 	}
 	writeLiteralFixture(t, root, "source.txt", "OmegaNeedle")
@@ -90,7 +116,7 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	testutil.WaitFor(t, "the catalog holds the changed content as a candidate", func() bool {
 		current, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 		testutil.FailErr(t, "refresh catalog", err)
-		return len(current.Entries) == 1 && !catalog.Literals.CanPrune(root, require, current.Entries[0])
+		return len(current.Entries) == 1 && !catalog.Literals.CanPruneBytes(root, require, current.Entries[0], catalog.Literals.cache.versionOf(root, current.Entries[0]))
 	})
 }
 

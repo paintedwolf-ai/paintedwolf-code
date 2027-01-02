@@ -49,7 +49,7 @@ func TestProgressSurveysSourceOnlyForVerificationEvidence(t *testing.T) {
 	before := ledger.Snapshots.Metrics()
 	for _, required := range []bool{false, true} {
 		if required {
-			progresstest.SeedRows(t, rows, sess.ID, progress.RowSpec{Label: "Verify"})
+			progresstest.SeedRows(t, rows, sess.ID, progresstest.Item{Label: "Verify"})
 		}
 		checks.SetWorkflow(verificationPhase(required))
 		current := state.ForSession(ctx, sess)
@@ -61,7 +61,7 @@ func TestProgressSurveysSourceOnlyForVerificationEvidence(t *testing.T) {
 		}
 	}
 
-	rev, digest := checks.SettledRevision(ctx, root)
+	rev, digest := checks.Revision(ctx, root)
 	if rev == "" || digest == "" || ledger.Snapshots.Metrics().Surveys == before.Surveys {
 		t.Fatal("explicit source capture did not survey the workspace")
 	}
@@ -87,8 +87,8 @@ func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhauste
 	checks.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 	checks.SetWorkflow(verificationPhase(true))
 	rows := progresstest.New(t, sess.ID)
-	seeded := progresstest.SeedRows(t, rows, sess.ID, progress.RowSpec{Label: "Verify"})
-	snap := progresstest.UpdateRows(t, rows, sess.ID, progress.UpdateRowSpec{
+	seeded := progresstest.SeedRows(t, rows, sess.ID, progresstest.Item{Label: "Verify"})
+	snap := progresstest.UpdateRows(t, rows, sess.ID, progresstest.Change{
 		ID:    seeded.Rows[0].ID,
 		State: progresstest.State(progress.ProgressStateDone),
 	})
@@ -111,7 +111,7 @@ func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhauste
 	if reading.BatchReadyForSynthesis {
 		t.Fatalf("BatchReadyForSynthesis opened on unidentified source: %+v", reading)
 	}
-	if workeroutcomes.BatchReadyForSynthesis(reading, nil, snap, required, passed || unverified) {
+	if workeroutcomes.BatchReadyForSynthesis(reading, workeroutcomes.ParentReading{Known: true}, snap, required, passed || unverified) {
 		t.Fatalf("direct BatchReadyForSynthesis opened on unidentified source")
 	}
 
@@ -131,7 +131,7 @@ func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhauste
 	if !reading.BatchReadyForSynthesis {
 		t.Fatalf("BatchReadyForSynthesis stayed closed after genuinely exhausted attempts: %+v", reading)
 	}
-	if !workeroutcomes.BatchReadyForSynthesis(reading, nil, snap, required, passed || unverified) {
+	if !workeroutcomes.BatchReadyForSynthesis(reading, workeroutcomes.ParentReading{Known: true}, snap, required, passed || unverified) {
 		t.Fatalf("direct BatchReadyForSynthesis stayed closed after genuinely exhausted attempts")
 	}
 }

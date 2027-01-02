@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -44,10 +45,12 @@ type JobMetaLineage struct {
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids,omitempty"`
 	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id,omitempty"`
 	// LastPublishedCheckpointDigest is what that checkpoint held, so that it can be made again under its id.
-	LastPublishedCheckpointDigest string   `json:"last_published_checkpoint_digest,omitempty"`
-	CheckpointStoreDir            string   `json:"checkpoint_store_dir,omitempty"`
-	SelectedRootIDs               []string `json:"selected_root_ids,omitempty"`
-	FocusPathHints                []string `json:"focus_path_hints,omitempty"`
+	LastPublishedCheckpointDigest string `json:"last_published_checkpoint_digest,omitempty"`
+	// ReplacedCheckpointIDs were published on this branch and are gone; the tree was published again.
+	ReplacedCheckpointIDs []string `json:"replaced_checkpoint_ids,omitempty"`
+	CheckpointStoreDir    string   `json:"checkpoint_store_dir,omitempty"`
+	SelectedRootIDs       []string `json:"selected_root_ids,omitempty"`
+	FocusPathHints        []string `json:"focus_path_hints,omitempty"`
 }
 
 // JobMeta is durable state for one worker branch.
@@ -347,6 +350,10 @@ func LoadBranchLayout(branchRoot string) (SandboxLayout, error) {
 		return SandboxLayout{}, fmt.Errorf("worker branch root is not a directory")
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	if errors.Is(err, os.ErrNotExist) {
+		// Callers read ErrNotExist as an absent folder, and this one is there.
+		return SandboxLayout{}, fmt.Errorf("worker branch %s has no record", branchRoot)
+	}
 	if err != nil {
 		return SandboxLayout{}, err
 	}

@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -38,7 +37,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
@@ -255,7 +253,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 		}
 		h.service.RememberAgentRead(h.projectID, "chat-e01", doc.ID, doc.Revision)
 		basis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil)
-		if err != nil || !basis.ReadWhole || basis.Revision != doc.Revision {
+		if err != nil || basis.Revision != doc.Revision {
 			t.Fatalf("AgentReadBase unexpected: basis=%+v err=%v", basis, err)
 		}
 		proposed := "line1_header\nline2_EDITED\nline3_middle\nline4_footer\n"
@@ -284,29 +282,16 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 		})
 	})
 
-	t.Run("partial_span_read_does_not_qualify_as_whole_read", func(t *testing.T) {
+	t.Run("partial_read_does_not_qualify_as_whole_read", func(t *testing.T) {
 		h := newTB05Harness(t, map[string][]byte{"doc.txt": initial})
 		doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "doc.txt")
 		if err != nil || !ok {
 			t.Fatalf("OpenText failed: ok=%v err=%v", ok, err)
 		}
-		h.service.RememberAgentReadSpans(h.projectID, "chat-e01", doc.ID, doc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 2}})
-		basis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil)
-		if err != nil {
-			t.Fatalf("AgentReadBase span: %v", err)
-		}
-		if basis.ReadWhole {
-			t.Fatalf("partial span read must NOT set ReadWhole=true")
-		}
-		edText := tools.EditorDocumentText{ReadWhole: basis.ReadWhole, ReadSpans: basis.ReadSpans}
-		if !edText.CoversLines(1, 2) {
-			t.Fatalf("expected span [1,2] to cover lines 1..2")
-		}
-		if edText.CoversLines(3, 4) {
-			t.Fatalf("partial span [1,2] must NOT cover unread lines 3..4")
-		}
-		if got := h.diskSHA("doc.txt"); got != initialSHA {
-			t.Fatalf("disk mutated unexpectedly: got=%s want=%s", got, initialSHA)
+		source := documentcore.ReadSource{ID: "doc.txt", SHA256: initialSHA, Representation: "utf8", Bytes: int64(len(initial))}
+		h.service.RememberAgentReadBytes(h.projectID, "chat-e01", doc.ID, doc.Revision, source, 0, source.Bytes-1)
+		if _, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil); !errors.Is(err, editordoc.ErrAgentReadRequired) {
+			t.Fatalf("expected ErrAgentReadRequired after a partial read, got %v", err)
 		}
 	})
 
@@ -840,20 +825,6 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 	})
 
-	t.Run("mixed_eol_replace_lines_preserves_outside_line_terminators", func(t *testing.T) {
-		mixed := "line1_crlf\r\nline2_target\nline3_lf\n"
-		replaced, err := native.ReplaceLineRange("mixed.txt", mixed, 2, 2, "line2_REPLACED")
-		if err != nil {
-			t.Fatalf("ReplaceLineRange mixed: %v", err)
-		}
-		if !strings.HasPrefix(replaced, "line1_crlf\r\n") {
-			t.Fatalf("outside CRLF line terminator altered: %q", replaced)
-		}
-		if !strings.HasSuffix(replaced, "line3_lf\n") {
-			t.Fatalf("outside LF line terminator altered: %q", replaced)
-		}
-	})
-
 	t.Run("binary_and_invalid_utf8_refused_without_disk_mutation", func(t *testing.T) {
 		binRaw := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03}
 		badUTF8 := []byte("valid\n\xff\xfeinvalid\n")
@@ -864,11 +835,6 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 		if doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "bad.txt"); err != nil || ok || doc != nil {
 			t.Fatalf("invalid UTF-8 file should not open as editable text: doc=%v ok=%v err=%v", doc, ok, err)
-		}
-		if _, err := native.ReplaceLineRange("bin.txt", "ok\n", 1, 1, "bad\x00nul"); err == nil {
-			t.Fatalf("expected WRITE_BINARY_DENIED on NUL byte")
-		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.WriteBinaryDenied {
-			t.Fatalf("unexpected error code for NUL byte: %v", err)
 		}
 		if h.diskSHA("bin.dat") != sha256Hex(binRaw) || h.diskSHA("bad.txt") != sha256Hex(badUTF8) {
 			t.Fatalf("binary/invalid-UTF-8 refusal mutated disk")
@@ -906,11 +872,6 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 		if _, _, err := textfile.Open(over, limits); err == nil {
 			t.Fatalf("D17 over 8 MiB MUST be refused")
-		}
-		// Mutation ceiling: 4 MiB + 1 refused by ReplaceLineRange guard.
-		overMut := strings.Repeat("b", readcaps.MaxMutationBytes+1)
-		if _, err := native.ReplaceLineRange("big.txt", "x\n", 1, 1, overMut); err == nil {
-			t.Fatalf("mutation over MaxMutationBytes (4 MiB) MUST be refused")
 		}
 	})
 

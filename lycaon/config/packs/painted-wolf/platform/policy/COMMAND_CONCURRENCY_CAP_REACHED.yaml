@@ -11,7 +11,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_job
 message: awaited command concurrency cap reached
-what: 'This session''s awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}'
+what: 'This session''s awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}{% if paintedwolf.live_command_handles %} ({{ paintedwolf.live_command_handles }}){% endif %}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}'
 cause: Explicit awaited concurrency is bounded independently from background servers and watches.
 why: More overlapping foreground work would make completion order and resource coordination unreliable.
 fix: '{{ paintedwolf.next_steps }}'
@@ -22,5 +22,5 @@ x-paintedwolf-scenarios:
       max_awaited: 2
       count: 2
       live_command_handles:
-        - command-a
-        - command-b
+        - 3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603
+        - b81d2e6f-04c3-4a9d-8f17-5c6a90e3d742

@@ -14,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -27,11 +29,11 @@ type workerRequests interface {
 	WorkerRequestReader(ctx context.Context, parentID, childSessionID, agentType string) (prompts.Reader, error)
 }
 
-func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.ToolContext, agentType string, brief wire.WorkerTaskCharter, task *wire.WorkerTask) (string, error) {
+func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.ToolContext, agentType string, _ wire.WorkerTaskCharter, task *wire.WorkerTask, review *reviewcoverage.Binding) (string, error) {
 	if b.sessions == nil || b.sessions.Manager == nil {
 		return "", fmt.Errorf("worker assignment: session host not configured")
 	}
-	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, brief, task)
+	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, task, review)
 }
 
 func composeWorkerTaskAssignment(
@@ -44,17 +46,16 @@ func composeWorkerTaskAssignment(
 	requests workerRequests,
 	tctx tools.ToolContext,
 	agentType string,
-	brief wire.WorkerTaskCharter,
 	task *wire.WorkerTask,
+	review *reviewcoverage.Binding,
 ) (string, error) {
 	msgs, err := storage.Sessions.Transcript.GetMessages(ctx, tctx.Identity.SessionID)
 	if err != nil {
-		return brief.Goal, err
+		return "", err
 	}
 	in := inject.WorkerTaskAssignmentInput{
 		SessionID:        tctx.Identity.SessionID,
 		ProjectDir:       tctx.ActiveRootPath(),
-		Charter:          brief,
 		AgentType:        agentType,
 		WorkerJobID:      task.ID,
 		Attachments:      surface.SessionForwardedAttachments(msgs),
@@ -62,6 +63,9 @@ func composeWorkerTaskAssignment(
 	}
 	if task.Scope != nil {
 		in.Scope = *task.Scope
+	}
+	if strings.TrimSpace(task.ChildSessionID) == "" {
+		in.HandedOver = worker.HandedOver(task.Files)
 	}
 	if child := strings.TrimSpace(task.ChildSessionID); child != "" {
 		in.RoundInstructions = strings.TrimSpace(task.Prompt)
@@ -83,11 +87,12 @@ func composeWorkerTaskAssignment(
 		if err != nil {
 			return "", err
 		}
-		in.CoverageAssignment, err = wf.Manager.Assignments.TaskCoverageAssignment(ctx, task)
+		in.CoverageAssignment = review
+		def, err := manifest.CurrentPhase(run)
 		if err != nil {
 			return "", err
 		}
-		if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && def.ReviewLoop != nil && def.ReviewLoop.IncludeScanInventory && (in.CoverageAssignment == nil || in.CoverageAssignment.QuestionID == "") {
+		if def.ReviewLoop != nil && def.ReviewLoop.IncludeScanInventory && (in.CoverageAssignment == nil || in.CoverageAssignment.QuestionID == "") {
 			inventory, err := scan.WorkflowAdvisoryInventory(ctx, scanningRT.Store.Reads, scanningRT.Store.FullPasses, run.ID)
 			if err != nil {
 				return "", err

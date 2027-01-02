@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -208,13 +207,8 @@ func verifyAuthorityProjections(t *testing.T, stock hoststate.PackOverlay) {
 	}
 	askAuth, err := hoststate.FreezeTurnAuthority(t.Context(), askState)
 	contractcheck.FailErr(t, "FreezeTurnAuthority Ask", err)
-	askSchema, ok := askAuth.Schemas["ask_user"]
-	if !ok {
-		t.Fatal("expected ask_user offered in active workflow Ask state")
-	}
-	props, _ := askSchema["properties"].(map[string]any)
-	if _, hasSecret := props["secret"]; hasSecret {
-		t.Fatal("ProjectAskToolMetas did not strip secret property from ask_user")
+	if writes, ok := askAuth.Reader.Facts()["can_write"].(map[string]any); !ok || writes["user_questions_insert"] != true || writes["user_questions_insert_secret"] == true {
+		t.Fatalf("an Ask turn may write %v", writes)
 	}
 
 	workerReader, err := hoststate.WorkerReaderForSession(t.Context(), askState, "implementer")
@@ -241,8 +235,8 @@ func verifyAuthorityProjections(t *testing.T, stock hoststate.PackOverlay) {
 	})
 	contractcheck.FailErr(t, "FreezeTurnAuthority implement_routing", err)
 	cmdProps, _ := roAuth.Schemas["command"]["properties"].(map[string]any)
-	if _, hasVerif := cmdProps["verification"]; hasVerif {
-		t.Fatal("read-only command schema retained verification property")
+	if _, held := cmdProps["capability_request"]; held {
+		t.Fatal("read-only command schema retained capability_request")
 	}
 }
 
@@ -272,8 +266,8 @@ func TestCoverageTrackerFlagsDeadAndVacuousBranches(t *testing.T) {
 		Effect: oarcore.EffectBlock,
 		NextSteps: &oar.NextSteps{
 			Steps: []oar.NextStep{{
-				Tool:      "recall",
-				Args:      map[string]any{"query": "x"},
+				Tool:      "skills_read",
+				Args:      map[string]any{"name": "x"},
 				Say:       "Call {% if load %}{{ load }}, then {% endif %}{{ call }}.",
 				Otherwise: "Fallback.",
 			}},
@@ -285,7 +279,7 @@ func TestCoverageTrackerFlagsDeadAndVacuousBranches(t *testing.T) {
 
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
-	gc.Reach = toolreach.Offered([]string{"recall"})
+	gc.Reach = toolreach.Offered([]string{"skills_read"})
 	_, err = pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gc)
 	contractcheck.FailErr(t, "EvaluateBlock", err)
 	_ = oar.ResolveNextSteps(t.Context(), rule, gc)
@@ -345,13 +339,6 @@ func assertReaderRunnerSchemaParity(t *testing.T, label string, reader prompts.R
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s: %s = %v, want request-schema parity %v (field %q)", label, chk.factKey, got, want, chk.fieldPath)
 		}
-	}
-	gotAskSecret, _ := facts["can_ask_user_secret"].(bool)
-	wantAskSecret := slices.Contains(offered, "ask_user") &&
-		toolschema.SchemaAcceptsField(reqSchemas["ask_user"], "secret") &&
-		toolschema.SchemaAcceptsEnumValue(reqSchemas["ask_user"], "response_type", "secret")
-	if gotAskSecret != wantAskSecret {
-		t.Fatalf("%s: can_ask_user_secret = %v, want %v", label, gotAskSecret, wantAskSecret)
 	}
 }
 
@@ -485,16 +472,16 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			Loaded:            map[string]bool{"terminal_send": true, "page_open": true}, HasAnyGitRoot: true,
 		})
 		contractcheck.FailErr(t, "FreezeWorkerAuthority spec implementer", err)
-		for _, mustOffer := range []string{"command", "terminal_open", "terminal_send", "verify", "page_open", "wait"} {
+		for _, mustOffer := range []string{"command", "terminal_open", "terminal_send", "page_open"} {
 			if !slices.Contains(specAuth.Offered, mustOffer) {
 				t.Fatalf("expected %q to remain offered in partial-availability state; offered=%v", mustOffer, specAuth.Offered)
 			}
 		}
 		facts := specAuth.Reader.Facts()
-		wantHostAndSocks := []string{"terminal_open", "verify"}
-		wantSecretUse := []string{"terminal_open", "terminal_send", "verify"}
+		wantHostAndSocks := []string{"terminal_open"}
+		wantSecretUse := []string{"terminal_open", "terminal_send"}
 		if got, _ := facts["runner_host_resources_tools"].([]string); !slices.Equal(got, wantHostAndSocks) {
-			t.Fatalf("runner_host_resources_tools = %v, want %v (command pruned, page_open/wait lack host_resources)", got, wantHostAndSocks)
+			t.Fatalf("runner_host_resources_tools = %v, want %v (command pruned, page_open lacks host_resources)", got, wantHostAndSocks)
 		}
 		if got, _ := facts["runner_socks_proxy_tools"].([]string); !slices.Equal(got, wantHostAndSocks) {
 			t.Fatalf("runner_socks_proxy_tools = %v, want %v", got, wantHostAndSocks)
@@ -506,7 +493,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			t.Fatalf("runner_capability_request_tools = %v, want %v", got, wantHostAndSocks)
 		}
 
-		// command accepts host_resources only; verify accepts socks_proxy only.
+		// command accepts host_resources only; terminal_open accepts socks_proxy only.
 		customProjected := map[string]map[string]any{
 			"command": {
 				"type": "object",
@@ -519,7 +506,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 					},
 				},
 			},
-			"verify": {
+			"terminal_open": {
 				"type": "object",
 				"properties": map[string]any{
 					"socks_proxy": map[string]any{"type": "boolean"},
@@ -529,15 +516,15 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		asymReader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: []sandbox.ToolProfile{{
 				ID:             "asym_runners",
-				Tools:          map[string]bool{"command": true, "verify": true},
+				Tools:          map[string]bool{"command": true, "terminal_open": true},
 				CommandEffects: toolcontract.AllCommandEffects(),
 			}},
 			Schemas:   stock.Schemas,
 			RootCount: 1,
 		}, prompts.TurnProjection{
 			ProfileID:        "asym_runners",
-			Plan:             toolsurface.Compile([]string{"command", "verify"}, nil),
-			Offered:          []string{"command", "verify"},
+			Plan:             toolsurface.Compile([]string{"command", "terminal_open"}, nil),
+			Offered:          []string{"command", "terminal_open"},
 			ProjectedSchemas: customProjected,
 		})
 		contractcheck.FailErr(t, "asymReader", err)
@@ -545,8 +532,8 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		if got, _ := af["runner_host_resources_tools"].([]string); !slices.Equal(got, []string{"command"}) {
 			t.Fatalf("asym runner_host_resources_tools = %v, want [command]", got)
 		}
-		if got, _ := af["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"verify"}) {
-			t.Fatalf("asym runner_socks_proxy_tools = %v, want [verify]", got)
+		if got, _ := af["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"terminal_open"}) {
+			t.Fatalf("asym runner_socks_proxy_tools = %v, want [terminal_open]", got)
 		}
 	})
 
@@ -555,10 +542,10 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		if !ok {
 			t.Fatal("missing terminal_open catalog schema")
 		}
-		offered := []string{"ask_user", "command", "terminal_open"}
+		offered := []string{"command", "terminal_open"}
 		profile := sandbox.ToolProfile{
 			ID:             "missing_entry_probe",
-			Tools:          map[string]bool{"ask_user": true, "command": true, "terminal_open": true},
+			Tools:          map[string]bool{"command": true, "terminal_open": true},
 			CommandEffects: toolcontract.AllCommandEffects(),
 		}
 		baseHost := prompts.HostFacts{
@@ -582,11 +569,8 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		if got, _ := pfFacts["runner_direct_ip_tools"].([]string); !slices.Equal(got, []string{"command"}) {
 			t.Fatalf("pre-freeze runner_direct_ip_tools = %v, want [command]", got)
 		}
-		if got, _ := pfFacts["can_ask_user_secret"].(bool); !got {
-			t.Fatal("pre-freeze can_ask_user_secret = false, want true")
-		}
 
-		// Frozen map omits command and ask_user while keeping stock.Schemas populated.
+		// Frozen map omits command while keeping stock.Schemas populated.
 		partialTurn := baseTurn
 		partialTurn.ProjectedSchemas = map[string]map[string]any{
 			"terminal_open": termMeta.ArgsSchema,
@@ -614,9 +598,6 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		if got, _ := mf["runner_direct_ip_tools"].([]string); len(got) != 0 {
 			t.Fatalf("missing-entry runner_direct_ip_tools = %v, want empty", got)
 		}
-		if got, _ := mf["can_ask_user_secret"].(bool); got {
-			t.Fatal("missing-entry can_ask_user_secret = true, want false when ask_user has no frozen entry")
-		}
 
 		emptyTurn := baseTurn
 		emptyTurn.ProjectedSchemas = map[string]map[string]any{}
@@ -638,115 +619,11 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 				t.Fatalf("empty frozen %s = %v, want empty", runnerKey, got)
 			}
 		}
-		if got, _ := ef["can_ask_user_secret"].(bool); got {
-			t.Fatal("empty frozen can_ask_user_secret = true, want false")
-		}
 		if preFreeze.Fingerprint() == missingEntryReader.Fingerprint() ||
 			preFreeze.Fingerprint() == emptyFrozenReader.Fingerprint() ||
 			missingEntryReader.Fingerprint() == emptyFrozenReader.Fingerprint() {
 			t.Fatalf("expected distinct fingerprints for nil (%s), missing-entry (%s), and empty non-nil (%s)",
 				preFreeze.Fingerprint(), missingEntryReader.Fingerprint(), emptyFrozenReader.Fingerprint())
-		}
-	})
-
-	t.Run("ask_user_enum_narrowing_with_secret_object_present_and_render_cache_distinction", func(t *testing.T) {
-		loadedSkills, _ := extpacks.LoadEffectiveSkills(stock.Catalog)
-		var secretSkillBody string
-		for _, sk := range loadedSkills {
-			if sk.Name == "use-secrets-without-reading-them" {
-				secretSkillBody = sk.Body
-				break
-			}
-		}
-		if secretSkillBody == "" {
-			t.Fatal("use-secrets-without-reading-them missing from stock.Skills")
-		}
-		tpl, err := pongoplain.Compile(secretSkillBody)
-		contractcheck.FailErr(t, "Compile use-secrets-without-reading-them", err)
-
-		makeAskSchema := func(enumVals []any) map[string]any {
-			return map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"prompt":        map[string]any{"type": "string"},
-					"response_type": map[string]any{"type": "string", "enum": enumVals},
-					"secret": map[string]any{
-						"type":       "object",
-						"properties": map[string]any{"name": map[string]any{"type": "string"}},
-					},
-				},
-			}
-		}
-		offered := []string{"ask_user", "secret_generate", "secret_list", "secret_revoke"}
-		prof := sandbox.ToolProfile{
-			ID:    "ask_enum_probe",
-			Tools: map[string]bool{"ask_user": true, "secret_generate": true, "secret_list": true, "secret_revoke": true},
-		}
-		buildState := func(enumVals []any) (prompts.Reader, map[string]map[string]any) {
-			schemas := map[string]map[string]any{
-				"ask_user":        makeAskSchema(enumVals),
-				"secret_generate": {"type": "object"},
-				"secret_list":     {"type": "object"},
-				"secret_revoke":   {"type": "object"},
-			}
-			r, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  []sandbox.ToolProfile{prof},
-				Schemas:   stock.Schemas,
-				RootCount: 1,
-			}, prompts.TurnProjection{
-				ProfileID:        "ask_enum_probe",
-				Plan:             toolsurface.Compile(offered, nil),
-				Offered:          offered,
-				ProjectedSchemas: schemas,
-			})
-			contractcheck.FailErr(t, "NewReader ask_enum_probe", rErr)
-			return r, schemas
-		}
-
-		admittedReader, admittedSchemas := buildState([]any{"text", "single_choice", "multi_choice", "secret"})
-		narrowedReader, narrowedSchemas := buildState([]any{"text", "single_choice", "multi_choice"})
-
-		if admittedReader.Fingerprint() == narrowedReader.Fingerprint() {
-			t.Fatalf("Reader.Fingerprint() collided when only response_type.enum narrowed: %s", admittedReader.Fingerprint())
-		}
-		admittedDigest := hoststate.AuthorityDigest(offered, admittedSchemas, nil, admittedReader.Mints(), admittedReader)
-		narrowedDigest := hoststate.AuthorityDigest(offered, narrowedSchemas, nil, narrowedReader.Mints(), narrowedReader)
-		if admittedDigest == "" || narrowedDigest == "" || admittedDigest == narrowedDigest {
-			t.Fatalf("AuthorityDigest collided or empty: %q vs %q", admittedDigest, narrowedDigest)
-		}
-
-		admittedVars, err := prompts.SkillVars(admittedReader)
-		contractcheck.FailErr(t, "SkillVars admitted", err)
-		admittedVars["configuration"] = map[string]any{}
-		narrowedVars, err := prompts.SkillVars(narrowedReader)
-		contractcheck.FailErr(t, "SkillVars narrowed", err)
-		narrowedVars["configuration"] = map[string]any{}
-
-		cache := hoststate.NewRenderCache()
-		keyAdmitted, err := hoststate.TryRenderCacheKey("skill:use-secrets-without-reading-them", stock.Catalog.Revision, nil, admittedVars)
-		contractcheck.FailErr(t, "TryRenderCacheKey admitted", err)
-		keyNarrowed, err := hoststate.TryRenderCacheKey("skill:use-secrets-without-reading-them", stock.Catalog.Revision, nil, narrowedVars)
-		contractcheck.FailErr(t, "TryRenderCacheKey narrowed", err)
-		if keyAdmitted == keyNarrowed {
-			t.Fatalf("RenderCacheKey collided across enum narrowing: %s", keyAdmitted)
-		}
-
-		outAdmitted, hit1, err := cache.RenderOrReuse(keyAdmitted, func() (string, error) {
-			return pongoplain.Execute(t.Context(), tpl, admittedVars)
-		})
-		contractcheck.FailErr(t, "RenderOrReuse admitted", err)
-		outNarrowed, hit2, err := cache.RenderOrReuse(keyNarrowed, func() (string, error) {
-			return pongoplain.Execute(t.Context(), tpl, narrowedVars)
-		})
-		contractcheck.FailErr(t, "RenderOrReuse narrowed", err)
-		if hit1 || hit2 {
-			t.Fatalf("unexpected cache hit across distinct enum states: hit1=%t hit2=%t", hit1, hit2)
-		}
-		if !strings.Contains(outAdmitted, "call `ask_user` with `response_type: secret` and a `secret` object") || strings.Contains(outAdmitted, "report the need upstream") {
-			t.Fatalf("admitted render mismatch:\n%s", outAdmitted)
-		}
-		if strings.Contains(outNarrowed, "response_type: secret") || !strings.Contains(outNarrowed, "— report the need upstream") {
-			t.Fatalf("narrowed render mismatch:\n%s", outNarrowed)
 		}
 	})
 }

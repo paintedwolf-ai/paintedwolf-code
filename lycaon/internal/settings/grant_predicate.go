@@ -2,6 +2,7 @@ package settings
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,7 +27,10 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 		return ApprovalRule{Category: ApprovalCategoryMCP, Pattern: strings.TrimSpace(action.Resources.ApprovalSubject)}
 	case tool == "write_root":
 		root, _ := action.Invocation.Args["proposed_write_root"].(string)
-		return ApprovalRule{Category: ApprovalCategoryPath, Pattern: strings.TrimSpace(root)}
+		if strings.TrimSpace(root) == "" {
+			root = ""
+		}
+		return ApprovalRule{Category: ApprovalCategoryPath, Pattern: root}
 	case tool == hitl.NetworkEgressTool:
 		host, _ := action.Invocation.Args["host"].(string)
 		if strings.TrimSpace(host) == "" {
@@ -57,6 +61,24 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 	default:
 		return ApprovalRule{Category: ApprovalCategoryTool, Pattern: tool}
 	}
+}
+
+// rowAnswerSubject is what an answer about a row covers: the released tool that
+// the asking rules are about, with every operation that stands for it, or the
+// one operation where a rule names it alone.
+func rowAnswerSubject(row hitl.ActionInvocation, asking []hitl.ApprovalRuleMatch) string {
+	reaches := func(pattern, tool string) bool {
+		return matchedToolName(pattern, hitl.ActionInvocation{Tool: tool}) != ""
+	}
+	for _, tool := range row.Row.ReleasedTools {
+		if !slices.ContainsFunc(asking, func(rule hitl.ApprovalRuleMatch) bool {
+			return rule.Category == string(ApprovalCategoryTool) && !reaches(rule.Pattern, tool) &&
+				slices.ContainsFunc(append([]string{row.Tool}, row.Row.ReleasedTools...), func(name string) bool { return reaches(rule.Pattern, name) })
+		}) {
+			return tool
+		}
+	}
+	return row.Tool
 }
 
 // opaqueEgressAction reads the broker-stamped transport.
@@ -109,7 +131,10 @@ func exactPathScope(files []string) string {
 		return ""
 	}
 	if len(files) == 1 {
-		return filepath.ToSlash(strings.TrimSpace(files[0]))
+		if strings.TrimSpace(files[0]) == "" {
+			return ""
+		}
+		return filepath.ToSlash(files[0])
 	}
 	// Multi-file actions remain exact-action approvals.
 	return ""

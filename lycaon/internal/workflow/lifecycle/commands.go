@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
-	"log/slog"
-	"strings"
-	"time"
 )
 
 // Commands owns pause, resume, cancellation, failure, and lineage exit.
@@ -84,7 +85,7 @@ func (m *Commands) Exit(ctx context.Context, sessionID, runID string, expectedRe
 	return m.exitRun(ctx, sessionID, runID, expectedRevision, reason)
 }
 
-// EndUnusable ends a run whose stored definition can never be read again. The
+// EndUnusable clears the way for the next request on a broken run. The
 // request that found it goes on, so the session's turn is not stopped. A run
 // that ended meanwhile, or can be read after all, is no error.
 func (m *Commands) EndUnusable(ctx context.Context, runID string) error {
@@ -93,7 +94,7 @@ func (m *Commands) EndUnusable(ctx context.Context, runID string) error {
 		if err != nil || run.Status.IsTerminal() {
 			return run, err
 		}
-		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
+		if !m.Resolver.Unusable(ctx, run) {
 			return run, nil
 		}
 		_, err = m.exitRun(ctx, run.SessionID, run.ID, run.Revision, runstate.ExitReasonDefinitionUnusable)
@@ -362,15 +363,20 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, exit
 		return nil, err
 	}
 	exit.Posture, exit.Teardowns = m.BaselinePosture(ctx, target, api.SessionPostureSpec), teardowns
-	unlock := m.Vars.LockSessionOnce(target.SessionID)
+	if expectedRevision > 0 {
+		ctx = runstate.WithExpectedRevision(ctx, expectedRevision)
+	}
+	unlockSession := m.Vars.LockSessionOnce(target.SessionID)
+	// A stamp of the run's variables also advances its revision.
+	unlockRun := m.Vars.LockOnce(target.ID)
+	unlock := func() {
+		unlockRun()
+		unlockSession()
+	}
 	fresh, err := m.Runs.Get(ctx, target.ID)
 	if err != nil {
 		unlock()
 		return nil, err
-	}
-	if expectedRevision > 0 && fresh.Revision != expectedRevision {
-		unlock()
-		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, fresh.ID, expectedRevision, fresh.Revision)
 	}
 	if err := runstate.VerifyExpectedRevision(ctx, fresh); err != nil {
 		unlock()

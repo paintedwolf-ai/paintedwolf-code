@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -27,7 +26,7 @@ type Fanout struct {
 	Questions        *workflowreview.Questions
 	Assignments      *workflowreview.Assignments
 	Policy           FanoutRoster
-	Progress         progress.Store
+	Progress         PlanSeed
 	WorkerTasks      func(context.Context, string) ([]api.WorkerTask, error)
 	PlannedWorkKnown func(ctx context.Context, sessionID, workID string) (bool, error)
 }

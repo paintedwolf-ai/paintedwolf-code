@@ -2,6 +2,7 @@ package toolcontract
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -10,10 +11,12 @@ import (
 const MarkdownNoteContract = "paintedwolf.markdown_note"
 
 // Retirement is the successor schemas/agent-public-retirements.json records for
-// a retired tool: tool names, or a content contract when no call replaces it.
+// a retired tool: tool names, typed permission successor operations, or a
+// content contract when no call replaces it.
 type Retirement struct {
-	Successors      []string
-	ContentContract string
+	Successors           []string
+	PermissionOperations []string
+	ContentContract      string
 }
 
 // Retired reports the recorded successor of a retired tool name.
@@ -53,4 +56,16 @@ func RetiredUse(site, name string) error {
 func RetiredToPublishedText(name string) bool {
 	contract, ok := compiledRetiredToContent[name]
 	return ok && contract == MarkdownNoteContract
+}
+
+// RetiredToCommand reports a retired tool that command replaced.
+func RetiredToCommand(name string) bool {
+	retirement, ok := Retired(name)
+	return ok && slices.Contains(retirement.Successors, "command")
+}
+
+// RetiredOperation reports an operation no command form runs any more. A saved
+// denial of one holds: nothing can perform it.
+func RetiredOperation(name string) bool {
+	return compiledRetiredOperations[strings.TrimSpace(name)]
 }

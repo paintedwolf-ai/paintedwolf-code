@@ -12,38 +12,46 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-// lsofReview answers the host process inspection review and counts it.
+// lsofReview is the approval gate that answers a host process listing, and counts them.
 type lsofReview struct {
+	hitl.ApprovalGate
 	calls int
 	err   error
 }
 
-func (r *lsofReview) install(f *programFixture) {
-	f.Configure = func(tc *tools.ToolContext) {
-		tc.Execution.ProcessReview = func(_ context.Context, operation string, processes []hostprocess.Process) error {
-			r.calls++
-			if operation != "list" || len(processes) != 0 {
-				return fmt.Errorf("unexpected review %s %v", operation, processes)
-			}
-			return r.err
-		}
+func (r *lsofReview) install(t *testing.T, f *programFixture) {
+	t.Helper()
+	r.ApprovalGate = settings.NewBypassApprovalGate()
+	approvals := f.Runtime.Executor.Approvals
+	approvals.SetCheckpointManager(t.Context(), nil, r)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release approvals", approvals.ReleaseEgressResolver(context.WithoutCancel(t.Context())))
+	})
+}
+
+func (r *lsofReview) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	if action.Execution.ProcessAccess != gate.ProcessAccessList {
+		return &hitl.ApprovalResult{}, nil
 	}
+	r.calls++
+	return &hitl.ApprovalResult{}, r.err
 }
 
 // A listener this test process holds is outside the program's session. After
 // approval lsof names it with its PID and command; without approval it lists
-// no host row and says the holders were not inspected; and kill still refuses
-// the PID lsof printed.
+// no host row and says its holders are not shown; and kill still refuses the
+// PID lsof printed.
 func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "listen", err)
@@ -53,7 +61,7 @@ func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	testutil.FailErr(t, "observe test process", err)
 	f := newProgramFixture(t)
 	review := &lsofReview{}
-	review.install(f)
+	review.install(t, f)
 
 	out, err := f.call(t, t.Context(), fmt.Sprintf("lsof -nP -iTCP:%d -sTCP:LISTEN", port))
 	testutil.FailErr(t, "approved lsof", err)
@@ -84,14 +92,8 @@ func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	testutil.FailErr(t, "denied lsof", err)
 	outcome = decodeOutcome(t, out)
 	if outcome.Status != 1 || outcome.Stdout != "" || outcome.Refusal != nil ||
-		strings.TrimSuffix(outcome.Stderr, command.LsofWithheldNote) != fmt.Sprintf("lsof: port %d is held outside this session; host process inspection was not approved, so those holders were not inspected\n", port) {
+		strings.TrimSuffix(outcome.Stderr, command.LsofWithheldNote) != fmt.Sprintf("lsof: port %d is held by a process not known to be of this session; host process inspection was not approved, so its holders are not shown\n", port) {
 		t.Fatalf("denied lsof %s", out)
-	}
-	f.Configure = nil
-	out, err = f.call(t, t.Context(), fmt.Sprintf("lsof -i :%d", port))
-	testutil.FailErr(t, "lsof without a reviewer", err)
-	if outcome := decodeOutcome(t, out); outcome.Status != 1 || outcome.Stdout != "" || !strings.Contains(outcome.Stderr, "host process inspection is unavailable here, so those holders were not inspected") {
-		t.Fatalf("lsof without a reviewer %s", out)
 	}
 	if review.calls != 3 {
 		t.Fatalf("listings took %d reviews, want 3", review.calls)
@@ -131,14 +133,14 @@ func TestProgramEntryLsofKeepsJobIdentityAndUnknownHolders(t *testing.T) {
 	job.Owned = true
 	loopback, any6 := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::")
 	ports := &fixedPorts{holders: []hostprocess.PortHolder{
-		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: loopback, Port: 3000, UID: job.UID}, Process: &job},
-		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: any6, Port: 3000, UID: job.UID}, Process: &server},
+		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: loopback, Port: 3000, UID: job.UID}, Process: &hostprocess.CapturedProcess{Process: job}},
+		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: any6, Port: 3000, UID: job.UID}, Process: &hostprocess.CapturedProcess{Process: server}},
 		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.IPv4Unspecified(), Port: 3000, UID: 0}},
 		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolUDP, Address: any6, Port: 5353, UID: 0}},
 	}}
 	f.Runtime.Ports = ports
 	review := &lsofReview{err: &toolrejection.ToolReject{Code: policycode.SandboxExecutionCapabilityDenied}}
-	review.install(f)
+	review.install(t, f)
 
 	jobRows := []string{
 		fmt.Sprintf("%s %d %d IPv4 TCP 127.0.0.1:3000 (LISTEN) [session job #1 %d]", job.Name, jobPID, job.UID, jobPID),
@@ -148,7 +150,7 @@ func TestProgramEntryLsofKeepsJobIdentityAndUnknownHolders(t *testing.T) {
 	testutil.FailErr(t, "unapproved lsof", err)
 	outcome := decodeOutcome(t, out)
 	if got := normalizedRows(outcome.Stdout); outcome.Status != 0 || got != strings.Join(append([]string{"COMMAND PID USER TYPE NAME"}, jobRows...), "\n") ||
-		!strings.Contains(outcome.Stderr, "port 3000 is held outside this session") {
+		!strings.Contains(outcome.Stderr, "port 3000 is held by a process not known to be of this session") {
 		t.Fatalf("unapproved lsof %s", out)
 	}
 
@@ -196,7 +198,7 @@ func TestProgramEntryLsofSaysAWithheldTableLeavesAPortUnknown(t *testing.T) {
 	f := newProgramFixture(t)
 	f.Runtime.Ports = &fixedPorts{withheld: true}
 	review := &lsofReview{}
-	review.install(f)
+	review.install(t, f)
 	out, err := f.call(t, t.Context(), "lsof -i :3000")
 	testutil.FailErr(t, "lsof", err)
 	outcome := decodeOutcome(t, out)

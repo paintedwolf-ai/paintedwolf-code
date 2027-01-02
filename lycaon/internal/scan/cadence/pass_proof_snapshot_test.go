@@ -96,7 +96,6 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 		ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
-	testutil.FailErr(t, "bind og", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-og"))
 	testutil.FailErr(t, "set gitleaks owed", sqlStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
 		CanonicalPath: rootPath, ScannerID: "gitleaks", DesiredPassID: passID,
 	}))
@@ -120,7 +119,6 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 					bindErr = err
 					return
 				}
-				bindErr = sqlStore.FullPasses.BindFullPassScan(context.Background(), passID, "scan-gl")
 				clearErr = sqlStore.Series.UpsertSeries(context.Background(), scanbase.SeriesRow{
 					CanonicalPath: rootPath, ScannerID: "gitleaks",
 				})
@@ -200,7 +198,6 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 
 	// 1. Predecessor scan bound to the pass and superseded.
 	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, makeScan("scan-old-replaced", t0), nil, ""))
-	testutil.FailErr(t, "bind old scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-old-replaced"))
 	_, err = rawDB.ExecContext(ctx, `UPDATE code_scans SET status = 'superseded', error = 'superseded' WHERE id = 'scan-old-replaced'`)
 	testutil.FailErr(t, "supersede old scan", err)
 
@@ -212,7 +209,6 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 		Locations:    []api.SecurityFindingLocation{{URI: "app/query.go", StartLine: 42}},
 	}
 	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, makeScan("scan-new-complete", t0.Add(time.Second)), nil, ""))
-	testutil.FailErr(t, "bind replacement scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-new-complete"))
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim replacement scan", err)
 	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
@@ -417,7 +413,6 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 
 	// 2. Insert pending predecessor scan bound to the pass.
 	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, supersessionProofScan(rootPath, oldScanID, passID, t0.Add(time.Second)), nil, reuseKey))
-	testutil.FailErr(t, "bind old scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, oldScanID))
 	before, err := sqlStore.FullPasses.PassWithScans(ctx, passID)
 	testutil.FailErr(t, "pass before supersession", err)
 	if before == nil || len(before.Scans) != 1 || before.Scans[0].ID != oldScanID {

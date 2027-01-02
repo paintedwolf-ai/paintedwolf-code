@@ -1,7 +1,9 @@
 package guidance
 
 import (
+	"cmp"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -14,7 +16,8 @@ type ObservedPathSample struct {
 	Line int
 }
 
-// SelectObservedPathSample prefers openable observations mentioned in the narrative.
+// SelectObservedPathSample prefers openable observations mentioned in the
+// narrative, then the newest.
 func SelectObservedPathSample(ev evidence.Ledger, roots evidence.CitationRoots, narrative string, alreadyCited map[string]struct{}) []ObservedPathSample {
 	handleable := handleableObservedPaths(ev, roots)
 	if len(handleable) == 0 {
@@ -62,9 +65,10 @@ func SelectObservedPathSample(ev evidence.Ledger, roots evidence.CitationRoots, 
 	return out
 }
 
-// SelectObservedURLSample prefers observed URLs mentioned in the narrative.
+// SelectObservedURLSample prefers observed URLs mentioned in the narrative, then
+// the newest.
 func SelectObservedURLSample(ev evidence.Ledger, narrative string, alreadyCited map[string]struct{}) []string {
-	urls := evidence.ObservedURLsSorted(ev)
+	urls := observedURLsNewestFirst(ev)
 	if len(urls) == 0 {
 		return nil
 	}
@@ -105,11 +109,11 @@ func SelectObservedURLSample(ev evidence.Ledger, narrative string, alreadyCited 
 	return out
 }
 
-// SelectObservedHandleSample returns up to ObservedSampleCap citable handles in
-// observation order when no path or URL observations exist.
+// SelectObservedHandleSample returns up to ObservedSampleCap citable handles,
+// newest first.
 func SelectObservedHandleSample(ev evidence.Ledger) []string {
 	var out []string
-	for _, handle := range evidence.HandlesSorted(ev) {
+	for _, handle := range evidence.HandlesNewestFirst(ev) {
 		rec, ok := ev.Handles[handle]
 		if !ok || strings.TrimSpace(handle) == "" || rec.IsGate() || ev.BodyUnavailable(handle) {
 			continue
@@ -122,7 +126,24 @@ func SelectObservedHandleSample(ev evidence.Ledger) []string {
 	return out
 }
 
+func observedURLsNewestFirst(ev evidence.Ledger) []string {
+	var out []string
+	for _, handle := range evidence.HandlesNewestFirst(ev) {
+		if !ev.BodyUnavailable(handle) {
+			out = append(out, evidence.ObservedURLsForRecord(ev.Handles[handle])...)
+		}
+	}
+	return out
+}
+
+// handleableObservedPaths lists citable paths by their newest observation, and
+// by name within one observation.
 func handleableObservedPaths(ev evidence.Ledger, roots evidence.CitationRoots) []string {
+	age := map[string]int{}
+	for i, handle := range evidence.HandlesNewestFirst(ev) {
+		age[handle] = i
+	}
+	newest := map[string]int{}
 	var out []string
 	for _, path := range evidence.ObservedPathsSorted(ev) {
 		if !observedPathEligibleForProse(path) {
@@ -134,8 +155,15 @@ func handleableObservedPaths(ev evidence.Ledger, roots evidence.CitationRoots) [
 		if openable := evidence.IsOpenablePath(roots, path); openable != nil && !*openable {
 			continue
 		}
+		newest[path] = len(age)
+		for _, handle := range ev.ByPath[path] {
+			if i, ok := age[handle]; ok {
+				newest[path] = min(newest[path], i)
+			}
+		}
 		out = append(out, path)
 	}
+	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(newest[a], newest[b]) })
 	return out
 }
 

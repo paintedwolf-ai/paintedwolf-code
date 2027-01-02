@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -35,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -49,6 +52,7 @@ type Sessions interface {
 type Transcript interface {
 	AppendDraftVersion(ctx context.Context, sessionID, slotID, body, outcomeCode string) (int, error)
 	CountDraftVersions(ctx context.Context, sessionID, slotID string) (int, error)
+	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 }
 
@@ -62,15 +66,15 @@ type Turns interface {
 }
 
 type Evidence interface {
-	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
-	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error)
+	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
+	CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error)
 }
 type Context struct {
 	ActivateAgentWorkflow func(context.Context, string) error
 	PolicyIndex           *policyindex.Service
 	ReaderFacts           *readerfacts.Resolver
+	Batch                 *batchcontrol.Service
 	Frame                 inject.CoordinatorTurnFrameSource
 	Guards                *turnguards.Service
 	Limits                *sessionlimits.Service
@@ -105,13 +109,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		ActivateAgentWorkflow: m.ActivateAgentWorkflow,
 		RefreshRoundMachine:   m.Profiles.CompileMachine,
-		RootSessionID: func(ctx context.Context, sessionID string) string {
-			return sessiontree.RootID(ctx, m.Sessions, sessionID)
-		},
-		Policy: m.Guards.Policy(),
-		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
-			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
-			return count
+		Policy:                m.Guards.Policy(),
+		ChangeRules:           m.Guards.ChangeRules(),
+		ProjectRootCount: func(ctx context.Context, sess *api.Session) (int, error) {
+			_, count, _, _, err := m.Workspace.PromptRootRows(ctx, sess)
+			return count, err
 		},
 		CompletionCues: rt.CompletionCues(),
 		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {
@@ -121,7 +123,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 			if m == nil || m.Progress == nil || sess == nil {
 				return 0, false
 			}
-			root := sessiontree.RootID(ctx, m.Sessions, sess.ID)
+			root := sessiontree.Root(sess)
 			if strings.TrimSpace(root) == "" {
 				return 0, false
 			}
@@ -141,11 +143,12 @@ func (m *Context) Build() promptloop.ContextDeps {
 		LoadedTools:         m.Loading.LoadedTools,
 		RequiredLoadedTools: m.Loading.RequiredLoadedTools,
 		OfferOrder:          m.Loading.OfferOrder,
+		RecordOffered:       m.Loading.RecordOffered,
+		JoinControls:        m.Loading.JoinControls,
 		StandingActivations: m.Loading.StandingActivations,
-		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
-			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
+		WorkerAffordances: func(ctx context.Context, sess *api.Session) promptloop.WorkerToolAffordances {
+			aff := m.WorkerState.AffordancesForSession(ctx, sess)
 			return promptloop.WorkerToolAffordances{
-				Tools: aff.Tools,
 				Roster: tools.TurnWorkerRoster{
 					Known:      aff.ObservedKnown,
 					Unreadable: aff.ObservationFailed,
@@ -153,7 +156,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				},
 			}
 		},
-		LiveResources: func(ctx context.Context, sessionID string) toolcontract.ResourcePresence {
+		LiveResources: func(_ context.Context, sessionID string) toolcontract.ResourcePresence {
 			presence := toolcontract.ResourcePresence{}
 			if m != nil && m.Processes.Background != nil {
 				presence.CommandJobs = m.Processes.Background.HasPipelineHandles(sessionID)
@@ -162,16 +165,13 @@ func (m *Context) Build() promptloop.ContextDeps {
 			if m != nil && m.Pages != nil {
 				presence.Pages = m.Pages.CountLive(sessionID) > 0
 			}
-			if m != nil {
-				presence.HeldCalls = m.Processes.Held.HasHandles(sessionID)
-				presence.Watches = m.Processes.HasActionableWatches(ctx, sessionID)
-			}
 			return presence
 		},
 		BuildMessages:         m.Runtime.BuildCompletionMessages,
 		ImplementSessionState: m.WorkerState.ForSession,
 		OrchestrateCounts:     m.WorkerState.CountsForSession,
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
+			RequestStarts:                   m.Batch.RequestStarts,
 			PrepareAgentPolicy:              m.PolicyIndex.PrepareBinding,
 			CoordinatorSurfaceActivityLabel: surface.LoadCoordinatorSurfaceActivityLabel,
 			SetPromptTurnSurface: func(sessionID, surfaceID string) {
@@ -191,14 +191,12 @@ func (m *Context) Build() promptloop.ContextDeps {
 				}
 				return append([]string(nil), paths...), nil
 			},
-			OverlayRootPaths: func(ctx context.Context, sess *api.Session) []string {
-				return m.Workspace.SettingsRoots(ctx, sess)
-			},
+			OverlayRootPaths: m.Workspace.SettingsRoots,
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
-			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
-				m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
+			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan) {
+				m.Loading.ReconcileStandingTools(ctx, sess, permitted, plan, m.Tools)
 			},
 			OnModelFailover: m.Loading.RecordModelFailover,
 		},
@@ -222,7 +220,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 		if m.Policy.MCP == nil {
 			return nil
 		}
-		return m.Policy.MCP.ToolLoadingModes(ctx, m.Workspace.SettingsPath(ctx, sess))
+		projectDir, err := m.Workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		return m.Policy.MCP.ToolLoadingModes(ctx, projectDir)
 	}
 
 	if m.Prompts != nil {
@@ -323,8 +325,9 @@ func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]strin
 	return frame.RunContext.AllowedAgents, nil
 }
 
-// RunContext reports the chat's workflow run. A run that cannot continue is
-// reported as the run it is; only a failed read is an error.
+// RunContext reports the chat's workflow run. A run that cannot continue or
+// whose host hold is unread is reported as the run it is, so that a person can
+// open its chat and leave it; another failed read is an error.
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")
@@ -337,7 +340,8 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, nil
 	}
 	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
-	if err != nil && !runstate.RunCannotContinue(err) {
+	var unreadHold *runstate.HostHoldUnreadError
+	if err != nil && !runstate.RunCannotContinue(err) && !errors.As(err, &unreadHold) {
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext

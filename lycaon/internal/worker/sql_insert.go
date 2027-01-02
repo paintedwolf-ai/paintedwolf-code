@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -22,17 +24,28 @@ func (e *ReviewAssignmentActiveError) Error() string {
 	return "review assignment already has active job " + e.JobID
 }
 
-// InsertTask inserts a worker job row.
+// InsertTask inserts a worker job row and captures its reader start watermark
+// in the same transaction.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task)
-	})
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	if err := insertTask(ctx, tx, q, task, false); err != nil {
+		return err
+	}
+	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, task.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) error {
+func insertTask(ctx context.Context, tx *sql.Tx, queries *db.Queries, task api.WorkerTask, allowEmptyPrompt bool) error {
 	if !task.EffectiveScope().Mode.Valid() {
 		return workerrecords.ErrInvalidScope
 	}
@@ -51,7 +64,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	if err := normalizeWorkerInstructions(&task); err != nil {
+	if err := normalizeWorkerInstructions(&task, allowEmptyPrompt); err != nil {
 		return err
 	}
 	if task.CreatedAt.IsZero() {
@@ -86,44 +99,56 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	if task.IsolatedWorkspace {
 		isolatedWorkspace = 1
 	}
+	workspaceRootsJSON := ""
+	if len(task.WorkspaceRoots) > 0 {
+		if err := jobstate.ValidateWorkspaceRoots(task.WorkspaceRoots); err != nil {
+			return fmt.Errorf("worker task %s workspace roots: %w", task.ID, err)
+		}
+		rawRoots, err := db.MarshalJSON(task.WorkspaceRoots)
+		if err != nil {
+			return err
+		}
+		workspaceRootsJSON = rawRoots.String
+	}
 	err = queries.InsertWorkerJob(ctx, db.InsertWorkerJobParams{
-		ID:                task.ID,
-		ProjectID:         task.ProjectID,
-		WorkspaceRootID:   db.NullString(task.WorkspaceRootID),
-		WorkspacePath:     task.WorkspacePath,
-		WorkspaceKey:      enginepaths.ProjectKey(task.WorkspacePath),
-		DelegationID:      db.NullString(task.DelegationID),
-		LegID:             db.NullString(task.LegID),
-		ParentSessionID:   db.NullString(task.ParentSessionID),
-		SourceToolCallID:  task.SourceCall.ID,
-		SourceArgsDigest:  task.SourceCall.ArgsDigest,
-		ChildSessionID:    db.NullString(task.ChildSessionID),
-		WorkflowRunID:     db.NullString(task.WorkflowRunID),
-		WorkflowPhase:     task.WorkflowPhase,
-		WorkflowWorkID:    task.WorkflowWorkID,
-		ExecutionTarget:   string(task.ExecutionTarget),
-		RunnerID:          db.NullString(task.RunnerID),
-		ClaimedBy:         db.NullString(task.ClaimedBy),
-		ClaimToken:        db.NullString(task.ClaimToken),
-		Attempt:           int64(task.Attempt),
-		AgentType:         task.AgentType,
-		Status:            string(task.Status),
-		HoldReason:        task.HoldReason,
-		IsolatedWorkspace: isolatedWorkspace,
-		SpawnReason:       db.NullString(string(task.SpawnReason)),
-		Prompt:            task.Prompt,
-		Brief:             task.Brief,
-		FilesJson:         filesJSON,
-		ScopeJson:         scopeJSON,
-		ResultJson:        resultJSON,
-		Error:             db.NullString(task.Error),
-		FailureJson:       failureJSON,
-		CreatedAt:         timelayout.Format(task.CreatedAt),
-		StartedAt:         db.NullTimePtr(task.StartedAt),
-		CompletedAt:       db.NullTimePtr(task.CompletedAt),
-		OverlayID:         db.NullString(task.OverlayID),
-		ToolLoopsUsed:     workerJobCount(task.ToolLoopsUsed),
-		ToolCallsUsed:     workerJobCount(task.ToolCallsUsed),
+		ID:                 task.ID,
+		ProjectID:          task.ProjectID,
+		WorkspaceRootID:    db.NullString(task.WorkspaceRootID),
+		WorkspacePath:      task.WorkspacePath,
+		WorkspaceKey:       enginepaths.ProjectKey(task.WorkspacePath),
+		DelegationID:       db.NullString(task.DelegationID),
+		LegID:              db.NullString(task.LegID),
+		ParentSessionID:    db.NullString(task.ParentSessionID),
+		SourceToolCallID:   task.SourceCall.ID,
+		SourceArgsDigest:   task.SourceCall.ArgsDigest,
+		ChildSessionID:     db.NullString(task.ChildSessionID),
+		WorkflowRunID:      db.NullString(task.WorkflowRunID),
+		WorkflowPhase:      task.WorkflowPhase,
+		WorkflowWorkID:     task.WorkflowWorkID,
+		ExecutionTarget:    string(task.ExecutionTarget),
+		RunnerID:           db.NullString(task.RunnerID),
+		ClaimedBy:          db.NullString(task.ClaimedBy),
+		ClaimToken:         db.NullString(task.ClaimToken),
+		Attempt:            int64(task.Attempt),
+		AgentType:          task.AgentType,
+		Status:             string(task.Status),
+		HoldReason:         task.HoldReason,
+		IsolatedWorkspace:  isolatedWorkspace,
+		SpawnReason:        db.NullString(string(task.SpawnReason)),
+		Prompt:             task.Prompt,
+		Brief:              task.Brief,
+		FilesJson:          filesJSON,
+		ScopeJson:          scopeJSON,
+		ResultJson:         resultJSON,
+		Error:              db.NullString(task.Error),
+		FailureJson:        failureJSON,
+		CreatedAt:          timelayout.Format(task.CreatedAt),
+		StartedAt:          db.NullTimePtr(task.StartedAt),
+		CompletedAt:        db.NullTimePtr(task.CompletedAt),
+		OverlayID:          db.NullString(task.OverlayID),
+		ToolLoopsUsed:      workerJobCount(task.ToolLoopsUsed),
+		ToolCallsUsed:      workerJobCount(task.ToolCallsUsed),
+		WorkspaceRootsJson: workspaceRootsJSON,
 	})
 	if err != nil {
 		return err
@@ -136,7 +161,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	return nil
+	return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", task.ID)
 }
 
 func workerJobCount(n int) sql.NullInt64 {

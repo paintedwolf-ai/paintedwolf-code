@@ -29,15 +29,17 @@ func SummaryFormatRequested(ctx context.Context) bool {
 }
 
 type compactionSummary struct {
-	Level             string                                `json:"-"`
-	SourceContext     *api.SourceContext                    `json:"-"`
-	SummaryThroughOrd int64                                 `json:"-"`
-	ThroughOrd        int64                                 `json:"-"`
-	NextSummaryPageID uint64                                `json:"-"`
-	ReferenceOnly     bool                                  `json:"-"`
-	Facts             []messageview.ContinuationSummaryItem `json:"facts"`
-	Completed         []messageview.ContinuationSummaryItem `json:"completed"`
-	Reacquire         []messageview.ContinuationSummaryItem `json:"reacquire"`
+	Level             string             `json:"-"`
+	SourceContext     *api.SourceContext `json:"-"`
+	SummaryThroughOrd int64              `json:"-"`
+	ThroughOrd        int64              `json:"-"`
+	NextSummaryPageID uint64             `json:"-"`
+	// The covered ordinals that no item stands for; zero means none.
+	UnsummarizedFromOrd    int64                                 `json:"-"`
+	UnsummarizedThroughOrd int64                                 `json:"-"`
+	Facts                  []messageview.ContinuationSummaryItem `json:"facts"`
+	Completed              []messageview.ContinuationSummaryItem `json:"completed"`
+	Reacquire              []messageview.ContinuationSummaryItem `json:"reacquire"`
 }
 
 // parseCompactionSummary decodes one complete continuation record.
@@ -268,7 +270,7 @@ func summaryItemTextsOrEmpty(items []messageview.ContinuationSummaryItem) []stri
 	return out
 }
 
-// CompactedSource identifies a summarized or reduced row for recall.
+// CompactedSource identifies a summarized or reduced row by its record address.
 type CompactedSource struct {
 	Handles      []string
 	Tool         string
@@ -324,8 +326,8 @@ func (s CompactedSource) templateVars() map[string]any {
 }
 
 // renderContinuation renders the selected facts and their recovery addresses.
-func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (string, error) {
-	reach, occurrence := continuationOccurrence(ctx, summary, sources, recallAvailable, omitted)
+func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, omitted int) (string, error) {
+	reach, occurrence := continuationOccurrence(ctx, summary, sources, omitted)
 	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, occurrence)
 	if err != nil {
 		return "", err
@@ -337,29 +339,27 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 }
 
 // continuationOccurrence is the reach and facts a continuation record renders
-// from: recall stays out of reach unless the profile offers it and the
-// recipient's reach is established.
-func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (toolreach.Request, map[string]any) {
+// from. A record written outside a request reaches nothing until one renders it.
+func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, omitted int) (toolreach.Request, map[string]any) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
 		rows = append(rows, s.templateVars())
 	}
 	reach := toolreach.FromContext(ctx)
-	reacquire := summary.Reacquire
-	if !recallAvailable || !reach.Known() {
+	if !reach.Known() {
 		reach = toolreach.Offered(nil)
-		reacquire = nil
 	}
 	return reach, map[string]any{
-		"level":               summary.Level,
-		"summary_through_ord": summary.SummaryThroughOrd,
-		"through_ord":         summary.ThroughOrd,
-		"reference_only":      summary.ReferenceOnly,
-		"facts":               summaryItemTexts(summary.Facts),
-		"completed":           summaryItemTexts(summary.Completed),
-		"reacquire":           summaryItemTexts(reacquire),
-		"compacted_sources":   rows,
-		"sources_omitted":     omitted,
+		"level":                    summary.Level,
+		"summary_through_ord":      summary.SummaryThroughOrd,
+		"through_ord":              summary.ThroughOrd,
+		"unsummarized_from_ord":    summary.UnsummarizedFromOrd,
+		"unsummarized_through_ord": summary.UnsummarizedThroughOrd,
+		"facts":                    summaryItemTexts(summary.Facts),
+		"completed":                summaryItemTexts(summary.Completed),
+		"reacquire":                summaryItemTexts(summary.Reacquire),
+		"compacted_sources":        rows,
+		"sources_omitted":          omitted,
 	}
 }
 

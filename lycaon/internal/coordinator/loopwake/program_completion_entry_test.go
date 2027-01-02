@@ -132,7 +132,7 @@ func TestUntilCompleteReloadDuringSettlementDeliversSettledResult(t *testing.T) 
 	})
 
 	restarted := f.engine(t)
-	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
+	restarted.Subscriptions.SetLostProgramResult(f.Runtime.LostResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
 	outcome := decodeProgram(t, delivery.Condition.Report)
@@ -172,7 +172,7 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 	}
 
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
+	ended := takeEndedWaits(t, f.loop, f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
@@ -180,7 +180,7 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 	if outcome.State != "interrupted" || outcome.Status != 130 || outcome.Stdout != "started\n" {
 		t.Fatalf("unexpected interrupted outcome %+v", outcome)
 	}
-	if again := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session); len(again) != 0 {
+	if again := takeEndedWaits(t, f.loop, f.Session); len(again) != 0 {
 		t.Fatalf("interrupted outcome delivered twice: %+v", again)
 	}
 }

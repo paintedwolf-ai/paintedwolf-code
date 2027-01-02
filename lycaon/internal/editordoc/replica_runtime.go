@@ -171,6 +171,9 @@ func (m replicaManager) initializeReplica(ctx context.Context, d *Document) (*re
 		return nil, err
 	}
 	if err := s.store.Tx(ctx, func(tx *sql.Tx) error {
+		if err := requireDocument(ctx, tx, d.ID, ErrNotFound); err != nil {
+			return err
+		}
 		if err := s.store.insertReplicaHead(ctx, tx, d.ID, &entry.head); err != nil {
 			return err
 		}

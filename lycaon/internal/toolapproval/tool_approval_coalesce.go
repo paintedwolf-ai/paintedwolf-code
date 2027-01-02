@@ -9,6 +9,5 @@ type ToolApprovalCoalesce interface {
 	AbortMint(chatSessionID, grantKey string, reservationID uint64)
 	ClearPending(chatSessionID, grantKey, checkpointID string)
 	NoteJoin(chatSessionID, grantKey, toolCallID string) int
-	JoinedCount(chatSessionID, grantKey string) int
 	JoinedToolCallIDs(chatSessionID, grantKey string) []string
 }

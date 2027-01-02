@@ -77,9 +77,6 @@ func verifyChainReconstructible(
 }
 
 func verifyCheckpointGitObjects(ctx context.Context, c *Coordinator, pg checkpoint.PrivateGitSnapshot) error {
-	if len(pg.RetainedObjects) == 0 && len(pg.Refs) == 0 && pg.HeadRef == "" {
-		return nil
-	}
 	if c.cfg.GitStore != nil {
 		for _, oid := range pg.RetainedObjects {
 			if !c.cfg.GitStore.HasObject(oid) {
@@ -87,17 +84,18 @@ func verifyCheckpointGitObjects(ctx context.Context, c *Coordinator, pg checkpoi
 			}
 		}
 	}
-	if c.cfg.GitManager != nil && len(pg.Refs) > 0 {
-		headOID := pg.Refs[pg.HeadRef]
-		if headOID == "" {
-			headOID = pg.Refs["HEAD"]
+	if c.cfg.GitManager == nil {
+		return nil
+	}
+	histories := []map[string]string{pg.Refs}
+	for _, repository := range pg.Roots {
+		histories = append(histories, repository.Refs)
+	}
+	for _, refs := range histories {
+		if len(refs) == 0 {
+			continue
 		}
-		st := &privategit.CheckpointGitState{
-			HeadSymbolic: pg.HeadRef,
-			HeadOID:      headOID,
-			Refs:         pg.Refs,
-		}
-		if err := c.cfg.GitManager.VerifyCheckpointHistory(ctx, st); err != nil {
+		if err := c.cfg.GitManager.VerifyCheckpointHistory(ctx, &privategit.CheckpointGitState{Refs: refs}); err != nil {
 			return fmt.Errorf("%w: git history unreachable: %w", ErrMissingRetainedObject, err)
 		}
 	}

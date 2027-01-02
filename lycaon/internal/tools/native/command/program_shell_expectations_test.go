@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -49,6 +50,8 @@ func TestProcessAgeSelectionDoesNotClaimUnobservedNativeJob(t *testing.T) {
 
 func TestProgramShellProcessInspectionAndOwnership(t *testing.T) {
 	f := newProgramFixture(t)
+	// A slow machine must not hand the program back before it has printed.
+	f.Runtime.Clock = programtest.NewManualClock()
 
 	// Start a foreign host process outside the session: ps and pgrep list only
 	// the session's own processes, pkill finds nothing to match, and kill of

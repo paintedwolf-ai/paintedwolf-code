@@ -19,6 +19,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,10 +108,10 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	})
 	reject := &workflowinputs.AskUserReject{}
 	if !errors.As(err, &reject) || reject.Code != policycode.AskUserInheritedBlueprintForbidden {
-		t.Fatalf("ask_user under inherited Blueprint err = %v want ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", err)
+		t.Fatalf("question under inherited Blueprint err = %v want ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", err)
 	}
 	if reject.Data["blueprint_status"] != "approved" || reject.Data["parent_run_id"] != parent.ID {
-		t.Fatalf("ask_user reject data = %+v", reject.Data)
+		t.Fatalf("question reject data = %+v", reject.Data)
 	}
 	replayed, err := mgr.Children.InvokeChild(ctx, parent.ID, workflowdef.InvokeWorkflowSpec{
 		WorkflowID: "implement", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintInherit,
@@ -156,8 +157,8 @@ func TestInvokeChildRejectsGrandchildDepth(t *testing.T) {
 		ID: childID, SessionID: sess.ID, WorkflowID: "implement", WorkflowVersion: "1.0.0",
 		ParentRunID: &pid, Status: api.WorkflowRunStatusRunning, CurrentPhase: "orient",
 	}
-	testutil.FailErr(t, "Create parent", wfStore.State.CreateState(ctx, &runParent, "", nil))
-	testutil.FailErr(t, "Create child", wfStore.State.CreateState(ctx, &runChild, "", nil))
+	testutil.FailErr(t, "Create parent", runstatetest.Start(ctx, wfStore, &runParent, "", nil))
+	testutil.FailErr(t, "Create child", runstatetest.Start(ctx, wfStore, &runChild, "", nil))
 
 	_, err = mgr.Children.InvokeChild(ctx, childID, workflowdef.InvokeWorkflowSpec{
 		WorkflowID: "implement", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,

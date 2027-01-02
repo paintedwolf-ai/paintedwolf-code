@@ -34,8 +34,8 @@ func (r *SQLRecorder) InterruptPrograms(ctx context.Context, sessionID, detailRe
 	return count, nil
 }
 
-// InterruptProgram reconciles one open program and any unsettled progress row
-// after a settlement failure without affecting other programs in the session.
+// InterruptProgram reconciles one open program after a settlement failure
+// without affecting other programs in the session.
 func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID, detailReference string) error {
 	if r == nil || r.database == nil {
 		return fmt.Errorf("invocation recorder is not configured")
@@ -49,9 +49,6 @@ func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID
 	}
 	defer func() { _ = tx.Rollback() }()
 	at := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=?,settled_at=? WHERE program_id=? AND session_id=? AND state='running'`, detailReference, at, programID, sessionID); err != nil {
-		return err
-	}
 	result, err := tx.ExecContext(ctx, interruptProgramSQL, detailReference, at, programID, sessionID)
 	if err != nil {
 		return err
@@ -74,10 +71,6 @@ func interruptProgramRows(ctx context.Context, tx db.DBTX, sessionID, detailRefe
 	if err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=COALESCE((SELECT `+detail+` FROM invocation_programs p WHERE p.id=program_id),''),settled_at=? WHERE state='running' AND (?='' OR session_id=?)`, detailReference, detailReference, at, sessionID, sessionID)
-	if err != nil {
-		return 0, err
-	}
 	result, err := tx.ExecContext(ctx, `UPDATE invocation_programs SET state='interrupted',status_code=NULL,stop_code='TOOL_OWNER_INTERRUPTED',detail_ref=`+detail+interruptProgramRowsSQL, detailReference, detailReference, at, sessionID, sessionID)
 	if err != nil {
 		return 0, err
@@ -85,8 +78,8 @@ func interruptProgramRows(ctx context.Context, tx db.DBTX, sessionID, detailRefe
 	return result.RowsAffected()
 }
 
-// interruptModelAndPrograms never permits automatic whole-program replay after
-// restart. Existing nonprogram receipts retain their original retry semantics.
+// interruptModelAndPrograms closes open programs and invocation receipts in one
+// transaction. Only a call known not to have run may be repeated.
 func (r *SQLRecorder) interruptModelAndPrograms(ctx context.Context, sessionID string) (int64, error) {
 	tx, err := r.database.BeginTx(ctx, nil)
 	if err != nil {
@@ -97,6 +90,9 @@ func (r *SQLRecorder) interruptModelAndPrograms(ctx context.Context, sessionID s
 	if _, err = interruptProgramRows(ctx, tx, sessionID, "", at); err != nil {
 		return 0, err
 	}
+	if err = settleProgramReceipts(ctx, tx, sessionID); err != nil {
+		return 0, fmt.Errorf("read what interrupted programs did: %w", err)
+	}
 	queries := db.New(tx)
 	var count int64
 	if sessionID == "" {
@@ -104,10 +100,6 @@ func (r *SQLRecorder) interruptModelAndPrograms(ctx context.Context, sessionID s
 	} else {
 		count, err = queries.InterruptRunningSessionInvocationReceipts(ctx, db.InterruptRunningSessionInvocationReceiptsParams{SettledAt: nullableString(at), SessionID: sessionID})
 	}
-	if err != nil {
-		return 0, err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE invocation_receipts SET failure_retryable=0 WHERE status='interrupted' AND (?='' OR session_id=?) AND id IN (SELECT parent_receipt_id FROM invocation_programs)`, sessionID, sessionID)
 	if err != nil {
 		return 0, err
 	}

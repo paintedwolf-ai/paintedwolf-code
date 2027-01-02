@@ -13,7 +13,7 @@ import (
 
 func TestFetchTransferGuidanceUsesFrozenProgramReach(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, code := range []string{"FETCH_URL_TYPE_UNSUPPORTED", "FETCH_URL_MODE_INVALID", "FETCH_URL_DEST_INVALID", "FETCH_URL_DEST_REQUIRED", "FETCH_URL_DEST_DENIED"} {
+	for _, code := range []string{"FETCH_URL_TYPE_UNSUPPORTED", "FETCH_URL_BODY_TOO_LARGE"} {
 		for _, state := range []struct {
 			name          string
 			command, curl bool
@@ -27,7 +27,7 @@ func TestFetchTransferGuidanceUsesFrozenProgramReach(t *testing.T) {
 				}
 				reach := toolreach.Offered(offered).WithPrograms(func(name string) bool { return state.curl && name == "curl" })
 				ctx := toolreach.WithRequest(t.Context(), reach)
-				err := bp.RejectObservation(ctx, "fetch_url", "web_research", nil, &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code), Data: map[string]any{"content_type": "application/zip", "reason": "content_type", "mode": "unknown", "path": "asset.zip"}})
+				err := bp.RejectObservation(ctx, "fetch_url", "web_research", nil, &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code), Data: map[string]any{"content_type": "application/zip", "max_bytes": int64(64 << 20), "reason": "content_type"}})
 				refusal, ok := guidance.RefusalFromError(err)
 				if !ok || refusal.Copy == nil {
 					t.Fatalf("missing recovery: %v", err)

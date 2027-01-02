@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestTransactionRecovery(t *testing.T) {
-	for _, phase := range []string{"complete", "partial", "file divergence", "unrecorded child", "unknown journal field", "bad journal version", "escaping image digest", "changed root", "hard link restoration"} {
+	for _, phase := range []string{"complete", "partial", "file divergence", "file became directory", "unrecorded child", "unknown journal field", "bad journal version", "escaping image digest", "changed root", "hard link restoration"} {
 		t.Run(phase, func(t *testing.T) {
 			primary := t.TempDir()
 			testutil.FailErr(t, "seed original", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("original\n"), 0640))
@@ -65,6 +66,15 @@ func TestTransactionRecovery(t *testing.T) {
 				_, err = txn.ApplyCheckpoint(t.Context(), promoter, request)
 				testutil.FailErr(t, "apply checkpoint", err)
 			}
+			if phase == "file became directory" {
+				path := filepath.Join(primary, "a.txt")
+				testutil.FailErr(t, "remove edited file", os.Remove(path))
+				testutil.FailErr(t, "replace with directory", os.Mkdir(path, 0755))
+				remains := InspectTransaction(TransactionConfig{Dir: dir})
+				if remains.Blocked == nil || !slices.Contains(remains.Changed, path) || slices.Contains(remains.Changed, filepath.Join(primary, "nested")) {
+					t.Errorf("inspection = %+v, want the lost file and no parent directory", remains)
+				}
+			}
 			if phase == "file divergence" {
 				testutil.FailErr(t, "external edit", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("external\n"), 0600))
 			}
@@ -73,22 +83,7 @@ func TestTransactionRecovery(t *testing.T) {
 			}
 			var preservedJournal []byte
 			if phase == "unknown journal field" || phase == "bad journal version" || phase == "escaping image digest" {
-				path := filepath.Join(dir, transactionJournalName)
-				raw, err := os.ReadFile(path)
-				testutil.FailErr(t, "read recovery record", err)
-				var document map[string]any
-				testutil.FailErr(t, "decode recovery fixture", json.Unmarshal(raw, &document))
-				switch phase {
-				case "unknown journal field":
-					document["unknown_effect"] = true
-				case "bad journal version":
-					document["version"] = 99
-				case "escaping image digest":
-					document["targets"].([]any)[0].(map[string]any)["before"].(map[string]any)["sha256"] = "../../outside"
-				}
-				preservedJournal, err = json.Marshal(document)
-				testutil.FailErr(t, "encode invalid fixture", err)
-				testutil.FailErr(t, "write invalid fixture", os.WriteFile(path, preservedJournal, 0600))
+				preservedJournal = spoilJournal(t, filepath.Join(dir, transactionJournalName), phase)
 			}
 			if phase == "changed root" {
 				retained := filepath.Join(t.TempDir(), "retained-root")
@@ -100,6 +95,14 @@ func TestTransactionRecovery(t *testing.T) {
 			reopened, err := NewPromoter(config)
 			testutil.FailErr(t, "reopen promoter", err)
 			_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: dir})
+			if phase == "file became directory" {
+				info, statErr := os.Stat(filepath.Join(primary, "a.txt"))
+				testutil.FailErr(t, "observe replacement", statErr)
+				if err == nil || !info.IsDir() {
+					t.Errorf("recovery = %v, replacement = %v, want refusal with directory preserved", err, info)
+				}
+				return
+			}
 			if preservedJournal != nil {
 				if err == nil {
 					t.Fatal("invalid recovery journal was accepted")
@@ -164,6 +167,28 @@ func TestTransactionRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+// spoilJournal makes the recovery record at path one that must be refused, and
+// returns what it then holds.
+func spoilJournal(t *testing.T, path, phase string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read recovery record", err)
+	var document map[string]any
+	testutil.FailErr(t, "decode recovery fixture", json.Unmarshal(raw, &document))
+	switch phase {
+	case "unknown journal field":
+		document["unknown_effect"] = true
+	case "bad journal version":
+		document["version"] = 99
+	case "escaping image digest":
+		document["targets"].([]any)[0].(map[string]any)["before"].(map[string]any)["sha256"] = "../../outside"
+	}
+	spoiled, err := json.Marshal(document)
+	testutil.FailErr(t, "encode invalid fixture", err)
+	testutil.FailErr(t, "write invalid fixture", os.WriteFile(path, spoiled, 0600))
+	return spoiled
 }
 
 func publishAndApplyHostCheckpoint(t *testing.T, primary, checkpointID string, mutate func(*layeredfs.Core, func(string) layeredfs.QualifiedPath)) (string, PromoterConfig) {
@@ -398,7 +423,7 @@ func TestTransactionStagingIsInvisibleToObservers(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 	change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, Mode: 0600, MergedBytes: []byte("a\n")}
-	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change))
+	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change, targetImage{}))
 	if seen != 1 {
 		t.Fatalf("staged %d times", seen)
 	}
@@ -568,6 +593,47 @@ func TestRecoverTransactionRejectsInvalidPriorRecords(t *testing.T) {
 			_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: txDir, ID: "tx-" + tc.name})
 			if !errors.Is(err, ErrInvalidManifest) {
 				t.Fatalf("RecoverTransaction err = %v, want ErrInvalidManifest", err)
+			}
+		})
+	}
+}
+
+func TestVerifyLandedEntries(t *testing.T) {
+	for _, scenario := range []string{"regular", "implicit parent", "explicit parent", "hard link", "changed parent"} {
+		t.Run(scenario, func(t *testing.T) {
+			primary := t.TempDir()
+			tx, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "target"})
+			testutil.FailErr(t, "begin", err)
+			path := func(name string) layeredfs.QualifiedPath {
+				return layeredfs.QualifiedPath{RootID: "project", Rel: name}
+			}
+			first := path("parent/a")
+			var changes []PlannedChange
+			if scenario == "explicit parent" {
+				changes = append(changes, PlannedChange{Path: path("parent"), Action: ActionMkdir, Mode: 0750})
+			}
+			changes = append(changes, PlannedChange{Path: first, Action: ActionWriteRegular, MergedBytes: []byte("new"), Mode: 0644})
+			if scenario == "hard link" {
+				changes = append(changes, PlannedChange{Path: path("b"), Action: ActionHardLink, HardLinkSource: &first})
+			}
+			testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"project": primary}, changes, nil))
+			testutil.FailErr(t, "verify", FinishLanding(t.Context(), tx, nil))
+			folder := filepath.Join(primary, "parent")
+			switch scenario {
+			case "regular":
+				testutil.FailErr(t, "replace content", os.WriteFile(filepath.Join(folder, "a"), []byte("now"), 0644))
+			case "hard link":
+				link := filepath.Join(primary, "b")
+				testutil.FailErr(t, "unlink", os.Remove(link))
+				testutil.FailErr(t, "write independent copy", os.WriteFile(link, []byte("new"), 0644))
+			case "changed parent":
+				testutil.FailErr(t, "move parent", os.Rename(folder, folder+".saved"))
+				testutil.FailErr(t, "alias parent", os.Symlink("parent.saved", folder))
+			default:
+				testutil.FailErr(t, "change mode", os.Chmod(folder, 0700))
+			}
+			if err := FinishLanding(t.Context(), tx, nil); !errors.Is(err, ErrStalePreviewTargetChanged) {
+				t.Fatalf("postimage error %v", err)
 			}
 		})
 	}

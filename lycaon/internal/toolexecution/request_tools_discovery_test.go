@@ -24,6 +24,7 @@ import (
 )
 
 func TestRequestDiscoveryOutageToExactActivation(t *testing.T) {
+	wireFixtureGuidanceRenderer(t)
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -106,7 +107,7 @@ func TestRequestDiscoveryOutageToExactActivation(t *testing.T) {
 
 func TestRequestDiscoveryPartialSelectionAndCancellation(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	registerRequestFixtureTools(t, reg, "read", "write", "edit")
+	registerRequestFixtureTools(t, reg, "read", "write", "move")
 	activation := tools.NewMemoryActivation()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -119,7 +120,7 @@ func TestRequestDiscoveryPartialSelectionAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "register discovery", tools.RegisterRequestTools(reg, tools.RequestToolsDeps{Activation: activation, Boundary: fakeRequestBoundary{}, Resolve: resolve}))
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "partial"},
-		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"write", "edit"})},
+		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"write", "move"})},
 	}
 	raw, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "write and inspect more"}, tctx)
 	testutil.FailErr(t, "partial selection", err)
@@ -217,23 +218,23 @@ func TestRequestHealthyRankingOnlyDiscoversOnNoMatch(t *testing.T) {
 	}
 }
 
-func TestRequestNoMatchDiscoveryReachesDeferredTask(t *testing.T) {
+func TestRequestNoMatchDiscoveryReachesADeferredTool(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	activation := tools.NewMemoryActivation()
 	var names []string
 	for i := 0; i < 22; i++ {
 		names = append(names, fmt.Sprintf("mcp_fixture_%02d", i))
 	}
-	names = append(names, "task")
+	names = append(names, "view_image")
 	registerRequestFixtureTools(t, reg, append(names, "write")...)
 	enlargeDiscoveryFixtureCards(t, reg, names)
-	taskContract, ok := toolcontract.Lookup("task")
+	contract, ok := toolcontract.Lookup("view_image")
 	if !ok {
-		t.Fatal("task contract missing")
+		t.Fatal("tool contract missing")
 	}
-	testutil.FailErr(t, "register described task", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "task", Description: "Start a background worker with a scoped assignment", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: taskContract, Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
+	testutil.FailErr(t, "register described tool", reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: "view_image", Description: "Look at a picture of the project", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: contract, Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
 	}))
 	formatter := guidance.NewStaticRejectFormatter(moduleHintConfig(t))
 	ranks := 0
@@ -243,7 +244,7 @@ func TestRequestNoMatchDiscoveryReachesDeferredTask(t *testing.T) {
 			ranks++
 			scores := make([]float64, len(cards))
 			for i, card := range cards {
-				if card.Name == "task" {
+				if card.Name == "view_image" {
 					scores[i] = 1.2
 				} else {
 					scores[i] = 0.1
@@ -256,14 +257,14 @@ func TestRequestNoMatchDiscoveryReachesDeferredTask(t *testing.T) {
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-match", Agent: "coordinator"}, Turn: tools.InvocationTurn{
 		TurnSurfaceID: "fixture", TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, names),
 	}}
-	_, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "Dispatch a worker to repair and review the change"}, tctx)
+	_, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "Compare the drawing with the page"}, tctx)
 	reject := requireUnmatchedToolRequest(t, err)
 	page, ok := reject.Data["discovery"].(*turnload.Discovery)
 	if !ok || page.Total != len(names) || page.NextNeed == "" || page.Failure != "" || page.Status != "no_match" {
 		t.Fatalf("missing no-match catalog: %+v", reject.Data)
 	}
-	if len(page.Entries) == 0 || page.Entries[0].Name != "task" {
-		t.Fatalf("expected top-ranked sub-threshold candidate task first on page 1, got %+v", page.Entries)
+	if len(page.Entries) == 0 || page.Entries[0].Name != "view_image" {
+		t.Fatalf("expected top-ranked sub-threshold candidate first on page 1, got %+v", page.Entries)
 	}
 	if !strings.Contains(err.Error(), "discovery.entries") || !strings.Contains(err.Error(), "discovery.next_need") || strings.Contains(err.Error(), "ranking_unavailable") {
 		t.Fatalf("recovery: %v", err)
@@ -275,7 +276,7 @@ func TestRequestNoMatchDiscoveryReachesDeferredTask(t *testing.T) {
 	for {
 		for _, entry := range page.Entries {
 			seen = append(seen, entry.Name)
-			if entry.Name == "task" && !strings.Contains(entry.Description, "background worker") {
+			if entry.Name == "view_image" && !strings.Contains(entry.Description, "picture") {
 				t.Fatal("discovery lost the selection description")
 			}
 		}
@@ -291,20 +292,20 @@ func TestRequestNoMatchDiscoveryReachesDeferredTask(t *testing.T) {
 			t.Fatal("continuation lost catalog")
 		}
 	}
-	wantOrder := append([]string{"task"}, names[:len(names)-1]...)
+	wantOrder := append([]string{"view_image"}, names[:len(names)-1]...)
 	if !slices.Equal(seen, wantOrder) || ranks != 1 {
 		t.Fatalf("catalog = %v, want %v, ranks = %d", seen, wantOrder, ranks)
 	}
-	_, err = reg.Run(t.Context(), "request_tools", map[string]any{"need": "task"}, tctx)
-	testutil.FailErr(t, "load task by exact identity", err)
-	if !activation.Active("no-match")["task"] || len(activation.Active("no-match")) != 1 || ranks != 1 {
+	_, err = reg.Run(t.Context(), "request_tools", map[string]any{"need": "view_image"}, tctx)
+	testutil.FailErr(t, "load a tool by exact identity", err)
+	if !activation.Active("no-match")["view_image"] || len(activation.Active("no-match")) != 1 || ranks != 1 {
 		t.Fatal("exact selection changed unrelated activation or reranked")
 	}
 }
 
 func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	registerRequestFixtureTools(t, reg, "task")
+	registerRequestFixtureTools(t, reg, "view_image")
 	need := strings.Repeat("界", 14000)
 	var resolvedNeed, recordedNeed, resultNeed string
 	formatter := guidance.NewStaticRejectFormatter(moduleHintConfig(t))
@@ -322,11 +323,11 @@ func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 	args := map[string]any{"need": need}
 	_, err := reg.Run(t.Context(), "request_tools", args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "long-need", Agent: "coordinator"},
-		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, []string{"task"})},
+		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, []string{"view_image"})},
 	})
 	reject := toolrejection.CompleteFailureMetadata(requireUnmatchedToolRequest(t, err), "request_tools", "turnload")
 	page, ok := reject.Data["discovery"].(*turnload.Discovery)
-	if !ok || page.NextNeed != "" || len(page.Entries) != 1 || page.Entries[0].Name != "task" {
+	if !ok || page.NextNeed != "" || len(page.Entries) != 1 || page.Entries[0].Name != "view_image" {
 		t.Fatalf("missing last discovery page: %+v", reject.Data)
 	}
 	if args["need"] != need || resolvedNeed != need || recordedNeed != need || resultNeed != need {
@@ -343,7 +344,7 @@ func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 		if projected.Role != api.MessageRoleTool {
 			continue
 		}
-		if strings.Contains(projected.Content, "details_omitted") || !strings.Contains(projected.Content, `"name":"task"`) || !strings.Contains(projected.Content, `"status":"no_match"`) || !strings.Contains(projected.Content, "discovery.entries") {
+		if strings.Contains(projected.Content, "details_omitted") || !strings.Contains(projected.Content, `"name":"view_image"`) || !strings.Contains(projected.Content, `"status":"no_match"`) || !strings.Contains(projected.Content, "discovery.entries") {
 			t.Fatalf("provider lost actionable recovery: %s", projected.Content)
 		}
 		return

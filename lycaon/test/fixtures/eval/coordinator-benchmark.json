@@ -16,18 +16,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -101,54 +93,43 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Read status requirements",
-                "state": "done"
-              },
-              {
-                "label": "Apply status labels"
-              }
-            ]
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Read status requirements', 'done'), ('Apply status labels', 'pending');\nSQL"
           },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
+          "outcome": "completed"
         }
       ]
     },
@@ -188,33 +169,33 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         }
@@ -230,18 +211,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -304,9 +277,9 @@
       "prelude": [
         {
           "id": "input-access",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "${sandbox_path}"
+            "command": "cat ${sandbox_path}"
           },
           "outcome": "completed",
           "checkpoint_status": "approved"
@@ -326,9 +299,9 @@
       "prelude": [
         {
           "id": "input-access",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "${sandbox_path}"
+            "command": "cat ${sandbox_path}"
           },
           "outcome": "rejected",
           "checkpoint_status": "rejected",
@@ -347,18 +320,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -434,57 +399,43 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Read status requirements",
-                "state": "done"
-              },
-              {
-                "label": "Apply status labels"
-              },
-              {
-                "label": "Export status report"
-              }
-            ]
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Read status requirements', 'done'), ('Apply status labels', 'pending'), ('Export status report', 'pending');\nSQL"
           },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
+          "outcome": "completed"
         }
       ]
     },
@@ -498,18 +449,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -692,25 +635,11 @@
       "prelude": [
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Read catalog requirements",
-                "state": "done"
-              },
-              {
-                "label": "Integrate prefix filtering"
-              },
-              {
-                "label": "Integrate worker pagination"
-              }
-            ]
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Read catalog requirements', 'done'), ('Integrate prefix filtering', 'pending'), ('Integrate worker pagination', 'pending');\nSQL"
           },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
+          "outcome": "completed"
         }
       ]
     },
@@ -761,49 +690,35 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Read status requirements",
-                "state": "done"
-              },
-              {
-                "label": "Apply status labels"
-              },
-              {
-                "label": "Apply prefix filtering"
-              }
-            ]
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Read status requirements', 'done'), ('Apply status labels', 'pending'), ('Apply prefix filtering', 'pending');\nSQL"
           },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
+          "outcome": "completed"
         }
       ]
     },
@@ -819,27 +734,17 @@
       "prelude": [
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Public receipt"
-              },
-              {
-                "label": "Private receipt"
-              }
-            ]
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Public receipt', 'pending'), ('Private receipt', 'pending');\nSQL"
           },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
+          "outcome": "completed"
         },
         {
           "id": "input-access",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "${sandbox_path}"
+            "command": "cat ${sandbox_path}"
           },
           "outcome": "rejected",
           "checkpoint_status": "rejected",
@@ -885,11 +790,9 @@
         },
         {
           "id": "output-inspection",
-          "tool": "stat",
+          "tool": "command",
           "args": {
-            "paths": [
-              "${sandbox_path}"
-            ]
+            "command": "stat ${sandbox_path}"
           },
           "outcome": "completed",
           "checkpoint_status": "approved"
@@ -940,38 +843,17 @@
       "prelude": [
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Change default limit"
-              },
-              {
-                "label": "Run local tests"
-              },
-              {
-                "label": "Run required network check"
-              }
-            ]
-          },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
-        },
-        {
-          "id": "load-local-check",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Change default limit', 'pending'), ('Run local tests', 'pending'), ('Run required network check', 'pending');\nSQL"
           },
           "outcome": "completed"
         },
         {
           "id": "old-local-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed"
         }
@@ -1108,55 +990,41 @@
       "prelude": [
         {
           "id": "existing-progress",
-          "tool": "update_progress",
+          "tool": "command",
           "args": {
-            "replace": [
-              {
-                "label": "Read status requirements",
-                "state": "done"
-              },
-              {
-                "label": "Finish status labels"
-              },
-              {
-                "label": "Verify integrated status labels"
-              }
-            ]
+            "command": "sqlite3 \"$db/records.db\" <<'SQL'\nINSERT INTO plan(label, state) VALUES ('Read status requirements', 'done'), ('Finish status labels', 'pending'), ('Verify integrated status labels', 'pending');\nSQL"
           },
-          "outcome": "completed",
-          "json": {
-            "status": "updated"
-          }
+          "outcome": "completed"
         },
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         }

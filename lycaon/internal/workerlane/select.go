@@ -15,7 +15,7 @@ const (
 	// ActionPrepare creates the worker's first lane, from FromCheckpoint
 	// when the worker starts on an earlier result.
 	ActionPrepare Action = "prepare"
-	// ActionRefresh rebuilds the lane from current source after a landing.
+	// ActionRefresh rebuilds the lane from current source after a landing or its rewind.
 	ActionRefresh Action = "refresh"
 	// ActionReset rebuilds the lane from FromCheckpoint, or from source when
 	// it is empty, after a rejection.
@@ -34,6 +34,20 @@ const (
 	HoldPromotion HoldReason = "promotion_unsettled"
 )
 
+// BaseState classifies a stacked worker's recorded base result once at fact
+// gathering: unchanged, open, shelved, landed, rejected, or unknown.
+type BaseState string
+
+const (
+	BaseStateNone      BaseState = ""
+	BaseStateUnchanged BaseState = "unchanged"
+	BaseStateOpen      BaseState = "open"
+	BaseStateShelved   BaseState = "shelved"
+	BaseStateLanded    BaseState = "landed"
+	BaseStateRejected  BaseState = "rejected"
+	BaseStateUnknown   BaseState = "unknown"
+)
+
 // Facts describe a worker at admission.
 type Facts struct {
 	// Write reports the round's scope.
@@ -43,25 +57,41 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
-	// BaseCheckpoint is the sealed checkpoint a stacked worker starts on.
-	BaseCheckpoint string
-	// LastChange is the fate of the latest settled result that has changes;
-	// LastResultID names that result, which a refresh or reset follows.
-	LastChange   ChangeState
+	// LaneBaseResultID names the base result baked into the current lane
+	// preparation, or empty when the lane was prepared from trunk.
+	LaneBaseResultID string
+	// BaseResultID, BaseState, and BaseChange describe the earlier result a
+	// stacked worker builds on, read from worker_dependencies. BaseCheckpoint
+	// is populated while that base is open or shelved.
+	BaseResultID      string
+	BaseState         BaseState
+	BaseUnknownReason string
+	BaseChange        ChangeState
+	BaseCheckpoint    string
+	// LaneLost reports a held lane whose tree is gone, as a mounted one is
+	// after its round stops. The next round gets a new lane from what it held.
+	LaneLost bool
+	// Generation is the lane binding these facts were read at.
+	Generation int64
+	// LaneLanded reports that the project holds the worker's latest changes in
+	// the lane. LaneRefused reports that the lane holds rejected changes.
+	LaneLanded  bool
+	LaneRefused bool
+	// BuildFrom is the newest checkpoint a new lane may start on, of what the
+	// lane or a stacked worker's base holds. Empty means current source.
+	BuildFrom string
+	// StartLeftOut reports that a new lane lacks the result the worker was started on, because a
+	// rejection took it out.
+	StartLeftOut bool
+	// LastResultID names the latest settled result that has changes, which a
+	// refresh or reset follows.
 	LastResultID string
-	// UndoneAt is when a rewind last undid a landing of this worker. A lane
-	// prepared before it does not hold the current source.
-	UndoneAt string
-	// PriorCheckpoint is what the lane held before a rejected result: the
-	// nearest earlier unlanded result, else a stacked worker's base. Empty
-	// means current source.
-	PriorCheckpoint string
+	// LaneUndone reports a lane that holds no result of its own and was
+	// prepared before a rewind undid a landing, which its files still show.
+	LaneUndone bool
 	// PromotionUnsettled reports a landing that is applying or failed
 	// without its recovery finishing.
 	PromotionUnsettled bool
-	// RefreshDone reports that the lane already holds the landed result,
-	// because an idle refresh finished.
-	RefreshDone bool
 	// RecoveryRequired reports a lane a failed or interrupted round left
 	// that has not recovered.
 	RecoveryRequired bool
@@ -89,22 +119,37 @@ func Select(f Facts) Selection {
 	if !f.Write {
 		return Selection{Action: ActionSource}
 	}
-	if !f.HasLane {
-		return Selection{Action: ActionPrepare, FromCheckpoint: f.BaseCheckpoint}
-	}
-	switch f.LastChange {
-	case ChangeLanded:
-		if f.RefreshDone {
-			return Selection{Action: ActionKeep}
-		}
+	switch {
+	case !f.HasLane, f.LaneLost && !f.LaneRefused && !f.LaneLanded:
+		return Selection{Action: ActionPrepare, FromCheckpoint: f.BuildFrom}
+	case f.LaneBaseResultID != "" && f.BaseState == BaseStateRejected && f.BuildFrom == "":
 		return Selection{Action: ActionRefresh}
-	case ChangeRejected:
-		return Selection{Action: ActionReset, FromCheckpoint: f.PriorCheckpoint}
-	case ChangeNone, ChangeShelved:
-		// Corrections, shelved changes, a zero-edit or failed round that
-		// recovered: the lane keeps its work.
-		return Selection{Action: ActionKeep}
+	case f.LaneRefused:
+		return Selection{Action: ActionReset, FromCheckpoint: f.BuildFrom}
+	case f.LaneLanded, f.LaneUndone:
+		return Selection{Action: ActionRefresh}
 	default:
-		return Selection{Action: ActionHold, Hold: HoldRecovery}
+		return Selection{Action: ActionKeep}
 	}
+}
+
+// HasUnlandedBase reports whether the worker builds on a base result whose
+// changes are open or shelved.
+func (f Facts) HasUnlandedBase() bool {
+	if f.BaseResultID == "" {
+		return false
+	}
+	if f.BaseState != BaseStateNone {
+		return f.BaseState == BaseStateOpen || f.BaseState == BaseStateShelved
+	}
+	return f.BaseChange.IsUnsettled()
+}
+
+// HoldsOpenWork reports whether the lane still holds unsettled changes that
+// belong to its existing folders and must be settled before switching folders.
+func (f Facts) HoldsOpenWork() bool {
+	if f.PromotionUnsettled || f.RecoveryRequired || f.HasUnlandedBase() || f.BaseState == BaseStateUnknown {
+		return true
+	}
+	return f.BuildFrom != ""
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -123,7 +124,7 @@ func (p conditionProbe) refuses(t *testing.T, eval rules.EvalContext, holds bool
 	testutil.FailErr(t, "create project rules", os.MkdirAll(dir, 0o755))
 	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(dir, path), fmt.Appendf(nil, "rules:\n  - when: %q\n    code: PROBE\n", when), 0o600))
 	eval.OverlayRootPaths = []string{root}
-	project, err := p.h.Workflows.ProjectRules.Evaluate(p.h.Workflows.Conditions, eval)
+	project, err := p.h.Workflows.ProjectRules.Evaluate(t.Context(), p.h.Workflows.Conditions, eval)
 	refused["project rule"] = err != nil || !project.Allowed
 	return refused
 }
@@ -233,7 +234,7 @@ func TestUnreadableRunOpensNoGuard(t *testing.T) {
 				t.Errorf("%s stopped the closeout = %v with a readable run %v: %v", name, stopped, readable, refusal)
 			}
 		}
-		err := workeradmission.ObserveTaskDispatch(eval.Ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
+		err := workeradmission.ObserveTaskDispatch(eval.Ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("workers.insert", nil))
 		if (err == nil) != readable {
 			t.Errorf("task dispatch = %v with a readable run %v", err, readable)
 		}

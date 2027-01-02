@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -14,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 )
 
 // Skill is one loaded SKILL.md document.
@@ -28,16 +29,18 @@ type Skill struct {
 	UnitID        string
 	PackID        string
 	// Dir is a display-only provenance path.
-	Dir              string
-	Resources        []string
-	ResourcesOmitted int // regular resources beyond the listing bound
-	Project          bool
+	Dir                 string
+	Resources           []string
+	ResourcesOmitted    int // exact when the display walk finished
+	ResourcesIncomplete bool
+	Project             bool
 	// UserProvided marks project skills and skills from non-stock packs.
-	UserProvided      bool
-	resourceFS        fs.FS
-	resourceRoot      string
-	resourceHostRoot  string
-	readableResources map[string]struct{}
+	UserProvided     bool
+	templates        []string
+	resourceFS       fs.FS
+	resourceRoot     string
+	resourceHostRoot string
+	expand           func(string) (string, error)
 }
 
 const (
@@ -172,38 +175,51 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 	}
 	s.Resources = append([]string(nil), catalog.Visible...)
 	s.ResourcesOmitted = catalog.Omitted
+	s.ResourcesIncomplete = catalog.Incomplete
+	s.templates = catalog.templates
 	s.resourceFS = fsys
 	s.resourceRoot = root
 	s.resourceHostRoot = hostRoot
-	s.readableResources = make(map[string]struct{}, len(catalog.Readable))
-	for _, name := range catalog.Readable {
-		s.readableResources[name] = struct{}{}
+}
+
+// ExpandShared puts the shared texts that a skill includes into its body, and into
+// each of its templated resources when it is read.
+func (s *Skill) ExpandShared(expand func(string) (string, error)) error {
+	body, err := expand(s.Body)
+	if err != nil {
+		return err
 	}
+	s.Body, s.expand = body, expand
+	return nil
 }
 
 // AnyOfTools returns the disjunctive tool requirement from
 // `metadata.paintedwolf.any_of_tools`: a comma-separated tool list of which
 // at least one member must be offered for the skill to be usable. Empty when
 // the skill declares no disjunction.
-func (s Skill) AnyOfTools() []string {
-	raw := strings.TrimSpace(s.Metadata["paintedwolf.any_of_tools"])
-	if raw == "" {
-		return nil
-	}
-	fields := strings.Split(raw, ",")
-	out := make([]string, 0, len(fields))
-	for _, field := range fields {
+func (s Skill) AnyOfTools() []string { return s.metadataList("paintedwolf.any_of_tools") }
+
+// AnyOfRelations returns the tables from `metadata.paintedwolf.any_of_relations`,
+// of which the reader needs to be able to query at least one, in any database.
+// Empty when the skill depends on none.
+func (s Skill) AnyOfRelations() []string { return s.metadataList("paintedwolf.any_of_relations") }
+
+// AnyOfOperations returns the record changes from
+// `metadata.paintedwolf.any_of_operations`, of which the reader needs to be able
+// to ask for at least one. Empty when the skill depends on none.
+func (s Skill) AnyOfOperations() []string { return s.metadataList("paintedwolf.any_of_operations") }
+
+func (s Skill) metadataList(key string) []string {
+	var out []string
+	for field := range strings.SplitSeq(s.Metadata[key], ",") {
 		if name := strings.TrimSpace(field); name != "" {
 			out = append(out, name)
 		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
 	return out
 }
 
-// SourcePath returns the host-backed location of the skill or a catalog resource.
+// SourcePath returns the host-backed location of the skill or a readable resource.
 // An empty resource selects SKILL.md; virtual resources have no host path.
 func (s Skill) SourcePath(resource string) string {
 	if s.resourceHostRoot == "" {
@@ -212,52 +228,83 @@ func (s Skill) SourcePath(resource string) string {
 	if resource == "" {
 		return filepath.Join(s.resourceHostRoot, "SKILL.md")
 	}
-	if !fs.ValidPath(resource) || resource == "." {
+	f, err := s.openResource(resource)
+	if err != nil {
 		return ""
 	}
-	if _, ok := s.readableResources[resource]; !ok {
-		return ""
-	}
-	return filepath.Join(s.resourceHostRoot, filepath.FromSlash(resource))
+	_ = f.Close()
+	return filepath.Join(s.resourceHostRoot, filepath.FromSlash(strings.TrimSpace(resource)))
 }
 
-// ReadResource reads one approved skill resource.
-func (s Skill) ReadResource(name string) ([]byte, error) {
+// openResource enforces one open-time rule for listed and unlisted resources
+// across both host directories and packs: valid name, not SKILL.md, no symlink
+// on any path component, regular file, and within ResourceMax.
+func (s Skill) openResource(name string) (fs.File, error) {
 	name = strings.TrimSpace(name)
 	if !fs.ValidPath(name) || name == "." || path.Base(name) == "SKILL.md" {
 		return nil, fmt.Errorf("resource path is not valid")
 	}
-	if _, ok := s.readableResources[name]; !ok || s.resourceFS == nil {
-		return nil, fs.ErrNotExist
-	}
 	var f fs.File
 	var err error
 	if s.resourceHostRoot != "" {
-		f, err = os.OpenInRoot(s.resourceHostRoot, name)
+		f, err = HostDirFS(s.resourceHostRoot).Open(name)
 	} else {
+		if s.resourceFS == nil {
+			return nil, fs.ErrNotExist
+		}
 		full := name
-		if s.resourceRoot != "." {
+		if s.resourceRoot != "" && s.resourceRoot != "." {
 			full = path.Join(s.resourceRoot, name)
+		}
+		if rl, ok := s.resourceFS.(fs.ReadLinkFS); ok {
+			if err := rejectSymlinkComponents(name, func(rel string) (fs.FileInfo, error) {
+				target := rel
+				if s.resourceRoot != "" && s.resourceRoot != "." {
+					target = path.Join(s.resourceRoot, rel)
+				}
+				return rl.Lstat(target)
+			}); err != nil {
+				return nil, err
+			}
 		}
 		f, err = s.resourceFS.Open(full)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > ResourceMax {
-		if err != nil {
-			return nil, err
-		}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > ResourceMax {
+		_ = f.Close()
 		return nil, fmt.Errorf("resource is not a readable regular file")
 	}
+	return f, nil
+}
+
+// ReadResource reads one approved skill resource.
+func (s Skill) ReadResource(name string) ([]byte, error) {
+	f, err := s.openResource(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
 	body, err := io.ReadAll(io.LimitReader(f, ResourceMax+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) > ResourceMax {
 		return nil, fmt.Errorf("resource is over the size limit")
+	}
+	if !s.TemplatesResource(name) {
+		return body, nil
+	}
+	body = config.ExpandOverlayDir(body)
+	if s.expand != nil {
+		text, err := s.expand(string(body))
+		return []byte(text), err
 	}
 	return body, nil
 }

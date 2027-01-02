@@ -29,7 +29,8 @@ func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T
 				if phase != sessionstore.RewindPrepared {
 					testutil.FailErr(t, "record phase", mgr.rewindStore.SetRewindPhase(t.Context(), op.ID, phase, ""))
 				}
-				before, err := os.ReadFile(journal.Path())
+				original := journalPath(t, mgr, journal)
+				before, err := os.ReadFile(original)
 				testutil.FailErr(t, "read original", err)
 				destination := t.TempDir()
 				rel, err := sessioncheckpoint.JournalRelPath(op.ProjectDir, op.ID)
@@ -38,7 +39,7 @@ func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T
 				testutil.FailErr(t, "create destination", os.MkdirAll(filepath.Dir(relocated), 0700))
 				testutil.FailErr(t, "copy journal", os.WriteFile(relocated, before, 0600))
 				if !originalPresent {
-					testutil.FailErr(t, "remove original journal", os.Remove(journal.Path()))
+					testutil.FailErr(t, "remove original journal", os.Remove(original))
 				}
 				mgr.captures.dataDir = destination
 				for boot := 0; boot < 2; boot++ {
@@ -56,7 +57,7 @@ func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T
 					t.Fatalf("receipt=%+v, bytes=%q", row, current)
 				}
 				if originalPresent {
-					after, err := os.ReadFile(journal.Path())
+					after, err := os.ReadFile(original)
 					testutil.FailErr(t, "read untouched original", err)
 					if !bytes.Equal(before, after) {
 						t.Fatal("recovery changed original journal")
@@ -77,7 +78,7 @@ func TestUnreadableRewindRemainsPendingAcrossBoots(t *testing.T) {
 				journal.TranscriptID = "wrong-session"
 				testutil.FailErr(t, "replace journal identity", journal.Write())
 			} else {
-				testutil.FailErr(t, "remove journal", os.Remove(journal.Path()))
+				testutil.FailErr(t, "remove journal", os.Remove(journalPath(t, mgr, journal)))
 			}
 			for boot := 0; boot < 2; boot++ {
 				if err := mgr.RecoverRewindsForSession(t.Context(), op.SessionID); err == nil {

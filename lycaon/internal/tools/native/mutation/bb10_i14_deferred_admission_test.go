@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -42,6 +43,8 @@ func (b *deferredWindowBarrier) OpenCommandWindow(ctx context.Context, _ sourcel
 	}
 	return nil, errors.New("deferred test window barrier")
 }
+
+func (*deferredWindowBarrier) PlaceScratch(context.Context, string, string, string) error { return nil }
 
 type printfBuiltin struct{}
 
@@ -98,7 +101,7 @@ func i14DeferredFixture(t *testing.T, barrier *deferredWindowBarrier, launches *
 			configure(tc)
 		}
 		tc.Source.Commands = barrier
-		tc.Source.RecordViewProcess = func(int) error {
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error {
 			launches.Add(1)
 			return nil
 		}

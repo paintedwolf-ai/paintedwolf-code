@@ -5,46 +5,31 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ClaimNext atomically claims the oldest pending scan for the runner.
-func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
+// ClaimNext atomically claims the oldest pending scan for the runner, passing
+// over the scans in except. A scan that cannot be read is a DamagedError and
+// stays pending until the caller ends it.
+func (s *RunStore) ClaimNext(ctx context.Context, except ...string) (*api.CodeScan, error) {
 	tx, err := s.tx.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.tx.queries.WithTx(tx)
-
-	catalog, err := scancatalog.LoadScannerConfig()
-	if err != nil {
-		return nil, fmt.Errorf("load scanner catalog: %w", err)
-	}
-	var claimLast []sql.NullString
-	for _, scannerID := range catalog.ClaimLastScannerIDs() {
-		claimLast = append(claimLast, db.NullString(scannerID))
-	}
-	var id string
-	if len(claimLast) > 0 {
-		id, err = qtx.NextPendingScanIDExcept(ctx, claimLast)
-		if db.IsNoRows(err) {
-			id, err = qtx.NextPendingScanID(ctx)
-		}
-	} else {
-		id, err = qtx.NextPendingScanID(ctx)
-	}
-	if db.IsNoRows(err) {
-		return nil, ErrNoPendingScans
-	}
+	id, err := nextClaimable(ctx, qtx, except)
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +52,11 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load claimed scan: %w", err)
 	}
-	claimed := codeScanFromRow(row)
-	if err := hydrateScanFacts(ctx, qtx, claimed); err != nil {
+	claimed, err := codeScanFromRow(row)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := hydrateScanFacts(ctx, qtx, claimed); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -76,6 +64,34 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 	}
 	s.tx.notify()
 	return claimed, nil
+}
+
+func nextClaimable(ctx context.Context, q *db.Queries, except []string) (string, error) {
+	catalog, err := scancatalog.LoadScannerConfig()
+	if err != nil {
+		return "", fmt.Errorf("load scanner catalog: %w", err)
+	}
+	rows, err := q.ListClaimableScans(ctx)
+	if err != nil {
+		return "", err
+	}
+	claimLast := catalog.ClaimLastScannerIDs()
+	last := ""
+	for _, row := range rows {
+		if slices.Contains(except, row.ID) {
+			continue
+		}
+		if !slices.Contains(claimLast, row.ScannerID.String) {
+			return row.ID, nil
+		}
+		if last == "" {
+			last = row.ID
+		}
+	}
+	if last == "" {
+		return "", ErrNoPendingScans
+	}
+	return last, nil
 }
 
 // CountRunning returns the number of in-flight scans.
@@ -223,10 +239,7 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		if err != nil || changed != 1 {
 			return err
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable),
-			FailureCode:    "SCAN_SUPERSEDED", ScanID: id,
-		}); err != nil {
+		if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusSuperseded, "SCAN_SUPERSEDED", scanSupersededMessage); err != nil {
 			return err
 		}
 		if err := qtx.TransferWorkflowScanBindings(ctx, db.TransferWorkflowScanBindingsParams{
@@ -234,10 +247,32 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		}); err != nil {
 			return err
 		}
+		waiting, err := qtx.ListScanSessionIDs(ctx, id)
+		if err != nil {
+			return err
+		}
+		// The replaced scan ends for the sessions that asked for it before they
+		// move to the replacement.
+		if err := recordScanTaskTx(ctx, qtx, tx, id, api.CodeScanStatusSuperseded); err != nil {
+			return err
+		}
 		if err := qtx.TransferSessionScanBindings(ctx, db.TransferSessionScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
 		}); err != nil {
 			return err
+		}
+		if err := attachTransferredScanAudienceTx(ctx, qtx, tx, replacementScanID); err != nil {
+			return err
+		}
+		// A replacement that already ended has no transition of its own left.
+		if replacement.CompletedAt.Valid {
+			for _, sessionID := range waiting {
+				if err := owedresults.OpenTx(ctx, tx, sessionID, owedresults.Occurrence{
+					Kind: owedresults.KindScan, SourceID: replacementScanID,
+				}, time.Now().UTC()); err != nil {
+					return err
+				}
+			}
 		}
 		if err := qtx.TransferAssessmentScanBindings(ctx, db.TransferAssessmentScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
@@ -271,11 +306,14 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 }
 
 const (
+	FailureUnreadable        = "SCAN_UNREADABLE"
 	FailurePathsUnavailable  = "SCAN_PATHS_UNAVAILABLE"
 	FailureDefinitionChanged = "SCAN_DEFINITION_CHANGED"
+	FailureSelectionUnread   = "SCAN_SELECTION_UNREAD"
 	FailureSourceUnavailable = "SCAN_SOURCE_UNAVAILABLE"
 	FailureEngine            = "SCAN_ENGINE_FAILED"
 	FailureTimeout           = "SCAN_ENGINE_TIMEOUT"
+	FailureInterrupted       = "SCAN_INTERRUPTED"
 	FailureIngest            = "SCAN_INGEST_FAILED"
 	FailureCommit            = "SCAN_RESULT_COMMIT_FAILED"
 )

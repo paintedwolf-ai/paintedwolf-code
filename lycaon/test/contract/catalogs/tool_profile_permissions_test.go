@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 // profileRow is what one tool profile grants, keeps eager, keeps deferred and
@@ -18,34 +19,34 @@ type profileRow struct {
 var profileRows = []profileRow{
 	{
 		ID:       "implement",
-		Grants:   []string{"restore_version", "source_history", "command", "scan_list", "scan_summary", "scan_query", "scan_pack", "scan_compare"},
-		Eager:    []string{"command", "command_output", "command_stop", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
-		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_pack", "secret_generate", "secret_list", "secret_revoke", "handoff_reserve"},
-		Denied:   []string{"edit", "replace_lines", "jq_edit", "delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
+		Grants:   []string{"restore_version", "command"},
+		Eager:    []string{"command", "request_tools", "skills_read", "terminal_open", "terminal_close"},
+		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "secret_generate", "secret_list", "secret_revoke"},
+		Denied:   []string{"delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},
 	},
 	{
 		ID:       "explore_readonly",
 		Grants:   []string{"command"},
-		Eager:    []string{"command", "record_finding", "complete_leg", "request_tools", "skills_read"},
-		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_query", "source_history"},
-		Denied:   []string{"edit", "replace_lines", "code_rewrite", "jq_edit", "write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
+		Eager:    []string{"command", "request_tools", "skills_read"},
+		Deferred: []string{"page_open", "page_act", "page_close", "capture_page"},
+		Denied:   []string{"write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
 	},
-	{ID: "coordinator", Grants: []string{"restore_version", "source_history", "command"}},
+	{ID: "coordinator", Grants: []string{"restore_version", "command"}},
 	{ID: "worker_readonly", Grants: []string{"command"}},
 	{ID: "plan_review_readonly", Grants: []string{"command"}},
 	{ID: "plan_write_only", Grants: []string{"command"}},
 	{
 		ID:      "editor_file",
-		Grants:  []string{"command", "code_rewrite"},
+		Grants:  []string{"command"},
 		Denied:  []string{"task", "web_search", "fetch_url", "terminal_open", "page_open"},
 		Effects: []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation},
 	},
 	{
 		ID:      "web_research",
-		Grants:  []string{"web_search", "fetch_url"},
-		Denied:  []string{"command", "task", "scan_pack", "secret_list"},
+		Grants:  []string{"web_search", "fetch_url", "command"},
+		Denied:  []string{"task", "secret_list"},
 		Effects: []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress},
 	},
 }
@@ -87,10 +88,18 @@ func TestToolProfilePermissions(t *testing.T) {
 					t.Errorf("%s must be denied", tool)
 				}
 			}
+			control, err := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
+			contractcheck.FailErr(t, "toolcontract.NewCommandTokens failed", err)
+			if p.CommandEffects.Allows(control) != p.ToolAllowed("command") {
+				t.Errorf("job control does not match command access for %s", row.ID)
+			}
 			if row.Effects != nil {
 				want, err := toolcontract.NewCommandEffects(row.Effects...)
 				if err != nil {
 					t.Fatalf("build expected command effects: %v", err)
+				}
+				if p.ToolAllowed("command") {
+					want |= control
 				}
 				if p.CommandEffects != want {
 					t.Errorf("command effects %v, want %v", p.CommandEffects.Classes(), want.Classes())

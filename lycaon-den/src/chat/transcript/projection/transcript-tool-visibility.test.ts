@@ -125,7 +125,7 @@ describe("transcript-items", () => {
           content: "",
           tool_calls: [
             { id: "tc-cmd", name: "command", args: { command: "ls" } },
-            { id: "tc-worker", name: "instruct_worker", args: {} },
+            { id: "tc-worker", name: "task", args: {} },
             { id: "tc-read", name: "read", args: { path: "a.go" } },
           ],
           created_at: "t",
@@ -134,7 +134,7 @@ describe("transcript-items", () => {
       { verboseMode: false },
     );
     const tools = items.filter((i) => i.kind === "tool");
-    expect(tools.map((i) => (i.kind === "tool" ? i.part.tool : ""))).toEqual(["instruct_worker"]);
+    expect(tools.map((i) => (i.kind === "tool" ? i.part.tool : ""))).toEqual(["task"]);
   });
 
   it("defers ordinary in-flight tools when verbose mode is off", () => {

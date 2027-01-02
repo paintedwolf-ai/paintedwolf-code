@@ -2,11 +2,17 @@ package projectsource
 
 import (
 	"context"
-	"runtime"
-	"sync"
-	"sync/atomic"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
+
+// DeclarationSearchHitCap bounds the lines one discovery pass returns.
+const DeclarationSearchHitCap = 200
 
 // DeclarationMatch selects how discovery matches a pattern in file content.
 type DeclarationMatch int
@@ -96,72 +102,47 @@ func DeclarationFilesFromHits(hits []DeclarationSearchHit) []DeclarationFile {
 	return files
 }
 
-// declarationParseWorkers bounds concurrent per-file parsing.
-func declarationParseWorkers(files int) int {
-	n := min(runtime.NumCPU(), 8)
-	return max(1, min(n, files))
+// FileDeclarations are the declarations of one file at one exact read.
+type FileDeclarations struct {
+	Symbols []SourceSymbol
+	Content string
+	SHA256  string
+	// Problem says why declarations can be missing: a part of the file could not
+	// be read, or none of it. It is empty when all of them are known.
+	Problem string
 }
 
-// parseDeclarations outlines files concurrently; pick projects each file's
-// declarations, and results keep file order. incomplete reports files that
-// could not be read or analyzed.
-func parseDeclarations[T any](
-	ctx context.Context,
-	p ProjectSource,
-	files []DeclarationFile,
-	pick func(file DeclarationFile, symbols []SourceSymbol, content string) []T,
-) (perFile [][]T, incomplete bool) {
-	perFile = make([][]T, len(files))
-	var wg sync.WaitGroup
-	var sawIncomplete atomic.Bool
-	sem := make(chan struct{}, declarationParseWorkers(len(files)))
-	for i, file := range files {
-		if ctx.Err() != nil {
-			sawIncomplete.Store(true)
-			break
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			symbols, content, ok := ReadSourceDeclarations(ctx, p, file.RootID, file.Path)
-			if !ok {
-				sawIncomplete.Store(true)
-				return
-			}
-			perFile[i] = pick(file, symbols, content)
-		}()
-	}
-	wg.Wait()
-	return perFile, sawIncomplete.Load()
-}
-
-// ReadSourceDeclarations reads and analyzes one root-relative source file.
-func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, bool) {
-	syms, content, _, ok := ReadSourceDeclarationsVersioned(ctx, p, rootID, rel)
-	return syms, content, ok
-}
-
-// ReadSourceDeclarationsVersioned reads and analyzes one root-relative source
-// file through the root-confined reader, returning the raw content SHA-256
-// observed at that exact read alongside the extracted declarations and text.
-func ReadSourceDeclarationsVersioned(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, string, bool) {
+// ReadSourceDeclarations reads one root-relative source file through the
+// root-confined reader and analyzes it using the same byte-to-text step as the
+// declaration index.
+func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) FileDeclarations {
 	if err := ctx.Err(); err != nil {
-		return nil, "", "", false
+		return FileDeclarations{Problem: err.Error()}
 	}
-	read, err := ReadProjectSource(p, SourceReadRequest{Path: rel, RootID: rootID})
-	if err != nil || read.OverLimit {
-		return nil, "", "", false
+	obs, err := ObserveProjectSourceBounded(p, SourceReadRequest{Path: rel, RootID: rootID}, declindex.MaxFileBytes)
+	if err != nil {
+		return FileDeclarations{Problem: err.Error()}
 	}
-	syms, err := SourceSymbolsForContent(ctx, rel, []byte(read.Content))
-	if err != nil || ctx.Err() != nil {
-		return nil, "", "", false
+	if obs.image {
+		return FileDeclarations{}
 	}
-	if len(syms) > SourceSymbolsMaxEntries {
-		syms = syms[:SourceSymbolsMaxEntries]
+	raw := obs.Revision.Bytes
+	if obs.OverLimit {
+		raw = obs.sniff
 	}
-	return syms, read.Content, read.SHA256, true
+	res := extractDeclarationsFromBytes(ctx, rel, raw, obs.OverLimit)
+	if err := ctx.Err(); err != nil {
+		return FileDeclarations{Problem: err.Error()}
+	}
+	out := FileDeclarations{
+		Symbols: res.symbols,
+		Content: string(res.decoded),
+		SHA256:  obs.Revision.SHA256,
+	}
+	if res.err != nil {
+		out.Problem = res.err.Error()
+	}
+	return out
 }
 
 type DeclarationGapReason string
@@ -207,6 +188,39 @@ type DeclarationGap struct {
 	Message string
 }
 
+// namedSkippedFiles bounds how many files one gap names. Its count covers all.
+const namedSkippedFiles = 20
+
+// SkippedFilesGap is the gap that files leave whose declarations are not all
+// known. problems says what is wrong with each, by root and path. When several
+// folders appear, each line names its folder; when more than namedSkippedFiles
+// are skipped, the tail reports how many more were omitted.
+func SkippedFilesGap(problems map[DeclarationFileKey]string) DeclarationGap {
+	roots := map[string]struct{}{}
+	for file := range problems {
+		if file.RootID != "" {
+			roots[file.RootID] = struct{}{}
+		}
+	}
+	multiRoot := len(roots) > 1
+	lines := make([]string, 0, len(problems))
+	for file, problem := range problems {
+		label := file.Path
+		if multiRoot && file.RootID != "" {
+			label = file.RootID + "/" + file.Path
+		}
+		lines = append(lines, label+": "+problem)
+	}
+	slices.Sort(lines)
+	shown := lines
+	if len(lines) > namedSkippedFiles {
+		shown = append(slices.Clone(lines[:namedSkippedFiles]), fmt.Sprintf("... and %d more", len(lines)-namedSkippedFiles))
+	}
+	return DeclarationGap{
+		Reason: DeclarationFilesSkipped, Count: len(lines), Message: strings.Join(shown, "\n"),
+	}
+}
+
 // DeclarationCoverage distinguishes a capped candidate set from source coverage gaps.
 type DeclarationCoverage struct {
 	Limited bool
@@ -214,3 +228,36 @@ type DeclarationCoverage struct {
 }
 
 func (c DeclarationCoverage) Incomplete() bool { return c.Limited || len(c.Gaps) != 0 }
+
+func filepathToSlash(p string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	s = strings.TrimPrefix(s, "/")
+	s = path.Clean("/" + s)
+	s = strings.TrimPrefix(s, "/")
+	if s == "." {
+		return ""
+	}
+	return s
+}
+
+// DeclarationLine extracts the trimmed source line at a declaration.
+func DeclarationLine(content string, line int) string {
+	if line < 1 || content == "" {
+		return ""
+	}
+	start := 0
+	cur := 1
+	for i := 0; i < len(content); i++ {
+		if content[i] == '\n' {
+			if cur == line {
+				return strings.TrimSpace(content[start:i])
+			}
+			cur++
+			start = i + 1
+		}
+	}
+	if cur == line {
+		return strings.TrimSpace(content[start:])
+	}
+	return ""
+}

@@ -138,73 +138,6 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 	}
 }
 
-// Only response_type.enum narrows in the second projection.
-func TestSkillReadUseSecretsDistinguishesResponseTypeEnumNarrowing(t *testing.T) {
-	rt, sessionID := newWiredSkillHost(t)
-	makeAskSchema := func(responseEnum []any) map[string]any {
-		return map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"prompt":        map[string]any{"type": "string"},
-				"response_type": map[string]any{"type": "string", "enum": responseEnum},
-				"secret": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"name":  map[string]any{"type": "string"},
-						"scope": map[string]any{"type": "string", "enum": []any{"chat", "project"}},
-					},
-				},
-			},
-		}
-	}
-	offered := []string{"skills_read", "ask_user", "command", "secret_generate", "secret_list", "secret_revoke"}
-	makeCtx := func(enumVals []any) tools.ToolContext {
-		return withRequestReader(t, tools.ToolContext{
-			Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sessionID},
-			Source: tools.InvocationSource{
-				Roots:        []projectroot.RootRef{{ID: "main", Path: gitRepoDir(t), IsPrimary: true}},
-				ActiveRootID: "main",
-			},
-			Turn: tools.InvocationTurn{
-				TurnSurfaceID:        "implement_investigate",
-				TurnOfferedToolNames: offered,
-				TurnOfferedToolSchemas: map[string]map[string]any{
-					"ask_user":        makeAskSchema(enumVals),
-					"command":         {"type": "object"},
-					"secret_generate": {"type": "object"},
-					"secret_list":     {"type": "object"},
-					"secret_revoke":   {"type": "object"},
-				},
-			},
-		})
-	}
-
-	admittedTctx := makeCtx([]any{"text", "single_choice", "multi_choice", "secret"})
-	narrowedEnumTctx := makeCtx([]any{"text", "single_choice", "multi_choice"})
-
-	admittedReader := admittedTctx.Turn.Reader
-	narrowedReader := narrowedEnumTctx.Turn.Reader
-	if admittedReader.Facts()["can_ask_user_secret"] != true || narrowedReader.Facts()["can_ask_user_secret"] != false {
-		t.Fatalf("can_ask_user_secret = admitted:%v narrowed:%v",
-			admittedReader.Facts()["can_ask_user_secret"], narrowedReader.Facts()["can_ask_user_secret"])
-	}
-	if admittedReader.Fingerprint() == narrowedReader.Fingerprint() {
-		t.Fatalf("Reader.Fingerprint() collided across response_type enum narrowing: %s", admittedReader.Fingerprint())
-	}
-
-	admittedOut, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "use-secrets-without-reading-them"}, admittedTctx)
-	testutil.FailErr(t, "skills_read admitted", err)
-	if !strings.Contains(admittedOut, "response_type: secret") {
-		t.Fatalf("admitted render lost the secret response type:\n%s", admittedOut)
-	}
-
-	narrowedOut, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "use-secrets-without-reading-them"}, narrowedEnumTctx)
-	testutil.FailErr(t, "skills_read narrowed enum", err)
-	if strings.Contains(narrowedOut, "response_type: secret") {
-		t.Fatalf("narrowed-enum render leaked response_type: secret:\n%s", narrowedOut)
-	}
-}
-
 // Schema narrowing must survive either order with identical offered names.
 func TestWiredSkillAdmissionAndDeliveryDistinguishProjectedSchemasBothOrders(t *testing.T) {
 	t.Setenv("LYCAON_TEST_VERCEL_CLI", "1")
@@ -225,23 +158,7 @@ resources:
           - mode: proxy
 `,
 	})
-	wideAsk := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"prompt":        map[string]any{"type": "string"},
-			"response_type": map[string]any{"type": "string", "enum": []any{"text", "single_choice", "multi_choice", "secret"}},
-			"secret":        map[string]any{"type": "object"},
-		},
-	}
-	narrowAsk := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"prompt":        map[string]any{"type": "string"},
-			"response_type": map[string]any{"type": "string", "enum": []any{"text", "single_choice", "multi_choice"}},
-			"secret":        map[string]any{"type": "object"},
-		},
-	}
-	wideVerify := map[string]any{
+	wideCommand := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"secret_use": map[string]any{"type": "array"},
@@ -251,7 +168,7 @@ resources:
 			},
 		},
 	}
-	narrowVerify := map[string]any{
+	narrowCommand := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}},
 	}
@@ -280,7 +197,7 @@ resources:
 			wireSessionToolSources(mgr, rt, hr)
 
 			repoDir := gitRepoDir(t)
-			makeRunnerCtx := func(verifySchema map[string]any) tools.ToolContext {
+			makeRunnerCtx := func(commandSchema map[string]any) tools.ToolContext {
 				return withRequestReader(t, tools.ToolContext{
 					Identity: tools.InvocationIdentity{Agent: "implementer", SessionID: sess.ID},
 					Source: tools.InvocationSource{
@@ -288,30 +205,9 @@ resources:
 						ActiveRootID: "main",
 					},
 					Turn: tools.InvocationTurn{
-						TurnOfferedToolNames: []string{"skills_read", "command", "secret_generate", "secret_list", "secret_revoke", "verify"},
+						TurnOfferedToolNames: []string{"skills_read", "command", "secret_generate", "secret_list", "secret_revoke"},
 						TurnOfferedToolSchemas: map[string]map[string]any{
-							"command":         {"type": "object"},
-							"secret_generate": {"type": "object"},
-							"secret_list":     {"type": "object"},
-							"secret_revoke":   {"type": "object"},
-							"verify":          verifySchema,
-						},
-					},
-				})
-			}
-			makeAskDeliveryCtx := func(askSchema map[string]any) tools.ToolContext {
-				return withRequestReader(t, tools.ToolContext{
-					Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sess.ID},
-					Source: tools.InvocationSource{
-						Roots:        []projectroot.RootRef{{ID: "main", Path: repoDir, IsPrimary: true}},
-						ActiveRootID: "main",
-					},
-					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        "implement_investigate",
-						TurnOfferedToolNames: []string{"skills_read", "ask_user", "command", "secret_generate", "secret_list", "secret_revoke"},
-						TurnOfferedToolSchemas: map[string]map[string]any{
-							"ask_user":        askSchema,
-							"command":         {"type": "object"},
+							"command":         commandSchema,
 							"secret_generate": {"type": "object"},
 							"secret_list":     {"type": "object"},
 							"secret_revoke":   {"type": "object"},
@@ -320,15 +216,13 @@ resources:
 				})
 			}
 			checkStep := func(wide bool) {
-				runnerCtx := makeRunnerCtx(narrowVerify)
-				askCtx := makeAskDeliveryCtx(narrowAsk)
+				runnerCtx := makeRunnerCtx(narrowCommand)
 				if wide {
-					runnerCtx = makeRunnerCtx(wideVerify)
-					askCtx = makeAskDeliveryCtx(wideAsk)
+					runnerCtx = makeRunnerCtx(wideCommand)
 				}
 				admOut, admErr := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "deploy-to-a-hosting-platform"}, runnerCtx)
 				if wide {
-					testutil.FailErr(t, "admit deploy-to-a-hosting-platform on wide verify", admErr)
+					testutil.FailErr(t, "admit deploy-to-a-hosting-platform on wide command", admErr)
 					if !strings.Contains(admOut, "deploy-to-a-hosting-platform") || !strings.Contains(admOut, "capability_request.host_resources") {
 						t.Fatalf("wide admission missing deploy-to-a-hosting-platform body:\n%s", admOut)
 					}
@@ -341,135 +235,21 @@ resources:
 						admOut = ""
 					}
 					if strings.Contains(admOut, "deploy-to-a-hosting-platform") {
-						t.Fatalf("narrow verify without host_resources falsely admitted deploy-to-a-hosting-platform:\n%s", admOut)
+						t.Fatalf("narrow command without host_resources falsely admitted deploy-to-a-hosting-platform:\n%s", admOut)
 					}
 				}
 
-				bodyOut, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "use-secrets-without-reading-them"}, askCtx)
-				testutil.FailErr(t, "skills_read body", err)
 				refOut, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{
 					"need":     "use-secrets-without-reading-them",
 					"resource": "references/managed-references.md",
 				}, runnerCtx)
 				testutil.FailErr(t, "skills_read resource", err)
-				if strings.Contains(bodyOut, "response_type: secret") != wide || strings.Contains(refOut, "secret_use") != wide {
-					t.Fatalf("wide=%t delivery of the secret response type and secret_use runner field:\nbody:\n%s\nref:\n%s", wide, bodyOut, refOut)
+				if strings.Contains(refOut, "secret_use") != wide {
+					t.Fatalf("wide=%t delivery of the secret_use runner field:\n%s", wide, refOut)
 				}
 			}
 			checkStep(order.wideFirst)
 			checkStep(!order.wideFirst)
-		})
-	}
-}
-
-func TestCanAskUserSecretRespectsFieldAndRootAllOfIntersections(t *testing.T) {
-	rt, sessionID := newWiredSkillHost(t)
-	repoDir := gitRepoDir(t)
-	offered := []string{"skills_read", "ask_user", "command", "secret_generate", "secret_list", "secret_revoke"}
-
-	for _, tc := range []struct {
-		name      string
-		askSchema map[string]any
-		wantAllow bool
-	}{
-		{
-			name: "field_level_negative_enum_narrowed_by_allOf_const",
-			askSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"response_type": map[string]any{
-						"type":  "string",
-						"enum":  []any{"text", "secret"},
-						"allOf": []any{map[string]any{"const": "text"}},
-					},
-					"secret": map[string]any{"type": "object"},
-				},
-			},
-			wantAllow: false,
-		},
-		{
-			name: "field_level_positive_enum_and_allOf_both_admit_secret",
-			askSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"response_type": map[string]any{
-						"type":  "string",
-						"enum":  []any{"text", "secret"},
-						"allOf": []any{map[string]any{"enum": []any{"single_choice", "secret"}}},
-					},
-					"secret": map[string]any{"type": "object"},
-				},
-			},
-			wantAllow: true,
-		},
-		{
-			name: "root_allOf_negative_branch_narrows_response_type_to_text",
-			askSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"response_type": map[string]any{"type": "string", "enum": []any{"text", "secret"}},
-					"secret":        map[string]any{"type": "object"},
-				},
-				"allOf": []any{
-					map[string]any{
-						"properties": map[string]any{
-							"response_type": map[string]any{"const": "text"},
-						},
-					},
-				},
-			},
-			wantAllow: false,
-		},
-		{
-			name: "root_allOf_positive_branches_preserve_secret",
-			askSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"response_type": map[string]any{"type": "string", "enum": []any{"text", "single_choice", "secret"}},
-					"secret":        map[string]any{"type": "object"},
-				},
-				"allOf": []any{
-					map[string]any{
-						"properties": map[string]any{
-							"response_type": map[string]any{"enum": []any{"text", "secret"}},
-						},
-					},
-					map[string]any{"required": []any{"response_type"}},
-				},
-			},
-			wantAllow: true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tctx := withRequestReader(t, tools.ToolContext{
-				Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sessionID},
-				Source: tools.InvocationSource{
-					Roots:        []projectroot.RootRef{{ID: "main", Path: repoDir, IsPrimary: true}},
-					ActiveRootID: "main",
-				},
-				Turn: tools.InvocationTurn{
-					TurnSurfaceID:        "implement_investigate",
-					TurnOfferedToolNames: offered,
-					TurnOfferedToolSchemas: map[string]map[string]any{
-						"ask_user":        tc.askSchema,
-						"command":         {"type": "object"},
-						"secret_generate": {"type": "object"},
-						"secret_list":     {"type": "object"},
-						"secret_revoke":   {"type": "object"},
-					},
-				},
-			})
-			reader := tctx.Turn.Reader
-			vars, err := prompts.SkillVars(reader)
-			testutil.FailErr(t, "SkillVars", err)
-			if got := vars["can_ask_user_secret"]; got != tc.wantAllow {
-				t.Fatalf("can_ask_user_secret = %v, want %t", got, tc.wantAllow)
-			}
-			out, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "use-secrets-without-reading-them"}, tctx)
-			testutil.FailErr(t, "skills_read", err)
-			if got := strings.Contains(out, "response_type: secret"); got != tc.wantAllow {
-				t.Fatalf("response_type: secret delivered=%t, want %t:\n%s", got, tc.wantAllow, out)
-			}
 		})
 	}
 }
@@ -491,7 +271,7 @@ func withRequestReader(t *testing.T, tctx tools.ToolContext) tools.ToolContext {
 		WebSearch:      true,
 		OnWorkerBranch: tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker && tctx.Source.WorkerBranchRoot != "",
 	}
-	if _, ok := gitrepo.Discover(tctx.ActiveRootPath()); ok && tctx.ActiveRootPath() != "" {
+	if gitrepo.MayHold(tctx.ActiveRootPath()) {
 		host.HasGit, host.HasAnyGitRoot = true, true
 	}
 	plan := tctx.Turn.TurnToolPlan

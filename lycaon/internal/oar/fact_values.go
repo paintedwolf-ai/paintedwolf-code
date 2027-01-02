@@ -14,17 +14,11 @@ import (
 // factValues closes the literal vocabulary of string facts; facts absent here
 // accept any literal.
 var factValues = map[string]map[string]struct{}{
-	"batch_phase": setOf(batch.AllPhases()...),
-	"phase":       setOf("plan", "execute", "verify", "report", "completed", "review", "drafting", "building", "approved", "changed", "ready", "rejected"),
-	"surface":     surfaceFactVocabulary(),
-	"scope_mode":  setOf(string(api.TaskScopeModeRead), string(api.TaskScopeModeWrite)),
-	"status":      setOf("queued", "running", "completed", "failed", "canceled", "aborted"),
-	"promote_order": setOf(
-		string(api.WorkerPromoteOrderIndependent),
-		string(api.WorkerPromoteOrderCleanIfFirst),
-		string(api.WorkerPromoteOrderSequential),
-		string(api.WorkerPromoteOrderCleanAfter),
-	),
+	"batch_phase":  setOf(batch.AllPhases()...),
+	"phase":        setOf("plan", "execute", "verify", "report", "completed", "review", "drafting", "building", "approved", "changed", "ready", "rejected"),
+	"surface":      surfaceFactVocabulary(),
+	"scope_mode":   setOf(string(api.TaskScopeModeRead), string(api.TaskScopeModeWrite)),
+	"status":       setOf("queued", "running", "completed", "failed", "canceled", "aborted"),
 	"profile":      setOf("coordinator", "worker", "implementer", "reviewer"),
 	"session_role": setOf(hostfact.AllRoles()...),
 }

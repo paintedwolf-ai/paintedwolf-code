@@ -19,7 +19,7 @@ func loadFindingEntries(ctx context.Context, q *db.Queries, setID string) ([]api
 	for _, row := range rows {
 		var finding api.SecurityFinding
 		if err := json.Unmarshal([]byte(row), &finding); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("finding set %s: %w: %w", setID, db.ErrDamaged, err)
 		}
 		findings = append(findings, finding)
 	}
@@ -51,7 +51,6 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 		if !ok {
 			return fmt.Errorf("finding rollup missing for set %s", summary.FindingSetID)
 		}
-		summary.FindingsCount = rollup.Count
 		summary.FindingsStored = new(rollup.Count)
 		summary.FindingsByLevel = rollup.ByLevel
 		summary.FindingsByKind = rollup.ByKind
@@ -75,7 +74,7 @@ func (c *CoordinatorImpl) Summary(ctx context.Context, id string) (*api.CodeScan
 	if c == nil || c.reads == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
-	raw, err := c.reads.tx.queries.GetScanSummary(ctx, id)
+	raw, err := c.reads.tx.queries.GetProjectScanSummary(ctx, id)
 	if db.IsNoRows(err) {
 		return nil, nil
 	}

@@ -1,4 +1,4 @@
-import type { Message } from "../../../api/types.ts";
+import type { Message, ToolResult } from "../../../api/types.ts";
 import { MESSAGE_KIND_PRESENTATION } from "../../../api/message-kinds.generated.ts";
 import { isDraftStatusDiscarded } from "../../../api/vocab-groups.generated.ts";
 import { enrichCheckpointDecision } from "../../checkpoint/approval-display.ts";
@@ -11,12 +11,6 @@ import { projectActivityGroups } from "./activity-group-projection.ts";
 import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
-import { catalogOwn, presentedToolName } from "../../tool/presented-tool-name.ts";
-import {
-  TOOL_CHAT_ITEMS,
-  TOOL_CHICKLET_TITLE_KEYS,
-  TOOL_CHAT_ITEM,
-} from "../../tool/tool-presentation.generated.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { isDenTranscriptMessage, isInternalTranscriptUserMessage } from "./message-transcript.ts";
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
@@ -29,7 +23,6 @@ import {
   MESSAGE_KIND,
   MESSAGE_ROLE,
   MESSAGE_VISIBILITY,
-  TOOL_RESULT_OUTCOME,
 } from "../../../api/vocab.generated.ts";
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
@@ -47,13 +40,11 @@ type TranscriptToolBuildOpts = {
   sessionId?: string;
 };
 
-function toolChatItem(toolName: string) {
-  return catalogOwn(TOOL_CHAT_ITEMS, presentedToolName(toolName));
-}
-
-/** The check-in's own words: the argument its catalog entry titles the call with. */
-function checkInTextKey(toolName: string): string | undefined {
-  return catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presentedToolName(toolName))?.[0];
+/** Whether the call did nothing but leave its notes: one step that changed no other record. */
+function onlyLeftNotes(result: ToolResult): boolean {
+  const activities = result.command_program?.activities ?? [];
+  return activities.length === 1 && activities[0]!.execution_count === 1 &&
+    (result.records_changed ?? []).every((relation) => relation === "notes");
 }
 
 type ToolMessageIndex = {
@@ -97,8 +88,6 @@ function appendRunningToolsForAssistant(
     const hasResult = index.results.get(msg.id.trim())?.has(wireId);
     if (hasResult) continue;
     if (!call.name?.trim()) continue;
-    // A check-in note is drawn once the host records it.
-    if (toolChatItem(call.name) === TOOL_CHAT_ITEM.NOTE) continue;
     const sessionId = opts.sessionId;
     const shownInFlight = sessionId !== undefined && !opts.verboseMode &&
       PROGRAM_ACTIVITY_TOOLS.has(call.name.toLowerCase()) &&
@@ -148,27 +137,6 @@ function appendToolResultRow(
   const stableId = toolPartStableId(assistantMessageId, call);
   if (renderedToolKeys.has(stableId)) return;
   const decision = msg.tool_result?.checkpoint_decision;
-  // A refused check-in reached no one; it stays the call it was.
-  if (toolChatItem(toolName) === TOOL_CHAT_ITEM.NOTE && msg.tool_result?.outcome === TOOL_RESULT_OUTCOME.COMPLETED) {
-    const recorded = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex] : undefined;
-    const args = recorded?.args ?? call.args;
-    const textKey = checkInTextKey(toolName);
-    const text = textKey ? args[textKey] : undefined;
-    const reference = recorded?.args_ref ?? msg.tool_result?.tool_args_ref;
-    renderedToolKeys.add(stableId);
-    items.push({
-      kind: "assistant",
-      key: msg.id,
-      text: typeof text === "string" ? text.trim() : "",
-      note: {
-        needsReply: args.needs_reply === true,
-        ...(reference && textKey
-          ? { retainedArgs: { reference, messageId: recorded?.args_ref ? assistantMessageId : msg.id, textKey } }
-          : {}),
-      },
-    });
-    return;
-  }
   const report = msg.tool_result?.worker_report;
   if (report) {
     // The host accepted this close-out: it is the round's answer, not an activity.
@@ -181,8 +149,11 @@ function appendToolResultRow(
     });
     return;
   }
+  const notes = msg.tool_result?.notes ?? [];
+  const notesStandForCall = notes.length > 0 && onlyLeftNotes(msg.tool_result!);
+  if (notesStandForCall) renderedToolKeys.add(stableId);
   const shownInFlight = opts.sessionId !== undefined && wasToolCallShownInFlight(opts.sessionId, stableId);
-  if (!shouldOmitToolPartFromTranscript(msg, call.name, { ...opts, shownInFlight })) {
+  if (!notesStandForCall && !shouldOmitToolPartFromTranscript(msg, call.name, { ...opts, shownInFlight })) {
     const part = toolPartFromCall(
       call,
       msg,
@@ -199,6 +170,12 @@ function appendToolResultRow(
       batchOrder: callIndex >= 0 ? callIndex : undefined,
     });
   }
+  notes.forEach((note, index) => items.push({
+    kind: "assistant",
+    key: index === 0 ? msg.id : `${msg.id}:note:${index}`,
+    text: note.text.trim(),
+    note: { needsReply: note.needs_reply === true },
+  }));
   if (decision) {
     items.push({
       kind: "checkpoint",

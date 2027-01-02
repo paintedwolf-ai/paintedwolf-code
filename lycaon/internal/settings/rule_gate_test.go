@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -283,15 +284,18 @@ func TestRuleApprovalGateDenyWinsTieRegardlessOfOrder(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 			testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 			approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-			res, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
-				Invocation: hitl.ActionInvocation{
-					Tool: "command",
-					Args: map[string]any{"command": "git push origin main"},
-				},
-			})
-			testutil.FailErr(t, "approvalGate.Evaluate failed", err)
-			if !res.Denied {
-				t.Fatalf("deny should win an equally specific tie: %+v", res)
+			for _, device := range []string{"without own settings", "with own settings"} {
+				res, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
+					Invocation: hitl.ActionInvocation{
+						Tool: "command",
+						Args: map[string]any{"command": "git push origin main"},
+					},
+				})
+				testutil.FailErr(t, "approvalGate.Evaluate failed", err)
+				if !res.Denied {
+					t.Fatalf("deny should win an equally specific tie %s: %+v", device, res)
+				}
+				testutil.FailErr(t, "save an unrelated rule", store.SetHostResourceRule(llm.SettingsScopeGlobal, "", "docker", settings.ApprovalEffectAsk))
 			}
 		})
 	}
@@ -484,9 +488,9 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 				ProjectDir: proj,
 			},
 		}},
-		{"edit outside project", hitl.ProposedAction{
+		{"restore outside project", hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
-				Tool:  "edit",
+				Tool:  "restore_version",
 				Files: []string{"/etc/passwd"},
 			},
 			Scope: hitl.ActionScope{
@@ -505,10 +509,11 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 
 	// A non-catalog outside write asks at Balanced rather than reaching the resolver ungranted.
 	t.Run("write non-catalog outside path", func(t *testing.T) {
+		outsideFile := filepath.Join(outsideScratchDir(t), "plans", "x.md")
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool:  "write",
-				Files: []string{"/Users/me/plans/x.md"},
+				Files: []string{outsideFile},
 			},
 			Scope: hitl.ActionScope{
 				ProjectDir: proj,
@@ -524,14 +529,15 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 		if res.Decision == nil || res.Decision.Primary != api.GateOutsideRootsWrite {
 			t.Fatalf("primary gate = %v, want outside_roots_write", res.Decision)
 		}
-		offers := approvalGate.GrantOffers(action, res)
+		offers, offerErr := approvalGate.GrantOffers(action, res)
+		testutil.FailErr(t, "build approval offers", offerErr)
 		if len(offers) == 0 {
 			t.Fatal("outside_roots_write ask must offer granted-path rungs")
 		}
 		foundPath := false
 		for _, offer := range offers {
 			gp := offer.Grant.Predicate.Path
-			if gp != nil && !gp.Tree && gp.Path == "/Users/me/plans/x.md" && gp.Access == pathgrant.AccessWrite {
+			if gp != nil && !gp.Tree && gp.Path == outsideFile && gp.Access == pathgrant.AccessWrite {
 				foundPath = true
 				break
 			}

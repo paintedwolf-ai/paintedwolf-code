@@ -1,5 +1,5 @@
 tags: [web, research]
-description: Search the web by time window. The host selects Direct search or custom providers from Settings → Web research.
+description: Search the web by time window. The host selects Direct search or custom providers from Settings → Web research. `providers_skipped` names the sources that gave nothing; one marked `paced` was not asked, because of its rate limit.
 path_arguments: []
 schema:
   type: object
@@ -22,12 +22,6 @@ schema:
       minimum: 1
       maximum: 30
       description: Max results (default 10, max 30)
-    parallel:
-      type: boolean
-      default: false
-      description: >-
-        Run up to 4 sibling web_search calls in this response concurrently only
-        when their queries are already known and independent. Omit for serial execution.
     unredact:
       type: string
       maxLength: 64

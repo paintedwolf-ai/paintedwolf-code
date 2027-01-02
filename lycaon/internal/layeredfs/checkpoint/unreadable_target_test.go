@@ -39,6 +39,7 @@ func TestUnreadableTargetHoldsUpOnlyItsOwnChange(t *testing.T) {
 			testutil.FailErr(t, "begin", err)
 			_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview})
 			testutil.FailErr(t, "apply", err)
+			testutil.FailErr(t, "finish", FinishLanding(t.Context(), txn, preview))
 			testutil.FailErr(t, "commit", txn.Commit())
 
 			info, err := os.Lstat(shut)

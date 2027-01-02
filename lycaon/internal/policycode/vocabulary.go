@@ -71,6 +71,13 @@ func (v *Vocabulary) validate() error {
 	return nil
 }
 
+// EmitChannel is the part of the emit value that the policy vocabulary
+// declares. The rest names the place in the host that raised the code.
+func (m Metadata) EmitChannel() string {
+	channel, _, _ := strings.Cut(strings.TrimSpace(m.Emit), ":")
+	return channel
+}
+
 // Visibility returns the result visibility m implies: benign when any present
 // field (category, severity, or emit channel) declares benign, otherwise
 // normal. It refuses any undeclared value. Installed packs from released
@@ -91,14 +98,13 @@ func (v *Vocabulary) Visibility(m Metadata) (api.ToolResultUiVisibility, error) 
 		values = append(values, value.UIVisibility)
 		return nil
 	}
-	channel, _, _ := strings.Cut(strings.TrimSpace(m.Emit), ":")
 	if err := pick("category", v.Categories, category); err != nil {
 		return "", err
 	}
 	if err := pick("severity", v.Severities, strings.TrimSpace(m.Severity)); err != nil {
 		return "", err
 	}
-	if err := pick("emit channel", v.EmitChannels, channel); err != nil {
+	if err := pick("emit channel", v.EmitChannels, m.EmitChannel()); err != nil {
 		return "", err
 	}
 	for _, value := range values {

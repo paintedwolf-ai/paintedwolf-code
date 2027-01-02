@@ -93,7 +93,7 @@ func writePendingCompactionSpillRefs(ctx context.Context, q *db.Queries, session
 }
 
 func spillPathsForMessage(msg api.Message) []string {
-	if msg.Role != api.MessageRoleTool {
+	if msg.Role != api.MessageRoleTool && msg.WorkerSummary == nil {
 		return nil
 	}
 	seen := make(map[string]struct{})
@@ -108,6 +108,9 @@ func spillPathsForMessage(msg api.Message) []string {
 		}
 	}
 	appendPaths(msg.Content)
+	for _, part := range msg.ContentParts {
+		appendPaths(part.Content)
+	}
 	if msg.ToolResult != nil {
 		appendPaths(msg.ToolResult.Content)
 	}

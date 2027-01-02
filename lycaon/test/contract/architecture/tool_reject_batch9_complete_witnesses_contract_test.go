@@ -15,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,15 +40,15 @@ func (g batch9StubApprovalGate) Evaluate(
 func (g batch9StubApprovalGate) GrantOffers(
 	hitl.ProposedAction,
 	*hitl.ApprovalResult,
-) []hitl.ApprovalGrantOffer {
-	return nil
+) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch9StubApprovalGate) AbsorbedGrantOffers(
 	hitl.ProposedAction,
 	*hitl.ApprovalResult,
-) []hitl.ApprovalGrantOffer {
-	return nil
+) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch9StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
@@ -171,6 +173,8 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("write protected file: %v", err)
 	}
 	broker := &session.WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: batch9StubCheckpointManager{final: approvedResp},
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 	}

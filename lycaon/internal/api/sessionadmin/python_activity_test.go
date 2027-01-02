@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -74,10 +75,10 @@ func TestPythonProgramReceiptChecksSessionAndProjectsPersistedEffects(t *testing
 		session, program string
 		code             wire.ApiErrorCode
 	}{
-		{sibling.ID, "python-complete", wire.ApiErrorCodeForbidden},
-		{parent.ID, "python-complete", wire.ApiErrorCodeForbidden},
+		{sibling.ID, "python-complete", wire.ApiErrorCodePythonActivityNotVisible},
+		{parent.ID, "python-complete", wire.ApiErrorCodePythonActivityNotVisible},
 		{worker.ID, "unknown-program", wire.ApiErrorCodeCommandProgramNotFound},
-		{worker.ID, "python-ambiguous", wire.ApiErrorCodeForbidden},
+		{worker.ID, "python-ambiguous", wire.ApiErrorCodePythonActivityAmbiguous},
 	} {
 		assertSessionRefusal(t, request(tc.session, tc.program), tc.code)
 	}
@@ -157,8 +158,7 @@ func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, st
 		t.Fatalf("Python execution lost its causal identity: %+v", execution)
 	}
 	if !slices.Contains(wire.AllCommandActivityStateValues(), event.State) ||
-		!slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) ||
-		!slices.Contains(wire.AllCommandProgramProgressStateValues(), page.Program.ProgressState) {
+		!slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) {
 		t.Fatalf("Python receipt carries an undeclared state: %+v", page)
 	}
 	if state == wire.CommandProgramStateCompleted {

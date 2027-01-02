@@ -3,36 +3,46 @@ id: EDIT_OLD_STRING_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.old_string_chars, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.replacement_line, paintedwolf.replacement_matches, paintedwolf.total_lines]
-when: paintedwolf.operation == "edit" && paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
+requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_programs, paintedwolf.changed_by_self, paintedwolf.changed_since_read, paintedwolf.changing_agents, paintedwolf.file_history_database, paintedwolf.file_history_query, paintedwolf.next_steps, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.searched_part, paintedwolf.searched_text_differs, paintedwolf.total_lines, paintedwolf.unchanged_since_read]
+when: paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:edit
-message: edit old_string not found in file
-what: >-
-  {% if paintedwolf.replacement_matches %}No edit was applied to {{ paintedwolf.path }}. The requested replacement is already present {{ paintedwolf.replacement_matches }} time(s), first at line {{ paintedwolf.replacement_line }}.{% else %}No edit was applied to {{ paintedwolf.path }}: The searched text ({{ paintedwolf.old_string_chars }} chars) is absent from the edit basis ({{ paintedwolf.total_lines }} lines).{% endif %}
+x-paintedwolf-emit: guard:write
+message: searched text not found in file
+what: 'Nothing was written: no line {% if paintedwolf.searched_part %}that the edit selects in{% else %}of{% endif %} {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text.'
 cause: >-
-  {% if paintedwolf.replacement_matches %}The edit basis contains the replacement text but not the searched text. This does not prove an earlier edit succeeded.{% else %}The searched text must match the source exactly. Stale text, displayed line labels, indentation changes, or literal backslash escapes can prevent a match. Valid JSON Unicode escapes are decoded before matching.{% endif %}
-why: This rejected call made no change. Repeating the same old text and replacement cannot resolve this miss.
-fix: >-
-  {% if paintedwolf.replacement_matches %}Read {{ paintedwolf.path }} around line {{ paintedwolf.replacement_line }} and compare the existing replacement with the intended result. If it is the intended result, continue with the remaining task without applying this edit again. Otherwise, compute a different edit from the fresh source.{% else %}Read {{ paintedwolf.path }} and check whether the intended change is still needed. If needed, use a fresh verbatim substring as the searched text, without displayed line labels and preserving indentation.{% endif %}
+  {% if paintedwolf.changed_since_read %}The file changed since your last read.{% if paintedwolf.changed_by_person %} By the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} By {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_by_self %} By your own earlier edits: {{ paintedwolf.changed_by_self }}.{% endif %}{% if paintedwolf.changed_by_programs %} By a program that a command started, or outside Painted Wolf Code: {{ paintedwolf.changed_by_programs }}.{% endif %}{% endif %}{% if paintedwolf.unchanged_since_read %}The file did not change since your last read.{% if paintedwolf.searched_text_differs %} So the searched text differs from the text of the file, for example by a displayed line label or by indentation.{% endif %}{% endif %}{% if not paintedwolf.changed_since_read %}{% if not paintedwolf.unchanged_since_read %}The searched text must match the file as it is now, without displayed line labels and with the same indentation.{% endif %}{% endif %}{% if paintedwolf.searched_part %} The edit searched only the lines that its address selects, so the text may be on another line.{% endif %}
+why: Repeating the same search cannot resolve this miss.
+fix: Read {{ paintedwolf.path }}{% if paintedwolf.changed_since_read %} again{% endif %} and check whether the intended change is still needed. If it is, search for text copied from the file, without displayed line labels.{% if paintedwolf.searched_part %} Also check that the address selects its line.{% endif %}
 instead: '{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      old_string_chars: 42
-      path: internal/foo.go
+      path: config/app.env
       profile: implement
-      source_history_offered: true
-      tool: edit
+      file_history_database: '"$db/app.db"'
+      file_history_query: "SELECT seq, actor, effect_kind, version_id FROM source_changes\nWHERE path = 'config/app.env'\nORDER BY seq DESC"
+      tool: command
       total_lines: 120
-  - id: replacement_present
+  - id: changed_by_agent
     vars:
-      change_count: 2
-      old_string_chars: 42
-      path: internal/foo.go
-      profile: implement
-      tool: edit
+      path: config/app.env
+      tool: command
       total_lines: 120
-      replacement_matches: 1
-      replacement_line: 7
+      changed_since_read: [config/app.env]
+      changed_by_agents: [config/app.env]
+      changing_agents: [implement-1]
+  - id: unchanged
+    vars:
+      path: config/app.env
+      tool: command
+      total_lines: 120
+      unchanged_since_read: [config/app.env]
+      searched_text_differs: [config/app.env]
+  - id: some_lines
+    vars:
+      path: config/app.env
+      tool: command
+      total_lines: 120
+      searched_part: [config/app.env]
+      unchanged_since_read: [config/app.env]

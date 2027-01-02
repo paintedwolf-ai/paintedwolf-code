@@ -276,6 +276,7 @@ func verifyRecoveredMountAndStackedChild(
 	testutil.FailErr(t, "checkpoint.NewPromoter failed", err)
 	if err := promoteStackedAndCommit(t, coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-nfs-child-C",
+		Unlanded:          []string{"cp-nfs-A"},
 		TargetRoots:       map[string]string{"primary": trunkDir},
 		Promoter:          promoter,
 	}); err != nil {
@@ -330,19 +331,15 @@ type mountedWorkflowAdapter interface {
 }
 
 type mountedWorkflowHost struct {
-	adapter      mountedWorkflowAdapter
-	quiesce      func(context.Context, string) error
-	flushClients func(context.Context, string) error
+	adapter mountedWorkflowAdapter
 }
 
 func (h mountedWorkflowHost) prepareRequest(baseDir, trunkDir, viewID string, gitMgr *privategit.Manager) adapter.PrepareRequest {
 	return adapter.PrepareRequest{
-		ViewID:          viewID,
-		BackingDir:      filepath.Join(baseDir, "backing-"+viewID),
-		RuntimeDir:      filepath.Join(baseDir, "runtime"),
-		GitInterceptor:  gitMgr,
-		QuiesceHook:     h.quiesce,
-		FlushClientHook: h.flushClients,
+		ViewID:         viewID,
+		BackingDir:     filepath.Join(baseDir, "backing-"+viewID),
+		RuntimeDir:     filepath.Join(baseDir, "runtime"),
+		GitInterceptor: gitMgr,
 		Grants: []adapter.RootGrant{
 			{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true},
 		},

@@ -11,7 +11,7 @@ import (
 // RejectFormatter is the guidance formatter surface the renderer needs.
 // Implemented by *guidance.StaticRejectFormatter.
 type RejectFormatter interface {
-	Format(code string, data map[string]any) (string, error)
+	Format(ctx context.Context, code string, data map[string]any) (string, error)
 }
 
 // NudgeFormatter renders post-turn coordinator nudge copy (FormatCoordinatorNudge).
@@ -102,7 +102,7 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 		}
 		rd.Channel = ChannelToolReject
 		if r != nil && r.Reject != nil {
-			text, err := r.Reject.Format(d.Code.String(), d.Data)
+			text, err := r.Reject.Format(ctx, d.Code.String(), d.Data)
 			if err != nil {
 				return rd, fmt.Errorf("reject format %s: %w", d.Code, err)
 			}
@@ -122,7 +122,7 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 	case oarcore.EffectWarn:
 		rd.Channel = ChannelBanner
 		if r != nil && r.Reject != nil {
-			text, err := r.Reject.Format(d.Code.String(), d.Data)
+			text, err := r.Reject.Format(ctx, d.Code.String(), d.Data)
 			if err != nil {
 				return rd, fmt.Errorf("banner format %s: %w", d.Code, err)
 			}

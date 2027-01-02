@@ -27,8 +27,8 @@ func TestLanguageV1SnapshotsAreDetached(t *testing.T) {
 func TestReplacedRoutineSchemasSelectsOnlyReplacedTools(t *testing.T) {
 	c := toolcontract.LanguageCatalog{Tools: []toolcontract.ToolDisposition{
 		{Tool: "read", Disposition: toolcontract.DispositionReplaceRoutineSchema, Command: "cat/head/tail"},
-		{Tool: "edit", Disposition: "retain-structured-and-command", Command: "edit"},
-		{Tool: "verify", Disposition: "retain-domain-structured"},
+		{Tool: "render_view", Disposition: "retain-structured-and-command", Command: "render"},
+		{Tool: "update_progress", Disposition: "retain-domain-structured"},
 	}}
 	got := c.ReplacedRoutineSchemas()
 	if len(got) != 1 || got["read"] != "cat/head/tail" {

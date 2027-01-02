@@ -10,6 +10,18 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 )
 
+// Fixed is a limits provider that answers the same limits for every project.
+type Fixed settings.SessionLimits
+
+func (f Fixed) SessionLimits(string) settings.SessionLimits { return settings.SessionLimits(f) }
+
+// Iterations states the default limits with another iteration cap.
+func Iterations(n int) Fixed {
+	limits := settings.DefaultSessionLimits()
+	limits.MaxIterations = n
+	return Fixed(limits)
+}
+
 // Window is a compaction budget as percentages of an explicit window. A zero
 // percentage keeps the base config's.
 type Window struct {

@@ -141,7 +141,7 @@ func TestLifecycleHintsDoNotChangeGuardDecisions(t *testing.T) {
 	}
 
 	gc := oar.NewGuardContext()
-	gc.Invocation.Tool = "workflow_transition"
+	gc.Invocation.Tool = "command"
 	gc.ObservedRejectCode = policycode.WorkflowFeedbackPending
 
 	resWith, err := pWith.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)

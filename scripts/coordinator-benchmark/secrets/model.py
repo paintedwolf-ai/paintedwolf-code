@@ -39,16 +39,12 @@ ORIGINS = {
 JARS = frozenset(origin for origin, (_, custody) in ORIGINS.items() if custody is Custody.HOST)
 RESOLVING_SLOTS = {
     "command": ("argv", "environment_values"),
-    "verify": ("argv", "environment_values"),
     "terminal_open": ("argv", "environment_values"),
     "terminal_send": ("input",),
     "http_request": ("request_fields",),
     "curl": ("header", "host", "auth", "inline_body_or_form", "pass"),
     "mcp": ("argument_values",),
     "write": ("content",),
-    "edit": ("old_string", "new_string"),
-    "replace_lines": ("new_content", "operations.[].new_content"),
-    "jq_edit": ("vars",),
 }
 
 

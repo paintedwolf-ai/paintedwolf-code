@@ -42,7 +42,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 					Roots:     map[string]string{"App.db": "private"},
 					Broker:    p,
 					Budget:    p,
-					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 				}
 			}},
@@ -224,7 +224,7 @@ except OSError as e:
 				Roots:     map[string]string{"App.db": "private"},
 				Broker:    p,
 				Budget:    p,
-				Validate: func(ctx context.Context) error {
+				Validate: func(ctx context.Context, _ ...string) error {
 					if calls.Add(1) > 1 {
 						return errors.New("revoked")
 					}

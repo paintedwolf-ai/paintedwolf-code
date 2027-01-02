@@ -4,11 +4,13 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/pkg/api"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -28,10 +30,13 @@ type resourceSocketReview struct {
 	calls   int
 	// chatStop counts the latest plan's options that stop asking for the chat.
 	chatStop int
+	// asked is what the latest card says happens.
+	asked string
 }
 
 func (r *resourceSocketReview) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	r.calls++
+	r.asked = req.Explanation.What
 	r.chatStop = chatStopOptions(req.ApprovalPlan.Options)
 	for _, option := range req.ApprovalPlan.Options {
 		if option.Rung != hitl.ApprovalRungOnce {
@@ -97,6 +102,7 @@ func assertHostResourceSocketBinding(t *testing.T, operation string) {
 		t.Fatalf("socket approval plan offers %d chat stop options, want 1", review.chatStop)
 	}
 	assertSocketLedgerSource(t, recorder.records, authzledger.ActionCapabilityGranted, authzledger.AuthorizationSourceHuman)
+	firstAsked := review.asked
 	grant := first.SocketGrants[0]
 	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
 	if created, err := grantStore.ApplyGrant(hitl.ApprovalGrant{
@@ -138,8 +144,10 @@ func assertHostResourceSocketBinding(t *testing.T, operation string) {
 		t.Fatalf("replacement inherited authority: %+v, calls=%d", changed, review.calls)
 	}
 	assertSocketLedgerSource(t, recorder.records, authzledger.ActionCapabilityGranted, authzledger.AuthorizationSourceHuman)
+	if review.asked == firstAsked || !strings.Contains(review.asked, path) {
+		t.Fatalf("the second card does not tell the replaced socket from the first one: %q", review.asked)
+	}
 	_ = original
-
 }
 
 func assertSocketLedgerSource(t *testing.T, records []authzledger.CapabilityRecord, action, source string) {
@@ -196,6 +204,10 @@ func chatStopOptions(options []hitl.ApprovalOption) int {
 }
 
 type resourceSocketGate struct{ coveringHostResourceGate }
+
+func (resourceSocketGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
 
 func (resourceSocketGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest, ApprovalRequest: &gate.ApprovalRequest{Count: 1}}, gate.DefaultPosture)

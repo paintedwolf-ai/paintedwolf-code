@@ -15,8 +15,9 @@ func (m *RunManager) buildReviewDomains(store *runstate.Repository) *workflowrev
 	questions := &workflowreview.Questions{Runs: store.Runs, Resolver: &m.Resolver, Coverage: m.Coverage}
 	m.Verdicts = &workflowreview.Verdicts{Runs: store.Runs, Records: store.Verdicts, Vars: m.Vars, Resolver: &m.Resolver, TranscriptStore: m.TranscriptStore, Coverage: m.Coverage, Questions: questions}
 	m.Repairs = &ReviewRepairs{Runs: store.Runs, Vars: m.Vars, Resolver: &m.Resolver,
-		TranscriptStore: m.TranscriptStore, Coverage: m.Coverage, Verdicts: m.Verdicts,
+		Coverage: m.Coverage, Verdicts: m.Verdicts,
 		Journal: m.Journal, Publication: m.Publication}
+	m.Verdicts.OnVerdictRefused = m.Repairs.RecordRefused
 	m.Inventory = &InventoryAccounting{Runs: store.Runs, Vars: m.Vars, Resolver: &m.Resolver,
 		TranscriptStore: m.TranscriptStore, Coverage: m.Coverage, Verdicts: m.Verdicts}
 	m.Assignments = &workflowreview.Assignments{

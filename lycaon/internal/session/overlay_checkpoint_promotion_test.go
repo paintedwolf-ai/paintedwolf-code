@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -258,7 +259,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	}
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview); err != nil {
+	if _, err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview); err != nil {
 		return err
 	}
 	return txn.Commit()
@@ -361,16 +362,9 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 		t.Fatalf("WriteFile feature.go: %v", err)
 	}
 
-	eng, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID:           "view-session-promote",
-		Roots:            roots,
-		MountedRootPaths: map[string]string{"code": mountDir},
-		BackingDir:       backingDir,
-		Core:             core,
-	})
-	if err != nil {
-		t.Fatalf("NewEngine: %v", err)
-	}
+	eng := consumer.NewEngine(&adapter.PreparedView{
+		ViewID: "view-session-promote", Core: core, Roots: []adapter.PreparedRoot{{RootID: "code", WorkspacePath: mountDir}},
+	}, nil)
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
 
 	task := &api.WorkerTask{
@@ -704,12 +698,7 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 			testutil.FailErr(t, "commit child txn", childTxn.Commit())
 			testutil.FailErr(t, "settle stacked child", coord.SettleStackedPromotion("cp-child"))
 
-			// Verify child landing receipt and trunk files BEFORE any later edits.
-			childReceipt, hasChildReceipt, err := coord.LoadLandingReceipt("cp-child")
-			testutil.FailErr(t, "load child landing receipt before later edits", err)
-			if !hasChildReceipt || childReceipt.CheckpointID != "cp-child" {
-				t.Fatalf("child landing receipt before later edits = (%+v, ok=%v), want cp-child", childReceipt, hasChildReceipt)
-			}
+			// The child lands with what its parent changed, before any later edits.
 			for rel, want := range map[string]string{
 				"a.txt": "parent-a\n",
 				"b.txt": func() string {
@@ -756,7 +745,8 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 
 			parentTxn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx-parent"), ID: "parent-land"})
 			testutil.FailErr(t, "begin parent txn", err)
-			testutil.FailErr(t, "apply parent checkpoint", session.ApplyTaskCheckpoint(ctx, parentTxn, parentTask, roots, preview))
+			_, applyErr := session.ApplyTaskCheckpoint(ctx, parentTxn, parentTask, roots, preview)
+			testutil.FailErr(t, "apply parent checkpoint", applyErr)
 			testutil.FailErr(t, "commit parent txn", parentTxn.Commit())
 
 			gotB, err := os.ReadFile(filepath.Join(primary, "b.txt"))
@@ -773,11 +763,6 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 			testutil.FailErr(t, "read c.txt", err)
 			if string(gotC) != "child-c\n" {
 				t.Fatalf("c.txt = %q, want %q", gotC, "child-c\n")
-			}
-			childReceiptAfter, hasChildReceiptAfter, err := coord.LoadLandingReceipt("cp-child")
-			testutil.FailErr(t, "load child landing receipt after parent apply", err)
-			if !hasChildReceiptAfter || childReceiptAfter.CheckpointID != "cp-child" {
-				t.Fatalf("child landing receipt after parent apply = (%+v, ok=%v), want cp-child", childReceiptAfter, hasChildReceiptAfter)
 			}
 
 			// RevalidateTaskCheckpointPreview must return ErrStalePreviewCheckpointChanged when the task has no checkpoint (!ok).

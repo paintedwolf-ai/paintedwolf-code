@@ -58,23 +58,21 @@ func (c *credentialFiles) Delivered(ctx context.Context, read tools.CredentialFi
 	if c.harvest == nil || c.fp == nil {
 		return nil
 	}
-	held := c.managedFingerprints(read.ProjectID)
+	var authored []string
 	if read.ProjectID != "" && read.RootID != "" && read.Path != "" {
-		authored, err := c.queries.ListCredentialAuthoredValues(ctx, db.ListCredentialAuthoredValuesParams{
+		var err error
+		authored, err = c.queries.ListCredentialAuthoredValues(ctx, db.ListCredentialAuthoredValuesParams{
 			ProjectID: read.ProjectID, RootID: read.RootID, Path: read.Path,
 		})
 		if err != nil {
 			slog.WarnContext(ctx, "credential authorship unavailable",
 				"component", "secret_harvest", "error", err)
 		}
-		for _, fp := range authored {
-			held[secretmatch.SecretFingerprint(fp)] = true
-		}
 	}
 	c.harvest.Harvest(secretharvest.ContainerRead{
 		RootSessionID: read.RootSessionID, ProjectID: read.ProjectID,
 		Container: read.Container, Content: []byte(read.Content),
-		Held: func(fp secretmatch.SecretFingerprint) bool { return held[fp] },
+		Held: c.accountedFor(read.ProjectID, authored),
 	})
 	return nil
 }
@@ -99,6 +97,25 @@ func (c *credentialFiles) Authored(ctx context.Context, written tools.AuthoredCr
 		}
 	}
 	return nil
+}
+
+// accountedFor reports a file value that needs no evidence of its own: the
+// model wrote it there, or it is or contains a managed value.
+func (c *credentialFiles) accountedFor(projectID string, authored []string) func(value string) bool {
+	var managed []secretmatch.Remembered
+	if c.managed != nil && projectID != "" {
+		managed = c.managed(projectID)
+	}
+	held := make(map[secretmatch.SecretFingerprint]bool, len(managed)+len(authored))
+	for _, value := range managed {
+		held[c.fp.Fingerprint(value.Secret)] = true
+	}
+	for _, fp := range authored {
+		held[secretmatch.SecretFingerprint(fp)] = true
+	}
+	return func(value string) bool {
+		return held[c.fp.Fingerprint(value)] || secretmatch.ScreenedWithin(value, managed)
+	}
 }
 
 func (c *credentialFiles) managedFingerprints(projectID string) map[secretmatch.SecretFingerprint]bool {

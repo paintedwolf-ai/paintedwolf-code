@@ -125,7 +125,7 @@ func TestMockProviderCallsVerifyAfterSourceEvidenceHold(t *testing.T) {
 	p := NewMockProvider(&MockConfig{
 		Responses: []MockResponseEntry{{Pattern: "implement", Text: "implemented", FollowUpText: "done"}},
 	})
-	verifyTools := []tools.ToolMeta{{Name: "verify"}}
+	verifyTools := []tools.ToolMeta{{Name: "command"}}
 	proseHold := "Code: " + code + "\nRun verify"
 
 	t.Run("structured host repair guidance triggers verify", func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestMockProviderCallsVerifyAfterSourceEvidenceHold(t *testing.T) {
 				Tools: verifyTools,
 			})
 			testutil.FailErr(t, "Complete", err)
-			if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Name != "verify" {
+			if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Args["command"] != "true | verify" {
 				t.Fatalf("signal %q: tool calls = %+v want verify", signalID, completion.ToolCalls)
 			}
 		}
@@ -178,7 +178,7 @@ func TestMockProviderCallsVerifyAfterSourceEvidenceHold(t *testing.T) {
 				Tools: verifyTools,
 			})
 			testutil.FailErr(t, "Complete", err)
-			if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Name != "verify" {
+			if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Args["command"] != "true | verify" {
 				t.Fatalf("%s: tool calls = %+v want verify", tc.name, completion.ToolCalls)
 			}
 		}

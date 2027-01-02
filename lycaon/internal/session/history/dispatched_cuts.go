@@ -51,7 +51,7 @@ func buildHistoryCutState(
 	anchorsRebuilt bool,
 ) modelcall.HistoryCutState {
 	notices := snapshotCoverageNotices(fitted)
-	fitOmissions := disjointOmissionIntervals(original, fitted)
+	fitOmissions := newHistorySource(original, store.EarlierMessages{}, original).omitted(disjointOmissionIntervals(original, fitted))
 	omissions := fittedOmissionIntervals(fitOmissions, notices)
 
 	state := modelcall.HistoryCutState{
@@ -75,6 +75,7 @@ func buildHistoryCutState(
 		FitOmissions:                fitOmissions,
 		Omissions:                   omissions,
 		Notices:                     notices,
+		Anchored:                    snapshotAnchored(fitted),
 		Summaries:                   snapshotSummaries(fitted),
 		ShortenedOrds:               slices.Clone(build.shortenedOrds),
 		MaxCanonicalOrd:             maxCanonicalOrd(fitted),
@@ -87,6 +88,7 @@ func buildHistoryCutState(
 	for _, row := range fitted {
 		if row.Ord > 0 {
 			fittedOrds[row.Ord] = true
+			state.RetainedOrds = append(state.RetainedOrds, row.Ord)
 		}
 	}
 	source := build.canonicalSource

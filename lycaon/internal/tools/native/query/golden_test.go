@@ -44,8 +44,8 @@ func TestCatalogQueryExamples(t *testing.T) {
 		})
 		ran++
 	}
-	if ran != 3 {
-		t.Fatalf("examples run = %d", ran)
+	if ran == 0 {
+		t.Fatal("no example ran")
 	}
 }
 

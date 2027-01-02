@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -14,7 +15,8 @@ import (
 
 func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 	outGo := filepath.Join(t.TempDir(), "relations.generated.go")
-	if err := run([]string{"--out-go", outGo}, &bytes.Buffer{}); err != nil {
+	vocab := filepath.Join("..", "..", "..", "docs", "openapi", "vocab")
+	if err := run([]string{"--out-go", outGo, "--vocab", vocab}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("run codegen: %v", err)
 	}
 	generated, err := os.ReadFile(outGo) // #nosec G304 -- test temp path
@@ -23,13 +25,13 @@ func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 	if err != nil || !bytes.Equal(generated, committed) {
 		t.Fatalf("committed generation is stale: %v", err)
 	}
-	if err := run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}); err != nil {
+	if err := run([]string{"--out-go", outGo, "--vocab", vocab, "--check"}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if err := os.WriteFile(outGo, []byte("stale"), 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	if run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}) == nil {
+	if run([]string{"--out-go", outGo, "--vocab", vocab, "--check"}, &bytes.Buffer{}) == nil {
 		t.Fatal("stale output passed the check")
 	}
 	if run(nil, &bytes.Buffer{}) == nil || run([]string{"--unknown"}, &bytes.Buffer{}) == nil {
@@ -62,7 +64,9 @@ func TestGenerationRequiresClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("product DDL does not close: %v", err)
 	}
-	if _, err := render(closed, tables); err != nil {
+	types, err := columnTypes(filepath.Join(configlayout.FindModuleRoot(), "..", "docs", "openapi", "vocab"))
+	testutil.FailErr(t, "columnTypes failed", err)
+	if _, err := render(closed, tables, types, nil, catalog); err != nil {
 		t.Fatalf("product DDL does not render: %v", err)
 	}
 }
@@ -83,7 +87,9 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	}
 	baseClosed, err := recordrelations.Close(catalog, baseTables, vocab)
 	testutil.FailErr(t, "baseline product DDL Close", err)
-	if _, err := render(baseClosed, baseTables); err != nil {
+	types, err := columnTypes(filepath.Join(configlayout.FindModuleRoot(), "..", "docs", "openapi", "vocab"))
+	testutil.FailErr(t, "columnTypes failed", err)
+	if _, err := render(baseClosed, baseTables, types, nil, catalog); err != nil {
 		t.Fatalf("baseline product DDL render: %v", err)
 	}
 
@@ -96,12 +102,12 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	}
 
 	// Positive control: relaxing requiredness on non-marker system_info columns remains valid.
-	optionalDDL := replaceOnce(t, baseDDL, "os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL", "os_version TEXT, cpu_count INTEGER")
+	optionalDDL := replaceOnce(t, baseDDL, "os TEXT NOT NULL", "os TEXT")
 	optTables, err := readTables(optionalDDL, catalog)
 	testutil.FailErr(t, "readTables optional non-marker columns", err)
 	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
 	testutil.FailErr(t, "optional non-marker columns Close", err)
-	if _, err := render(optClosed, optTables); err != nil {
+	if _, err := render(optClosed, optTables, types, nil, catalog); err != nil {
 		t.Fatalf("optional non-marker columns render: %v", err)
 	}
 
@@ -111,8 +117,8 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	cases := map[string]string{
 		"nullable untrusted INTEGER marker":          replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted INTEGER"),
 		"non-integer untrusted TEXT NOT NULL marker": replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted TEXT NOT NULL"),
-		"visible BLOB column":                        replaceOnce(t, baseDDL, "os_version TEXT NOT NULL", "os_version BLOB NOT NULL"),
-		"visible REAL column":                        replaceOnce(t, baseDDL, "cpu_count INTEGER NOT NULL", "cpu_count REAL NOT NULL"),
+		"visible BLOB column":                        replaceOnce(t, baseDDL, "os_version TEXT", "os_version BLOB"),
+		"visible REAL column":                        replaceOnce(t, baseDDL, "cpu_count INTEGER", "cpu_count REAL"),
 	}
 	for name, ddl := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -1,0 +1,1 @@
+{% if step_writes %}- **Write:** {% if step_writes == "named" %}`{{ write_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}{% endif %}

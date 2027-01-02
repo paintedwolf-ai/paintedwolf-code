@@ -15,17 +15,17 @@ type ReadView struct {
 	History     *History
 	Comparisons *Comparisons
 	Git         *Git
-	tx          *sql.Tx
+	snapshot    db.ReadSnapshot
 }
 
 // Close releases the underlying read snapshot transaction.
 func (v *ReadView) Close() error {
-	if v == nil || v.tx == nil {
+	if v == nil {
 		return nil
 	}
-	tx := v.tx
-	v.tx = nil
-	return tx.Rollback()
+	snapshot := v.snapshot
+	v.snapshot = db.ReadSnapshot{}
+	return snapshot.Release()
 }
 
 // OpenReadView starts one read snapshot transaction spanning History,
@@ -45,20 +45,16 @@ func (s *History) OpenReadView(ctx context.Context) (*ReadView, error) {
 	if s.sqlDB == nil {
 		return nil, fmt.Errorf("ledger not configured")
 	}
-	tx, owned, err := db.PinReadSnapshot(ctx, s.sqlDB)
+	snapshot, err := db.OpenReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return nil, err
 	}
-	hist := s.withReadTx(tx)
-	var ownedTx *sql.Tx
-	if owned {
-		ownedTx = tx
-	}
+	hist := s.withReadTx(snapshot.Tx)
 	return &ReadView{
 		History:     hist,
 		Comparisons: hist.viewComparisons,
 		Git:         hist.viewGit,
-		tx:          ownedTx,
+		snapshot:    snapshot,
 	}, nil
 }
 
@@ -109,14 +105,11 @@ func (s *History) readSnapshot(ctx context.Context) (*sql.Tx, func(), error) {
 	if s.sqlDB == nil {
 		return nil, nil, fmt.Errorf("ledger not configured")
 	}
-	tx, owned, err := db.PinReadSnapshot(ctx, s.sqlDB)
+	snapshot, err := db.OpenReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !owned {
-		return tx, func() {}, nil
-	}
-	return tx, func() { _ = tx.Rollback() }, nil
+	return snapshot.Tx, func() { _ = snapshot.Release() }, nil
 }
 
 func (s *Git) withReadTx(tx *sql.Tx) *Git {

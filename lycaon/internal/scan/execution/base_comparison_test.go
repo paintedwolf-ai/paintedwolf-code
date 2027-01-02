@@ -22,6 +22,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func currentAbsence(job *api.CodeScan, result *scanoutput.Result) scanbase.Absence {
+	coverage := scanoutput.CoverageForResult(result, string(sourcesnapshot.CaptureExact), string(sourcesnapshot.AdmissionScope))
+	return scanbase.AbsenceOf(job, coverage, filesReadInFull(job, result))
+}
+
 func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 	for _, scenario := range []string{"missing content", "cached clean", "partial scan", "complete scan", "missing snapshot", "current warning"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -37,7 +42,7 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			entries, err := snapshots.EntriesUnder(ctx, base.ID, root, ".")
 			testutil.FailErr(t, "read base", err)
 			scanner := &scantest.MockScanner{Result: &scanoutput.Result{ScannedPaths: []string{"a.go", "b.go"}}}
-			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB(), Snapshots: snapshots, Registry: &scantest.MockRegistry{Scanner: scanner}, DataDir: t.TempDir()}
+			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, Snapshots: snapshots, Registry: &scantest.MockRegistry{Scanner: scanner}, DataDir: t.TempDir()}
 			if scenario == "cached clean" {
 				runner.cacheFileFindings(ctx, "execution", entries, scanner.Result)
 			}
@@ -63,11 +68,16 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			finding := findingstest.Finding("rule", api.FindingLevelHigh, "current finding", "a.go", 1)
 			current := &scanoutput.Result{ScannedPaths: []string{"a.go", "b.go"}, Findings: []api.SecurityFinding{finding}}
 			if scenario == "current warning" {
-				current.Warnings = []api.ScanWarning{{Kind: api.ScanWarningFilePartialParse, File: "a.go"}}
+				current.Warnings = []api.ScanWarning{{Kind: api.ScanWarningRuleParseError}}
 			}
 			before, err := json.Marshal(current)
 			testutil.FailErr(t, "encode current result", err)
-			delta := runner.compareWithBase(ctx, job, scancatalog.ScannerContract{}, current)
+			delta := runner.compareWithBase(ctx, job, scancatalog.ScannerContract{}, current, currentAbsence(job, current))
+			won, err := store.Runs.MarkComplete(ctx, job, &scanoutput.Result{ScannedPaths: current.ScannedPaths})
+			testutil.FailErr(t, "complete scan", err)
+			if !won {
+				t.Fatal("the scan lost its claim before it completed")
+			}
 			stored, err := store.Reads.Get(ctx, job.ID)
 			testutil.FailErr(t, "read comparison", err)
 			if stored.Delta == nil {
@@ -115,7 +125,7 @@ func TestBaseStagingCancellationDoesNotBecomeUnavailableHistory(t *testing.T) {
 	testutil.FailErr(t, "capture base", err)
 	entries, err := snapshots.EntriesUnder(t.Context(), base.ID, root, ".")
 	testutil.FailErr(t, "read base", err)
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB(), Snapshots: snapshots, DataDir: t.TempDir()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, Snapshots: snapshots, DataDir: t.TempDir()}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	staged, err := runner.stageBaseVersions(ctx, &api.CodeScan{ID: "canceled", CanonicalPath: root}, entries)

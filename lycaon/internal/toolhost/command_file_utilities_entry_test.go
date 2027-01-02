@@ -3,12 +3,13 @@
 package toolhost
 
 import (
+	"archive/tar"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,20 +17,76 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/ulikunitz/xz"
 )
 
-// fileUtilityGoldens are the catalog golden programs for du, cmp, od,
-// strings, tree, iconv and envsubst; each runs through the command entry.
-var fileUtilityGoldens = []string{"du-apparent-total", "cmp-silent-different", "cmp-list-offsets", "od-hex-bytes", "strings-min-length", "tree-gitignore-depth", "iconv-latin1-redirect", "envsubst-shell-format"}
-
-func TestCommandFileUtilityGoldenProgramsRunThroughTheEntry(t *testing.T) {
-	runEntryGoldens(t, fileUtilityGoldens)
+func xzTar(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var plain, out bytes.Buffer
+	tw := tar.NewWriter(&plain)
+	for _, name := range []string{"release/", "release/bin/tool", "../escape"} {
+		body, ok := entries[name]
+		if !ok {
+			continue
+		}
+		kind := byte(tar.TypeReg)
+		if name[len(name)-1] == '/' {
+			kind = tar.TypeDir
+		}
+		testutil.FailErr(t, "tar header", tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: kind}))
+		_, err := tw.Write([]byte(body))
+		testutil.FailErr(t, "tar body", err)
+	}
+	testutil.FailErr(t, "tar close", tw.Close())
+	w, err := xz.NewWriter(&out)
+	testutil.FailErr(t, "xz writer", err)
+	_, err = w.Write(plain.Bytes())
+	testutil.FailErr(t, "xz write", err)
+	testutil.FailErr(t, "xz close", w.Close())
+	return out.Bytes()
 }
 
-// runEntryGoldens runs the named catalog golden programs through the command
-// entry against their setup files, checking bytes, status and effects.
-func runEntryGoldens(t *testing.T, ids []string) {
-	t.Helper()
+// TestCommandTarExtractsXZIntoScratchWithItsGuards: tar -xJf extracts a
+// .tar.xz into session scratch, and a traversal member refuses with nothing
+// written outside the destination.
+func TestCommandTarExtractsXZIntoScratchWithItsGuards(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	testutil.FailErr(t, "write release", os.WriteFile(filepath.Join(env.Dir, "release.tar.xz"), xzTar(t, map[string]string{"release/": "", "release/bin/tool": "#!/bin/sh\n"}), 0o644))
+	testutil.FailErr(t, "write crafted", os.WriteFile(filepath.Join(env.Dir, "crafted.tar.xz"), xzTar(t, map[string]string{"../escape": "x"}), 0o644))
+	out, err := env.Call(t, t.Context(), `mkdir -p @scratch/x && tar -xJf release.tar.xz -C @scratch/x && cat @scratch/x/release/bin/tool`)
+	testutil.FailErr(t, "extract release", err)
+	if result := decodePipeOutcome(t, out); result.Refusal != nil || result.Status != 0 || result.Stdout != "#!/bin/sh\n" {
+		t.Fatalf("tar -xJf %+v", result)
+	}
+	out, err = env.Call(t, t.Context(), `mkdir -p @scratch/y && tar -xJf crafted.tar.xz -C @scratch/y`)
+	testutil.FailErr(t, "extract crafted", err)
+	result := decodePipeOutcome(t, out)
+	if result.Refusal == nil || result.Refusal.Code != "EXTRACT_ZIP_SLIP" {
+		t.Fatalf("traversal member %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(env.scratchDir, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("traversal member was written: %v", err)
+	}
+}
+
+func TestCommandGoldenProgramsRunThroughTheEntry(t *testing.T) {
+	ids := []string{
+		"du-apparent-total",
+		"cmp-silent-different",
+		"cmp-list-offsets",
+		"od-hex-bytes",
+		"strings-min-length",
+		"tree-gitignore-depth",
+		"iconv-latin1-redirect",
+		"envsubst-shell-format",
+		"diff-new-file-tree",
+		"diff-strip-trailing-cr",
+		"date-relative-day",
+		"date-bsd-parse",
+		"realpath-relative-to",
+		"basename-suffix-multiple",
+		"tar-exclude-vcs",
+	}
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "catalog", err)
 	var contract struct {
@@ -40,22 +97,24 @@ func runEntryGoldens(t *testing.T, ids []string) {
 				Files map[string]json.RawMessage `json:"files"`
 			} `json:"setup"`
 			Expected struct {
-				Stdout          string `json:"stdout"`
-				Stderr          string `json:"stderr"`
-				Status          int    `json:"status"`
-				SemanticEffects []struct {
-					Kind, Path, Bytes string
-				} `json:"semantic_effects"`
+				Stdout          string            `json:"stdout"`
+				Stderr          string            `json:"stderr"`
+				Status          int               `json:"status"`
+				SemanticEffects []json.RawMessage `json:"semantic_effects"`
 			} `json:"expected"`
 		} `json:"golden_programs"`
 	}
 	testutil.FailErr(t, "golden contract", json.Unmarshal(catalog.Contracts["golden"], &contract))
-	ran := 0
-	for _, golden := range contract.Golden {
-		if !slices.Contains(ids, golden.ID) {
-			continue
+	byID := make(map[string]int, len(contract.Golden))
+	for i, golden := range contract.Golden {
+		byID[golden.ID] = i
+	}
+	for _, id := range ids {
+		i, ok := byID[id]
+		if !ok {
+			t.Fatalf("catalog has no golden program %q", id)
 		}
-		ran++
+		golden := contract.Golden[i]
 		t.Run(golden.ID, func(t *testing.T) {
 			env := newPipeSemanticsEnv(t)
 			for name, raw := range golden.Setup.Files {
@@ -71,7 +130,11 @@ func runEntryGoldens(t *testing.T, ids []string) {
 			if result.Refusal != nil || result.NativeGaps != 0 || result.Stdout != golden.Expected.Stdout || result.Stderr != golden.Expected.Stderr || result.Status != golden.Expected.Status {
 				t.Fatalf("%s: %+v refusal %+v", golden.Program, result, result.Refusal)
 			}
-			for _, effect := range golden.Expected.SemanticEffects {
+			for _, rawEffect := range golden.Expected.SemanticEffects {
+				var effect struct {
+					Kind, Path, Bytes string
+				}
+				testutil.FailErr(t, "semantic effect", json.Unmarshal(rawEffect, &effect))
 				data, err := os.ReadFile(filepath.Join(env.Dir, effect.Path))
 				testutil.FailErr(t, "read "+effect.Path, err)
 				if string(data) != effect.Bytes {
@@ -79,9 +142,6 @@ func runEntryGoldens(t *testing.T, ids []string) {
 				}
 			}
 		})
-	}
-	if ran != len(ids) {
-		t.Fatalf("ran %d of %d goldens", ran, len(ids))
 	}
 }
 

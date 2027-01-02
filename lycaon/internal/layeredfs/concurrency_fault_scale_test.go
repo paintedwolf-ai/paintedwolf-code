@@ -308,7 +308,6 @@ func TestScale2MLowerZeroDirReadsOnEnumeration(t *testing.T) {
 		t.Fatalf("expected 0 lower dir reads during 100 point mutations, got %d", statsBeforeEnum.LowerDirReads)
 	}
 
-	core.ResetStepStats()
 	changes, err := core.EnumerateChanges(true)
 	testutil.FailErr(t, "EnumerateChanges on 2M lower", err)
 	if len(changes) != 100 {
@@ -322,9 +321,9 @@ func TestScale2MLowerZeroDirReadsOnEnumeration(t *testing.T) {
 	}
 
 	statsAfterEnum := core.Stats()
-	if statsAfterEnum.LowerDirReads != 0 || statsAfterEnum.LowerLookups != 0 {
+	if statsAfterEnum.LowerDirReads != statsBeforeEnum.LowerDirReads || statsAfterEnum.LowerLookups != statsBeforeEnum.LowerLookups {
 		t.Fatalf("journal enumeration must perform 0 lower directory reads and 0 lower lookups; got DirReads=%d Lookups=%d",
-			statsAfterEnum.LowerDirReads, statsAfterEnum.LowerLookups)
+			statsAfterEnum.LowerDirReads-statsBeforeEnum.LowerDirReads, statsAfterEnum.LowerLookups-statsBeforeEnum.LowerLookups)
 	}
 }
 

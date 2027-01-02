@@ -128,7 +128,7 @@ func (f agentFixture) launchOperations(t *testing.T, call AgentCall) int {
 }
 
 func TestSaveForAgentLaunchHoldsForEveryDraftState(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		t.Run(tool, func(t *testing.T) {
 			f, _ := newLedgerAgentFixture(t, nil)
 			call := launchCall(tool)
@@ -174,9 +174,6 @@ func TestSaveForAgentLaunchHoldsForEveryDraftState(t *testing.T) {
 					}
 				}
 			}
-			if save.Published != (published > 0) {
-				t.Fatalf("published = %v, completed saves = %d", save.Published, published)
-			}
 			if !equalCauses(got, want) {
 				t.Fatalf("unsaved = %v, want %v", got, want)
 			}
@@ -191,7 +188,7 @@ func TestSaveForAgentLaunchHoldsForEveryDraftState(t *testing.T) {
 			}
 			again, err := f.service.SaveForAgentLaunch(t.Context(), f.project.ID, f.project.SourceBranch, call, nil)
 			testutil.FailErr(t, "second launch save", err)
-			if again.Published || !equalCauses(unsavedByPath(again.Unsaved), want) {
+			if !equalCauses(unsavedByPath(again.Unsaved), want) {
 				t.Fatalf("second launch unsaved = %v, want %v", unsavedByPath(again.Unsaved), want)
 			}
 			for path, d := range documents {
@@ -283,7 +280,7 @@ func TestSaveForAgentLaunchTreatsEachDraftStateAlone(t *testing.T) {
 			if state.cause != "" {
 				want[path] = state.cause
 			}
-			if save.Published != state.publishes || !equalCauses(unsavedByPath(save.Unsaved), want) {
+			if !equalCauses(unsavedByPath(save.Unsaved), want) {
 				t.Fatalf("unsaved = %v, want %v", unsavedByPath(save.Unsaved), want)
 			}
 			if now := f.observeLaunchDraft(t, d.ID, path); now.dirty != (state.cause != "") || (state.publishes && diskText(t, d, now.disk) != was.draft) {
@@ -317,7 +314,7 @@ func TestSaveForAgentLaunchReturnsACanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	save, err := f.service.SaveForAgentLaunch(ctx, f.project.ID, f.project.SourceBranch, launchCall("command"), nil)
-	if !errors.Is(err, context.Canceled) || save.Unsaved != nil || save.Published {
+	if !errors.Is(err, context.Canceled) || save.Unsaved != nil {
 		t.Fatalf("unsaved=%v err=%v", save.Unsaved, err)
 	}
 	if f.disk(t, "a.txt") != "saved\n" {

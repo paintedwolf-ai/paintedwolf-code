@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,16 +25,10 @@ func TestNoFolderPostureRuleOptInAgreesWithNoFolderSurface(t *testing.T) {
 
 	// Opt-in consumer with 0 roots: allowlisted no-folder surface tools are permitted.
 	for _, tool := range allowlist {
-		rootlessArgs, _ := toolcontract.RootlessCallArgs(tool)
-		args := make(map[string]any, len(rootlessArgs))
-		for _, k := range rootlessArgs {
-			args[k] = "value"
-		}
 		out, evalErr := engine.Evaluate(ctx, rules.EvalContext{
 			EvalContext: conditions.EvalContext{
 				SessionPosture:   api.SessionPostureBuild,
 				ToolName:         tool,
-				ToolArgs:         args,
 				ProjectRootCount: 0,
 			},
 			PostureRules: []string{noFolderRule},
@@ -47,7 +40,7 @@ func TestNoFolderPostureRuleOptInAgreesWithNoFolderSurface(t *testing.T) {
 	}
 
 	// Opt-in consumer with 0 roots: root-requiring tools are denied with PROJECT_HAS_NO_ROOTS.
-	for _, tool := range []string{"read", "write", "command", "verify", "terminal_open"} {
+	for _, tool := range []string{"read", "write", "terminal_open"} {
 		out, evalErr := engine.Evaluate(ctx, rules.EvalContext{
 			EvalContext: conditions.EvalContext{
 				SessionPosture:   api.SessionPostureBuild,

@@ -38,7 +38,7 @@ func (m *Matcher) needleMatchesVisit(s string, n needle, v HarvestedValue, state
 			break
 		}
 		state.byteAt = at + len(n.text)
-		if !v.NonDisclosable && wordBounded(s, at, state.byteAt) {
+		if n.partOfWord(s, at, state.byteAt, v) {
 			continue
 		}
 		state.occurrences++
@@ -59,4 +59,13 @@ func (m *Matcher) needleMatchesVisit(s string, n needle, v HarvestedValue, state
 		}
 	}
 	return nil
+}
+
+// partOfWord reports an occurrence that ordinary text can hold by chance: any
+// of an inferred value inside a word, and a single line of a managed one.
+func (n needle) partOfWord(text string, start, end int, v HarvestedValue) bool {
+	if !v.NonDisclosable {
+		return wordBounded(text, start, end)
+	}
+	return n.line && !StandsAlone(text, start, end)
 }

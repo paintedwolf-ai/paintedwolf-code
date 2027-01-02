@@ -73,6 +73,7 @@ func TestAbandonedTurnClockSettlesAtLastTurnActivity(t *testing.T) {
 	_, err = st.Turns.BeginTurn(ctx, TurnStart{
 		ID: turnID, SessionID: sess.ID, ProjectID: sess.ProjectID,
 		Origin: TurnOriginUser, InputJSON: `{"text":"run"}`,
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	ts := lastActivity.Format(time.RFC3339Nano)

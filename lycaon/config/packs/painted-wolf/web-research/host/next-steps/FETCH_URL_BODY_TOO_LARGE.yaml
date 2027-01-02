@@ -1,0 +1,4 @@
+steps:
+  - program: ["curl", "--help"]
+    complete: true
+    say: "Download the source to a file and read it from there in parts. {% if load %}After {{ load }}, {% endif %}{{ call }} describes the transfer syntax. The transfer still needs its normal access checks."

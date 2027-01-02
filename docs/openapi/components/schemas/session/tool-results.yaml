@@ -142,10 +142,6 @@ components:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerDispatch"
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: "#/components/schemas/WorkerInstructReceipt"
-          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -154,6 +150,10 @@ components:
           x-go-pointer: true
           $ref: worker-report-acceptance.yaml#/components/schemas/WorkerReportAcceptance
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: turn-effect.yaml#/components/schemas/TurnEffect
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -161,6 +161,25 @@ components:
         promotion_previews:
           type: array
           items: {$ref: ../source-reader.yaml#/components/schemas/FileEditPreview}
+        files_changed:
+          x-go-pointer: true
+          type: boolean
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
+        files_changed_unknown:
+          type: boolean
+          description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items: {type: string}
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+        worker_starts:
+          type: array
+          items: {$ref: "#/components/schemas/WorkerDispatch"}
+          description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
+        notes:
+          type: array
+          items: {$ref: "#/components/schemas/CoordinatorNote"}
+          description: Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
         file_edits:
           type: array
           maxItems: 64
@@ -179,6 +198,17 @@ components:
         checkpoint_decision:
           x-go-pointer: true
           $ref: "#/components/schemas/CheckpointDecisionMeta"
+          description: The newest decision on the call.
+        further_decision:
+          type: boolean
+          description: >
+            True when checkpoint_decision came after the decision the result was
+            recorded with, or after a result recorded without one. The model reads
+            every further decision in its own person_decision message.
+        recorded_decision:
+          x-go-pointer: true
+          $ref: "#/components/schemas/CheckpointDecisionMeta"
+          description: With further_decision, the decision the result was recorded with.
         external_access:
           x-go-pointer: true
           $ref: ../external-access.yaml#/components/schemas/ExternalAccess
@@ -203,8 +233,9 @@ components:
           x-go-pointer: true
           $ref: "#/components/schemas/VerdictOutcome"
           description: >
-            Set when submit_verdict recorded a review_loop verdict. The card
-            renders these stated facts, never the result prose.
+            The review verdict that a call of an older chat recorded. Newer calls
+            write verdicts as rows. The card renders these stated facts, never
+            the result prose.
         listener:
           x-go-pointer: true
           $ref: "#/components/schemas/LoopbackListenerFact"
@@ -289,7 +320,10 @@ components:
         status:
           $ref: "#/components/schemas/InvocationStatus"
         invoked:
-          type: boolean
+          type: [boolean, "null"]
+          description: >-
+            Whether the tool ran. Null means the host does not know, because the
+            call was interrupted after it was given to the tool.
         evidence:
           $ref: "#/components/schemas/InvocationEvidence"
         failure:
@@ -394,24 +428,15 @@ components:
         id:
           type: string
           pattern: '^[A-Za-z0-9_.:-]+$'
-    WorkerInstructReceipt:
+    CoordinatorNote:
       x-go-generate: true
       type: object
-      required: [outcome, instruction_seq]
+      required: [text]
       additionalProperties: false
+      description: What a worker told its coordinator while it kept working.
       properties:
-        outcome:
-          $ref: '../worker-instruct-outcome.generated.yaml#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
+        text: {type: string}
+        needs_reply: {type: boolean, description: The worker asks for an answer and goes on without it.}
     WorkerDispatch:
       x-go-generate: true
       type: object
@@ -424,6 +449,9 @@ components:
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
+        waiting:
+          type: boolean
+          description: True when the round was to begin only after the workers it follows. Absent when it could begin at once.
         child_session_id:
           type: string
           format: uuid
@@ -498,17 +526,16 @@ components:
       - running
       additionalProperties: false
       description: >
-        A background handle the tool returned instead of an exit: a command job, or a
-        read-only call that outlived its foreground wait and keeps running. The calling
-        agent polls a command with command_output and a held call with held_result, and
-        can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds
+        A background handle the tool returned instead of an exit. The calling
+        agent polls it with command_output and
+        can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds
         its chicklet to the session process mirror through the handle.
       properties:
         handle:
           type: string
           minLength: 1
           pattern: '^[A-Za-z0-9_-]+$'
-          description: Live background handle, a command job or a held call, to poll, wait on, or stop.
+          description: Live background handle to poll, wait on, or stop.
         running:
           type: boolean
           description: >

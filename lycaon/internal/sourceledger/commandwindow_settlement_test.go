@@ -78,7 +78,7 @@ func TestPassOnAnotherBranchDoesNotEndTheWindowsWait(t *testing.T) {
 	other := t.TempDir()
 	testutil.FailErr(t, "write other tree", os.WriteFile(filepath.Join(other, "other.txt"), []byte("other\n"), 0o600))
 	testutil.FailErr(t, "pass on another branch", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-		ProjectID: "p1", Roots: []RootSpec{{ID: "r1", BranchID: sourcebranch.ID("worktree:other"), Path: other}}, Force: true, Wait: true,
+		ProjectID: "p1", Roots: []RootSpec{{ID: "r1", BranchID: sourcebranch.ID("worktree:other"), Path: other}}, Force: true,
 	}))
 	if window.IsSettled() {
 		t.Fatal("a pass on another branch ended the wait")
@@ -184,7 +184,7 @@ func TestRetentionFailureEndsTheRow(t *testing.T) {
 	ledger := openDiskLedger(t)
 	store, ctx, root := ledger.store, context.Background(), ledger.root
 	writeRootFile(t, root, "a.txt", "a\n")
-	_, err := ledger.sqlDB.ExecContext(ctx, `CREATE TRIGGER refuse_pins BEFORE INSERT ON source_command_window_objects BEGIN SELECT RAISE(ABORT, 'pins refused'); END`)
+	_, err := ledger.sqlDB.ExecContext(ctx, `CREATE TRIGGER refuse_objects BEFORE INSERT ON source_blob_objects BEGIN SELECT RAISE(ABORT, 'objects refused'); END`)
 	testutil.FailErr(t, "create trigger", err)
 	window, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{ProjectID: "p1", Roots: onDiskRoots(root), SessionID: "s1", ToolName: "command"})
 	if err == nil {

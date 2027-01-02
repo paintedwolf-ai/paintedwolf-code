@@ -53,8 +53,8 @@ func TestEveryGitFormBindsTheLaunchItsSelectedEffectDeclares(t *testing.T) {
 		{"git", "pull", "origin", "main"},
 		{"git", "push", "origin", "main"},
 		{"git", "ls-remote", "origin"},
-		{"git", "init", "sub"},
-		{"git", "clone", "REMOTE", "sub/cloned"},
+		{"git", "init", "fresh-repo"},
+		{"git", "clone", "REMOTE", "cloned"},
 	}
 	for _, name := range sortedForms(formInvocations) {
 		if form := formInvocations[name]; !form.unlaunched {

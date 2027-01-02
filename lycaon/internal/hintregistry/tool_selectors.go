@@ -6,10 +6,11 @@ import (
 	"slices"
 	"sync"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"gopkg.in/yaml.v3"
 )
 
 const selectorTerms = "x-paintedwolf-tools"
@@ -93,6 +94,7 @@ func (c SelectorCatalog) Lower(rule map[string]any) error {
 
 func (c SelectorCatalog) members(term map[string]any) ([]string, error) {
 	var groups [][]string
+	var operations []string
 	var argument string
 	for key, raw := range term {
 		value, ok := raw.(string)
@@ -106,6 +108,11 @@ func (c SelectorCatalog) members(term map[string]any) ([]string, error) {
 		switch key {
 		case "class":
 			group = c.Manifest.ToolClasses[value]
+			for id, classes := range c.Manifest.RowOperationClasses {
+				if slices.Contains(classes, value) {
+					operations = append(operations, id)
+				}
+			}
 		case "family":
 			group = c.Manifest.Families[value]
 		case "native":
@@ -116,7 +123,7 @@ func (c SelectorCatalog) members(term map[string]any) ([]string, error) {
 		default:
 			return nil, fmt.Errorf("unknown tool selector %q", key)
 		}
-		if len(group) == 0 {
+		if len(group) == 0 && len(operations) == 0 {
 			return nil, fmt.Errorf("unknown or empty %s %q", key, value)
 		}
 		for _, name := range group {
@@ -133,7 +140,11 @@ func (c SelectorCatalog) members(term map[string]any) ([]string, error) {
 	if argument == "" && len(groups) == 0 {
 		return nil, fmt.Errorf("empty tool selector")
 	}
+	// A row operation has no argument schema, so only a class alone names it.
 	var matches []string
+	if len(term) == 1 {
+		matches = operations
+	}
 	for name, entry := range c.Schemas {
 		if slices.ContainsFunc(groups, func(group []string) bool { return !slices.Contains(group, name) }) {
 			continue

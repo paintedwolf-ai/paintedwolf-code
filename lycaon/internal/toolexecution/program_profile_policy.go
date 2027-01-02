@@ -16,6 +16,14 @@ func (p *ApprovalPolicyEngine) FreezeCommandProfile(ctx context.Context, profile
 	return p.profile.FreezeCommandProfile(ctx, profileID)
 }
 
+// EffectsHeldByPosture delegates to the profile boundary.
+func (p *ApprovalPolicyEngine) EffectsHeldByPosture(ctx context.Context, profileID string) toolcontract.CommandEffects {
+	if p == nil {
+		return 0
+	}
+	return p.profile.EffectsHeldByPosture(ctx, profileID)
+}
+
 // CommandOperationAllowed preserves native binding exclusions without consulting
 // the retired standalone schema surface.
 func (p *ApprovalPolicyEngine) CommandOperationAllowed(ctx context.Context, profileID, identity, command string) (bool, error) {
@@ -23,4 +31,12 @@ func (p *ApprovalPolicyEngine) CommandOperationAllowed(ctx context.Context, prof
 		return false, fmt.Errorf("command profile policy required")
 	}
 	return p.profile.CommandOperationAllowed(ctx, profileID, identity, command)
+}
+
+// ExplicitToolDenied reports whether the profile explicitly denies toolName.
+func (p *ApprovalPolicyEngine) ExplicitToolDenied(ctx context.Context, profileID, toolName string) (bool, error) {
+	if p == nil || p.profile == nil {
+		return false, fmt.Errorf("command profile policy required")
+	}
+	return p.profile.ExplicitToolDenied(ctx, profileID, toolName)
 }

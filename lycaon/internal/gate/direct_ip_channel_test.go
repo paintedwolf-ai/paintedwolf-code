@@ -7,7 +7,7 @@ import "testing"
 func TestOnlyDirectIPChannel(t *testing.T) {
 	t.Parallel()
 	direct := Containment{SpawnsProcess: true, FSJailed: true, Egress: EgressDirectIP, DirectIP: true}
-	detection := &Match{
+	detection := Match{
 		PackID: "publish-release", RuleID: "npm-publish", RuleTitle: "Publish a package",
 		Level: "critical", External: true, Unrecoverable: true,
 	}
@@ -24,13 +24,13 @@ func TestOnlyDirectIPChannel(t *testing.T) {
 		{"direct network with a detection", func() Facts {
 			f := baseFacts(StagePreSpawn)
 			f.Containment = direct
-			f.Detection = detection
+			f.Detections = []Match{detection}
 			return f
 		}, false},
 		{"direct network with a user ask rule", func() Facts {
 			f := baseFacts(StagePreSpawn)
 			f.Containment = direct
-			f.UserRule = &UserRule{Category: "command", Pattern: "nc *", Subject: "nc host 22"}
+			f.UserRules = []UserRule{{Category: "command", Pattern: "nc *", Subject: "nc host 22"}}
 			return f
 		}, false},
 		{"no boundary applied", func() Facts {

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -14,11 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -32,11 +32,18 @@ import (
 type programProbe struct {
 	// source names the agent's write directory as {w}; a probe that names it
 	// acts there, so a refusal is about the program, never about the path.
-	program, source string
+	// Its last program is the invocation the probe asks about.
+	source string
 	// seed names the files the probe works on, so a mutating probe never
 	// touches what a later probe reads.
 	seed   map[string]string
 	effect func(dir string, out command.ProgramOutcome) bool
+}
+
+// words is the invocation reach is asked about, as the probe runs it.
+func (p programProbe) words(writeDir string) []string {
+	stages := strings.Split(strings.ReplaceAll(p.source, "{w}", filepath.ToSlash(writeDir)), " | ")
+	return strings.Fields(stages[len(stages)-1])
 }
 
 const probeNotes = "first note\nsecond note\n"
@@ -44,32 +51,23 @@ const probeNotes = "first note\nsecond note\n"
 // programProbes lists the read-only probes first; each mutating probe works on
 // its own file.
 var programProbes = []programProbe{
-	{program: "ls", source: "ls .", effect: stdoutHas("notes.txt")},
-	{program: "cat", source: "cat notes.txt", effect: stdoutIs(probeNotes)},
-	{program: "grep", source: "grep note notes.txt", effect: stdoutIs(probeNotes)},
-	{program: "stat", source: "stat notes.txt", effect: stdoutHas("notes.txt")},
-	{program: "code-rewrite", source: "code-rewrite --path rewrite-probe.go --pattern 'package $A' --rewrite 'package rewritten' --dry-run",
-		seed: map[string]string{"rewrite-probe.go": "package probe\n"},
-		effect: func(dir string, out command.ProgramOutcome) bool {
-			return strings.Contains(out.Stdout, "package rewritten") && fileIs(dir, "rewrite-probe.go", "package probe\n")
-		}},
-	{program: "repo-map", source: "repo-map", effect: stdoutHas("notes.txt")},
-	{program: "summarize", source: "summarize --path notes.txt", effect: func(_ string, out command.ProgramOutcome) bool {
-		return strings.TrimSpace(out.Stdout) != ""
-	}},
-	{program: "mkdir", source: "mkdir {w}/made", effect: func(dir string, _ command.ProgramOutcome) bool {
+	{source: "ls .", effect: stdoutHas("notes.txt")},
+	{source: "cat notes.txt", effect: stdoutIs(probeNotes)},
+	{source: "grep note notes.txt", effect: stdoutIs(probeNotes)},
+	{source: "stat notes.txt", effect: stdoutHas("notes.txt")},
+	{source: "mkdir {w}/made", effect: func(dir string, _ command.ProgramOutcome) bool {
 		info, err := os.Stat(filepath.Join(dir, "made"))
 		return err == nil && info.IsDir()
 	}},
-	{program: "rm", source: "rm {w}/rm-probe.txt", seed: map[string]string{"rm-probe.txt": "remove me\n"},
+	{source: "rm {w}/rm-probe.txt", seed: map[string]string{"rm-probe.txt": "remove me\n"},
 		effect: func(dir string, _ command.ProgramOutcome) bool {
 			_, err := os.Stat(filepath.Join(dir, "rm-probe.txt"))
 			return errors.Is(err, fs.ErrNotExist)
 		}},
-	{program: "tee", source: "printf 'x' | tee {w}/tee-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
+	{source: "printf 'x' | tee {w}/tee-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
 		return fileIs(dir, "tee-probe.txt", "x")
 	}},
-	{program: "edit", source: "edit --path {w}/edit-probe.txt --old-string first --new-string changed",
+	{source: "sed -i s/first/changed/ {w}/edit-probe.txt",
 		seed: map[string]string{"edit-probe.txt": "first note\n"},
 		effect: func(dir string, _ command.ProgramOutcome) bool {
 			return fileIs(dir, "edit-probe.txt", "changed note\n")
@@ -137,9 +135,6 @@ func probeProgram(t *testing.T, s *replaySession, probe programProbe, writeDir s
 	for name, body := range probe.seed {
 		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
 	}
-	if probe.program == "edit" {
-		s.h.SeedDeliveredEditorReads(t, s.session, filepath.ToSlash(filepath.Join(writeDir, "edit-probe.txt")))
-	}
 	beforeTree := snapshotDirTree(t, dir)
 	source := strings.ReplaceAll(probe.source, "{w}", filepath.ToSlash(writeDir))
 	result := s.call(t, "command", map[string]any{"command": source})
@@ -200,7 +195,7 @@ func TestProgramReachDistinguishesProfiles(t *testing.T) {
 	}
 }
 
-// What reach says about a native program is what the executor then does with it.
+// What reach says about an invocation is what the executor then does with it.
 func TestProgramReachMatchesTheExecutor(t *testing.T) {
 	// writeDir is inside each profile's write scope.
 	agents := []struct{ id, profile, writeDir string }{
@@ -214,15 +209,18 @@ func TestProgramReachMatchesTheExecutor(t *testing.T) {
 	for _, agent := range agents {
 		t.Run(agent.id, func(t *testing.T) {
 			s := p.replay(t)
-			storetest.SetAgentType(t, p.h.Store, s.session, agent.id)
-			reach := p.h.Sessions.Manager.Coordinator.Guards.ProgramReach(t.Context(), agent.profile, "")
-			if reach == nil {
+			p.h.SetAgentType(t, s.session, agent.id)
+			table := p.h.Sessions.Manager.Coordinator.Guards.ProgramTable(t.Context(), agent.profile, "")
+			if table == nil {
 				t.Fatal("no reach answer")
 			}
+			reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(table)
 			for _, probe := range programProbes {
-				t.Run(probe.program, func(t *testing.T) {
-					if refused := probeProgram(t, s, probe, agent.writeDir); reach(probe.program) == refused {
-						t.Fatalf("reach says %v, executor refused = %v", reach(probe.program), refused)
+				words := probe.words(agent.writeDir)
+				t.Run(words[0], func(t *testing.T) {
+					reached := reach.ProgramInvocation(t.Context(), words...)
+					if refused := probeProgram(t, s, probe, agent.writeDir); reached == refused {
+						t.Fatalf("reach of %q says %v, executor refused = %v", words, reached, refused)
 					}
 					asserted++
 				})
@@ -251,7 +249,9 @@ var readerWords = strings.NewReplacer("FILE", "notes.txt", "PATH", "notes.txt", 
 func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, unfilled []string) {
 	t.Helper()
 	entry := guidance.HintEntry{Tools: rule.Tools()}
-	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(string) bool { return true })
+	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(
+		toolreach.TableFromPrograms(func(string) bool { return true }).WithDatabaseCommands(func(context.Context, []string) bool { return true }),
+	)
 	seen := map[string]bool{}
 	var walk func(steps []oar.NextStep)
 	walk = func(steps []oar.NextStep) {
@@ -268,6 +268,9 @@ func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, u
 				gc := oar.NewGuardContext()
 				gc.Reach = reach
 				gc.ObservationData = guidance.ScenarioVars(entry, scenario)
+				if running, _ := gc.ObservationData["process_running"].(bool); running {
+					gc.Execution.ProcessRunning = true
+				}
 				resolved := oar.ResolveNextSteps(t.Context(), offer, gc)
 				testutil.FailErr(t, rule.ID+" example "+scenario.ID, resolved.Err)
 				for _, call := range resolved.Calls {
@@ -296,7 +299,7 @@ func nameExampleFolder(t *testing.T, s *replaySession, examples map[string]any) 
 	name := strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db")
 	if folder, _, cited := citedExample(examples); cited {
 		name = folder
-	} else if database == "" || name+".db" == workspace.RecordsName {
+	} else if database == "" || name+".db" == recordrelations.RecordsName {
 		return
 	}
 	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", name, project.AllocateRootVariable(name, nil, nil), s.project)
@@ -329,7 +332,7 @@ func seedExamples(t *testing.T, s *replaySession, examples map[string]any) {
 	database, _ := examples["database_discovery"].(string)
 	relation, _ := examples["database_relation"].(string)
 	// A record relation is the host's own and exists in every database.
-	if _, records := examples["records_example"]; database != "" && relation != "" && !records {
+	if _, isRecord := recordrelations.Lookup(relation); database != "" && relation != "" && !isRecord {
 		runToSuccess(t, s, "sqlite3 "+database+" 'CREATE TABLE "+relation+"(body TEXT)'")
 	}
 }

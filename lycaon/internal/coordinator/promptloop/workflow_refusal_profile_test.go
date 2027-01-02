@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -62,8 +63,8 @@ func TestWorkflowRefusalKeepsInvocationProfileAndRole(t *testing.T) {
 				test.stale(&tc.Identity)
 			}
 			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "other", Agent: "stale"})
-			call := api.ToolCall{ID: "call", Name: "state_start"}
-			got := loop.Batch.executeOneToolCall(ctx, sess, sess.ID, "", nil, call, tc, nil, "assistant", api.CoordinatorRunContext{}, false)
+			call := api.ToolCall{ID: "call", Name: "skills_read"}
+			got := loop.Batch.executeOneToolCall(ctx, sess, sess.ID, "", nil, call, tc, nil, "assistant", api.CoordinatorRunContext{}, settings.DefaultSessionLimits(), false)
 			result := got.toolMsg.ToolResult
 			if result == nil || result.Outcome != api.ToolResultOutcomeRejected || !slices.Equal(result.Codes, []string{code.String()}) {
 				t.Fatalf("refusal not delivered %+v", result)

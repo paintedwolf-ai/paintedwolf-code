@@ -26,20 +26,18 @@ func TestToolClassConditionsFollowCatalogDeclarations(t *testing.T) {
 	for _, row := range cfg.ToolContractRows() {
 		names = append(names, row.Tool)
 	}
-	names = append(names, "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
+	names = append(names, "state_x", "mcp__srv__state_x", "ext_state_x")
 	for _, name := range names {
 		declared := cfg.ToolClassesOf(name)
 		contract, inCatalog := toolcontract.Lookup(name)
 		state := inCatalog && contract.Owner == "workflow_state"
-		handoff := inCatalog && contract.Owner == "handoff"
 		delegation := slices.Contains(declared, "delegation")
 		want := map[string]bool{
 			"tool_is_state":      state,
-			"tool_is_handoff":    handoff,
 			"tool_is_delegation": delegation,
 			"tool_is_task":       slices.Contains(declared, "task_dispatch"),
 			"tool_names_agent":   slices.Contains(declared, "task_dispatch"),
-			"high_risk_tool":     state || handoff || delegation,
+			"high_risk_tool":     state || delegation,
 		}
 		ec := conditions.EvalContext{ToolName: name, ToolArgs: map[string]any{}}
 		for id, w := range want {
@@ -53,7 +51,7 @@ func TestToolClassConditionsFollowCatalogDeclarations(t *testing.T) {
 }
 
 // A worker-round call naming an agent is high risk exactly when that agent's
-// tool profile grants a tool that changes files.
+// tool profile can change files.
 func TestHighRiskFollowsNamedAgentProfile(t *testing.T) {
 	t.Parallel()
 	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
@@ -63,13 +61,12 @@ func TestHighRiskFollowsNamedAgentProfile(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	changesFiles := map[string]bool{}
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "name the mutation effect", err)
 	for _, profile := range profiles {
-		for tool := range profile.Tools {
-			contract, ok := toolcontract.Lookup(tool)
-			if ok && contract.Supports(toolcontract.CapabilityFileChange) && profile.ToolAllowed(tool) {
-				changesFiles[profile.ID] = true
-			}
-		}
+		runs := profile.ToolAllowed(toolcontract.ToolCommand) || profile.ToolAllowed(toolcontract.ToolPython)
+		changesFiles[profile.ID] = runs && profile.CommandEffects.Allows(mutation) ||
+			profile.ToolAllowed(toolcontract.ToolRestoreVersion) || profile.ToolAllowed(toolcontract.ToolTerminalOpen)
 	}
 	cfg, err := nativemanifest.Load()
 	testutil.FailErr(t, "load native tool manifest", err)

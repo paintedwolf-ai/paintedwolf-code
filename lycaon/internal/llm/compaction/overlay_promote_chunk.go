@@ -25,7 +25,7 @@ const (
 const OverlayPromoteSpillCode = "OVERLAY_PROMOTE_SPILL"
 
 // IsOverlayPromoteConflictProtected reports tool output that must not be LLM-summarized
-// (preview_overlay / promote_overlay assessments that spilled, or carry conflicts or spill_path).
+// (stored assessments of a landing that spilled, or carry conflicts or spill_path).
 func IsOverlayPromoteConflictProtected(content string, codes []string) bool {
 	return slices.Contains(codes, OverlayPromoteSpillCode) || inspectOverlayPromoteToolContent(content).protected
 }
@@ -88,14 +88,9 @@ func dropOneOverlayEntry(r *tooloutput.OverlayToolResult) bool {
 		r.NotCleanOmitted++
 		return true
 	}
-	if len(r.PromoteAfter) > 0 {
-		r.PromoteAfter = r.PromoteAfter[:len(r.PromoteAfter)-1]
-		r.PromoteAfterOmitted++
-		return true
-	}
-	if len(r.BlockedBy) > 0 {
-		r.BlockedBy = r.BlockedBy[:len(r.BlockedBy)-1]
-		r.BlockedByOmitted++
+	if len(r.SharedCleanPaths) > 0 {
+		r.SharedCleanPaths = r.SharedCleanPaths[:len(r.SharedCleanPaths)-1]
+		r.SharedCleanPathsOmitted++
 		return true
 	}
 	if len(r.OverlapOverlayIDs) > 0 {
@@ -113,9 +108,9 @@ func dropOneOverlayEntry(r *tooloutput.OverlayToolResult) bool {
 		r.Changed.Omitted++
 		return true
 	}
-	if r.SiblingsUnread != nil && len(r.SiblingsUnread.Results) > 0 {
-		r.SiblingsUnread.Results = r.SiblingsUnread.Results[:len(r.SiblingsUnread.Results)-1]
-		r.SiblingsUnread.Omitted++
+	if r.UnknownOverlap != nil && len(r.UnknownOverlap.Workers) > 0 {
+		r.UnknownOverlap.Workers = r.UnknownOverlap.Workers[:len(r.UnknownOverlap.Workers)-1]
+		r.UnknownOverlap.WorkersOmitted++
 		return true
 	}
 	return false
@@ -129,12 +124,10 @@ func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.
 		StatusCounts:              maps.Clone(result.StatusCounts),
 		FileStatusCounts:          maps.Clone(result.FileStatusCounts),
 		DirStatusCounts:           maps.Clone(result.DirStatusCounts),
-		SiblingsUnread:            cloneOverlaySiblingsUnread(result.SiblingsUnread),
-		PromoteOrder:              result.PromoteOrder,
-		PromoteAfter:              append([]string(nil), result.PromoteAfter...),
-		PromoteAfterOmitted:       result.PromoteAfterOmitted,
-		BlockedBy:                 append([]string(nil), result.BlockedBy...),
-		BlockedByOmitted:          result.BlockedByOmitted,
+		UnknownOverlap:            result.UnknownOverlap.Clone(),
+		OverlapGuidance:           result.OverlapGuidance,
+		SharedCleanPaths:          slices.Clone(result.SharedCleanPaths),
+		SharedCleanPathsOmitted:   result.SharedCleanPathsOmitted,
 		OverlapOverlayIDs:         append([]string(nil), result.OverlapOverlayIDs...),
 		OverlapOverlayIDsOmitted:  result.OverlapOverlayIDsOmitted,
 		SourceEvidence:            cloneOverlaySourceEvidence(result.SourceEvidence),
@@ -149,15 +142,6 @@ func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.
 		ReadyResolutions:          append([]api.WorkerReadyResolution(nil), result.ReadyResolutions...),
 		ReadyResolutionsOmitted:   result.ReadyResolutionsOmitted,
 	}
-}
-
-func cloneOverlaySiblingsUnread(unread *api.WorkerSiblingsUnread) *api.WorkerSiblingsUnread {
-	if unread == nil {
-		return nil
-	}
-	cp := *unread
-	cp.Results = slices.Clone(unread.Results)
-	return &cp
 }
 
 func cloneOverlaySourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {

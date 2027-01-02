@@ -6,8 +6,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type standaloneOutcomeSessions struct{ Sessions }
+
+func (standaloneOutcomeSessions) Get(ctx context.Context, id string) (*api.Session, error) {
+	return testutil.StandaloneChats{}.Get(ctx, id)
+}
 
 type stubSiblingQueue struct {
 	byChild map[string]string // childSessionID -> jobID
@@ -37,7 +44,7 @@ func TestRecentSiblingNotesExcludesOwnAndAdvancesCursor(t *testing.T) {
 		t.Fatalf("append own finding: %v", err)
 	}
 
-	m := NewNotes(nil, nil, store, &stubSiblingQueue{byChild: map[string]string{"child-self": "job-self"}}, nil)
+	m := NewNotes(standaloneOutcomeSessions{}, nil, store, &stubSiblingQueue{byChild: map[string]string{"child-self": "job-self"}}, nil)
 
 	ctx := workercontext.WithJob(context.Background(), "job-self")
 	notes, cursor, err := m.RecentSiblingNotes(ctx, "child-self", 0, 5)
@@ -66,8 +73,4 @@ func TestRecentSiblingNotesExcludesOwnAndAdvancesCursor(t *testing.T) {
 	if len(notes3) != 1 || notes3[0].Agent != "job-b" {
 		t.Fatalf("notes3 = %+v", notes3)
 	}
-}
-
-func (*stubSiblingQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }

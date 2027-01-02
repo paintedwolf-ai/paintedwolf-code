@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -114,12 +115,12 @@ func TestCancelReportsWriteLossAfterSettlingMountedWorker(t *testing.T) {
 	f, selector, mount := newCancelLossFixture(t)
 	task := f.claim(t)
 	view := requireMountedView(t, selector, task.WorkspaceRoot)
-	won, err := f.queue.RequestCancellation(t.Context(), task.ID)
+	won, err := f.queue.RequestCancellation(t.Context(), task.ID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	if err != nil || !won {
 		t.Fatalf("request cancellation: won=%v err=%v", won, err)
 	}
 	result := &api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
-	testutil.FailErr(t, "FinishCanceled", f.queue.FinishCanceled(t.Context(), task.ID, "", result))
+	testutil.FailErr(t, "FinishCanceled", f.queue.FinishCanceled(t.Context(), task.ID, result))
 	got, ok := f.queue.reads.Get(task.ID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.WorkspaceRoot != "" || mount.released != view.ViewID || mount.IsViewActive(view.ViewID) {
 		t.Fatalf("canceled worker=%+v released=%q", got, mount.released)
@@ -129,7 +130,7 @@ func TestCancelReportsWriteLossAfterSettlingMountedWorker(t *testing.T) {
 	}
 	assertResultNamesWriteLoss(t, task, got.Result)
 	assertResultNamesWriteLoss(t, task, result)
-	testutil.FailErr(t, "repeat settled cancellation", f.queue.FinishCanceled(t.Context(), task.ID, "", result))
+	testutil.FailErr(t, "repeat settled cancellation", f.queue.FinishCanceled(t.Context(), task.ID, result))
 }
 
 func TestCancelServiceStoresWriteLossAndAppendsSingleChatRecord(t *testing.T) {
@@ -137,7 +138,7 @@ func TestCancelServiceStoresWriteLossAndAppendsSingleChatRecord(t *testing.T) {
 	f, selector, mount := newCancelLossFixture(t)
 	repos := store.NewSQL(f.db)
 	mgr := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create parent", err)
 
 	task := claimMountedCancelTask(t, f, parent.ID, "")
@@ -147,7 +148,6 @@ func TestCancelServiceStoresWriteLossAndAppendsSingleChatRecord(t *testing.T) {
 		Queue:         f.queue,
 		Tasks:         f.queue.reads,
 		Events:        mgr.Coordinator.Workers,
-		Graceful:      mgr.Workers.Cancel,
 		Cancellations: mgr.Workers.Cancellations,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) { return nil, nil },
@@ -201,7 +201,7 @@ func TestFinishCanceledRetainsWriteLossAcrossFailedCancelJobCommit(t *testing.T)
 	f, selector, mount := newCancelLossFixture(t)
 	task := f.claim(t)
 	view := requireMountedView(t, selector, task.WorkspaceRoot)
-	won, err := f.queue.RequestCancellation(ctx, task.ID)
+	won, err := f.queue.RequestCancellation(ctx, task.ID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	if err != nil || !won {
 		t.Fatalf("request cancellation: won=%v err=%v", won, err)
 	}
@@ -217,7 +217,7 @@ END;`, strings.ReplaceAll(task.ID, "'", "''"))
 	testutil.FailErr(t, "create trigger", err)
 
 	first := &api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
-	err = f.queue.FinishCanceled(ctx, task.ID, "", first)
+	err = f.queue.FinishCanceled(ctx, task.ID, first)
 	if err == nil {
 		t.Fatal("first FinishCanceled unexpectedly succeeded despite injected commit failure")
 	}
@@ -233,7 +233,7 @@ END;`, strings.ReplaceAll(task.ID, "'", "''"))
 	testutil.FailErr(t, "drop trigger", err)
 
 	second := &api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
-	testutil.FailErr(t, "retry FinishCanceled", f.queue.FinishCanceled(ctx, task.ID, "", second))
+	testutil.FailErr(t, "retry FinishCanceled", f.queue.FinishCanceled(ctx, task.ID, second))
 	got, ok := f.queue.reads.Get(task.ID)
 	if !ok || got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("retried worker = %+v want canceled", got)
@@ -252,7 +252,7 @@ func TestReleaseFolderReturnsTrueOnWriteLoss(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("CancelJob: won=%v err=%v", won, err)
 	}
-	gone, err := f.queue.store.releaseBranch(ctx, task.ID, true, f.manager)
+	gone, err := branchDisposal{store: f.queue.store, workspaces: f.manager}.releaseBranch(ctx, task.ID, true)
 	if !gone {
 		t.Fatalf("releaseBranch gone=%v want true on write loss (err=%v)", gone, err)
 	}
@@ -310,10 +310,10 @@ func TestIsOnlyWriteLossRejectsMixedErrorsAndReleaseFolderReturnsFalse(t *testin
 		t.Fatalf("CancelJob: won=%v err=%v", won, err)
 	}
 
-	gone, err := f.queue.store.releaseBranch(ctx, task.ID, true, &mixedLossDestroyManager{
+	gone, err := branchDisposal{store: f.queue.store, workspaces: &mixedLossDestroyManager{
 		WorkerWorkspaceManager: f.manager,
 		destroyErr:             mixedErr,
-	})
+	}}.releaseBranch(ctx, task.ID, true)
 	if gone {
 		t.Fatalf("releaseBranch gone = true on write loss joined with another error, want false (err=%v)", err)
 	}

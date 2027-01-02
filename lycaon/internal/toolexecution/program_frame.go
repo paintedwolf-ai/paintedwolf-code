@@ -264,6 +264,7 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 		contract.Supports(toolcontract.CapabilityCredentialStore)) {
 		tc.InheritExecutionApproval(parent, executionID)
 	}
+	tc.InheritHostObservation(parent)
 	if len(parent.Files.ControlPlanePermits) > 0 {
 		tc.Files.ControlPlanePermits = append([]*confine.ControlPlanePermit(nil), parent.Files.ControlPlanePermits...)
 	}
@@ -273,9 +274,11 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 	if len(parent.Files.ApprovedFileAccess) > 0 {
 		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), parent.Files.ApprovedFileAccess...)
 	}
+	tc.Files.ProgramReads = parent.Files.ProgramReads
+	tc.Files.OutputApproval = parent.Files.OutputApproval
 	if len(parent.Files.ExplicitWriteTargets) > 0 {
 		tc.Files.ExplicitWriteTargets = append([]tools.ExplicitWriteTarget(nil), parent.Files.ExplicitWriteTargets...)
 	}
-	tc.Invocation = tools.Invocation{ID: executionID, ProjectID: projectID, SessionID: sessionID, MessageID: tc.Identity.MessageID, ToolCallID: tc.Identity.ToolCallID, ToolName: name, EntryTool: tc.Invocation.EntryTool, ContractDigest: contract.Digest(), Contract: contract}
+	tc.Invocation = tools.Invocation{ID: executionID, ProjectID: projectID, SessionID: sessionID, MessageID: tc.Identity.MessageID, ToolCallID: tc.Identity.ToolCallID, ToolName: name, ActionEntry: tc.Invocation.ActionEntry, ContractDigest: contract.Digest(), Contract: contract}
 	return tc
 }

@@ -33,6 +33,9 @@ type dfaTokenSource struct {
 	externalCompare             []byte
 	externalLexer               ExternalLexer
 	externalRetryLexer          ExternalLexer
+	externalBlanks              blankRun
+	externalNext                nextStop
+	lexerRuns                   lexRuns
 	externalLookaheadEndByte    uint32
 	lastExternalTokenStartByte  uint32
 	lastExternalTokenEndByte    uint32
@@ -383,6 +386,7 @@ func (d *dfaTokenSource) Reset(source []byte) {
 		d.lexer = NewLexer(nil, source)
 	}
 	d.lexer.source = source
+	d.externalBlanks, d.externalNext, d.lexerRuns = blankRun{}, nextStop{}, lexRuns{}
 	d.lexer.pos = 0
 	d.lexer.row = 0
 	d.lexer.col = 0
@@ -540,7 +544,7 @@ func (d *dfaTokenSource) Next() Token {
 				extEndRow := d.lexer.row
 				extEndCol := d.lexer.col
 				if dfaTok, dfaEndPos, dfaEndRow, dfaEndCol, preferDFA :=
-					d.preferGLRUnionDFAOverExternalToken(extTok, extEndPos, extEndRow, extEndCol, scanStartPos, scanStartRow, scanStartCol); preferDFA {
+					d.preferGLRUnionDFAOverExternalToken(extTok, extEndPos, extEndRow, extEndCol, scanStartPos, scanStartRow, scanStartCol, glrExternalStartSnapshot); preferDFA {
 					if keepGLRExternalStartSnapshot {
 						d.restoreExternalScannerState(glrExternalStartSnapshot)
 					}
@@ -800,7 +804,7 @@ func (d *dfaTokenSource) nextDFAToken() Token {
 	return tok
 }
 
-func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEndPos int, extEndRow, extEndCol uint32, startPos int, startRow, startCol uint32) (Token, int, uint32, uint32, bool) {
+func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEndPos int, extEndRow, extEndCol uint32, startPos int, startRow, startCol uint32, scannerStart []byte) (Token, int, uint32, uint32, bool) {
 	if d == nil || d.lexer == nil || d.language == nil || d.lookupActionIndex == nil {
 		return Token{}, 0, 0, 0, false
 	}
@@ -809,6 +813,11 @@ func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEnd
 	}
 	extSupport := d.countGLRActionSupport(extTok.Symbol)
 	if extSupport <= 0 {
+		return Token{}, 0, 0, 0, false
+	}
+	if extTok.EndByte == extTok.StartByte && len(d.language.ExternalLexStates) != 0 {
+		// The stacks that read the empty token take it first. It moves no
+		// position, so the others read their own token at the same place next.
 		return Token{}, 0, 0, 0, false
 	}
 
@@ -853,12 +862,51 @@ func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEnd
 		}
 	}
 
+	if !d.anyStateLexesPastExternalScanner(dfaTok.Symbol, startPos, startRow, startCol, scannerStart) {
+		return Token{}, 0, 0, 0, false
+	}
+
 	if DebugDFA.Load() {
 		fmt.Printf("  GLR ext/dfa choose dfa: ext=%s(%d)[%d-%d] end=%d:%d:%d support=%d dfa=%s(%d)[%d-%d] end=%d:%d:%d support=%d\n",
 			d.symbolName(extTok.Symbol), extTok.Symbol, extTok.StartByte, extTok.EndByte, extEndPos, extEndRow, extEndCol, extSupport,
 			d.symbolName(dfaTok.Symbol), dfaTok.Symbol, dfaTok.StartByte, dfaTok.EndByte, dfaEndPos, dfaEndRow, dfaEndCol, dfaSupport)
 	}
 	return dfaTok, dfaEndPos, dfaEndRow, dfaEndCol, true
+}
+
+// anyStateLexesPastExternalScanner reports whether a live stack that acts on
+// sym gets no token from the external scanner at start. C asks the scanner
+// first for each stack and reads the internal token only then, so without such
+// a stack sym is a token that no stack would see.
+func (d *dfaTokenSource) anyStateLexesPastExternalScanner(sym Symbol, startPos int, startRow, startCol uint32, scannerStart []byte) bool {
+	if d.language.ExternalScanner == nil || len(d.language.ExternalLexStates) == 0 {
+		return true
+	}
+	var rowsBuf [16]int
+	rows := rowsBuf[:0]
+	for _, st := range d.glrStates {
+		if d.lookupActionIndex(st, sym) == 0 {
+			continue
+		}
+		known := len(rows)
+		rows = appendExternalLexStateForState(d.language, rows, st)
+		if len(rows) == known && int(st) >= len(d.language.LexModes) {
+			return true
+		}
+	}
+	var endBuf [64]byte
+	scannerEnd := append(endBuf[:0], d.captureExternalScannerStateInto(&d.externalSnapshot)...)
+	defer d.restoreExternalScannerState(scannerEnd)
+	d.lexer.pos, d.lexer.row, d.lexer.col = startPos, startRow, startCol
+	for _, row := range rows {
+		d.restoreExternalScannerState(scannerStart)
+		el := &d.externalLexer
+		el.reset(d.lexer.source, startPos, startRow, startCol)
+		if !d.runExternalScannerWithRetry(el, d.language.ExternalLexStates[row]) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *dfaTokenSource) countGLRActionSupport(sym Symbol) int {
@@ -1412,6 +1460,20 @@ func (d *dfaTokenSource) glrUnionScanForState(state StateID) (Token, int, uint32
 	return tok, endPos, endRow, endCol
 }
 
+// readingInState returns what state alone reads from the start of tok. The
+// cursor and the live states are as before on return.
+func (d *dfaTokenSource) readingInState(state StateID, tok Token) Token {
+	pos, row, col, rangeIdx := d.lexer.pos, d.lexer.row, d.lexer.col, d.lexer.includedRangeIdx
+	live := d.glrStates
+	d.glrStates = nil
+	d.lexer.pos, d.lexer.row, d.lexer.col = int(tok.StartByte), tok.StartPoint.Row, tok.StartPoint.Column
+	d.lexer.includedRangeIdx = d.lexer.includedRangeIndexForPosition(int(tok.StartByte))
+	own, _, _, _ := d.scanPreferredTokenForState(state)
+	d.glrStates = live
+	d.lexer.pos, d.lexer.row, d.lexer.col, d.lexer.includedRangeIdx = pos, row, col, rangeIdx
+	return own
+}
+
 func (d *dfaTokenSource) beginGLRUnionScanCache() {
 	if cap(d.glrUnionScanScratch) > len(d.glrUnionScanInline) {
 		d.glrUnionScanScratch = d.glrUnionScanScratch[:0]
@@ -1592,11 +1654,7 @@ func (d *dfaTokenSource) scanDFATokenForState(state StateID, lexState uint32) (T
 			d.lexer.includedRangeIdx = savedRangeIdx
 		}
 	}
-	var keywordDemoted bool
-	tok, keywordDemoted = d.promoteKeyword(tok)
-	if !keywordDemoted {
-		tok = d.promoteActiveLiteralForCurrentState(tok, savedPos, savedRow, savedCol)
-	}
+	tok, _ = d.promoteKeyword(tok)
 	tok = d.demoteSwiftMemberKeyword(tok)
 	tok, endPos, endRow, endCol := d.normalizeDFAToken(tok, d.lexer.pos, d.lexer.row, d.lexer.col)
 
@@ -1606,53 +1664,6 @@ func (d *dfaTokenSource) scanDFATokenForState(state StateID, lexState uint32) (T
 	d.lexer.includedRangeIdx = savedRangeIdx
 	d.state = savedState
 
-	return tok, endPos, endRow, endCol
-}
-
-func (d *dfaTokenSource) scanRawPreferredTokenForState(state StateID) (Token, int, uint32, uint32) {
-	if d == nil || d.lexer == nil {
-		return Token{}, 0, 0, 0
-	}
-	lexModes := d.lexModeStartRows()
-	if int(state) >= len(lexModes) {
-		return Token{}, d.lexer.pos, d.lexer.row, d.lexer.col
-	}
-	mode := lexModes[state]
-	if mode.afterWhitespaceLexState == 0 {
-		return d.scanRawDFATokenForLexState(mode.lexState)
-	}
-	if !d.isAtWhitespacePosition() && !d.isAfterWhitespacePosition() {
-		return d.scanRawDFATokenForLexState(mode.lexState)
-	}
-
-	baseTok, baseEndPos, baseEndRow, baseEndCol := d.scanRawDFATokenForLexState(mode.lexState)
-	afterTok, afterEndPos, afterEndRow, afterEndCol := d.scanRawDFATokenForLexState(mode.afterWhitespaceLexState)
-	frontier := maxUint32(tokenLookaheadEndByte(baseTok), tokenLookaheadEndByte(afterTok))
-	baseTok.lexerLookaheadEndByte, afterTok.lexerLookaheadEndByte = frontier, frontier
-	if d.shouldPreferBaseLexStateToken(baseTok, afterTok) {
-		return baseTok, baseEndPos, baseEndRow, baseEndCol
-	}
-	return afterTok, afterEndPos, afterEndRow, afterEndCol
-}
-
-func (d *dfaTokenSource) scanRawDFATokenForLexState(lexState uint32) (Token, int, uint32, uint32) {
-	if d == nil || d.lexer == nil {
-		return Token{}, 0, 0, 0
-	}
-	savedPos := d.lexer.pos
-	savedRow := d.lexer.row
-	savedCol := d.lexer.col
-	savedRangeIdx := d.lexer.includedRangeIdx
-
-	tok := d.nextTokenForLexState(lexState)
-	endPos := d.lexer.pos
-	endRow := d.lexer.row
-	endCol := d.lexer.col
-
-	d.lexer.pos = savedPos
-	d.lexer.row = savedRow
-	d.lexer.col = savedCol
-	d.lexer.includedRangeIdx = savedRangeIdx
 	return tok, endPos, endRow, endCol
 }
 
@@ -1705,7 +1716,7 @@ scanReal:
 	// falls through to the zero-width sentinel, letting the parser close
 	// off the enclosing construct (if_statement) one token too early and
 	// treat the keyword text as a bare identifier from then on.
-	realTok = d.promoteActiveLiteralForCurrentState(realTok, pos, row, col)
+	realTok, _ = d.promoteKeyword(realTok)
 	if !d.hasActionForStateSymbol(state, realTok.Symbol) {
 		d.lexer.pos = startPos
 		d.lexer.row = startRow
@@ -2458,6 +2469,9 @@ func (d *dfaTokenSource) shouldSplitCompactCloseAngleToken(tok Token, gtSym, shi
 		!d.hasUnclosedAngleBefore(int(tok.StartByte)) {
 		return false
 	}
+	if d != nil && d.language != nil && d.language.Name == "swift" && !d.hasSwiftUnclosedAngleBefore(int(tok.StartByte)) {
+		return false
+	}
 	gtSpec := d.activeActionSpecificity(gtSym)
 	shiftSpec := d.activeActionSpecificity(shiftSym)
 	if gtSpec > shiftSpec {
@@ -2483,9 +2497,8 @@ func (d *dfaTokenSource) shouldSplitCompactCloseAngleToken(tok Token, gtSym, shi
 // actually precedes the run, or a shift expression gets torn into two '>'
 // tokens and the parse fails.
 //
-// Dart and Swift are deliberately absent. Swift runs its own
-// splitSwiftWideCloseAngleToken path with an equivalent angle-depth gate, and
-// Dart is left on the previous behaviour rather than changed unmeasured here.
+// Dart is absent: it is left on the previous behaviour rather than changed
+// unmeasured here.
 func requiresUnclosedAngleForCloseAngleSplit(languageName string) bool {
 	switch languageName {
 	case "java", "typescript", "tsx":
@@ -3646,10 +3659,8 @@ func (d *dfaTokenSource) nextExternalToken() (Token, bool) {
 // This function only ever runs for language "swift" (guard below), so Java
 // and JavaScript/TypeScript `>>>`/`>>>=` shift operators never reach it.
 //
-// Known limitation, tracked separately and not fixed here: a run like
-// `>>>?` (close-angle run immediately followed by optional-chaining `?`)
-// isn't handled by this split — the all-'>' check below refuses it as soon
-// as it sees the `?`, so `A<B<C<Int>>>?` still needs its own follow-up fix.
+// The run may end in the mark of an optional type, as in A<B<Int>>?. Its last
+// closer is then left to shouldDeferSwiftOptionalGenericCloseToDFA.
 func (d *dfaTokenSource) splitSwiftWideCloseAngleToken(tok Token, states []StateID) (Token, int, uint32, uint32, bool) {
 	if d == nil || d.language == nil || d.language.Name != "swift" || d.lexer == nil ||
 		tok.EndPoint.Row != tok.StartPoint.Row || tok.EndByte <= tok.StartByte+1 {
@@ -3662,10 +3673,8 @@ func (d *dfaTokenSource) splitSwiftWideCloseAngleToken(tok Token, states []State
 		}
 		tok.Text = bytesToStringNoCopy(d.lexer.source[start:end])
 	}
-	for i := 0; i < len(tok.Text); i++ {
-		if tok.Text[i] != '>' {
-			return tok, 0, 0, 0, false
-		}
+	if closers := strings.TrimRight(tok.Text, "?!"); len(closers) < 2 || strings.Trim(closers, ">") != "" {
+		return tok, 0, 0, 0, false
 	}
 	if !d.hasSwiftUnclosedAngleBefore(int(tok.StartByte)) {
 		return tok, 0, 0, 0, false
@@ -3699,35 +3708,17 @@ func (d *dfaTokenSource) splitSwiftWideCloseAngleToken(tok Token, states []State
 	return tok, 0, 0, 0, false
 }
 
-// hasSwiftUnclosedAngleBefore reports whether an unclosed '<' opens before
-// byte pos in the current statement/scope. This is the same "are we inside a
-// generic argument list" heuristic hasUnclosedAngleBefore uses.
-// The scan stops at a statement/scope boundary (; { } ( )) so an operator in
-// one statement is never mistaken for a generic closer left open by an
-// unrelated, already-closed earlier statement.
+// hasSwiftUnclosedAngleBefore is hasUnclosedAngleBefore for Swift, where a space
+// before the run makes it an operator: x < y && z >> (w).
 func (d *dfaTokenSource) hasSwiftUnclosedAngleBefore(pos int) bool {
-	if d == nil || d.lexer == nil || pos <= 0 {
+	if d == nil || d.lexer == nil || pos <= 0 || unicode.IsSpace(rune(d.lexer.source[pos-1])) {
 		return false
 	}
-	depth := 0
-	for i := pos - 1; i >= 0; i-- {
-		switch d.lexer.source[i] {
-		case ';', '{', '}', '(', ')':
-			return depth > 0
-		case '>':
-			depth--
-		case '<':
-			depth++
-			if depth > 0 {
-				return true
-			}
-		}
-	}
-	return depth > 0
+	return d.hasUnclosedAngleBefore(pos)
 }
 
 // shouldDeferSwiftOptionalGenericCloseToDFA reports that the byte pair at the
-// lexer position is `>?` and that at least one active state resolves the DFA's
+// lexer position is `>?` or `>!` and that at least one active state resolves the DFA's
 // plain `>` candidate by reducing a production (closing an open generic
 // argument list), not merely shifting it. A shift-only match means some other
 // live GLR stack reads `>` as the start of an unrelated construct (for
@@ -3737,17 +3728,13 @@ func (d *dfaTokenSource) hasSwiftUnclosedAngleBefore(pos int) bool {
 // reduce restricts deferral to states where `>` genuinely closes a
 // `type_arguments` list, matching the C tree-sitter behavior of splitting the
 // generic close from the following `?` only in that context.
-//
-// Known limitation: this only recognizes the exact `>?` byte pair. A run of
-// closing angle brackets before the `?` (for example `A<B<Int>>?`) still
-// combines into one external `_custom_operator` token and is out of scope for
-// this fix; see the follow-up issue for the `>`-run-then-`?` family.
+// splitSwiftWideCloseAngleToken takes the closers before the last one.
 func (d *dfaTokenSource) shouldDeferSwiftOptionalGenericCloseToDFA(valid []bool, states []StateID) bool {
 	if d == nil || d.language == nil || d.lexer == nil || d.lookupActionIndex == nil || d.language.Name != "swift" {
 		return false
 	}
 	pos := d.lexer.pos
-	if pos < 0 || pos+1 >= len(d.lexer.source) || d.lexer.source[pos] != '>' || d.lexer.source[pos+1] != '?' {
+	if pos < 0 || pos+1 >= len(d.lexer.source) || d.lexer.source[pos] != '>' || d.lexer.source[pos+1] != '?' && d.lexer.source[pos+1] != '!' {
 		return false
 	}
 	customOperator := false
@@ -4228,6 +4215,15 @@ func (d *dfaTokenSource) debugExternalValidNames(valid []bool) string {
 	return strings.Join(names, ",")
 }
 
+// runExternalScanner is RunExternalScanner with what it reads counted.
+func (d *dfaTokenSource) runExternalScanner(el *ExternalLexer, valid []bool) bool {
+	el.unread, el.work, el.blanks = externalLexerWorkBatch, d.lexer.work, &d.externalBlanks
+	el.next = &d.externalNext
+	found := RunExternalScanner(d.language, d.externalPayload, el, valid)
+	el.settle()
+	return found
+}
+
 func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []bool) bool {
 	if d == nil || d.language == nil || d.language.ExternalScanner == nil || el == nil {
 		return false
@@ -4251,7 +4247,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
 		}
 	}
 	if preserveFailureState {
-		foundToken := RunExternalScanner(d.language, d.externalPayload, el, valid)
+		foundToken := d.runExternalScanner(el, valid)
 		recordFrontier(el)
 		if foundToken {
 			return true
@@ -4263,7 +4259,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
 		snapshot = d.captureExternalScannerStateInto(&d.externalRetrySnap)
 	} else {
 		snapshot = d.captureExternalScannerStateInto(&d.externalRetrySnap)
-		foundToken := RunExternalScanner(d.language, d.externalPayload, el, valid)
+		foundToken := d.runExternalScanner(el, valid)
 		recordFrontier(el)
 		if foundToken {
 			return true
@@ -4303,7 +4299,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
 		d.restoreExternalScannerState(snapshot)
 		retryLexer := &d.externalRetryLexer
 		retryLexer.reset(d.lexer.source, d.lexer.pos, d.lexer.row, d.lexer.col)
-		foundToken := RunExternalScanner(d.language, d.externalPayload, retryLexer, masked)
+		foundToken := d.runExternalScanner(retryLexer, masked)
 		recordFrontier(retryLexer)
 		if foundToken {
 			*el = *retryLexer
@@ -4923,131 +4919,6 @@ func (d *dfaTokenSource) promoteKeyword(tok Token) (Token, bool) {
 	tok.Symbol = kwTok.Symbol
 	tok.isKeyword = true
 	return tok, false
-}
-
-func (d *dfaTokenSource) promoteActiveLiteralForCurrentState(tok Token, scanStartPos int, scanStartRow, scanStartCol uint32) Token {
-	if d == nil || d.language == nil || d.lexer == nil || d.lookupActionIndex == nil || tok.Symbol == 0 {
-		return tok
-	}
-	meta, ok := d.symbolMetadata(tok.Symbol)
-	if ok && !meta.Named {
-		return tok
-	}
-	text := tok.Text
-	if text == "" {
-		start := int(tok.StartByte)
-		end := int(tok.EndByte)
-		if start < 0 || end <= start || end > len(d.lexer.source) {
-			return tok
-		}
-		text = bytesToStringNoCopy(d.lexer.source[start:end])
-	}
-	// Exact shape pre-filter: promotion below requires an ANONYMOUS token
-	// symbol whose name equals text (the loop skips Named candidates and
-	// name-mismatched candidates). When no anonymous token name shares text's
-	// first byte and length, that is impossible, so skip the per-token
-	// string-map lookup — the dominant cost for ordinary identifiers.
-	if !d.language.anonymousTokenNameShapePossible(text) {
-		return tok
-	}
-	if text == "" || !isIdentifierLikeLiteralText(text) || d.symbolName(tok.Symbol) == text {
-		return tok
-	}
-	for _, sym := range d.language.TokenSymbolsByName(text) {
-		if sym == 0 || sym == tok.Symbol || d.symbolName(sym) != text {
-			continue
-		}
-		if symMeta, ok := d.symbolMetadata(sym); ok && symMeta.Named {
-			continue
-		}
-		if !d.activeStateCanPromoteLiteral(tok, sym, scanStartPos, scanStartRow, scanStartCol) {
-			continue
-		}
-		tok.Symbol = sym
-		return tok
-	}
-	return tok
-}
-
-func (d *dfaTokenSource) activeStateCanPromoteLiteral(tok Token, sym Symbol, scanStartPos int, scanStartRow, scanStartCol uint32) bool {
-	if d == nil || d.lookupActionIndex == nil {
-		return false
-	}
-	if d.stateCanPromoteLiteral(d.state, tok, sym, scanStartPos, scanStartRow, scanStartCol) {
-		return true
-	}
-	for i, state := range d.glrStates {
-		if state == d.state || d.priorGLRState(i, state) {
-			continue
-		}
-		if d.stateCanPromoteLiteral(state, tok, sym, scanStartPos, scanStartRow, scanStartCol) {
-			return true
-		}
-	}
-	return false
-}
-
-func (d *dfaTokenSource) stateCanPromoteLiteral(state StateID, tok Token, sym Symbol, scanStartPos int, scanStartRow, scanStartCol uint32) bool {
-	if d == nil || d.lookupActionIndex == nil || sym == 0 {
-		return false
-	}
-	if d.lookupActionIndex(state, sym) == 0 {
-		return false
-	}
-	if d.isImmediateSymbol(sym) && int(tok.StartByte) > scanStartPos {
-		return false
-	}
-	return d.stateLexModeProducesSameSpan(state, tok, scanStartPos, scanStartRow, scanStartCol)
-}
-
-func (d *dfaTokenSource) stateLexModeProducesSameSpan(state StateID, tok Token, scanStartPos int, scanStartRow, scanStartCol uint32) bool {
-	if d == nil || d.lexer == nil {
-		return false
-	}
-	savedPos := d.lexer.pos
-	savedRow := d.lexer.row
-	savedCol := d.lexer.col
-	savedRangeIdx := d.lexer.includedRangeIdx
-	d.lexer.pos = scanStartPos
-	d.lexer.row = scanStartRow
-	d.lexer.col = scanStartCol
-	d.lexer.includedRangeIdx = 0
-	d.lexer.normalizeIncludedPosition()
-	rawTok, rawEndPos, _, _ := d.scanRawPreferredTokenForState(state)
-	d.lexer.pos = savedPos
-	d.lexer.row = savedRow
-	d.lexer.col = savedCol
-	d.lexer.includedRangeIdx = savedRangeIdx
-	if rawTok.Symbol == 0 || rawTok.Symbol == errorSymbol {
-		return false
-	}
-	if rawTok.StartByte != tok.StartByte || rawTok.EndByte != tok.EndByte {
-		return false
-	}
-	return rawEndPos == int(tok.EndByte)
-}
-
-func (d *dfaTokenSource) isImmediateSymbol(sym Symbol) bool {
-	if d == nil || d.language == nil || len(d.language.ImmediateTokens) == 0 {
-		return false
-	}
-	idx := int(sym)
-	return idx >= 0 && idx < len(d.language.ImmediateTokens) && d.language.ImmediateTokens[idx]
-}
-
-func isIdentifierLikeLiteralText(text string) bool {
-	for i, r := range text {
-		if i == 0 {
-			if r != '_' && !unicode.IsLetter(r) {
-				return false
-			}
-			continue
-		}
-		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return text != ""
 }
 
 func (d *dfaTokenSource) shouldPreferSwiftMemberIdentifier(tok, kwTok Token) bool {

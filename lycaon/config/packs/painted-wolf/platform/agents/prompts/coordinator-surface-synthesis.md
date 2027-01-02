@@ -3,7 +3,7 @@
 
 Read-only survey on the project tree — no product writes, no worker dispatch.
 
-- **Read:** `{{ read_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
 
 ### Rules
 
@@ -12,8 +12,8 @@ Read-only survey on the project tree — no product writes, no worker dispatch.
 3. Survey only for a named gap, before drafting. Never re-list a tree or layout already present in receipts.
 
 {{ units.orientation }}
-{% elif can_spawn_web_research %}
+{% elif not has_workspace_roots %}
 ## Wrapup (no folder)
 
-No project folder is attached — synthesize from worker envelopes and external research only.
+No project folder is attached — synthesize from the results in this chat only.
 {% endif %}

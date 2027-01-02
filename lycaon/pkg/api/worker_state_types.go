@@ -1,35 +1,23 @@
 package api
 
-// WorkerState is a worker's derived state.
-type WorkerState string
-
-const (
-	WorkerStatePlanned    WorkerState = "planned"
-	WorkerStateWaiting    WorkerState = "waiting"
-	WorkerStateWorking    WorkerState = "working"
-	WorkerStateAsking     WorkerState = "asking"
-	WorkerStateDelivered  WorkerState = "delivered"
-	WorkerStateIdle       WorkerState = "idle"
-	WorkerStateFailed     WorkerState = "failed"
-	WorkerStateRecovering WorkerState = "recovering"
-	WorkerStateClosed     WorkerState = "closed"
-)
-
 // WorkerStateReason qualifies a worker's state.
 type WorkerStateReason string
 
 const (
-	WorkerStateReasonQueued            WorkerStateReason = "queued"
-	WorkerStateReasonParked            WorkerStateReason = "parked"
-	WorkerStateReasonApprovalWait      WorkerStateReason = "approval_wait"
-	WorkerStateReasonPrerequisite      WorkerStateReason = "prerequisite"
-	WorkerStateReasonRunPaused         WorkerStateReason = "run_paused"
-	WorkerStateReasonResultUnaccounted WorkerStateReason = "result_unaccounted"
-	WorkerStateReasonChangesUnresolved WorkerStateReason = "changes_unresolved"
-	WorkerStateReasonNoReport          WorkerStateReason = "no_report"
-	WorkerStateReasonRecoveryRequired  WorkerStateReason = "recovery_required"
-	WorkerStateReasonWithdrawn         WorkerStateReason = "withdrawn"
-	WorkerStateReasonSessionUnusable   WorkerStateReason = "session_unusable"
+	WorkerStateReasonRunPaused              WorkerStateReason = "run_paused"
+	WorkerStateReasonQueued                 WorkerStateReason = "queued"
+	WorkerStateReasonParked                 WorkerStateReason = "parked"
+	WorkerStateReasonApprovalWait           WorkerStateReason = "approval_wait"
+	WorkerStateReasonPrerequisite           WorkerStateReason = "prerequisite"
+	WorkerStateReasonResultUnaccounted      WorkerStateReason = "result_unaccounted"
+	WorkerStateReasonChangesUnresolved      WorkerStateReason = "changes_unresolved"
+	WorkerStateReasonNoReport               WorkerStateReason = "no_report"
+	WorkerStateReasonRecoveryRequired       WorkerStateReason = "recovery_required"
+	WorkerStateReasonInstructionsUnreadable WorkerStateReason = "instructions_unreadable"
+	WorkerStateReasonResultUnreadable       WorkerStateReason = "result_unreadable"
+	WorkerStateReasonRoundUnreadable        WorkerStateReason = "round_unreadable"
+	WorkerStateReasonWithdrawn              WorkerStateReason = "withdrawn"
+	WorkerStateReasonSessionUnusable        WorkerStateReason = "session_unusable"
 )
 
 // WorkerResultDisposition is what became of a worker's latest result.
@@ -55,11 +43,34 @@ const (
 	WorkerMessageSenderHost        WorkerMessageSenderRole = "host"
 )
 
-// WorkerInstructionStatus describes whether a coordinator instruction reached a round.
-type WorkerInstructionStatus string
+// WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
+type WorkerMessageBlockReason string
 
 const (
-	WorkerInstructionStatusApplied    WorkerInstructionStatus = "applied"
-	WorkerInstructionStatusQueued     WorkerInstructionStatus = "queued"
-	WorkerInstructionStatusNotApplied WorkerInstructionStatus = "not_applied"
+	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
 )
+
+// WorkerResultProvenance names the host-recorded origin of a worker result.
+type WorkerResultProvenance string
+
+const (
+	WorkerResultProvenanceCompleteLeg       WorkerResultProvenance = "complete_leg"
+	WorkerResultProvenanceCancelCompleteLeg WorkerResultProvenance = "cancel_complete_leg"
+	WorkerResultProvenanceDecisionPending   WorkerResultProvenance = "decision_pending"
+	WorkerResultProvenanceStopped           WorkerResultProvenance = "stopped"
+	WorkerResultProvenanceReportMissing     WorkerResultProvenance = "report_missing"
+	WorkerResultProvenanceSpendLimit        WorkerResultProvenance = "spend_limit"
+)
+
+// PrerequisitesReady requires a positive observation of every declared input.
+func PrerequisitesReady(task *WorkerTask) bool {
+	if task == nil || len(task.AfterWorkers) != len(task.Dependencies) {
+		return false
+	}
+	for i, dep := range task.Dependencies {
+		if dep.WorkerID != task.AfterWorkers[i] || dep.State != WorkerDependencyStateReady {
+			return false
+		}
+	}
+	return true
+}

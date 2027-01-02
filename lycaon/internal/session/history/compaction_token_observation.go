@@ -43,7 +43,9 @@ func (m *Service) Calibration(ctx context.Context, sess *api.Session) compaction
 func (m *Service) BudgetTokens(ctx context.Context, sess *api.Session, transcriptEstimate int) int {
 	cold := compaction.ResolveColdStartOverhead("")
 	if m != nil {
-		cold = m.compactionConfig(ctx, sess).ColdStartOverhead(cold)
+		if cfg, err := m.compactionConfig(ctx, sess); err == nil {
+			cold = cfg.ColdStartOverhead(cold)
+		}
 	}
 	return m.Calibration(ctx, sess).ProjectBilled(transcriptEstimate, cold)
 }

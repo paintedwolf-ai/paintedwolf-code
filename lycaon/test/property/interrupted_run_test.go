@@ -16,6 +16,7 @@ import (
 	workflowlifecycle "github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"pgregory.net/rapid"
 )
@@ -120,7 +121,7 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 		failErr(rt, "create session", err)
 		var ids []string
 		create := func(run *api.WorkflowRun, vars map[string]any) {
-			failErr(rt, "create run", wfStore.State.CreateState(ctx, run, sess.WorkspacePath, vars))
+			failErr(rt, "create run", runstatetest.Start(ctx, wfStore, run, sess.WorkspacePath, vars))
 			ids = append(ids, run.ID)
 		}
 		for _, status := range c.terminal {
@@ -173,7 +174,7 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 			failErr(rt, "rename", sessStore.Sessions.UpdateSession(ctx, sess.ID, func(s *api.Session) { s.Title = "Renamed after restart" }))
 		}
 		if c.progressed {
-			turn, err := sessStore.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			turn, err := sessStore.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, sessStore.DB(), sess.ID, string(store.TurnOriginUser))}})
 			failErr(rt, "begin turn", err)
 			_, err = sessStore.Turns.FinishTurn(ctx, turn.Turn.ID, turn.Attempt.ID, store.TurnStatusComplete, "", "", "")
 			failErr(rt, "finish turn", err)

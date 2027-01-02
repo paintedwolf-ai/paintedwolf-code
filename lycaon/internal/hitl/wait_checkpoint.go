@@ -2,10 +2,14 @@ package hitl
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/pkg/api"
+	"errors"
+	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const checkpointPollInterval = 200 * time.Millisecond
@@ -37,7 +41,7 @@ func WithCheckpointExecution(ctx context.Context, wait func(context.Context, str
 // WaitForCheckpoint polls until the checkpoint leaves pending, on WaitContext.
 // A poller that observes waits sees the whole blocked interval.
 func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointID string) (result *CheckpointResponse, err error) {
-	defer beginHumanWait(ctx)()
+	defer personwait.Begin(ctx)()
 	if wait, ok := ctx.Value(checkpointExecutionKey{}).(func(context.Context, string) (func(context.Context) error, error)); ok {
 		resume, waitErr := wait(ctx, checkpointID)
 		if waitErr != nil {
@@ -76,9 +80,15 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 			tick.Wake()
 			resp, err := poller.PollCheckpoint(ctx, checkpointID)
 			if err != nil {
-				return nil, err
+				if db.IsTransientLock(err) {
+					continue
+				}
+				if errors.Is(err, ErrCheckpointNotFound) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return nil, err
+				}
+				return nil, fmt.Errorf("%w: %w", ErrCheckpointUnreadable, err)
 			}
-			if resp.Status != api.CheckpointStatusPending {
+			if resp != nil && resp.Status != api.CheckpointStatusPending {
 				return resp, nil
 			}
 		}

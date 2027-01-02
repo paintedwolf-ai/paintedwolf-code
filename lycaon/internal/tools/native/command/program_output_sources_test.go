@@ -81,6 +81,18 @@ func (noopProgramProvenance) BeginProgramPublication(context.Context, string, st
 	return nil
 }
 
+func (noopProgramProvenance) AbandonProgramPublication(context.Context, string, string) error {
+	return nil
+}
+
+func (noopProgramProvenance) RecordProgramPublicationFallback(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
+	return nil
+}
+
+func (noopProgramProvenance) CommitProgramHTTPProvenance(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) (string, error) {
+	return "", nil
+}
+
 func (noopProgramProvenance) StageProgramPublication(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
 	return nil
 }
@@ -89,6 +101,9 @@ func (noopProgramProvenance) CommitProgramPublication(context.Context, string, s
 	return nil
 }
 
+func (noopProgramProvenance) MarkProgramPublicationDamaged(context.Context, string, string, string) error {
+	return nil
+}
 func (noopProgramProvenance) MarkProgramPublicationMaterialized(context.Context, string, string) error {
 	return nil
 }
@@ -97,8 +112,12 @@ func (noopProgramProvenance) ListRecoverableProgramPublications(context.Context,
 	return nil, nil
 }
 
-func (noopProgramProvenance) ExternalCustodyForPaths(context.Context, evidence.ProgramProvenanceTarget, []string) (evidence.ExternalContent, error) {
-	return evidence.ExternalContent{}, nil
+func (noopProgramProvenance) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
+	return sessionOrigins{}, nil
+}
+
+func (noopProgramProvenance) EvidenceVersion(context.Context, string, string) (evidence.CustodyVersion, error) {
+	return evidence.CustodyVersion{}, nil
 }
 
 func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
@@ -161,10 +180,8 @@ func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
 		ExecutionID: "exec-root",
 	}
 
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, "sess-redacted", runtime.sessionResources("sess-redacted"))
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, "sess-redacted", "", runtime.sessionResources("sess-redacted"))
 	testutil.FailErr(t, "new program output retention", err)
-	testutil.FailErr(t, "restore output retention", outputs.Restore(t.Context()))
-	defer func() { _ = outputs.Close(t.Context()) }()
 
 	screening := captureprojection.StreamOptions{
 		WorkingMemory: memory,
@@ -263,6 +280,8 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 	}
 }
 
+func (noopProgramProvenance) RecoverDirectWrites(context.Context) error { return nil }
+
 type stubRecordSourceObserver struct {
 	ref string
 }
@@ -321,10 +340,8 @@ func TestCommitRecordDeliveryCreditsWhenOwnerAcknowledgesDespiteReceiptFailure(t
 	}
 
 	admission := runtime.sessionResources(sessionID)
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, sessionID, admission)
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, sessionID, "", admission)
 	testutil.FailErr(t, "new program output retention", err)
-	testutil.FailErr(t, "restore output retention", outputs.Restore(t.Context()))
-	defer func() { _ = outputs.Close(t.Context()) }()
 
 	screening := captureprojection.StreamOptions{
 		WorkingMemory: memory,

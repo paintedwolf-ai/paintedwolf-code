@@ -2,13 +2,29 @@ id: TOOL_BATCH_NOT_RUN
 emit: banner
 severity: warning
 what: The `{{ tool }}` call did not run.
-cause: An earlier call ended the cycle or the host paused execution.
-why: The host records unattempted calls separately from calls that ran or failed validation.
-fix: Review the preceding results and the current worker or approval state before continuing.
-instead: When execution resumes, retry only work that remains necessary; keep accepted work and pending decisions intact.
+cause: >-
+  {% if workflow_unread %}The host could not read the session's workflow state, so it held the call.{% else %}{% if run_stopped %}The session's run was no longer active when this call was due to start.{% else %}{% if instruction_waiting %}The coordinator sent an instruction that you had not read when you made this call.{% else %}An earlier call ended the cycle or the host paused execution.{% endif %}{% endif %}{% endif %}
+why: >-
+  {% if instruction_waiting %}The instruction can change what the work should be.{% else %}The host records unattempted calls separately from calls that ran or failed validation.{% endif %}
+fix: >-
+  {% if instruction_waiting %}Follow the new instruction. Make this call again only if the work still needs it.{% else %}Review the preceding results and the current worker or approval state before continuing.{% endif %}
+instead: >-
+  {% if instruction_waiting %}Keep what is already done and still fits.{% else %}When execution resumes, retry only work that remains necessary; keep accepted work and pending decisions intact.{% endif %}
 category: recoverable
 message: The `{{ tool }}` call did not run.
 scenarios:
   - id: default
     vars:
-      tool: complete_leg
+      tool: command
+  - id: workflow_unread
+    vars:
+      tool: write
+      workflow_unread: true
+  - id: run_stopped
+    vars:
+      tool: write
+      run_stopped: true
+  - id: instruction_waiting
+    vars:
+      tool: command
+      instruction_waiting: true

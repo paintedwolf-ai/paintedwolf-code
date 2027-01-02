@@ -1,7 +1,5 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': project.posture.changed
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-posture-changed
 tier: builtin

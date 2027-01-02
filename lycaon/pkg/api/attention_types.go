@@ -5,7 +5,7 @@ type AttentionClass string
 
 const (
 	// AttentionClassNeedsYou is a session parked on a human answer. It cannot
-	// advance until someone responds. A worker request_decision escalation does
+	// advance until someone responds. A worker's question to its coordinator does
 	// not qualify: the coordinator answers those, so they are work in flight.
 	AttentionClassNeedsYou AttentionClass = "needs_you"
 	// AttentionClassFinished is an idle session whose newest turn completed

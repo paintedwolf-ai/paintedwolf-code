@@ -3,8 +3,9 @@ package workflows
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
@@ -61,7 +62,7 @@ func TestCoordinatorParallelTaskCapMixedAgents(t *testing.T) {
 // observeReadScoutSpawn runs the coordinator task() guard for a read scout.
 func observeReadScoutSpawn(t *testing.T, ctx context.Context, deps workeradmission.WorkerCycleGuardDeps, sess *api.Session, paths []any) *oar.GuardContext {
 	t.Helper()
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "ObserveTaskDispatch", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 		"brief":      map[string]any{"goal": "read scout", "done_when": []any{"Return grounded results."}},

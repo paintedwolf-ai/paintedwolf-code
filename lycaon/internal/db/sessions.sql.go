@@ -11,6 +11,39 @@ import (
 	"strings"
 )
 
+const advanceCompactionViewSource = `-- name: AdvanceCompactionViewSource :exec
+UPDATE compaction_views SET source_seq = ?1
+WHERE compaction_views.session_id = ?2
+  AND compaction_views.covered_through_ord >= ?3
+  AND compaction_views.source_seq >= ?4
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = compaction_views.session_id AND messages.seq > 0
+      AND messages.seq > compaction_views.source_seq
+      AND messages.ord <= compaction_views.covered_through_ord
+  ) <= 1
+`
+
+type AdvanceCompactionViewSourceParams struct {
+	Seq         int64  `json:"seq"`
+	SessionID   string `json:"session_id"`
+	Ord         int64  `json:"ord"`
+	PreviousSeq int64  `json:"previous_seq"`
+}
+
+// A write that changes nothing a summary reads moves the revision its view was
+// built from, unless another covered row has changed since. It runs after the
+// write, so the written row is the one newer row it allows.
+func (q *Queries) AdvanceCompactionViewSource(ctx context.Context, arg AdvanceCompactionViewSourceParams) error {
+	_, err := q.db.ExecContext(ctx, advanceCompactionViewSource,
+		arg.Seq,
+		arg.SessionID,
+		arg.Ord,
+		arg.PreviousSeq,
+	)
+	return err
+}
+
 const bumpSessionTranscriptOrd = `-- name: BumpSessionTranscriptOrd :exec
 UPDATE sessions SET transcript_ord = transcript_ord + 1 WHERE id = ?
 `
@@ -27,6 +60,25 @@ UPDATE sessions SET transcript_seq = transcript_seq + 1 WHERE id = ?
 func (q *Queries) BumpSessionTranscriptSeq(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, bumpSessionTranscriptSeq, id)
 	return err
+}
+
+const cancelQueuedHostPromptSubmissionsBySession = `-- name: CancelQueuedHostPromptSubmissionsBySession :execrows
+UPDATE prompt_submissions
+SET status = 'canceled', error = 'session stopped before the host turn ran', completed_at = ?
+WHERE session_id = ? AND status = 'queued' AND origin != 'user'
+`
+
+type CancelQueuedHostPromptSubmissionsBySessionParams struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	SessionID   string         `json:"session_id"`
+}
+
+func (q *Queries) CancelQueuedHostPromptSubmissionsBySession(ctx context.Context, arg CancelQueuedHostPromptSubmissionsBySessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelQueuedHostPromptSubmissionsBySession, arg.CompletedAt, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const cancelQueuedPromptSubmission = `-- name: CancelQueuedPromptSubmission :execrows
@@ -95,6 +147,15 @@ UPDATE sessions SET pin_rank = NULL WHERE project_id = ? AND pin_rank IS NOT NUL
 // Clears a project's ranks so a renumber cannot collide with the unique index.
 func (q *Queries) ClearProjectPinRanks(ctx context.Context, projectID string) error {
 	_, err := q.db.ExecContext(ctx, clearProjectPinRanks, projectID)
+	return err
+}
+
+const clearSessionIdleDisposition = `-- name: ClearSessionIdleDisposition :exec
+UPDATE sessions SET idle_disposition = NULL WHERE id = ?
+`
+
+func (q *Queries) ClearSessionIdleDisposition(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, clearSessionIdleDisposition, id)
 	return err
 }
 
@@ -462,59 +523,20 @@ func (q *Queries) GetLatestWorkerSummaryMessage(ctx context.Context, arg GetLate
 	return i, err
 }
 
-const getMessageOrdAndDraftStatus = `-- name: GetMessageOrdAndDraftStatus :one
-SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?
+const getMessageOrd = `-- name: GetMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? AND id = ?
 `
 
-type GetMessageOrdAndDraftStatusParams struct {
+type GetMessageOrdParams struct {
 	SessionID string `json:"session_id"`
 	ID        string `json:"id"`
 }
 
-type GetMessageOrdAndDraftStatusRow struct {
-	Ord         int64  `json:"ord"`
-	DraftStatus string `json:"draft_status"`
-}
-
-func (q *Queries) GetMessageOrdAndDraftStatus(ctx context.Context, arg GetMessageOrdAndDraftStatusParams) (GetMessageOrdAndDraftStatusRow, error) {
-	row := q.db.QueryRowContext(ctx, getMessageOrdAndDraftStatus, arg.SessionID, arg.ID)
-	var i GetMessageOrdAndDraftStatusRow
-	err := row.Scan(&i.Ord, &i.DraftStatus)
-	return i, err
-}
-
-const getMessageOrdAndTS = `-- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?
-`
-
-type GetMessageOrdAndTSParams struct {
-	SessionID string `json:"session_id"`
-	ID        string `json:"id"`
-}
-
-type GetMessageOrdAndTSRow struct {
-	Ord            int64          `json:"ord"`
-	Ts             string         `json:"ts"`
-	WorkerJobID    sql.NullString `json:"worker_job_id"`
-	ToolResultJson sql.NullString `json:"tool_result_json"`
-	AuthorPersonID sql.NullString `json:"author_person_id"`
-	Seq            int64          `json:"seq"`
-}
-
-// GetMessageOrdAndTS also returns tool_result_json so an update can carry
-// forward a settled checkpoint decision the updating producer never saw.
-func (q *Queries) GetMessageOrdAndTS(ctx context.Context, arg GetMessageOrdAndTSParams) (GetMessageOrdAndTSRow, error) {
-	row := q.db.QueryRowContext(ctx, getMessageOrdAndTS, arg.SessionID, arg.ID)
-	var i GetMessageOrdAndTSRow
-	err := row.Scan(
-		&i.Ord,
-		&i.Ts,
-		&i.WorkerJobID,
-		&i.ToolResultJson,
-		&i.AuthorPersonID,
-		&i.Seq,
-	)
-	return i, err
+func (q *Queries) GetMessageOrd(ctx context.Context, arg GetMessageOrdParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getMessageOrd, arg.SessionID, arg.ID)
+	var ord int64
+	err := row.Scan(&ord)
+	return ord, err
 }
 
 const getMessageOrigin = `-- name: GetMessageOrigin :one
@@ -658,7 +680,7 @@ const getSession = `-- name: GetSession :one
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -688,6 +710,7 @@ type GetSessionRow struct {
 	PinRank              sql.NullInt64  `json:"pin_rank"`
 	SeenAt               sql.NullString `json:"seen_at"`
 	RootSessionID        string         `json:"root_session_id"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 	EffectiveMode        string         `json:"effective_mode"`
 	EffectiveStarted     int64          `json:"effective_started"`
 }
@@ -717,6 +740,7 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 		&i.PinRank,
 		&i.SeenAt,
 		&i.RootSessionID,
+		&i.IdleDisposition,
 		&i.EffectiveMode,
 		&i.EffectiveStarted,
 	)
@@ -1267,6 +1291,26 @@ func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntry
 	return err
 }
 
+const interruptLostTurnSubmissions = `-- name: InterruptLostTurnSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'interrupted', completed_at = ?, error = 'host stopped during prompt execution'
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+)
+`
+
+// The prompts of a turn that recovery left to the person do not run again.
+func (q *Queries) InterruptLostTurnSubmissions(ctx context.Context, completedAt sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, interruptLostTurnSubmissions, completedAt)
+	return err
+}
+
 const interruptRecoveringHostPromptSubmissions = `-- name: InterruptRecoveringHostPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
@@ -1275,9 +1319,22 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:start
     'queued', 'running'
     -- codegen:PromptSubmissionStatus.pending:end
-) AND origin != 'user'
+) AND origin != 'user' AND NOT (origin = 'loop_wake' AND (EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+) OR (NOT EXISTS (
+    SELECT 1 FROM turn_submissions link WHERE link.submission_id = prompt_submissions.id
+) AND NOT EXISTS (
+    SELECT 1 FROM watch_runs run WHERE run.run_id = prompt_submissions.id
+) AND EXISTS (
+    SELECT 1 FROM sessions chat WHERE chat.id = prompt_submissions.session_id AND chat.parent_session_id IS NULL
+))))
 `
 
+// Host prompts that do not run again. A wake runs again when its turn recovers,
+// or when it never opened one, since nothing of it has happened yet. The
+// recovery of a watch run or of a worker's round decides about theirs.
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
 	_, err := q.db.ExecContext(ctx, interruptRecoveringHostPromptSubmissions, completedAt)
 	return err
@@ -1433,37 +1490,6 @@ func (q *Queries) ListAttentionCandidateSessions(ctx context.Context) ([]ListAtt
 	return items, nil
 }
 
-const listBusySessionIDs = `-- name: ListBusySessionIDs :many
-SELECT id
-FROM sessions
-WHERE status = 'busy'
-ORDER BY id
-LIMIT ?
-`
-
-func (q *Queries) ListBusySessionIDs(ctx context.Context, limit int64) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listBusySessionIDs, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCommittedRewindOperationsForSweep = `-- name: ListCommittedRewindOperationsForSweep :many
 SELECT id, session_id, anchor_message_id, project_dir, checkpoint_anchor_ids_json, created_at
 FROM rewind_operations
@@ -1503,6 +1529,125 @@ func (q *Queries) ListCommittedRewindOperationsForSweep(ctx context.Context) ([]
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompactionSourceMutations = `-- name: ListCompactionSourceMutations :many
+SELECT id
+FROM messages INDEXED BY idx_messages_session_seq_unique
+WHERE session_id = ? AND ord <= ? AND seq > ? AND seq > 0
+ORDER BY ord
+`
+
+type ListCompactionSourceMutationsParams struct {
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	Seq       int64  `json:"seq"`
+}
+
+func (q *Queries) ListCompactionSourceMutations(ctx context.Context, arg ListCompactionSourceMutationsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listCompactionSourceMutations, arg.SessionID, arg.Ord, arg.Seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEarlierMessageSpans = `-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = ?1 AND ord > 0 AND ord < ?2
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord
+`
+
+type ListEarlierMessageSpansParams struct {
+	SessionID string `json:"session_id"`
+	BeforeOrd int64  `json:"before_ord"`
+}
+
+type ListEarlierMessageSpansRow struct {
+	FirstOrd int64 `json:"first_ord"`
+	LastOrd  int64 `json:"last_ord"`
+}
+
+// A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+// preceding the bounded tail and return one row per surviving run.
+func (q *Queries) ListEarlierMessageSpans(ctx context.Context, arg ListEarlierMessageSpansParams) ([]ListEarlierMessageSpansRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierMessageSpans, arg.SessionID, arg.BeforeOrd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEarlierMessageSpansRow
+	for rows.Next() {
+		var i ListEarlierMessageSpansRow
+		if err := rows.Scan(&i.FirstOrd, &i.LastOrd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEarlierWorkerReportOrds = `-- name: ListEarlierWorkerReportOrds :many
+SELECT ord FROM messages
+WHERE session_id = ?1 AND ord > 0 AND ord < ?2
+  AND worker_summary_json IS NOT NULL AND worker_summary_json != ''
+ORDER BY ord
+`
+
+type ListEarlierWorkerReportOrdsParams struct {
+	SessionID string `json:"session_id"`
+	BeforeOrd int64  `json:"before_ord"`
+}
+
+func (q *Queries) ListEarlierWorkerReportOrds(ctx context.Context, arg ListEarlierWorkerReportOrdsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierWorkerReportOrds, arg.SessionID, arg.BeforeOrd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var ord int64
+		if err := rows.Scan(&ord); err != nil {
+			return nil, err
+		}
+		items = append(items, ord)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1825,35 +1970,6 @@ func (q *Queries) ListPromptAttachmentReclaimCandidates(ctx context.Context, arg
 	return items, nil
 }
 
-const listQueuedUserPromptSubmissionIDs = `-- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq
-`
-
-func (q *Queries) ListQueuedUserPromptSubmissionIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuedUserPromptSubmissionIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listQueuedUserPromptSubmissionsBySession = `-- name: ListQueuedUserPromptSubmissionsBySession :many
 SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
        COALESCE(claim_token, '') AS claim_token,
@@ -2027,6 +2143,122 @@ func (q *Queries) ListRewindOperationsForRecoverySession(ctx context.Context, se
 			&i.ResponseJson,
 			&i.CheckpointAnchorIdsJson,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePromptSubmissionsBySession = `-- name: ListRunnablePromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE session_id = ? AND status = 'queued' AND origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY admission_seq
+`
+
+type ListRunnablePromptSubmissionsBySessionRow struct {
+	ID           string         `json:"id"`
+	SessionID    string         `json:"session_id"`
+	AdmissionSeq int64          `json:"admission_seq"`
+	ProjectID    string         `json:"project_id"`
+	InputDigest  string         `json:"input_digest"`
+	InputJson    string         `json:"input_json"`
+	Status       string         `json:"status"`
+	ClaimToken   string         `json:"claim_token"`
+	ResultJson   string         `json:"result_json"`
+	Error        string         `json:"error"`
+	ErrorCode    string         `json:"error_code"`
+	CreatedAt    string         `json:"created_at"`
+	StartedAt    sql.NullString `json:"started_at"`
+	CompletedAt  sql.NullString `json:"completed_at"`
+	Origin       string         `json:"origin"`
+	SubmittedBy  string         `json:"submitted_by"`
+}
+
+// What the session's queue runs next: person prompts and host wakes.
+func (q *Queries) ListRunnablePromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListRunnablePromptSubmissionsBySessionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunnablePromptSubmissionsBySessionRow
+	for rows.Next() {
+		var i ListRunnablePromptSubmissionsBySessionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AdmissionSeq,
+			&i.ProjectID,
+			&i.InputDigest,
+			&i.InputJson,
+			&i.Status,
+			&i.ClaimToken,
+			&i.ResultJson,
+			&i.Error,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Origin,
+			&i.SubmittedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePrompts = `-- name: ListRunnablePrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY p.session_id, p.admission_seq
+`
+
+type ListRunnablePromptsRow struct {
+	ID            string `json:"id"`
+	SessionID     string `json:"session_id"`
+	RootSessionID string `json:"root_session_id"`
+}
+
+// Person prompts and host wakes that wait to run, each with its chat.
+func (q *Queries) ListRunnablePrompts(ctx context.Context) ([]ListRunnablePromptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePrompts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunnablePromptsRow
+	for rows.Next() {
+		var i ListRunnablePromptsRow
+		if err := rows.Scan(&i.ID, &i.SessionID, &i.RootSessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2750,7 +2982,7 @@ const listSessions = `-- name: ListSessions :many
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -2780,6 +3012,7 @@ type ListSessionsRow struct {
 	PinRank              sql.NullInt64  `json:"pin_rank"`
 	SeenAt               sql.NullString `json:"seen_at"`
 	RootSessionID        string         `json:"root_session_id"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 	EffectiveMode        string         `json:"effective_mode"`
 	EffectiveStarted     int64          `json:"effective_started"`
 }
@@ -2815,12 +3048,58 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 			&i.PinRank,
 			&i.SeenAt,
 			&i.RootSessionID,
+			&i.IdleDisposition,
 			&i.EffectiveMode,
 			&i.EffectiveStarted,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsLeftBusy = `-- name: ListSessionsLeftBusy :many
+SELECT id
+FROM sessions
+WHERE sessions.status = 'busy' AND sessions.id > ?1
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
+ORDER BY id
+LIMIT ?2
+`
+
+type ListSessionsLeftBusyParams struct {
+	After    string `json:"after"`
+	PageSize int64  `json:"page_size"`
+}
+
+// A turn or an attempt that still runs was not recovered, so its chat is not
+// listed. A recovering turn runs again later and holds no chat until then.
+func (q *Queries) ListSessionsLeftBusy(ctx context.Context, arg ListSessionsLeftBusyParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsLeftBusy, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -3411,32 +3690,6 @@ func (q *Queries) NextSessionPinRank(ctx context.Context, projectID string) (int
 	return column_1, err
 }
 
-const patchLiveProjection = `-- name: PatchLiveProjection :execrows
-UPDATE messages SET content = ?, tool_calls_json = COALESCE(?, tool_calls_json)
-WHERE session_id = ? AND id = ?
-`
-
-type PatchLiveProjectionParams struct {
-	Content       string         `json:"content"`
-	ToolCallsJson sql.NullString `json:"tool_calls_json"`
-	SessionID     string         `json:"session_id"`
-	ID            string         `json:"id"`
-}
-
-// Content always. NULL tool_calls_json leaves the column.
-func (q *Queries) PatchLiveProjection(ctx context.Context, arg PatchLiveProjectionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, patchLiveProjection,
-		arg.Content,
-		arg.ToolCallsJson,
-		arg.SessionID,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const patchMessageNavigation = `-- name: PatchMessageNavigation :exec
 UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND id = ?
 `
@@ -3548,15 +3801,21 @@ func (q *Queries) PromptAttachmentBlobRetained(ctx context.Context, arg PromptAt
 	return retained, err
 }
 
-const requeueRunningUserPromptSubmissions = `-- name: RequeueRunningUserPromptSubmissions :exec
+const requeueRecoveredPromptSubmissions = `-- name: RequeueRecoveredPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL,
-    error = '', completed_at = NULL
-WHERE status = 'running' AND origin = 'user'
+    error = '', error_code = '', completed_at = NULL
+WHERE status = 'running' OR (origin = 'loop_wake' AND status = 'interrupted' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+))
 `
 
-func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, requeueRunningUserPromptSubmissions)
+// What recovery left running waits again, and so does the prompt of a recovering
+// host turn whose receipt had already ended.
+func (q *Queries) RequeueRecoveredPromptSubmissions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, requeueRecoveredPromptSubmissions)
 	return err
 }
 
@@ -3654,6 +3913,31 @@ func (q *Queries) SessionHasMessageBeforeOrd(ctx context.Context, arg SessionHas
 	return has_more, err
 }
 
+const sessionHoldsToolCall = `-- name: SessionHoldsToolCall :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM messages result
+    WHERE result.session_id = ?1 AND result.tool_result_call_id = ?2
+) OR EXISTS (
+    SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+    WHERE assistant.session_id = ?1
+      AND assistant.role = 'assistant'
+      AND assistant.tool_calls_json <> ''
+      AND json_extract(call.value, '$.id') = ?2
+) AS INTEGER) AS held
+`
+
+type SessionHoldsToolCallParams struct {
+	SessionID  string         `json:"session_id"`
+	ToolCallID sql.NullString `json:"tool_call_id"`
+}
+
+func (q *Queries) SessionHoldsToolCall(ctx context.Context, arg SessionHoldsToolCallParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHoldsToolCall, arg.SessionID, arg.ToolCallID)
+	var held int64
+	err := row.Scan(&held)
+	return held, err
+}
+
 const sessionScratchName = `-- name: SessionScratchName :one
 SELECT scratch_name FROM sessions WHERE id = ?
 `
@@ -3690,21 +3974,6 @@ func (q *Queries) SessionSeenCrossesLatestFinish(ctx context.Context, arg Sessio
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const setMessageSeq = `-- name: SetMessageSeq :exec
-UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?
-`
-
-type SetMessageSeqParams struct {
-	Seq       int64  `json:"seq"`
-	SessionID string `json:"session_id"`
-	ID        string `json:"id"`
-}
-
-func (q *Queries) SetMessageSeq(ctx context.Context, arg SetMessageSeqParams) error {
-	_, err := q.db.ExecContext(ctx, setMessageSeq, arg.Seq, arg.SessionID, arg.ID)
-	return err
 }
 
 const setRewindOperationPhase = `-- name: SetRewindOperationPhase :execrows
@@ -3945,15 +4214,16 @@ const updateSession = `-- name: UpdateSession :exec
 UPDATE sessions SET
     project_id = ?1, posture = ?2, agent_type = ?3,
     provider_id = ?4, model = ?5,
-    title = ?6, status = ?7, compaction_generation = ?8,
-    archived_at = ?9, updated_at = ?10,
+    title = ?6, status = ?7,
+    idle_disposition = ?8, compaction_generation = ?9,
+    archived_at = ?10, updated_at = ?11,
     status_changed_at = CASE
-        WHEN status = ?7 THEN status_changed_at ELSE ?10
+        WHEN status = ?7 THEN status_changed_at ELSE ?11
     END,
     pin_rank = CASE
-        WHEN project_id = ?1 AND ?9 IS NULL THEN pin_rank
+        WHEN project_id = ?1 AND ?10 IS NULL THEN pin_rank
     END
-WHERE id = ?11
+WHERE id = ?12
 `
 
 type UpdateSessionParams struct {
@@ -3964,6 +4234,7 @@ type UpdateSessionParams struct {
 	Model                sql.NullString `json:"model"`
 	Title                sql.NullString `json:"title"`
 	Status               string         `json:"status"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 	CompactionGeneration int64          `json:"compaction_generation"`
 	ArchivedAt           sql.NullString `json:"archived_at"`
 	UpdatedAt            string         `json:"updated_at"`
@@ -3980,6 +4251,7 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 		arg.Model,
 		arg.Title,
 		arg.Status,
+		arg.IdleDisposition,
 		arg.CompactionGeneration,
 		arg.ArchivedAt,
 		arg.UpdatedAt,

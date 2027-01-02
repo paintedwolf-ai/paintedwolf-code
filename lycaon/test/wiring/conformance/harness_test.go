@@ -12,17 +12,16 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/commandconformance"
@@ -68,17 +67,13 @@ func loadGitSeed(t *testing.T) commandconformance.GitSeed {
 // newConformanceRunner runs case programs through the assembled command entry.
 func newConformanceRunner(t *testing.T, posture gate.Posture, neverAsk bool) *conformanceRunner {
 	t.Helper()
-	model := &caseModel{clients: make(map[string]*llm.MockProvider)}
+	model := &caseModel{clients: make(map[string]modelcall.LLMClient)}
 
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(model))
 	testutil.FailErr(t, "set approval posture", h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{
 		Posture:  posture,
 		NeverAsk: &neverAsk,
 	}))
-	m, err := h.Workflows.Manager.Resolver.ForSession(t.Context(), "", "", "implement", "1.0.0")
-	testutil.FailErr(t, "resolve implement manifest", err)
-	m.Controls.ContentReview = nil
-	h.RegisterManifest(m)
 	return &conformanceRunner{h: h, seed: loadGitSeed(t), model: model}
 }
 
@@ -123,17 +118,32 @@ func (r *conformanceRunner) runCase(t *testing.T, c commandconformance.Case, rea
 	return r.runCaseWithRecommendedApprovals(t, c, 0, readBefore...)
 }
 
+// runContract runs a contract case, after the steps its turn takes first.
+func (r *conformanceRunner) runContract(t *testing.T, c contractCase, input commandconformance.Case) runtimeObservation {
+	t.Helper()
+	return r.runTurn(t, input, c.Turn, 0, c.ReadBefore...)
+}
+
 // runCaseWithRecommendedApprovals answers each approval card with its recommended
 // option, as a person would, and fails unless exactly expectedCards appear.
 func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c commandconformance.Case, expectedCards int, readBefore ...string) runtimeObservation {
+	t.Helper()
+	return r.runTurn(t, c, nil, expectedCards, readBefore...)
+}
+
+func (r *conformanceRunner) runTurn(t *testing.T, c commandconformance.Case, turn caseTurn, expectedCards int, readBefore ...string) runtimeObservation {
 	t.Helper()
 	dir := r.seedWorkspace(t, c)
 	projectID := uuid.NewString()
 	r.h.AttachProjectRoot(t, projectID, dir)
 	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
-	defer r.model.use(t, sess.ID, c)()
-	storetest.SetAgentType(t, r.h.Store, sess.ID, "implementer")
+	var steps []wiring.CitableStep
+	if turn != nil {
+		steps = turn(t, r, sess.ID, c)
+	}
+	defer r.model.use(t, sess.ID, c, steps)()
+	r.h.SetAgentType(t, sess.ID, "implementer")
 	r.h.SeedProgress(t, t.Context(), sess.ID)
 	if len(readBefore) > 0 {
 		r.h.SeedDeliveredEditorReads(t, sess.ID, readBefore...)
@@ -174,7 +184,7 @@ func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c comm
 		if obs.Outcome.State == "running" {
 			var running command.RunningProgramResult
 			testutil.FailErr(t, "decode running program", json.NewDecoder(strings.NewReader(body)).Decode(&running))
-			obs.Outcome = r.joinRunningProgram(t, projectID, sess.ID, running)
+			obs.Outcome = r.joinRunningProgram(t, sess.ID, running)
 		}
 	} else {
 		obs.TopLevelReject = content
@@ -239,42 +249,31 @@ func (r *conformanceRunner) promptAnsweringApprovals(t *testing.T, projectID, se
 // a case takes on a given host decides nothing about what it prints. The program's
 // settled outcome comes from its durable receipts, as the host reports programs it
 // no longer runs live.
-func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionID string, running command.RunningProgramResult) command.ProgramOutcome {
+func (r *conformanceRunner) joinRunningProgram(t *testing.T, sessionID string, running command.RunningProgramResult) command.ProgramOutcome {
 	t.Helper()
-	type outputPage struct {
-		Running   bool `json:"running"`
-		Truncated bool `json:"truncated"`
-		Chunks    []struct {
-			Stream string `json:"stream"`
-			Text   string `json:"text"`
-		} `json:"chunks"`
-	}
 	background := r.h.Sessions.Manager.Processes.Background
 	status, _, err := background.Lifecycle.Wait(t.Context(), sessionID, running.Handle)
 	testutil.FailErr(t, "wait for program settlement", err)
-	raw, err := r.h.ToolRegistry.Run(t.Context(), "command_output", map[string]any{"handle": running.Handle, "cursor": 0},
-		tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: sessionID}})
+	page, err := background.Output.ReadCommandOutput(t.Context(), sessionID, running.Handle, 0)
 	testutil.FailErr(t, "read settled program output", err)
-	var page outputPage
-	testutil.FailErr(t, "decode settled program output", json.Unmarshal([]byte(raw), &page))
-	if page.Running {
+	if page.Output.Running {
 		t.Fatalf("program %s still reports running after settlement", running.ProgramID)
 	}
-	if page.Truncated {
+	if page.Output.Truncated {
 		t.Fatalf("running program output truncated: %+v", page)
 	}
 	var stdout, stderr strings.Builder
-	for _, chunk := range page.Chunks {
+	for _, chunk := range page.Output.Chunks {
 		if chunk.Stream == "stderr" {
 			stderr.WriteString(chunk.Text)
 		} else {
 			stdout.WriteString(chunk.Text)
 		}
 	}
-	raw, err = r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
+	settled, err := r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
 	testutil.FailErr(t, "read settled program receipt", err)
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode settled program", json.Unmarshal([]byte(raw), &outcome))
+	testutil.FailErr(t, "decode settled program", json.Unmarshal([]byte(settled.Result), &outcome))
 	if outcome.Status != status {
 		t.Fatalf("program %s process status = %d, receipt status = %d", running.ProgramID, status, outcome.Status)
 	}

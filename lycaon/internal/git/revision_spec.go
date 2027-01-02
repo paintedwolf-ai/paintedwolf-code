@@ -100,7 +100,7 @@ func (m *gitCommitManager) ResolveRevision(ctx context.Context, projectDir, spec
 }
 
 func (m *gitCommitManager) resolveCommitRevision(ctx context.Context, dir, spec string) (RevisionComparison, bool, error) {
-	oid, found, err := revisionCommit(ctx, dir, spec)
+	oid, found, err := NamedCommit(ctx, dir, spec)
 	if err != nil || !found {
 		return RevisionComparison{}, false, err
 	}
@@ -127,7 +127,7 @@ func (m *gitCommitManager) resolveBranchRevision(ctx context.Context, dir, branc
 		out.Spec, out.Kind, out.Label = branch, RevisionBranch, branch+" at "+shortObjectID(tip)
 		return out, true, nil
 	}
-	head, found, err := revisionCommit(ctx, dir, "HEAD")
+	head, found, err := NamedCommit(ctx, dir, "HEAD")
 	if err != nil || !found {
 		return RevisionComparison{}, false, err
 	}
@@ -146,11 +146,11 @@ func (m *gitCommitManager) resolveRevisionRange(ctx context.Context, dir, spec, 
 	if right == "" {
 		right = "HEAD"
 	}
-	before, found, err := revisionCommit(ctx, dir, left)
+	before, found, err := NamedCommit(ctx, dir, left)
 	if err != nil || !found {
 		return RevisionComparison{}, false, err
 	}
-	after, found, err := revisionCommit(ctx, dir, right)
+	after, found, err := NamedCommit(ctx, dir, right)
 	if err != nil || !found {
 		return RevisionComparison{}, false, err
 	}
@@ -175,8 +175,8 @@ func (m *gitCommitManager) commitAgainstParent(ctx context.Context, dir, oid str
 	return out, nil
 }
 
-// revisionCommit peels rev to a commit; a name that resolves to nothing is not an error.
-func revisionCommit(ctx context.Context, dir, rev string) (string, bool, error) {
+// NamedCommit peels rev to a commit; a name that resolves to nothing is not an error.
+func NamedCommit(ctx context.Context, dir, rev string) (string, bool, error) {
 	out, code, err := gitexec.Run(ctx, dir, []string{"--no-replace-objects", "rev-parse", "--verify", "--quiet", gitargv.EndOfOptions, rev + "^{commit}"}, hermeticOpts(0))
 	if err != nil {
 		return "", false, err
@@ -202,7 +202,7 @@ func localBranchTip(ctx context.Context, dir, name string) (string, bool, error)
 		if matched {
 			return nil
 		}
-		oid, refname, ok := strings.Cut(strings.TrimSpace(string(line)), " ")
+		oid, refname, ok := strings.Cut(string(line), " ")
 		if ok && refname == ref && validObjectID(oid) {
 			matched = true
 		}
@@ -216,7 +216,7 @@ func localBranchTip(ctx context.Context, dir, name string) (string, bool, error)
 	}
 	if matched {
 		// A branch can name a non-commit object; only commits compare.
-		return revisionCommit(ctx, dir, ref)
+		return NamedCommit(ctx, dir, ref)
 	}
 	return "", false, nil
 }
@@ -251,7 +251,7 @@ func currentBranchRef(ctx context.Context, dir string) (string, error) {
 	if code != 0 {
 		return "", nil
 	}
-	return strings.TrimSpace(string(out)), nil
+	return gitLine(out), nil
 }
 
 // mergeBase is not found for unrelated histories.

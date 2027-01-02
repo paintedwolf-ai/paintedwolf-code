@@ -29,27 +29,36 @@ func qualifier(r *invariants.Run, f *invariants.GoFile, sel *ast.SelectorExpr) (
 	if !ok {
 		return "", false
 	}
-	importPath, ok := packageUses(r, f)[r.Go().Fset.Position(x.Pos()).Offset]
+	importPath, ok := namesOf(r, f).imports[r.Go().Fset.Position(x.Pos()).Offset]
 	return importPath, ok
 }
 
-// packageUses maps the offset of each name that refers to an import to the
-// import's path. The type checker applies Go's scopes, so a local variable
-// that shares a package's name counts only where it is in scope. Its errors
-// are expected: the imports are empty and the rest of the package is absent.
-func packageUses(r *invariants.Run, f *invariants.GoFile) map[int]string {
-	return invariants.RunPart(r, "package uses in "+f.Rel, func(r *invariants.Run) (map[int]string, error) {
+// fileNames says what names in one file refer to, by the name's offset.
+type fileNames struct {
+	imports   map[int]string
+	variables map[int]bool
+}
+
+// namesOf reads one file without its package. The type checker applies Go's
+// scopes, so a local variable that shares the name of an import or a constant
+// counts only where it is in scope. Its errors are expected: the imports are
+// empty and the rest of the package is absent.
+func namesOf(r *invariants.Run, f *invariants.GoFile) fileNames {
+	return invariants.RunPart(r, "names in "+f.Rel, func(r *invariants.Run) (fileNames, error) {
 		fset := r.Go().Fset
 		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
 		conf := types.Config{Importer: emptyPackages(packageNames(r)), Error: func(error) {}}
 		_, _ = conf.Check(f.Pkg, fset, []*ast.File{f.Syntax()}, info)
-		uses := map[int]string{}
+		names := fileNames{imports: map[int]string{}, variables: map[int]bool{}}
 		for id, obj := range info.Uses {
-			if pkg, ok := obj.(*types.PkgName); ok {
-				uses[fset.Position(id.Pos()).Offset] = pkg.Imported().Path()
+			switch obj := obj.(type) {
+			case *types.PkgName:
+				names.imports[fset.Position(id.Pos()).Offset] = obj.Imported().Path()
+			case *types.Var:
+				names.variables[fset.Position(id.Pos()).Offset] = true
 			}
 		}
-		return uses, nil
+		return names, nil
 	})
 }
 

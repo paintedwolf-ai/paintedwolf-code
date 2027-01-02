@@ -34,7 +34,8 @@ func (i *NativeActionInputs) inspectAction(action ProposedAction) (ProposedActio
 		"arguments": i.arguments, "tool": action.Invocation.Tool,
 		"presentation_tool": action.Presentation.PresentationTool,
 		"command":           action.Presentation.Command, "impact": action.Presentation.EstimatedImpact,
-		"project_dir": action.Scope.ProjectDir, "files": action.Invocation.Files,
+		"further_stages": action.Presentation.FurtherStages,
+		"project_dir":    action.Scope.ProjectDir, "files": action.Invocation.Files,
 		"destinations": action.Egress.DeclaredDestinations, "file_changes": changes,
 	}
 	screened, err := r.projectInspection(fields)
@@ -55,6 +56,7 @@ func (i *NativeActionInputs) inspectAction(action ProposedAction) (ProposedActio
 	}{
 		{"tool", &action.Invocation.Tool}, {"presentation_tool", &action.Presentation.PresentationTool},
 		{"command", &action.Presentation.Command}, {"impact", &action.Presentation.EstimatedImpact},
+		{"further_stages", &action.Presentation.FurtherStages},
 		{"project_dir", &action.Scope.ProjectDir},
 	}
 	for _, field := range strings {

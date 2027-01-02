@@ -12,8 +12,8 @@ import (
 )
 
 // gitStateReader observes live repository positions for the source ledger's
-// transition minting: subprocess-free .git reads for position, the git engine
-// for the reflog.
+// transition minting: .git reads for position where they can tell, the git engine
+// otherwise and for the reflog.
 type gitStateReader struct {
 	mgr *git.Manager
 }
@@ -21,20 +21,17 @@ type gitStateReader struct {
 var _ sourceledger.GitStateReader = gitStateReader{}
 
 func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.State {
-	if _, ok := gitrepo.Discover(rootAbs); !ok {
+	if _, err := gitrepo.Discover(rootAbs); errors.Is(err, gitrepo.ErrNotRepository) {
 		return gitstate.State{Repo: gitstate.RepoAbsent}
-	}
-	head, err := git.ReadHeadSHA(rootAbs)
-	if err != nil {
-		// An unborn branch (init, no commits) still names itself: a repository
-		// with an empty position, not an unreadable one.
-		if errors.Is(err, git.ErrRefNotFound) {
-			if branch, branchErr := git.ReadBranch(rootAbs); branchErr == nil {
-				return gitstate.State{Repo: gitstate.RepoPresent, HeadRef: branch}
-			}
-		}
+	} else if err != nil {
 		return gitstate.State{Repo: gitstate.RepoUnreadable}
 	}
+	head, _, err := git.ResolveFullRef(ctx, rootAbs, "HEAD")
+	if err != nil {
+		return gitstate.State{Repo: gitstate.RepoUnreadable, Reason: err.Error()}
+	}
+	// A branch without commits still names itself: a repository with an empty
+	// position, not an unreadable one.
 	branch, branchErr := git.ReadBranch(rootAbs)
 	if branchErr != nil && !errors.Is(branchErr, git.ErrRefNotFound) {
 		slog.WarnContext(ctx, "read git branch failed", "root", rootAbs, "error", branchErr)
@@ -49,7 +46,7 @@ func (r gitStateReader) RefLogHead(ctx context.Context, rootAbs string, limit in
 	}
 	out := make([]gitstate.RefLogEntry, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, gitstate.RefLogEntry{Commit: row.Commit, Subject: row.Subject})
+		out = append(out, gitstate.RefLogEntry{Commit: row.Commit, When: row.When, Subject: row.Subject})
 	}
 	return out, nil
 }

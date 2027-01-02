@@ -19,8 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 func run(s *workerrecords.Store, q *db.Queries) {
-	w.ReconcileSandboxRoots(s.ReferencedBranchNames)
-	w.ReconcileStaleSandboxes(s.ReferencedBranchNames)
+	w.ReconcileSandboxRoots(s.ReleasedFolders)
+	w.ReconcileStaleSandboxes(s.ReleasedFolders)
 	workerrecords.BranchReferences(q)
 	w.InspectBranch()
 }
@@ -63,7 +63,7 @@ func (*Queries) ReleaseWorkerPreparationFolder() {}
 		"lycaon/internal/workerrecords/branch_references.go": `package workerrecords
 import "github.com/lycaon/lycaon/internal/db"
 type Store struct{}
-func (*Store) ReferencedBranchNames() {}
+func (*Store) ReleasedFolders() {}
 func BranchReferences(q *db.Queries) { q.ListReferencedWorkerBranches() }
 func ReleaseBranchReference(q *db.Queries) {
 	q.ClearWorkerJobWorkspaceRoot()
@@ -105,9 +105,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
-type SQLStore struct{}
-func (s *SQLStore) releaseFolder(q *db.Queries) { s.releaseVerifiedBranch(q) }
-func (s *SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
+type (SQLStore struct{}; branchDisposal struct{})
+func (d branchDisposal) releaseFolder(q *db.Queries) { d.releaseVerifiedBranch(q) }
+func (d branchDisposal) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
 `,
 	}
 	for name, body := range map[string]string{
@@ -164,6 +164,7 @@ func (m *Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
 		"placement": `import "github.com/lycaon/lycaon/internal/workerplacement"
 func forgetPlacedBranch() { new(exclusiveBranch).removeHeldLocks(); workerplacement.ForgetBranch() }
 func removeLayoutMirror() { removeBranchMetadata() }`,
+		"round_start": "func BranchStartsFrom(m JobMeta) []string { return m.ParentCheckpointIDs }",
 		"materialized_branch": `import "os"
 func (*Manager) reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	} {
@@ -176,11 +177,11 @@ func (*Manager) reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	invariantstest.Expect(t, result, invariantstest.Passes, 0)
 
 	files["lycaon/"+caller] += `type other struct{}
-func (other) ReferencedBranchNames() {}
+func (other) ReleasedFolders() {}
 func bypass(o other, q *db.Queries) {
-	w.ReconcileSandboxRoots(o.ReferencedBranchNames)
+	w.ReconcileSandboxRoots(o.ReleasedFolders)
 	run := w.ReconcileStaleSandboxes
-	run(o.ReferencedBranchNames)
+	run(o.ReleasedFolders)
 	clear := q.ClearWorkerJobWorkspaceRoot
 	clear()
 	workerrecords.ReleaseBranchReference(q)
@@ -205,7 +206,7 @@ func remove(m Manager) {
 	withdrawEmptyRecord()
 }
 `
-	files["lycaon/"+caller] += `func release(s *SQLStore) { _ = s.releaseVerifiedBranch }
+	files["lycaon/"+caller] += `func release(d branchDisposal) { _ = d.releaseVerifiedBranch }
 func bypassBinding(q *db.Queries) {
 	q.BindWorkerRoundStart()
 	_ = q.SetWorkerJobWorkspace
@@ -311,8 +312,8 @@ func (*BranchService) inspectRound() { tree.InspectBranch() }
 func (b *BranchService) prepareCompletion() { b.inspectRound() }
 func (b *BranchService) keepChanges() { b.inspectRound() }
 func verifyDisposedTree() { tree.InspectBranch() }
-type SQLStore struct{}
-func (*SQLStore) releaseFolder() { tree.InspectBranch() }
+type branchDisposal struct{}
+func (branchDisposal) releaseFolder() { tree.InspectBranch() }
 `,
 		summary: `package workeroutcomes
 import wire "github.com/lycaon/lycaon/pkg/api"
@@ -327,15 +328,19 @@ type unrelated struct { inspectEntries func() }
 func (u unrelated) inspectRound() { u.inspectEntries() }
 `,
 	}
-	const deltaFile = "internal/layeredfs/consumer/delta.go"
+	const deltaFile = "internal/layeredfs/consumer/divergence.go"
 	const delta = "lycaon/" + deltaFile
 	files["lycaon/internal/layeredfs/core.go"] = "package layeredfs\ntype Core struct{}\nfunc (*Core) EnumerateChanges(bool){}"
 	files[delta] = `package consumer
 import fs "github.com/lycaon/lycaon/internal/layeredfs"
 type Engine struct{core *fs.Core}
-func(e *Engine) collectChangeDelta(){e.core.EnumerateChanges(false)}
-func(e *Engine) SurveyBranch(){e.collectChangeDelta()}
-func(e *Engine) ComputeDivergence(){e.core.EnumerateChanges(true)}
+func(e *Engine) Divergence(){e.core.EnumerateChanges(true)}
+`
+	const flushFile = "internal/layeredfs/adapter/eagercopy_sync.go"
+	files["lycaon/"+flushFile] = `package adapter
+import fs "github.com/lycaon/lycaon/internal/layeredfs"
+type statCapture struct{}
+func (*statCapture) reconcileCoreEntries(core *fs.Core) { core.EnumerateChanges(false) }
 `
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-settled-change-proof")
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
@@ -356,19 +361,62 @@ func(e *Engine) ComputeDivergence(){e.core.EnumerateChanges(true)}
 e.core.EnumerateChanges(false)
 e.core.EnumerateChanges(flag)
 _=e.core.EnumerateChanges
-e.collectChangeDelta()
 }
 `
+	files["lycaon/"+flushFile] += "func (*statCapture) settle(core *fs.Core) { core.EnumerateChanges(false) }\n"
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 9)
-	for _, line := range []int{8, 9} {
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+flushFile, 5, 50, invariants.ID{Call: "check", Finding: "violation", Key: flushFile + ":(*statCapture).settle:EnumerateChanges"})
+	for _, line := range []int{6, 7} {
 		invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, line, 8, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:EnumerateChanges"})
 	}
-	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, 10, 10, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:EnumerateChanges"})
-	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, 11, 3, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:collectChangeDelta"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, 8, 10, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:EnumerateChanges"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+workerFile, 11, 11, invariants.ID{Call: "check", Finding: "violation", Key: workerFile + ":replay:InspectBranch"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+workerFile, 12, 4, invariants.ID{Call: "check", Finding: "violation", Key: workerFile + ":replay:inspectRound"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+summaryFile, 8, 88, invariants.ID{Call: "check", Finding: "violation", Key: summaryFile + ":(*Summaries).Append:LiveProof"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+summaryFile, 13, 6, invariants.ID{Call: "check", Finding: "violation", Key: summaryFile + ":(*Summaries).repeat:inspectEntries"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+summaryFile, 14, 17, invariants.ID{Call: "check", Finding: "violation", Key: summaryFile + ":(*Summaries).repeat:Revision"})
+}
+
+func TestWorkerRemovalProofs(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"lycaon/internal/workspace/branch_removal.go": "package workspace\nfunc removeVerifiedTree(verifiedTree) error { return nil }",
+		"lycaon/internal/workspace/branch_release.go": `package workspace
+type verifiedTree struct{ root, identity string }
+func (verifiedTree) validate() error { return nil }
+func removeReleasedTree(id string) {
+	_ = removeVerifiedTree(verifiedTree{root: "gone"})
+	_ = removeVerifiedTree(verifiedTree{root: "tree", identity: id})
+}`,
+		"lycaon/internal/workspace/branch_inspection.go": `package workspace
+func accountBranchFiles(id string) verifiedTree { return verifiedTree{root: "tree", identity: id} }`,
+		"lycaon/internal/workspace/branch_create.go": `package workspace
+type Manager struct{}
+func (*Manager) createBranchSkeleton(id string) { _ = verifiedTree{root: "new", identity: id} }`,
+		"lycaon/internal/workspace/unfinished.go": `package workspace
+func (*Manager) DiscardUnboundBranch(id string) { _ = verifiedTree{root: "unfinished", identity: id}.validate() }`,
+		"lycaon/internal/workspace/evict.go": `package workspace
+type Binding struct{}
+func evictTree(id string) { _ = removeVerifiedTree(verifiedTree{root: "moved", identity: id}) }
+func (*Manager) rebuildWorkerWorkspace(id string) { _ = removeVerifiedTree(verifiedTree{root: "moved", identity: id}) }
+func (*Binding) withdrawReplacement(id string) { _ = verifiedTree{root: "replacement", identity: id} }`,
+	}
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-branches-are-removed-with-consent")
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
+
+	const sweep = "internal/workspace/sweep.go"
+	files["lycaon/"+sweep] = `package workspace
+func sweep(id string) {
+	_ = verifiedTree{}
+	_ = verifiedTree{root: "gone"}
+	_ = removeVerifiedTree(verifiedTree{root: "tree", identity: id})
+	_ = removeVerifiedTree(verifiedTree{"tree", id})
+}
+`
+	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 2)
+	for _, line := range []int{5, 6} {
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/"+sweep, line, 25, invariants.ID{Call: "check", Finding: "violation", Key: sweep + ":sweep"})
+	}
 }

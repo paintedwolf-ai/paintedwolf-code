@@ -81,20 +81,14 @@ func TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata(t *testing.T) {
 	}
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate byte input process", err)
-	tool := &native.VerifyTool{Programs: program.Runtime}
 	program.Configure = func(tc *tools.ToolContext) {
 		tc.Files.ReadRoots = []string{readRoot}
 		tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(source), Access: pathgrant.AccessRead}}
 	}
-	for _, kind := range []string{"verify", "command"} {
+	for kind, check := range map[string]string{"command": "", "check": " | verify"} {
 		t.Run(kind, func(t *testing.T) {
 			line := strconv.Quote(self) + " -test.run=TestNativeCommandByteInputProcess -- byte-input-probe"
-			var raw string
-			if kind == "verify" {
-				raw, err = program.Invoke(t, t.Context(), "verify", map[string]any{"command": line + " < " + strconv.Quote(source)}, tool.Run)
-			} else {
-				raw, err = program.Call(t, t.Context(), line+" < "+strconv.Quote(source))
-			}
+			raw, err := program.Call(t, t.Context(), line+" < "+strconv.Quote(source)+check)
 			testutil.FailErr(t, "execute byte input", err)
 			var result command.ProgramOutcome
 			testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(raw), &result))
