@@ -261,10 +261,7 @@ func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]a
 	tc.Effects.DerivedTexts = marks.Derived
 	// What a wait shows and what rows do belong to the program's result, which
 	// may come after its call's.
-	programOut := &tools.ToolInvocationOut{}
-	if tc.Effects.Out != nil && tc.Effects.Out.HasPendingLanding() {
-		programOut.MarkPendingLanding()
-	}
+	programOut := newProgramInvocationOut(tc.Effects.Out)
 	if into := tc.Host.RecordRequestsInto; into != nil {
 		tc.Host.RecordRequests = into(programOut)
 	}
@@ -343,6 +340,14 @@ func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]a
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, sources: sources, objectiveBinding: pendingBinding, checks: checks, failureAttempt: failureAttempt, settleInvocation: owners.SettleInvocation, release: release, callTC: callTC,
 	})
+}
+
+func newProgramInvocationOut(parent *tools.ToolInvocationOut) *tools.ToolInvocationOut {
+	out := &tools.ToolInvocationOut{}
+	if parent != nil && parent.HasPendingLanding() {
+		out.MarkPendingLanding()
+	}
+	return out
 }
 
 func validateProgramCall(tool string, args map[string]any, tc tools.ToolContext) (string, tools.ToolContext, error) {

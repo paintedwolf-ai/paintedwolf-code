@@ -95,7 +95,9 @@ type folderCheck struct {
 
 // CloseRecovery stops admission and drains the users of the recovery
 // store before the engine releases its instance lock.
-func (m *Manager) CloseRecovery() {
+func (m *Manager) CloseRecovery() { closeRecovery(m) }
+
+func closeRecovery(m *Manager) {
 	c := &m.connections
 	c.mu.Lock()
 	c.closed = true
