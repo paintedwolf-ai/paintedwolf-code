@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
@@ -25,6 +26,17 @@ type HandoverEntry struct {
 	Name string `json:"name"`
 	// Source is its path below the giver's scratch.
 	Source string `json:"source"`
+}
+
+// HandoverLinkError reports a link that leads out of the file or folder named
+// for a handover.
+type HandoverLinkError struct {
+	// Link is its path below the giver's scratch.
+	Link string
+}
+
+func (e *HandoverLinkError) Error() string {
+	return fmt.Sprintf("%q leads out of what was named for the worker", e.Link)
 }
 
 func handoverRel(jobID string, name ...string) string {
@@ -67,11 +79,81 @@ func (f *Folders) StageHandover(ctx context.Context, giverSessionID, jobID strin
 		if !fspath.DirectChild(entry.Name) {
 			return fmt.Errorf("%w: %q", fseffect.ErrInvalidPath, entry.Name)
 		}
-		if err := copyHandover(ctx, source, filepath.FromSlash(entry.Source), destination, entry.Name); err != nil {
+		if err := stageEntry(ctx, source, entry, destination); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func stageEntry(ctx context.Context, scratch *os.Root, entry HandoverEntry, destination *os.Root) error {
+	named, from, err := openHandover(scratch, entry)
+	if err != nil {
+		return err
+	}
+	return errors.Join(nameLink(entry, copyHandover(ctx, named, from, destination, entry.Name)), named.Close())
+}
+
+// CheckHandover reports a *HandoverLinkError for an entry that StageHandover
+// would refuse for a link, and copies nothing.
+func CheckHandover(ctx context.Context, scratchDir string, entry HandoverEntry) (err error) {
+	scratch, err := os.OpenRoot(scratchDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, scratch.Close()) }()
+	named, from, err := openHandover(scratch, entry)
+	if err != nil || from != "." {
+		if named != nil {
+			err = errors.Join(err, named.Close())
+		}
+		return err
+	}
+	err = fs.WalkDir(named.FS(), ".", func(at string, item fs.DirEntry, err error) error {
+		if err = errors.Join(err, ctx.Err()); err == nil && item.Type()&fs.ModeSymlink != 0 {
+			err = linkStaysInside(named, filepath.FromSlash(at))
+		}
+		return err
+	})
+	return errors.Join(nameLink(entry, err), named.Close())
+}
+
+// openHandover opens a named folder as the place its links must stay in, or the
+// folder that holds a named file. A named link is refused: what it leads to was
+// not named.
+func openHandover(scratch *os.Root, entry HandoverEntry) (root *os.Root, from string, err error) {
+	source := filepath.FromSlash(entry.Source)
+	info, err := scratch.Lstat(source)
+	if err != nil {
+		return nil, "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, "", &HandoverLinkError{Link: entry.Source}
+	}
+	from = "."
+	if !info.IsDir() {
+		source, from = filepath.Split(source)
+	}
+	root, err = scratch.OpenRoot(filepath.Clean(source))
+	return root, from, err
+}
+
+// linkStaysInside refuses a link whose target, followed through every further
+// link, is not inside named. One that leads to nothing there hands nothing over.
+func linkStaysInside(named *os.Root, link string) error {
+	if _, err := named.Stat(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return &HandoverLinkError{Link: link}
+	}
+	return nil
+}
+
+// nameLink completes the path of a refused link inside a named folder.
+func nameLink(entry HandoverEntry, err error) error {
+	var outside *HandoverLinkError
+	if errors.As(err, &outside) {
+		return &HandoverLinkError{Link: path.Join(entry.Source, filepath.ToSlash(outside.Link))}
+	}
+	return err
 }
 
 func copyHandover(ctx context.Context, source *os.Root, from string, destination *os.Root, to string) error {
@@ -84,6 +166,9 @@ func copyHandover(ctx context.Context, source *os.Root, from string, destination
 	}
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
+		if err := linkStaysInside(source, from); err != nil {
+			return err
+		}
 		target, err := source.Readlink(from)
 		if err != nil {
 			return err
