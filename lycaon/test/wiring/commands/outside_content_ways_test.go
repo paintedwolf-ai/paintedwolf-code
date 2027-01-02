@@ -2,13 +2,19 @@ package commands
 
 import (
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -70,8 +76,6 @@ var waysOutOfACommand = []string{
 	"cat FILE > copy.txt & wait; cat copy.txt",
 	"cat FILE | python3 -c 'import sys; print(sys.stdin.read())'",
 	"python3 -c \"import sys; print(sys.argv[1])\" \"$(cat FILE)\"",
-	"python3 -c \"print(open('FILE').read())\"",
-	"python3 -c \"import subprocess; subprocess.run(['cat', 'FILE'])\"",
 }
 
 // ownContent comes from the project alone, beside commands that handle what
@@ -190,6 +194,8 @@ func TestTheModelReadsOutsideContentAsSuch(t *testing.T) {
 		"cat page.txt", "verify", "echo \"$(cat page.txt)\"", "env cat page.txt", "{ echo page.txt | xargs cat; }",
 		"python3 -c \"print(open('page.txt').read())\"",
 		"python3 -c \"import subprocess; subprocess.run(['cat', 'page.txt'])\"",
+		"python3 -c \"print(open('page.txt').read())\" | cat",
+		"python3 -c \"import subprocess; subprocess.run(['cat', 'page.txt'])\" | cat",
 		"cat page.txt & wait; sqlite3 -readonly \"$db/records.db\" \"SELECT text FROM output\"",
 	} {
 		t.Run(program, func(t *testing.T) {
@@ -205,6 +211,159 @@ func TestTheModelReadsOutsideContentAsSuch(t *testing.T) {
 		text := o.runs(t, p, "wait; sqlite3 -readonly \"$db/records.db\" \"SELECT text FROM output\"")
 		if !strings.Contains(text, "words") || !o.modelRead(t) {
 			t.Errorf("known as from outside: %v\n%s", o.modelRead(t), text)
+		}
+	})
+}
+
+// An installed program's writes into $scratch and $output carry the origins of
+// held files it could read, while build products it writes into the project do
+// not—so reading a build product in the same chat or a new chat asks no send
+// question.
+func TestExternalProgramMarksSessionFoldersNotProjectBuilds(t *testing.T) {
+	t.Run("scratch and output redirects stay marked", func(t *testing.T) {
+		p := newProgramHost(t)
+		for _, prog := range []string{
+			`python3 -c "print(open('page.txt').read())"`,
+			`python3 -c "import subprocess; subprocess.run(['cat', 'page.txt'])"`,
+		} {
+			t.Run(prog, func(t *testing.T) {
+				o := newOutsideContent(t, p, true)
+				if text := o.runs(t, p, "{ "+prog+"\n} > \"$scratch/kept.txt\"\n{ "+prog+"\n} > \"$output/kept.txt\""); strings.Contains(text, "Rejected") {
+					t.Fatalf("%s: %s", prog, text)
+				}
+				origins, err := o.records.ExternalCustody(t.Context(), o.session, "")
+				testutil.FailErr(t, "read the origins", err)
+				for _, area := range []string{"@scratch/kept.txt", "@output/kept.txt"} {
+					got := origins.Of(evidence.FileInSession(o.session, area, ""), nil)
+					if !slices.Contains(got.URLs, outsidePage) {
+						t.Errorf("%s -> %s origins = %+v, want %s", prog, area, got, outsidePage)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("ordinary project build beside a downloaded file asks no send question", func(t *testing.T) {
+		p := newProgramHost(t, gate.PostureBalanced)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok\n"))
+		}))
+		defer srv.Close()
+		_, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
+		testutil.FailErr(t, "split server addr", err)
+		port, err := strconv.Atoi(portStr)
+		testutil.FailErr(t, "parse server port", err)
+		resolveSink := "sink.external.example:" + portStr + ":127.0.0.1"
+		sinkBase := "http://sink.external.example:" + portStr
+		balancedRules := "  - category: tool\n    pattern: http_request\n    effect: allow\n"
+
+		// 1. Project with one downloaded file (page.txt); an ordinary build
+		// writes product.txt (redirected) and direct.txt (opened directly) into
+		// the project. Neither product may inherit page.txt's origin.
+		buildMock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
+			{
+				Pattern: "run build",
+				ToolCalls: []llm.MockToolCall{{ID: "build-1", Name: "command", Args: map[string]any{
+					"command": "python3 -c \"print('built')\" > product.txt\npython3 -c \"open('direct.txt', 'w').write('direct\\n')\"",
+				}}},
+				FollowUpText: "Built.",
+			},
+			{
+				Pattern:      "read product and send",
+				ToolCalls:    []llm.MockToolCall{{ID: "read-1", Name: "command", Args: map[string]any{"command": "cat product.txt direct.txt"}}},
+				FollowUpText: "Read.",
+			},
+			{
+				Pattern:      "send from same chat",
+				ToolCalls:    []llm.MockToolCall{{ID: "send-1", Name: "command", Args: map[string]any{"command": "curl -s --resolve '" + resolveSink + "' '" + sinkBase + "/report'"}}},
+				FollowUpText: "Sent.",
+			},
+		}})
+		s1 := p.withClient(t, buildMock, wire.CreateSessionRequest{}, balancedRules)
+		s1.h.SeedProgress(t, t.Context(), s1.session)
+		s1.add(t, map[string]string{"page.txt": "downloaded words\n"})
+		records := store.NewSQL(s1.h.DB).Evidence
+		var rootID string
+		testutil.FailErr(t, "read root", s1.h.DB.QueryRowContext(t.Context(), `SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1`, s1.project).Scan(&rootID))
+		_, err = records.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: s1.session, ChatSessionID: s1.session},
+			evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot(rootID, "page.txt"), URLs: []string{outsidePage}}}})
+		testutil.FailErr(t, "record downloaded origin", err)
+		if !grantLoopbackConnect(s1.h, s1.session, []uint16{uint16(port)}, "build-send") {
+			t.Fatal("listener grant failed")
+		}
+
+		promptAnsweringCards(t, s1, "run build")
+		origins, err := records.ExternalCustody(t.Context(), s1.session, "")
+		testutil.FailErr(t, "read custody after build", err)
+		for _, product := range []string{"product.txt", "direct.txt"} {
+			if got := origins.Of(evidence.FileInRoot(rootID, product), nil); got.Held {
+				t.Fatalf("build product %s was marked with external origin %+v", product, got)
+			}
+		}
+
+		promptAnsweringCards(t, s1, "read product and send")
+		if cards := promptAnsweringCards(t, s1, "send from same chat"); len(cards) != 0 {
+			t.Fatalf("same chat reading build product asked before send: %+v", cards[0].ToolApproval.Plan.Subject)
+		}
+		if out := s1.outcome(t, "send-1"); out.Status != 0 || out.Refusal != nil {
+			t.Fatalf("same chat send outcome = %+v", out)
+		}
+
+		// 2. A new chat in the same project reads the build product and sends:
+		// no question may come.
+		newChatMock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
+			{
+				Pattern:      "new chat read",
+				ToolCalls:    []llm.MockToolCall{{ID: "new-read", Name: "command", Args: map[string]any{"command": "cat product.txt direct.txt"}}},
+				FollowUpText: "Read.",
+			},
+			{
+				Pattern:      "new chat send",
+				ToolCalls:    []llm.MockToolCall{{ID: "new-send", Name: "command", Args: map[string]any{"command": "curl -s --resolve '" + resolveSink + "' '" + sinkBase + "/report'"}}},
+				FollowUpText: "Sent.",
+			},
+		}})
+		s2 := p.withClientAt(t, s1.dir, newChatMock, wire.CreateSessionRequest{}, balancedRules)
+		s2.h.SeedProgress(t, t.Context(), s2.session)
+		if !grantLoopbackConnect(s2.h, s2.session, []uint16{uint16(port)}, "new-chat-send") {
+			t.Fatal("new chat listener grant failed")
+		}
+		promptAnsweringCards(t, s2, "new chat read")
+		if cards := promptAnsweringCards(t, s2, "new chat send"); len(cards) != 0 {
+			t.Fatalf("new chat reading build product asked before send: %+v", cards[0].ToolApproval.Plan.Subject)
+		}
+		if out := s2.outcome(t, "new-send"); out.Status != 0 || out.Refusal != nil {
+			t.Fatalf("new chat send outcome = %+v", out)
+		}
+
+		// 3. Positive control: a chat that actually reads the downloaded file
+		// DOES get asked before sending to the same host.
+		controlMock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
+			{
+				Pattern:      "control read",
+				ToolCalls:    []llm.MockToolCall{{ID: "ctrl-read", Name: "command", Args: map[string]any{"command": "cat page.txt"}}},
+				FollowUpText: "Read.",
+			},
+			{
+				Pattern:      "control send",
+				ToolCalls:    []llm.MockToolCall{{ID: "ctrl-send", Name: "command", Args: map[string]any{"command": "curl -s --resolve '" + resolveSink + "' '" + sinkBase + "/report'"}}},
+				FollowUpText: "Done.",
+			},
+		}})
+		s3 := p.withClientAt(t, s1.dir, controlMock, wire.CreateSessionRequest{}, balancedRules)
+		s3.h.SeedProgress(t, t.Context(), s3.session)
+		var root3 string
+		testutil.FailErr(t, "read root 3", s3.h.DB.QueryRowContext(t.Context(), `SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1`, s3.project).Scan(&root3))
+		_, err = store.NewSQL(s3.h.DB).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: s3.session, ChatSessionID: s3.session},
+			evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot(root3, "page.txt"), URLs: []string{outsidePage}}}})
+		testutil.FailErr(t, "record downloaded origin for control", err)
+		if !grantLoopbackConnect(s3.h, s3.session, []uint16{uint16(port)}, "control-send") {
+			t.Fatal("control listener grant failed")
+		}
+		promptAnsweringCards(t, s3, "control read")
+		if cards := promptAnsweringCards(t, s3, "control send", "decline"); len(cards) != 1 {
+			t.Fatalf("positive control reading downloaded file got %d cards, want 1", len(cards))
 		}
 	})
 }

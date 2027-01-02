@@ -333,7 +333,7 @@ type countingStreamWriter struct {
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
 	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
-		if content := c.tracker.contentOrigins(); content.Held {
+		if content := c.tracker.streamOrigins(); content.Held {
 			c.pipe.AddOrigins(content.Held, content.URLs)
 		}
 	}

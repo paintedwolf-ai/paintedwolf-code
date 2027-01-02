@@ -50,6 +50,10 @@ type programProvenanceState struct {
 	stored               evidence.RecordedOrigins
 	storedVersions       map[string]evidence.CustodyVersion
 	storedSeqs           map[string]int
+	storedRev            uint64
+	readableCacheMu      sync.Mutex
+	readableCache        map[string]evidence.ExternalContent
+	readableCacheRev     [2]uint64
 	custodyErr           error
 	fallback             programFallbackRecorder
 	directWriteID        string
@@ -70,6 +74,11 @@ type opProvenanceTracker struct {
 	// origins is external content the op has read from files, pipes, records, or
 	// the network; what it received from them may be in anything it writes.
 	origins evidence.ExternalContent
+	// readable is external content held in folders an external program can read.
+	// The host cannot see which files the program opened, so readable travels
+	// with what the program prints, pipes on, or redirects into $scratch or
+	// $output, but does not mark files redirected into the project.
+	readable evidence.ExternalContent
 	// unchecked are files whose origin is known from the record already loaded.
 	// recheck looks them up in the current one before anybody uses origins.
 	unchecked map[evidence.OriginFile]struct{}
@@ -146,6 +155,33 @@ func (t *opProvenanceTracker) addOrigins(content evidence.ExternalContent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.origins.Add(content)
+}
+
+// addReadableOrigins records external content held in folders an external
+// process can read.
+func (t *opProvenanceTracker) addReadableOrigins(content evidence.ExternalContent) {
+	if t == nil || !content.Held {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.readable.Add(content)
+}
+
+func (t *opProvenanceTracker) readableOrigins() evidence.ExternalContent {
+	if t == nil {
+		return evidence.ExternalContent{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.readable.Clone()
+}
+
+// streamOrigins is the content that may appear in what the op prints or pipes on.
+func (t *opProvenanceTracker) streamOrigins() evidence.ExternalContent {
+	content := t.contentOrigins()
+	content.Add(t.readableOrigins())
+	return content
 }
 
 func (t *opProvenanceTracker) addUnchecked(file evidence.OriginFile, recheck func(files []evidence.OriginFile) evidence.ExternalContent) {
@@ -336,7 +372,7 @@ func (t *opProvenanceTracker) followRequest(request commandprogram.OperationRequ
 				t.setInputPipe(part.Substitution)
 			}
 			part.Substitution.WriteOrigins(func() commandprogram.ContentOrigins {
-				return commandprogram.ContentOrigins(t.contentOrigins())
+				return commandprogram.ContentOrigins(t.streamOrigins())
 			})
 		}
 	}
@@ -424,13 +460,14 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 
 	// What the op read or received itself reaches whichever streams it wrote.
 	streamContent := tracker.contentOrigins()
-	if streamContent.Held {
-		if outWrote {
-			r.routeExternalStream(outClass, streamContent)
-		}
-		if errWrote {
-			r.routeExternalStream(errClass, streamContent)
-		}
+	readableContent := tracker.readableOrigins()
+	if outWrote {
+		r.routeExternalStream(outClass, streamContent)
+		r.routeReadableStream(outClass, readableContent)
+	}
+	if errWrote {
+		r.routeExternalStream(errClass, streamContent)
+		r.routeReadableStream(errClass, readableContent)
 	}
 }
 
@@ -443,6 +480,22 @@ func (r *programRun) routeExternalStream(cls outputStreamClass, content evidence
 		r.markDirectExternalOutput(content.URLs)
 	case cls.redirect != nil:
 		cls.redirect.addOrigin(content)
+	case cls.pipe != nil:
+		cls.pipe.AddOrigins(content.Held, content.URLs)
+	}
+}
+
+func (r *programRun) routeReadableStream(cls outputStreamClass, content evidence.ExternalContent) {
+	if !content.Held {
+		return
+	}
+	switch {
+	case cls.topLevel:
+		r.markDirectExternalOutput(content.URLs)
+	case cls.redirect != nil:
+		if cls.redirect.file.InSessionArea() {
+			cls.redirect.addOrigin(content)
+		}
 	case cls.pipe != nil:
 		cls.pipe.AddOrigins(content.Held, content.URLs)
 	}
