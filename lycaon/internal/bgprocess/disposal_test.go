@@ -380,3 +380,34 @@ func TestWithDefaultCloseTimeoutBoundsOnlyUnboundedContexts(t *testing.T) {
 		}
 	})
 }
+
+// A stopped host cannot answer the watch query that a dropped job asks for.
+func TestDroppedJobsReachOutputWatchesOnlyWhileTheHostRuns(t *testing.T) {
+	for name, want := range map[string]int64{"running": 1, "stopped": 0} {
+		t.Run(name, func(t *testing.T) {
+			registry := NewRegistry(Config{}, Hooks{})
+			t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+			host, stop := context.WithCancel(t.Context())
+			defer stop()
+			var dropped atomic.Int64
+			registry.Output.SetWatchOutputHook(host, func(ctx context.Context, _, _ string) {
+				if ctx == host {
+					dropped.Add(1)
+				}
+			})
+			job := startControlledDrainJob(t, registry, "owned", "project")
+			proc, err := registry.jobs.lookup("owned", job.handle)
+			testutil.FailErr(t, "resolve job", err)
+			job.release()
+			registry.Lifecycle.killProcess(proc, TerminationStoppedByUser)
+			awaitDrainSignal(t, "job exit", proc.done)
+			if name == "stopped" {
+				stop()
+			}
+			testutil.FailErr(t, "close jobs", registry.Lifecycle.Close(t.Context()))
+			if got := dropped.Load(); got != want {
+				t.Fatalf("dropped jobs reported = %d, want %d", got, want)
+			}
+		})
+	}
+}
