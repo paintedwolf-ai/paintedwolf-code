@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
