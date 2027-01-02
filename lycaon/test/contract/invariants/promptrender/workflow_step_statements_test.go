@@ -36,6 +36,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 	pairs, err := cachedCoordinatorPairs()
 	testutil.FailErr(t, "coordinator pairs", err)
 	byBinding := boundRecipients(pairs)
+	cache := hoststate.NewRenderCache()
 
 	checkedSteps := 0
 	for _, key := range sortedKeys(wfReg.All()) {
@@ -89,7 +90,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 			// Assemble the turn's prompt blocks: standing prompt, standing tool
 			// procedures, active workflow block, and phase guidance injects.
 			var combined strings.Builder
-			standing, _, _, err := renderCoordinatorStanding(ctx, stock, stock.Engine(), unitCat, agentCR.state, agentCR.auth, nil, 0, nil)
+			standing, _, _, err := renderCoordinatorStanding(ctx, stock, stock.Engine(), unitCat, agentCR.state, agentCR.auth, nil, 0, cache)
 			testutil.FailErr(t, "standing "+m.ID+"/"+p.ID, err)
 			combined.WriteString(standing)
 			combined.WriteByte('\n')
