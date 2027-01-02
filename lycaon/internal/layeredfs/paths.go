@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SanitizeRelPath validates a view-relative path. The root has no components.
@@ -49,9 +50,15 @@ func (c *Core) waitForGit(preparing *GitPreparingError, writeIntent bool) error 
 	if bound := c.cfg.MaxGitWaiters; bound > 0 && (writeIntent || waiting > bound) {
 		return preparing
 	}
+	var askAgain <-chan time.Time
+	if c.cfg.GitWait > 0 {
+		askAgain = time.After(c.cfg.GitWait)
+	}
 	select {
 	case <-preparing.Done:
 		return nil
+	case <-askAgain:
+		return preparing
 	case <-c.barrier.ending:
 		return ErrViewReleased
 	}
