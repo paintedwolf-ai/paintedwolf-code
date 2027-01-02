@@ -40,12 +40,19 @@ func requireLoopbackAuthority(rawURL string, tctx tools.ToolContext) error {
 // loopbackTargetPort returns the local port a page target names. A target that is
 // not local is not this axis's business — the capture path refuses it on its own.
 func loopbackTargetPort(rawURL string) (uint16, bool) {
+	_, port, ok := loopbackTargetEndpoint(rawURL)
+	return port, ok
+}
+
+// loopbackTargetEndpoint returns the local hostname/IP and port a page target names.
+func loopbackTargetEndpoint(rawURL string) (string, uint16, bool) {
 	target, err := url.Parse(rawURL)
 	if err != nil || target.Host == "" {
-		return 0, false
+		return "", 0, false
 	}
-	if !egress.LocalTargetHost(target.Hostname()) {
-		return 0, false
+	host := target.Hostname()
+	if !egress.LocalTargetHost(host) {
+		return "", 0, false
 	}
 	port := uint16(80)
 	if strings.EqualFold(target.Scheme, "https") {
@@ -54,11 +61,11 @@ func loopbackTargetPort(rawURL string) (uint16, bool) {
 	if explicit := target.Port(); explicit != "" {
 		parsed, err := strconv.ParseUint(explicit, 10, 16)
 		if err != nil || parsed == 0 {
-			return 0, false
+			return "", 0, false
 		}
 		port = uint16(parsed)
 	}
-	return port, true
+	return host, port, true
 }
 
 // portGranted reports whether a held grant reaches port. An unnarrowed grant is

@@ -206,7 +206,13 @@ func (o observed) sorted() []CapturedProcess {
 func (o observed) holders(table lineage.ListenerTable) []PortHolder {
 	var out []PortHolder
 	for _, listener := range table.Listeners {
-		socket := ListeningSocket{Protocol: listener.Protocol, Address: listener.Addr.Addr().Unmap(), Port: int(listener.Addr.Port()), UID: listener.UID}
+		socket := ListeningSocket{
+			Protocol: listener.Protocol,
+			Address:  listener.Addr.Addr().Unmap(),
+			Port:     int(listener.Addr.Port()),
+			UID:      listener.UID,
+			IPv6Only: listener.IPv6Only,
+		}
 		known := false
 		for _, holder := range listener.Holders {
 			process := o.processes[holder.PID]

@@ -1,0 +1,35 @@
+id: CAPTURE_LISTENER_UNREADABLE
+emit: banner
+category: informational
+severity: info
+message: >-
+  Could not verify that process {% if paintedwolf.handle %}{{ paintedwolf.handle }}{% else %}handle{% endif %} is the only listener{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.
+what: >-
+  The host could not read all listening sockets{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %} to confirm that {% if paintedwolf.handle %}{{ paintedwolf.handle }}{% else %}the named process{% endif %} owns the listener that answered.
+cause: >-
+  {% if paintedwolf.reason == "table_incomplete" %}The host withheld some listening sockets from this view.{% elif paintedwolf.reason == "holder_unreadable" %}A listening socket on this port had an unreadable holder.{% else %}The host listener table could not be read.{% endif %}
+why: >-
+  The call proceeded without refusing because listener ownership could not be read on this host.
+fix: >-
+  Check the captured page content to confirm it came from {% if paintedwolf.handle %}{{ paintedwolf.handle }}{% else %}the named process{% endif %} rather than another local service{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.
+instead: >-
+  Verify the page content when listener ownership cannot be read
+scenarios:
+  - id: table_incomplete
+    vars:
+      tool: capture_page
+      handle: proc-1
+      port: "8090"
+      reason: table_incomplete
+  - id: holder_unreadable
+    vars:
+      tool: page_open
+      handle: proc-1
+      port: "8090"
+      reason: holder_unreadable
+  - id: observer_failed
+    vars:
+      tool: measure_page
+      handle: proc-1
+      port: "8090"
+      reason: observer_failed

@@ -2825,6 +2825,14 @@ host_facts:
  - name: paintedwolf.port
    type: string
    diagnostic: true
+ - name: paintedwolf.holder_kind
+   type: string
+   observation: Kind of process holding a listening port without identifying foreign processes.
+   diagnostic: true
+ - name: paintedwolf.owned_addresses
+   type: string
+   observation: Loopback addresses where the named process was observed listening on the target port.
+   diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
    diagnostic: true

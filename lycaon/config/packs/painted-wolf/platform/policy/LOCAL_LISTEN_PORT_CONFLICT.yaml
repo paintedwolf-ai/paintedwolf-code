@@ -1,0 +1,33 @@
+id: LOCAL_LISTEN_PORT_CONFLICT
+emit: banner
+category: informational
+severity: info
+message: >-
+  Port already held before launch{% if paintedwolf.conflicts %}: {% for c in paintedwolf.conflicts %}port {{ c.port }} ({% if c.holder_kind == "other_session_process" %}another process in this session{% elif c.holder_kind == "unreadable_process" %}another process whose holder could not be read{% else %}another program outside this session{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %}{% endif %}.
+what: >-
+  Before this command started, another listener already held {% if paintedwolf.conflicts %}{% for c in paintedwolf.conflicts %}port {{ c.port }} ({% if c.holder_kind == "other_session_process" %}another process in this session{% elif c.holder_kind == "unreadable_process" %}another process whose holder could not be read{% else %}another program outside this session{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %}{% else %}a requested local_listen port{% endif %}.
+cause: >-
+  A process is already listening on one or more ports requested in capability_request.local_listen.
+why: >-
+  Starting a server on a port held by another program can fail to bind or bind only the other address family, causing clients to reach the other program instead.
+fix: >-
+  If this server fails to bind or shares the port across address families, start it on a different free port instead.
+instead: >-
+  Choose a free port rather than competing with an existing listener
+scenarios:
+  - id: single_foreign
+    vars:
+      tool: command
+      conflicts:
+        - port: "8090"
+          holder_kind: foreign_process
+  - id: multiple_conflicts
+    vars:
+      tool: terminal_open
+      conflicts:
+        - port: "8090"
+          holder_kind: foreign_process
+        - port: "8091"
+          holder_kind: other_session_process
+        - port: "8092"
+          holder_kind: unreadable_process

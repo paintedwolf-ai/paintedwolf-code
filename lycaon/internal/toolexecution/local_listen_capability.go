@@ -2,8 +2,10 @@ package toolexecution
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -18,6 +20,56 @@ func (e *Capabilities) SetLocalListenGate(gate tools.LocalListenGate) {
 	if e != nil {
 		e.localListenGate = gate
 	}
+}
+
+// SetPortInventory wires the host listener reader used to check local_listen
+// ports for pre-existing listeners. Nil uses hostprocess.New().
+func (e *Capabilities) SetPortInventory(inv hostprocess.PortInventory) {
+	if e != nil {
+		e.portInventory = inv
+	}
+}
+
+// noteLocalListenConflicts records a non-blocking notice on tc.Effects.Out when
+// a call requesting local_listen names a port already held by another listener.
+func (e *Capabilities) noteLocalListenConflicts(
+	ctx context.Context,
+	tc *tools.ToolContext,
+	listen *tools.LocalListenResult,
+	args map[string]any,
+) {
+	if tc == nil || tc.Effects.Out == nil || listen == nil || !listen.Authorized {
+		return
+	}
+	ports := listen.Ports
+	if len(ports) == 0 {
+		if capReq, reject := capabilityrequest.ParseCapabilityRequest(args); reject == nil && capReq != nil && capReq.LocalListen != nil {
+			ports = capReq.LocalListen.Ports
+		}
+	}
+	if len(ports) == 0 {
+		return
+	}
+	var inv hostprocess.PortInventory
+	if e != nil {
+		inv = e.portInventory
+	}
+	conflicts := hostprocess.CheckLocalListenPorts(ctx, inv, tc.Identity.SessionID, ports)
+	if len(conflicts) == 0 {
+		return
+	}
+	items := make([]map[string]any, 0, len(conflicts))
+	for _, c := range conflicts {
+		items = append(items, map[string]any{
+			"port":        strconv.Itoa(int(c.Port)),
+			"holder_kind": string(c.HolderKind),
+		})
+	}
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.LocalListenPortConflict, map[string]any{
+			"conflicts": items,
+		}, nil)
+	})
 }
 
 // preflightLocalListenCapability resolves a listener field before spawn.

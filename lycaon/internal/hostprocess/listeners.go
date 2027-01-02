@@ -15,6 +15,7 @@ type ListeningSocket struct {
 	Address  netip.Addr       `json:"address"`
 	Port     int              `json:"port"`
 	UID      uint32           `json:"uid"`
+	IPv6Only bool             `json:"ipv6_only,omitempty"`
 }
 
 // PortHolder pairs a listening socket with one process holding it. Process is
