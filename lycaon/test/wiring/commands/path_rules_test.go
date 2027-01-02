@@ -369,6 +369,8 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		{"move", "mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
 		{"move files", "mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
 		{"move to a closed place", "mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"move a link", "mv alias.txt moved.txt", "alias.txt", []string{"alias.txt"}, "moved.txt", plainText},
+		{"remove a link", "rm alias.txt", "alias.txt", []string{"alias.txt"}, "", ""},
 		{"copy", "cp -r one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
 		{"copy to a closed place", "cp first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
 		{"copy two closed files", "cp one/open.txt two/key.txt into", "[ot][nw][eo]/*", []string{"one/open.txt", "two/key.txt"}, "into/key.txt", closedText},

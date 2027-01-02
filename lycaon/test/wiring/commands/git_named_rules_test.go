@@ -73,7 +73,7 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 	}
 	s.add(t, map[string]string{"beside.txt": "first\n"})
 	if link {
-		for _, version := range []string{"first", "second", "theirs", "edited"} {
+		for _, version := range []string{"first", "second", "theirs", "edited here"} {
 			s.add(t, map[string]string{version + ".txt": version + "\n"})
 		}
 	}
@@ -94,7 +94,9 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 		git("checkout", "-q", change.from)
 	}
 	if change.edited {
-		put("edited")
+		// Its length tells it from the committed text. Git compares no more when
+		// both were written in one second and the index is newer.
+		put("edited here")
 	}
 	if change.before != nil {
 		git(change.before...)
