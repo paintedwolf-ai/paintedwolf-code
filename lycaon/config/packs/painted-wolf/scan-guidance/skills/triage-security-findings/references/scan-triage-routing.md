@@ -4,7 +4,7 @@ Scanner results are bounded evidence from configured engines, not proof that unr
 
 ## Find and read
 
-Run these with `sqlite3 -readonly` on the folder's database under Workspace folders. Each folder has its own.
+Run these with `sqlite3 -readonly` on {% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %}. Each folder has its own.
 
 - Which scans there are, and whether they ended: {% include "partials/read-scan-state.md" %}
 - How many findings, by severity: `SELECT severity, finding_count, scope_complete, withheld FROM scan_totals('<scan_id>') WHERE finding_count > 0`

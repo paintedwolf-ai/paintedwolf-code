@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -304,6 +305,16 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
 	}
+	if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && spec.Name != "sqlite3" {
+		rootAbs := d.run.tc.ActiveRootPath()
+		if rootAbs == "" && len(d.run.tc.Source.Roots) > 0 {
+			rootAbs = d.run.tc.Source.Roots[0].Path
+		}
+		if rootAbs == "" {
+			rootAbs = d.paths.Cwd().Abs
+		}
+		recordPendingLandingReads(d.run.programOut, rootAbs, d.paths.Cwd().Abs, nil, request.Argv.Values()[1:])
+	}
 	switch {
 	case launches:
 		result, err = d.invokeExternal(ctx, request, streams)
@@ -493,6 +504,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
+					opTrackerFromContext(ctx).addReadableOrigins(d.run.externalReadableOrigins(ctx, cwd.Abs))
 					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, NotStarted: func() { d.noteNotStarted(request) }, window: d.run.window})
 				})
 			}}, nil
@@ -972,4 +984,55 @@ func externalDatabaseWord(paths *projectpaths.ProgramPaths, fields commandprogra
 		}
 	}
 	return projectpaths.DatabaseMentioned(paths, argv)
+}
+
+func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs, cwdAbs string, targets []commandprogram.PathTarget, args []string) {
+	if out == nil {
+		return
+	}
+	cleanRoot := ""
+	if rootAbs != "" {
+		cleanRoot = filepath.Clean(rootAbs)
+	}
+	addPath := func(raw string, rels *[]string) {
+		p := strings.TrimSpace(raw)
+		if p == "" || strings.HasPrefix(p, "-") {
+			return
+		}
+		if !filepath.IsAbs(p) && cwdAbs != "" {
+			p = filepath.Join(cwdAbs, p)
+		}
+		p = filepath.Clean(p)
+		if !filepath.IsAbs(p) {
+			if p == "." || filepath.IsLocal(p) {
+				*rels = append(*rels, filepath.ToSlash(p))
+			}
+			return
+		}
+		if cleanRoot == "" {
+			return
+		}
+		rel, err := filepath.Rel(cleanRoot, p)
+		if err != nil {
+			if evalRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+				if evalTarget, err2 := filepath.EvalSymlinks(filepath.Dir(p)); err2 == nil {
+					rel, err = filepath.Rel(evalRoot, filepath.Join(evalTarget, filepath.Base(p)))
+				}
+			}
+		}
+		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			*rels = append(*rels, filepath.ToSlash(rel))
+		}
+	}
+	var rels []string
+	for _, target := range targets {
+		if target.Write {
+			continue
+		}
+		addPath(target.Path, &rels)
+	}
+	for _, arg := range args {
+		addPath(arg, &rels)
+	}
+	out.RecordReadAfterPendingLanding(rels...)
 }

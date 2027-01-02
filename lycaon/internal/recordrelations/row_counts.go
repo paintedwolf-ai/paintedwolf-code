@@ -21,3 +21,13 @@ type UnmatchedText struct {
 	// Rows follows Change where the rows there are can be named.
 	Rows string `yaml:"rows"`
 }
+
+// AfterCommandText is what a result says of an act that runs after the command
+// has ended, and of files read in the same command before a landing ran.
+type AfterCommandText struct {
+	Outcome           string `yaml:"outcome"`
+	ReadBeforeLanding string `yaml:"read_before_landing"`
+}
+
+// AfterCommand is populated by relations.generated.go from record-relations.yaml.
+var AfterCommand AfterCommandText

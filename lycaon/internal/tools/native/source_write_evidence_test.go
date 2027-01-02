@@ -76,7 +76,7 @@ func TestStreamOverwriteRecordsAddressableEvidence(t *testing.T) {
 	path := filepath.Join(dir, "copy.txt")
 	testutil.FailErr(t, "seed destination", os.WriteFile(path, []byte("before\n"), 0o644))
 
-	_, err := applyAgentStream(t.Context(), tctx, agentStreamRequest{
+	_, err := applyAgentStream(t.Context(), tctx, nothingUnread(path), agentStreamRequest{
 		Target: testMutationTarget(path), Source: bytes.NewReader([]byte("after\n")),
 		BeforeCommit: func(fseffect.Target, fseffect.Result) error { return nil },
 	})
@@ -111,7 +111,7 @@ func TestLargeStreamRecordsDigestAndSizeWithoutRetainingBody(t *testing.T) {
 
 	body := bytes.Repeat([]byte("x"), sourceblob.MaxRevisionContentBytes+1)
 	path := filepath.Join(dir, "large.txt")
-	_, err := applyAgentStream(t.Context(), tctx, agentStreamRequest{
+	_, err := applyAgentStream(t.Context(), tctx, nothingUnread(path), agentStreamRequest{
 		Target: testMutationTarget(path), Source: bytes.NewReader(body),
 	})
 	testutil.FailErr(t, "stream large source", err)
@@ -155,7 +155,7 @@ func TestDirectoryRemovalRefusesAFileAtRecapture(t *testing.T) {
 	target := testMutationTarget(path)
 	testutil.FailErr(t, "move directory", os.Rename(path, filepath.Join(dir, "moved")))
 	testutil.FailErr(t, "write replacement", os.WriteFile(path, []byte("keep"), 0o600))
-	err := removeAgentPath(t.Context(), nativefixture.Context(dir), target, fseffect.RemoveFolder, "", programDoorMemory(t), nil)
+	err := removeAgentPath(t.Context(), nativefixture.Context(dir), nothingUnread(target.Abs), target, fseffect.RemoveFolder, "", programDoorMemory(t), nil)
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("removal error = %v", err)
 	}
@@ -180,7 +180,7 @@ func TestDeleteRecordsPreImageAndRenameRecordsTip(t *testing.T) {
 
 	deleted := filepath.Join(dir, "deleted.txt")
 	testutil.FailErr(t, "seed deletion", os.WriteFile(deleted, []byte("gone\n"), 0o644))
-	testutil.FailErr(t, "delete", removeAgentPath(t.Context(), tctx, testMutationTarget(deleted), fseffect.RemoveFile, "", programDoorMemory(t), nil))
+	testutil.FailErr(t, "delete", removeAgentPath(t.Context(), tctx, nothingUnread(deleted), testMutationTarget(deleted), fseffect.RemoveFile, "", programDoorMemory(t), nil))
 	deletedChanges, err := st.Walk.QueryWalk(t.Context(), "p1",
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})
@@ -228,7 +228,7 @@ func TestExternalMutationDoorDoesNotCreateProjectSource(t *testing.T) {
 	external := filepath.Join(t.TempDir(), "host-data.txt")
 
 	testutil.FailErr(t, "external write", applyAgentFile(
-		t.Context(), tctx, testMutationTarget(external), []byte("host data\n"), nil, "",
+		t.Context(), tctx, nothingUnread(external), testMutationTarget(external), []byte("host data\n"), nil, "",
 	))
 	gotExternal, err := os.ReadFile(external)
 	testutil.FailErr(t, "read external write", err)
@@ -251,7 +251,7 @@ func TestAgentMutationReturnsLedgerFailureAfterLandedWrite(t *testing.T) {
 	tctx.Source.SourceLedger = failingSourceRecorder{}
 	path := filepath.Join(dir, "landed.txt")
 
-	err := applyAgentFile(t.Context(), tctx, testMutationTarget(path), []byte("landed\n"), nil, "")
+	err := applyAgentFile(t.Context(), tctx, nothingUnread(path), testMutationTarget(path), []byte("landed\n"), nil, "")
 	if !errors.Is(err, errSourceLedgerFixture) {
 		t.Fatalf("error = %v, want ledger failure", err)
 	}
@@ -305,7 +305,7 @@ func TestEmptyFolderRemovalRemovesReviewedFolderAndRefusesLateChild(t *testing.T
 		path := filepath.Join(f.dir, "empty")
 		testutil.FailErr(t, "create empty folder", os.Mkdir(path, 0o700))
 		testutil.FailErr(t, "remove reviewed empty folder", removeAgentPath(
-			t.Context(), f.workerContext(), testMutationTarget(path), fseffect.RemoveFolder, "", programDoorMemory(t), nil,
+			t.Context(), f.workerContext(), nothingUnread(path), testMutationTarget(path), fseffect.RemoveFolder, "", programDoorMemory(t), nil,
 		))
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatalf("removed folder stat = %v, want not exist", err)
@@ -328,7 +328,7 @@ func TestEmptyFolderRemovalRemovesReviewedFolderAndRefusesLateChild(t *testing.T
 		testutil.FailErr(t, "review removal", reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, false))
 		child := filepath.Join(path, "keep.txt")
 		testutil.FailErr(t, "add child after review", os.WriteFile(child, []byte("keep"), 0o600))
-		if err := discardAgentEntry(ctx, tc, target, mutation); err == nil {
+		if err := discardAgentEntry(ctx, tc, nothingUnread(target.Abs), target, mutation); err == nil {
 			t.Fatal("removed non-empty folder")
 		}
 		got, err := os.ReadFile(child)
@@ -389,7 +389,7 @@ func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string, rec
 	create(arrived)
 	replacement, err := os.Lstat(path)
 	testutil.FailErr(t, "capture replacement", err)
-	err = discardAgentEntry(ctx, tc, target, mutation)
+	err = discardAgentEntry(ctx, tc, nothingUnread(target.Abs), target, mutation)
 	got, statErr := os.Lstat(path)
 	var recorded int
 	testutil.FailErr(t, "count operations", db.QueryRowContext(ctx, "SELECT count(*) FROM source_operations").Scan(&recorded))
@@ -421,7 +421,7 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 			if operation == "move" {
 				_, err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
 			} else {
-				err = removeAgentTreeWithDrafts(ctx, tc, testMutationTarget(dst), "selected", summary, memory, nil)
+				err = removeAgentTreeWithDrafts(ctx, tc, nothingUnread(dst), testMutationTarget(dst), "selected", summary, memory, nil)
 			}
 			if err == nil {
 				t.Error("accepted replacement tree")
@@ -439,7 +439,7 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 }
 
 func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) (entryRename, error) {
-	return renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
+	return renameAgentEntryWithDrafts(ctx, tctx, nothingUnread(to.Abs), from, to, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
 }
 
 func inspectedTree(t *testing.T, path string) deleteTreeSummary {
@@ -455,7 +455,7 @@ func TestRecaptureKeepsDirectoryInPlaceOfSelectedFile(t *testing.T) {
 	testutil.FailErr(t, "seed selected file", os.WriteFile(target.Abs, []byte("a"), 0600))
 	testutil.FailErr(t, "set selected file aside", os.Rename(target.Abs, target.Abs+".saved"))
 	testutil.FailErr(t, "replace file with folder", os.Mkdir(target.Abs, 0700))
-	if err := removeAgentPath(t.Context(), f.workerContext(), target, fseffect.RemoveFile, "", programDoorMemory(t), nil); err == nil {
+	if err := removeAgentPath(t.Context(), f.workerContext(), nothingUnread(target.Abs), target, fseffect.RemoveFile, "", programDoorMemory(t), nil); err == nil {
 		t.Fatal("removed replacement")
 	}
 	if info, err := os.Lstat(target.Abs); err != nil || !info.IsDir() {

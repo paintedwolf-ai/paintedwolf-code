@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -174,7 +175,7 @@ func (r treeRemoval) review(ctx context.Context, tc tools.ToolContext, folder fs
 	return nil
 }
 
-func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
+func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, checked sourceview.Checked, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
 	removal, err := prepareTreeRemoval(ctx, tc, target, display, summary, memory)
 	defer func() { removal.release() }()
 	if err != nil {
@@ -190,7 +191,7 @@ func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target
 			return err
 		}
 	}
-	if err := discardAgentEntry(ctx, tc, target, mutation); err != nil {
+	if err := discardAgentEntry(ctx, tc, checked, target, mutation); err != nil {
 		return err
 	}
 	tc.RemovedPath(target.Abs)

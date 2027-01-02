@@ -69,8 +69,9 @@ func (c *programChecks) runs() bool {
 	return false
 }
 
+// verdict is what the checks found, or nil when the program checked nothing.
 func (c *programChecks) verdict() *commandprogram.CheckVerdict {
-	if !c.runs() {
+	if !c.runs() || c.stated.OnlyBookkeeping() {
 		return nil
 	}
 	verdict := c.stated.Verdict()

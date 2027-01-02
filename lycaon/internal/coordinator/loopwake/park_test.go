@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -646,7 +647,7 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 		t.Fatal("outdated PhaseAdvanced unexpectedly interrupted parked program")
 	}
 
-	// 3. Current PhaseAdvanced: interrupts parked program and allows wake to proceed.
+	// 3. Current PhaseAdvanced: ends parked program as satisfied (not TOOL_OWNER_INTERRUPTED) and allows wake to proceed.
 	outdated = false
 	handled, preserve = f.loop.Subscriptions.settleDurableWaitWake(t.Context(), parkSession, pendingLoopWake{
 		wake:   anchor.PhaseAdvanced,
@@ -656,7 +657,15 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 		t.Fatalf("current PhaseAdvanced settleDurableWaitWake = (%v, %v), want (false, false)", handled, preserve)
 	}
 	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
-		t.Fatal("current PhaseAdvanced did not interrupt parked program")
+		t.Fatal("current PhaseAdvanced did not end parked program")
+	}
+	ended := takeEndedWaits(t, f.loop, parkSession)
+	if len(ended) != 1 || ended[0].Outcome != awaitstore.OutcomeSatisfied || ended[0].Code != "" {
+		t.Fatalf("PhaseAdvanced ended waits = %+v, want single satisfied wait with empty code", ended)
+	}
+	header, _, _ := strings.Cut(WaitEndedText(ended[0]), "\n")
+	if header != "Wait ended: program_done (satisfied)" {
+		t.Fatalf("PhaseAdvanced WaitEndedText header = %q, want %q", header, "Wait ended: program_done (satisfied)")
 	}
 }
 

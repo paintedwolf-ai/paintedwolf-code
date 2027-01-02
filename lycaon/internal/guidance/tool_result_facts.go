@@ -80,6 +80,9 @@ type ToolResultFacts struct {
 	// ScratchWorkers are workers that this call started to write only in their
 	// own scratch, which their coordinator cannot open.
 	ScratchWorkers []string
+	// ReadBeforeLanding names project paths that a later part of this command
+	// read before a landing queued in the same command ran at command end.
+	ReadBeforeLanding []string
 }
 
 // WithRowSecrets adds the columns in which the host replaced a secret value.
@@ -416,6 +419,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithRowWrites(other.RowWrites...)
 	next = next.WithResultWorkers(other.ResultWorkers...)
 	next = next.WithScratchWorkers(other.ScratchWorkers...)
+	next = next.WithReadBeforeLanding(other.ReadBeforeLanding...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

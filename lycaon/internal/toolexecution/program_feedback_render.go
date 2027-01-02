@@ -310,12 +310,19 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	delete(clone.Data, "native_command")
 	var rendered error
 	ctx = invocationContext(ctx, tc)
-	renderClone := rejectWithReach(ctx, &clone)
-	if r.blockPlane != nil {
-		rendered = r.blockPlane.RejectObservation(ctx, frame.lifetime.model.ToolName, tc.Identity.Agent, submitted, renderClone)
+	if prior, ok := guidance.RefusalFromError(cause); ok && prior.Copy != nil && prior.Code() == clone.Code {
+		if body, copyErr := guidance.RenderPolicyCopy(ctx, clone.Code.String(), "block", prior.Copy, clone.Data); copyErr == nil {
+			rendered = guidance.NewRefusal(clone.Code, body).WithPolicyCopy(prior.Copy).WithDetails(clone.Data, nil)
+		}
 	}
 	if rendered == nil {
-		rendered = r.renderRejectWithCause(ctx, renderClone, &clone)
+		renderClone := rejectWithReach(ctx, &clone)
+		if r.blockPlane != nil {
+			rendered = r.blockPlane.RejectObservation(ctx, frame.lifetime.model.ToolName, tc.Identity.Agent, submitted, renderClone)
+		}
+		if rendered == nil {
+			rendered = r.renderRejectWithCause(ctx, renderClone, &clone)
+		}
 	}
 	refusal, ok := guidance.RefusalFromError(rendered)
 	if !ok {

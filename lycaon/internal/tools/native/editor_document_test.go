@@ -458,7 +458,7 @@ func TestADocumentEditKeepsItsReservationOnlyWhenItLanded(t *testing.T) {
 			tc.Identity.WorkerJobID, tc.Source.WorkerCoord = "worker", spy
 			target := DocumentEditTarget{RootID: tc.Source.Roots[0].ID, Path: "a.txt", Abs: filepath.Join(tc.Source.Roots[0].Path, "a.txt")}
 			edit := tools.EditorDocumentEdit{DocumentID: "doc-a", ExpectedRevision: 4, Content: "new\n"}
-			_, _, err := ApplyReviewedDocumentEdit(t.Context(), tc, docs, target, edit, func() error { return nil })
+			_, _, err := ApplyReviewedDocumentEdit(t.Context(), tc, nothingUnread(target.Abs), docs, target, edit, func() error { return nil })
 			if (err != nil) != moved || len(spy.targets) != 1 || (len(spy.kept) == 1) == moved {
 				t.Fatalf("reserved %+v, kept %q, error %v", spy.targets, spy.kept, err)
 			}

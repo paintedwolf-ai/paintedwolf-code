@@ -12,7 +12,7 @@ function workerDisclosureStorageKey(workspace: string, chatId: string): string {
   return `${WORKER_DISCLOSURE_STORAGE_PREFIX}${workspace}:${chatId}`;
 }
 
-/** Restores per-chat worker workspace disclosures persisted across refreshes and engine restarts. */
+/** Restores per-chat worker and outside-location disclosures persisted across refreshes and engine restarts. */
 export function restoredWorkerTreeDisclosures(workspace: string, chatId: string | undefined): SourceTreeDisclosure[] {
   if (!workspace || !chatId || typeof localStorage === "undefined") return [];
   try {
@@ -27,8 +27,8 @@ export function restoredWorkerTreeDisclosures(workspace: string, chatId: string 
         typeof item.open === "boolean" &&
         typeof item.recursive === "boolean" &&
         item.address &&
-        typeof item.address.workspace_key === "string" &&
-        item.address.workspace_key &&
+        (item.address.workspace_key === undefined ||
+          (typeof item.address.workspace_key === "string" && item.address.workspace_key)) &&
         typeof item.address.root_id === "string" &&
         item.address.root_id &&
         typeof item.address.path === "string" &&
