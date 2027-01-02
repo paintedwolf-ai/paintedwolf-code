@@ -3,7 +3,7 @@ id: COORDINATOR_READ_OUTSIDE_SCOPE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.path, paintedwolf.patterns_list, paintedwolf.reason, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.next_steps, paintedwolf.path, paintedwolf.patterns_list, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "COORDINATOR_READ_OUTSIDE_SCOPE"
 effect: block
 x-paintedwolf-audience:
@@ -13,14 +13,21 @@ x-paintedwolf-emit: guard:coordinator
 x-paintedwolf-families: [host_block]
 message: Coordinator read outside allowed read scope
 what: Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope
-cause: '{% if paintedwolf.reason == "recovery_data" %}The path belongs to the private recovery data of the host, which no step reads.{% else %}{% if paintedwolf.patterns_list %}This step reads only paths that match one of its patterns.{% else %}This step has no readable path patterns in this context.{% endif %}{% endif %}'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.patterns_list %}This step reads only paths that match one of its patterns.{% else %}This step has no readable path patterns in this context.{% endif %}{% endif %}'
 why: The paths of a step are fixed; another tool or spelling does not widen them.
-fix: '{% if paintedwolf.reason == "recovery_data" %}Go on without this path.{% else %}{% if paintedwolf.patterns_list %}You can read:
+fix: '{% if paintedwolf.reason_fix %}{{ paintedwolf.reason_fix }}{% else %}{% if paintedwolf.patterns_list %}You can read:
 
   {{ paintedwolf.patterns_list }}
 
   {{ paintedwolf.next_steps }} Do not tell the user that the source is unreadable.{% else %}{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }} Do not tell the user that the source is unreadable.{% else %}Go on without this path.{% endif %}{% endif %}{% endif %}'
 instead: 'Stay with the paths of this step'
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [recovery_data]
+  words:
+    recovery_data:
+      cause: 'The path belongs to the private recovery data of the host, which no step reads.'
+      fix: 'Go on without this path.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
