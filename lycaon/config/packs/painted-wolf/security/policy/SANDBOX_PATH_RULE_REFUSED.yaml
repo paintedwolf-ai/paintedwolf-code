@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: a rule kept a file closed
 what: The sandbox kept {{ paintedwolf.refused_rule_paths }} closed.

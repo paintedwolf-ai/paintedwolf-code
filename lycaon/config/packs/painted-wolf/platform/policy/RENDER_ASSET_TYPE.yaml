@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_ASSET_TYPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Project asset is not an allowed image or css type
 what: render_view markup referenced a project file that is not an allowed asset type.
 cause: Raster images are checked by content type; SVG and CSS use their file type plus sanitization. The supplied asset did not satisfy an allowed branch.

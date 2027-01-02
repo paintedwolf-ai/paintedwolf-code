@@ -3,10 +3,12 @@ package native
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -44,6 +46,37 @@ func (m GitMutations) CheckUnstaging(ctx context.Context, tc tools.ToolContext, 
 	return func() { review.settle(ctx, git.OperationResult{}) }, err
 }
 
+// WorktreeRemover removes the linked worktree at path.
+type WorktreeRemover interface {
+	RemoveWorktree(ctx context.Context, toplevel, path string) error
+}
+
+// RemoveWorktree removes a linked worktree of the repository at root. Git refuses
+// one with work that is not committed, but not one with files that it ignores.
+func (m GitMutations) RemoveWorktree(ctx context.Context, tc tools.ToolContext, worktrees WorktreeRemover, root string, place projectpaths.Resolved) error {
+	folder := resolvedMutationTarget(place)
+	var ignored []mutationTarget
+	if _, err := os.Lstat(filepath.Join(place.Abs, ".git")); err == nil {
+		entries, err := git.UntrackedEntries(ctx, place.Abs, true)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			rel := filepath.FromSlash(entry)
+			ignored = append(ignored, mutationTarget{Abs: filepath.Join(folder.Abs, rel), Location: fseffect.Location{Root: folder.Location.Root, Rel: filepath.Join(folder.Location.Rel, rel)}})
+		}
+	}
+	checked, err := checkTakenFrom(ctx, tc, nil, taking{removes: true, savesDrafts: true}, folder.Abs, ignored...)
+	if err != nil {
+		return err
+	}
+	err = worktrees.RemoveWorktree(ctx, root, place.Abs)
+	if err == nil {
+		checked.Report(ctx, tc)
+	}
+	return err
+}
+
 // Operate runs one reviewed repository operation in the active root. A
 // precondition refusal returns before any effect; an attempted operation
 // returns its observed result, with an error only when Git could not finish.
@@ -73,7 +106,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		target = cwd
 	}
 	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool, root: target, keeps: req.Kind == "stash",
-		stages: req.Kind == "add" || req.Kind == "stage", stagedHere: m.stagedHere(tc, target)}
+		restages: req.Kind == "add", stageChecked: req.Kind == "stage", stagedHere: m.stagedHere(tc, target)}
 	req.Review, req.Approved, req.ReviewSaved = review.review, review.approved, review.checkDiscarded
 	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {

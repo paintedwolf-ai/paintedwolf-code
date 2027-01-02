@@ -215,13 +215,13 @@ func (c *Checks) begin(run CheckRun) *CheckRun {
 	return &run
 }
 
-// settle ends a run. One whose commands all finished and only changed the
-// session's own records checked nothing, so it does not count.
+// settle ends a run. One whose commands only changed the session's own records
+// checked nothing, whether it succeeded or failed, so it does not count.
 func (c *Checks) settle(run *CheckRun, status int, stopped, bookkeeping bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	run.Status, run.stopped, run.settled = status, stopped, true
-	if bookkeeping && !stopped {
+	if bookkeeping {
 		c.runs = slices.DeleteFunc(c.runs, func(counted *CheckRun) bool { return counted == run })
 		c.bookkept = append(c.bookkept, run.Check)
 	}

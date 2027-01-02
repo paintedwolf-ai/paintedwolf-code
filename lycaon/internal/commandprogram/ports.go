@@ -27,6 +27,7 @@ type ProcessSubstitution struct {
 	reader func() (io.ReadCloser, bool)
 	writer func() (ProcessSubstitutionWriter, bool)
 	guard  *markGuard
+	pipe   *BytePipe
 }
 
 // NewProcessSubstitution constructs a typed process-substitution handle.
@@ -75,6 +76,22 @@ func (p *ProcessSubstitution) OpenReader() (io.ReadCloser, bool) {
 		return newGuardedFile(input, p.guard), true
 	}
 	return input, ok
+}
+
+// Origins is where the content came from that an active <(list) has delivered.
+func (p *ProcessSubstitution) Origins() (bool, []string) {
+	if !p.IsInput() || p.pipe == nil {
+		return false, nil
+	}
+	return p.pipe.Origins()
+}
+
+// WriteOrigins makes an active >(list) learn where the content comes from that
+// the command given it writes, before each part of it arrives.
+func (p *ProcessSubstitution) WriteOrigins(read func() ContentOrigins) {
+	if p.IsOutput() && p.pipe != nil {
+		p.pipe.setOriginSource(read)
+	}
 }
 
 // OpenWriter returns the producer end of an active >(list) stream.
@@ -251,6 +268,9 @@ type OperationRequest struct {
 	StatedSecrets []string
 	// Marked are the words with marks, once Argv and Environment are public.
 	Marked *MarkedWords
+	// Origins is where the content came from that the shell expanded into the
+	// command.
+	Origins ContentOrigins
 }
 
 // CheckOutputAdmission checks inherited output prerequisites without opening streams.
@@ -416,6 +436,8 @@ type OutputPublished struct {
 type CapturedSource struct {
 	Pin   toolcontract.SourcePin
 	Bytes []byte
+	// Origins is where the text came from.
+	Origins ContentOrigins
 }
 
 // SourceCaptureRequest binds source representation and a pre-materialization ceiling.

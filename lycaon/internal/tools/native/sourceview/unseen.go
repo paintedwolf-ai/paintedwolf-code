@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -48,6 +47,8 @@ type Replaced struct {
 	StagedObject string
 	// StagedHere is set when the session itself staged the file.
 	StagedHere bool
+	// Restaged is set when the command stages the text of the saved file instead.
+	Restaged bool
 }
 
 // UnseenChange is a change that a command takes away although the session has
@@ -64,15 +65,18 @@ type UnseenChange struct {
 	unrecorded bool
 	// duringRun is set when the change was saved while a program of the command ran.
 	duringRun bool
-	agents    []string
+	// notLookedFor is set when the index could not be read after the command.
+	notLookedFor bool
+	agents       []string
 	// known is the newest content that the session read or wrote itself.
 	known sourceledger.Version
 }
 
 // CheckReplaced stops a command that would take away a change that the session
-// has not read and that somebody else certainly made. A change that the command
-// may still take away is returned, to be reported once it is gone.
-func CheckReplaced(ctx context.Context, tc tools.ToolContext, files ...Replaced) ([]UnseenChange, error) {
+// has not read and that somebody else certainly made. files are what the command
+// takes away at path, which is a file or the folder that holds them. A change
+// that may still go is in the returned check, to be reported once it is gone.
+func CheckReplaced(ctx context.Context, tc tools.ToolContext, path string, files ...Replaced) (Checked, error) {
 	var allowed, stopped []UnseenChange
 	var shown *toolrejection.ShownSource
 	for _, file := range files {
@@ -80,7 +84,7 @@ func CheckReplaced(ctx context.Context, tc tools.ToolContext, files ...Replaced)
 		if !ok {
 			continue
 		}
-		if !change.certain() || change.readByProgram(ctx) {
+		if file.Restaged || !change.certain() || change.readByProgram(ctx) {
 			allowed = append(allowed, change)
 			continue
 		}
@@ -95,7 +99,7 @@ func CheckReplaced(ctx context.Context, tc tools.ToolContext, files ...Replaced)
 		stopped = append(stopped, change)
 	}
 	if len(stopped) == 0 {
-		return allowed, nil
+		return Checked{path: path, reason: compared, changes: allowed}, nil
 	}
 	first := stopped[0]
 	data := map[string]any{
@@ -121,7 +125,7 @@ func CheckReplaced(ctx context.Context, tc tools.ToolContext, files ...Replaced)
 	for name, files := range others {
 		data[name] = files
 	}
-	return nil, &toolrejection.ChangeRefused{Err: &toolrejection.ToolReject{Code: policycode.FileChangeNotRead, Data: data, BeforeEffect: true, NoFallback: true, Shown: shown}}
+	return Checked{}, &toolrejection.ChangeRefused{Err: &toolrejection.ToolReject{Code: policycode.FileChangeNotRead, Data: data, BeforeEffect: true, NoFallback: true, Shown: shown}}
 }
 
 // ReportReplaced records that the changes are gone from their files, and where
@@ -140,6 +144,8 @@ func ReportReplaced(ctx context.Context, tc tools.ToolContext, changes ...Unseen
 		switch {
 		case change.duringRun:
 			add("unread_saved_during_run", change.display)
+		case change.notLookedFor:
+			add("unread_staged_unknown", change.display)
 		case change.StagedObject() != "":
 			add("unread_unstaged", change.display)
 		case change.replaced.Removes:
@@ -206,11 +212,19 @@ func unseenChange(ctx context.Context, tc tools.ToolContext, file Replaced) (Uns
 			pins = append(pins, pin)
 		}
 	}
-	read := len(pins) > 0
+	// What the index holds is reported also when the session never read the file.
+	read := len(pins) > 0 || file.StagedObject != "" && !file.StagedHere
 	if slices.ContainsFunc(pins, file.holds) || readDocument(ctx, tc, file.Document) {
 		return change, false
 	}
 	head, err := history.ResolveHead(ctx, tc.Identity.ProjectID, branch, rootID, rel)
+	if errors.Is(err, sourceledger.ErrHistoryNotFound) && file.StagedObject != "" {
+		if gone, goneErr := history.ResolveDeletedPath(ctx, tc.Identity.ProjectID, branch, rootID, rel); goneErr == nil {
+			head, err = sourceledger.BranchHead{FileID: gone.FileID, VersionID: gone.VersionID, RootID: rootID, Path: rel, State: api.SourceVersionStateAbsent}, nil
+		} else if !errors.Is(goneErr, sourceledger.ErrHistoryNotFound) {
+			err = goneErr
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, sourceledger.ErrHistoryNotFound) {
 			slog.WarnContext(ctx, "history of a replaced file is not known", "error", err)
@@ -290,6 +304,12 @@ func (c *UnseenChange) Path() string { return c.replaced.Abs }
 
 // StagedObject names staged text in Git's store. It is empty for a file.
 func (c *UnseenChange) StagedObject() string { return c.replaced.StagedObject }
+
+// NotLookedFor is the change when nothing shows whether the index still holds it.
+func (c UnseenChange) NotLookedFor() UnseenChange {
+	c.notLookedFor = true
+	return c
+}
 
 // certain reports whether somebody other than the session made a change.
 func (c *UnseenChange) certain() bool {
@@ -532,36 +552,4 @@ func KnownFilesUnder(ctx context.Context, tc tools.ToolContext, abs string) []st
 		paths[i] = filepath.Join(abs, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(path, folder), "/")))
 	}
 	return paths
-}
-
-// PendingReports holds allowed changes between the check of a program's file
-// changes and their publication, by absolute path.
-type PendingReports struct {
-	mu     sync.Mutex
-	byPath map[string][]UnseenChange
-}
-
-// Hold keeps changes until the file at abs is published.
-func (p *PendingReports) Hold(abs string, changes []UnseenChange) {
-	if p == nil || len(changes) == 0 {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.byPath == nil {
-		p.byPath = map[string][]UnseenChange{}
-	}
-	p.byPath[abs] = changes
-}
-
-// Report reports what the publication of the file at abs took away.
-func (p *PendingReports) Report(ctx context.Context, tc tools.ToolContext, abs string) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	changes := p.byPath[abs]
-	delete(p.byPath, abs)
-	p.mu.Unlock()
-	ReportReplaced(ctx, tc, changes...)
 }

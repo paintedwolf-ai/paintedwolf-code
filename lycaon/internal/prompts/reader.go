@@ -57,6 +57,9 @@ type HostFacts struct {
 	// FolderDatabase reports that a folder's database can be listed. A folder
 	// that is missing or needs approval has none.
 	FolderDatabase bool
+	// FolderDatabases are the quoted command words for each attached folder's
+	// database (e.g. `"$db/<folder>.db"`).
+	FolderDatabases []string
 	// RecordServices names the bound services that apply record writes. A
 	// relation whose service is not among them is read-only.
 	RecordServices []string
@@ -631,6 +634,13 @@ func (r Reader) Selection() promptunit.Selection {
 
 // Facts returns a copy of the template variable map describing this reader.
 func (r Reader) Facts() map[string]any { return maps.Clone(r.view.Facts) }
+
+// Fact returns the reader fact named by key without copying the whole fact map.
+// Callers must not mutate returned reference values.
+func (r Reader) Fact(key string) (any, bool) {
+	v, ok := r.view.Facts[key]
+	return v, ok
+}
 
 // FactToolDependencies returns a copy of the typed fact-to-offered-tool
 // dependencies recorded by the reader's fact producers.

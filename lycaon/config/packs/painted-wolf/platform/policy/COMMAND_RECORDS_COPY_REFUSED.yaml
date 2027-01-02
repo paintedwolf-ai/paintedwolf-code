@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_RECORDS_COPY_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Records cannot be copied to persistent storage
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused.

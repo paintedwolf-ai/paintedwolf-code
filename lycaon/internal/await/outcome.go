@@ -20,6 +20,7 @@ const (
 	OutcomeDenied           Outcome = "denied"
 	OutcomeTimedOut         Outcome = "timed_out"
 	OutcomeInterrupted      Outcome = "interrupted"
+	OutcomePhaseAdvanced    Outcome = "phase_advanced"
 	OutcomeExpired          Outcome = "expired"
 	OutcomeCanceled         Outcome = "canceled"
 	OutcomeKept             Outcome = "kept"
@@ -39,7 +40,7 @@ func (o Outcome) Failed() bool {
 		OutcomeRunning, OutcomeCompleted, OutcomeNeedsDecision,
 		OutcomeCoverageExceeded, OutcomeResync, OutcomeRedacted,
 		OutcomeRevoked, OutcomeUnavailable, OutcomeUnpublished,
-		OutcomeDenied, OutcomeTimedOut, OutcomeInterrupted,
+		OutcomeDenied, OutcomeTimedOut, OutcomeInterrupted, OutcomePhaseAdvanced,
 		OutcomeExpired, OutcomeCanceled, OutcomeKept, OutcomeDismissed, OutcomeStopped:
 		return false
 	case OutcomeRejected, OutcomeFailed, OutcomeError, OutcomeSourceLost:

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SYSTEM_PATH_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_approval
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: a required path is unavailable
 what: '{% if paintedwolf.creation_required %}No access was granted to create an entry in `{{ paintedwolf.path }}`.{% else %}The operating system refused access to `{{ paintedwolf.path }}` during wildcard expansion.{% endif %}'

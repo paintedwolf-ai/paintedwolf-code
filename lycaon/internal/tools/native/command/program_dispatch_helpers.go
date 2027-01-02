@@ -36,6 +36,8 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	// Shared destinations serialize writes. A write can block while another
 	// child needs dispatch state to record a refusal or finish.
 	request := nestedRequest(parent, argv, environment)
+	// Its words come from what the parent was given and has read.
+	request.Origins = commandprogram.ContentOrigins(opTrackerFromContext(ctx).readOrigins())
 	nested := func(call commandprogram.CallOutcome, err error) (toolcontract.ProducerResult, error) {
 		return call.Checked(err).Control(), err
 	}

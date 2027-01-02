@@ -102,7 +102,7 @@ func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesessio
 		limitToCall(entry.Held, tctx)
 		return browser.MeasureHeld(ctx, entry.Held, in.ID, req)
 	}
-	if err := requireCaptureProcess(bg, tctx.Identity.SessionID, in.URL, in.ProcessHandle); err != nil {
+	if err := requireCaptureProcess(ctx, bg, tctx, in.URL, in.ProcessHandle); err != nil {
 		return browser.MeasureResult{}, err
 	}
 	if in.ProjectDir != "" {

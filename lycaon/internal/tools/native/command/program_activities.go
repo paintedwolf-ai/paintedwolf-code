@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -28,7 +29,11 @@ func observeProgramActivities(ctx context.Context, recorder *invocation.SQLRecor
 		}
 		// Committed state is published even when the transition's own context ended.
 		receipt, err := recorder.LiveActivitySummary(context.WithoutCancel(ctx), tc.Identity.SessionID, program)
-		if err != nil || len(receipt.Activities) == 0 {
+		if err != nil {
+			slog.WarnContext(ctx, "command program activity summary unavailable", "session_id", tc.Identity.SessionID, "program_id", program, "error", err)
+			return nil
+		}
+		if len(receipt.Activities) == 0 {
 			return nil
 		}
 		tc.Effects.Out.MarkProgramProgressPublished()

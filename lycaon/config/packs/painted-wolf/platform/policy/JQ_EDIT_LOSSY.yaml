@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "JQ_EDIT_LOSSY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: outside
 message: the edited text could not state the result
 what: '{{ paintedwolf.path }} was not changed: its {{ paintedwolf.format }} text cannot state the result and leave everything else as it is ({{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %}).'
 cause: 'An in-place edit changes only the text that differs and reads it back before writing. The two did not agree, for example because a key is stated twice, equal entries are written differently, or a comment, anchor or date would be lost.'

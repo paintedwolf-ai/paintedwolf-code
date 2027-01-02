@@ -258,7 +258,8 @@ func (d *ProgramDispatcher) noteStatementStop(ctx context.Context, bound toolcon
 // admission and accepted-draft preparation. Capture then owns the actual streams.
 func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	beginCheckedCommand(ctx, false)
-	tracker := d.run.beginOpTracker()
+	tracker, enclosing := d.run.beginOpTracker(), opTrackerFromContext(ctx)
+	tracker.followRequest(request)
 	ctx = d.run.observeSources(ctx, tracker)
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
@@ -280,8 +281,8 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 		// Keep the redirected descriptor for diagnostics after child capture closes.
 		stderr.w = nonNilWriter(streams.Error)
 	}
-	outClass := classifyOutputStream(streams.Output)
-	errClass := classifyOutputStream(streams.Error)
+	outClass := classifyOutputStream(streams.Output, enclosing)
+	errClass := classifyOutputStream(streams.Error, enclosing)
 	ctx = tools.WithRecordSink(ctx, recordSinkForClass(outClass), pipeIdentityOf(streams.Output))
 	streams, retain, captureErr := d.run.childOutputs(ctx, request, streams)
 	if captureErr != nil {

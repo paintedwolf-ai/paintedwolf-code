@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "FZF_HISTORY_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fzf_history_refused
+x-paintedwolf-decided-by: host
 message: fzf history file cannot be used
 what: '`{{ tool }}()` refused fzf history file access.'
 cause: The fzf history file is a protected credential path, exceeds the history size limit, or has no available write handler.

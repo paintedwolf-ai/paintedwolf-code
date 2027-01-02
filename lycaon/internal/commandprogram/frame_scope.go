@@ -13,7 +13,22 @@ func (f *frame) scope() frameScope {
 	return frameScope{frame: f}
 }
 
+func (s frameScope) takes(origins ContentOrigins) { s.frame.state.vars.takes(origins) }
+
+// reads notes where the content of a variable the statement expands came from.
+func (s frameScope) reads(name string) {
+	vars := s.frame.state.vars
+	if _, ok := s.frame.prefix[name]; ok {
+		vars.takes(s.frame.given)
+		return
+	}
+	if origins := vars.values[name].origins; origins.Held {
+		vars.takes(origins)
+	}
+}
+
 func (s frameScope) Variable(name string) (string, bool) {
+	s.reads(name)
 	if value, ok := s.frame.prefix[name]; ok {
 		return value.value, true
 	}
@@ -21,6 +36,7 @@ func (s frameScope) Variable(name string) (string, bool) {
 }
 
 func (s frameScope) VariableElement(name string, index int64) (string, bool) {
+	s.reads(name)
 	if value, ok := s.frame.prefix[name]; ok {
 		if index == 0 {
 			return value.value, true
@@ -31,10 +47,18 @@ func (s frameScope) VariableElement(name string, index int64) (string, bool) {
 }
 
 func (s frameScope) VariableElements(name string) ([]string, bool) {
+	s.reads(name)
 	if value, ok := s.frame.prefix[name]; ok {
 		return []string{value.value}, true
 	}
 	return s.frame.state.vars.VariableElements(name)
+}
+
+func (s frameScope) VariableElementKeys(name string) []int64 {
+	if _, ok := s.frame.prefix[name]; ok {
+		return nil
+	}
+	return s.frame.state.vars.VariableElementKeys(name)
 }
 
 func (s frameScope) MissingFolder(name string, index int64) string {
@@ -63,10 +87,14 @@ func (s frameScope) StatedText(text string) string {
 	return s.frame.e.ports.SecretMarks.Mark(text)
 }
 
-func (s frameScope) ProgramName() string  { return s.frame.unit }
-func (s frameScope) Nounset() bool        { return s.frame.state.options.nounset }
-func (s frameScope) Positional() []string { return s.frame.positional }
-func (s frameScope) LastStatus() int      { return s.frame.state.control.Status() }
+func (s frameScope) Positional() []string {
+	s.frame.state.vars.takes(s.frame.given)
+	return s.frame.positional
+}
+
+func (s frameScope) ProgramName() string { return s.frame.unit }
+func (s frameScope) Nounset() bool       { return s.frame.state.options.nounset }
+func (s frameScope) LastStatus() int     { return s.frame.state.control.Status() }
 func (s frameScope) PipeStatus() []int {
 	if len(s.frame.state.pipeStatus) > 0 {
 		return s.frame.state.pipeStatus

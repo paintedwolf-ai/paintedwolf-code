@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "REQUEST_DECISION_ARTIFACT_ARITY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: A question takes up to 4 images
 what: The question names {{ paintedwolf.count }} images; it takes up to 4.
 cause: '`artifacts` has too many entries.'

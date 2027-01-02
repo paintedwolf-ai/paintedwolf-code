@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_PROMPT_TOO_LONG"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: The question is too long
 what: The trimmed question is {{ paintedwolf.ask_prompt_runes }} Unicode code points; the current limit is {{ paintedwolf.ask_prompt_limit }}.
 cause: The question exceeds the decision card’s text bound.

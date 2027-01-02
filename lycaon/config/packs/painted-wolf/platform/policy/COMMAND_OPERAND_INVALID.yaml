@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_OPERAND_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: command operand was not admitted
 what: '{% if paintedwolf.parser_message %}Shell source encoding error{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}: {{ paintedwolf.parser_message }}.{% else %}A command operand was refused.{% endif %}'
 cause: '{% if paintedwolf.diagnostic_pre_evaluation %}This source unit did not execute. Earlier parent operations may have run.{% else %}{% if paintedwolf.operand_reason %}{{ paintedwolf.reason_cause }}{% else %}{{ paintedwolf.rejection_reason }}{% endif %}{% endif %}'

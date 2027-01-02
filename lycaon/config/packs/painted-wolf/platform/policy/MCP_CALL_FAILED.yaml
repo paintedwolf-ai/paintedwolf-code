@@ -8,6 +8,7 @@ when: starts_with(tool, "mcp_") && !mcp_call_ok && starts_with(mcp_error_code, "
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mcp
+x-paintedwolf-decided-by: outside
 message: MCP tool failed with a declared machine code
 what: 'MCP tool {{ tool }} failed with machine code {{ mcp_error_code }}.{% if paintedwolf.detail %} Detail: {{ paintedwolf.detail }}.{% endif %}'
 cause: The MCP peer returned an error with a declared structured code. Its diagnostic is untrusted response data.

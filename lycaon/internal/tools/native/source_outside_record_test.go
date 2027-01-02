@@ -198,9 +198,9 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	notePath := filepath.Join(outside, "note.txt")
 	target := testMutationTarget(notePath)
 	v1, v2, v3 := []byte("v1\n"), []byte("v2\n"), []byte("v3\n")
-	testutil.FailErr(t, "native outside create", applyAgentFile(ctx, tc, target, v1, nil, ""))
-	testutil.FailErr(t, "native outside edit", applyAgentFile(ctx, tc, target, v2, v1, hashExistingBytes(v1)))
-	testutil.FailErr(t, "native outside rewrite", applyAgentFile(ctx, tc, target, v3, v2, hashExistingBytes(v2)))
+	testutil.FailErr(t, "native outside create", applyAgentFile(ctx, tc, nothingUnread(target.Abs), target, v1, nil, ""))
+	testutil.FailErr(t, "native outside edit", applyAgentFile(ctx, tc, nothingUnread(target.Abs), target, v2, v1, hashExistingBytes(v1)))
+	testutil.FailErr(t, "native outside rewrite", applyAgentFile(ctx, tc, nothingUnread(target.Abs), target, v3, v2, hashExistingBytes(v2)))
 	_ = capHub.take()
 	noticeMu.Lock()
 	notices = nil
@@ -212,7 +212,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	workerTC.Identity.WorkerJobID = "job-1"
 	workerTC.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	workerOut := filepath.Join(outside, "worker.txt")
-	testutil.FailErr(t, "worker outside create", applyAgentFile(ctx, workerTC, testMutationTarget(workerOut), []byte("from worker\n"), nil, ""))
+	testutil.FailErr(t, "worker outside create", applyAgentFile(ctx, workerTC, nothingUnread(workerOut), testMutationTarget(workerOut), []byte("from worker\n"), nil, ""))
 
 	events := capHub.take()
 	if len(events) != 1 {

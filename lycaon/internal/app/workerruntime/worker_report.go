@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -28,9 +30,13 @@ func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx t
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
 	}
+	var preRefusals []error
 	if report.LegStatus == "complete" && validateCoverage != nil {
 		if err := validateCoverage(ctx, task, report.CoverageReview); err != nil {
-			return nil, err
+			if !isDeliveryRefusal(err) {
+				return nil, err
+			}
+			preRefusals = append(preRefusals, err)
 		}
 	}
 	input, err := r.workerReportInput(ctx, task, tctx, report)
@@ -45,10 +51,56 @@ func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx t
 		}
 		input.Report.CitedResults, input.CitedRoundObservations, err = workercompletion.SettleCitedResults(report.CitedResults, earlier, input.ChildMessages)
 		if err != nil {
-			return nil, err
+			if !isDeliveryRefusal(err) {
+				return nil, err
+			}
+			preRefusals = append(preRefusals, err)
 		}
 	}
-	return workercompletion.AcceptWorkerReport(ctx, task.ID, input)
+	accepted, acceptErr := workercompletion.AcceptWorkerReport(ctx, task.ID, input)
+	if acceptErr != nil {
+		if len(preRefusals) == 0 {
+			return nil, acceptErr
+		}
+		return nil, combineDeliveryRefusals(append(preRefusals, acceptErr))
+	}
+	if len(preRefusals) > 0 {
+		return nil, combineDeliveryRefusals(preRefusals)
+	}
+	return accepted, nil
+}
+
+func isDeliveryRefusal(err error) bool {
+	if _, ok := guidance.RefusalFromError(err); ok {
+		return true
+	}
+	return toolrejection.AsToolReject(err) != nil
+}
+
+func combineDeliveryRefusals(errs []error) error {
+	if len(errs) == 1 {
+		return errs[0]
+	}
+	var primary *guidance.Refusal
+	var parts []string
+	for _, err := range errs {
+		if r, ok := guidance.RefusalFromError(err); ok {
+			if primary == nil {
+				primary = r
+			}
+			if msg := strings.TrimSpace(r.Error()); msg != "" {
+				parts = append(parts, msg)
+			}
+			continue
+		}
+		if msg := strings.TrimSpace(err.Error()); msg != "" {
+			parts = append(parts, msg)
+		}
+	}
+	if primary != nil {
+		return guidance.NewRefusal(primary.Code(), strings.Join(parts, "\n\n")).WithCause(primary.Unwrap())
+	}
+	return errs[0]
 }
 
 func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, tctx tools.ToolContext, report workercompletion.WorkerCompletionReport) (workercompletion.WorkerSummaryEvalInput, error) {

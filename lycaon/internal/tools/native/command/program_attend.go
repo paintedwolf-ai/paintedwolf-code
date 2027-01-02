@@ -167,6 +167,24 @@ func (e *programEnding) content() (string, error) {
 	return e.encoded, e.encodeErr
 }
 
+func (e *programEnding) contentFor(ended api.CommandProgramState, reason tools.ProgramEndReason) (string, tools.ProgramEndReason, error) {
+	if reason != tools.ProgramEndPhaseAdvanced || ended != api.CommandProgramStateInterrupted {
+		content, err := e.content()
+		return content, "", err
+	}
+	if _, err := e.content(); err != nil {
+		return "", "", err
+	}
+	outcome := e.settlement.outcome
+	outcome.BackgroundJobs = e.jobs()
+	endReason := applyEndReason(&outcome, ended, reason)
+	out, err := literaljson.Marshal(outcome)
+	if err != nil {
+		return "", "", fmt.Errorf("command program encode: %w", err)
+	}
+	return string(out), endReason, nil
+}
+
 func (e *programEnding) releaseNotices() {
 	if release := e.settlement.releaseFeedback; release != nil {
 		release()
@@ -425,12 +443,16 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 // returns how it ended. A program that does not unwind within the grace is
 // reported from its receipts.
 func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) tools.ProgramReceipt {
+	reason := tools.ProgramEndReasonFromContext(ctx)
 	if interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending) {
 		r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
-		if content, err := ending.content(); err == nil {
+		state := foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground)
+		if content, endReason, err := ending.contentFor(state, reason); err == nil {
 			return tools.ProgramReceipt{
-				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
-				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, raisedFacts(run), ending.feedback), Shown: ending.shownEnds(run),
+				State:     state,
+				EndReason: endReason,
+				Result:    r.renderParkedResult(context.WithoutCancel(ctx), run, content, raisedFacts(run), ending.feedback),
+				Shown:     ending.shownEnds(run),
 			}
 		}
 	}
@@ -440,7 +462,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		return tools.ProgramReceipt{}
 	}
 	outcome.BackgroundJobs = ending.jobs()
-	receipt, err := recordedReceipt(outcome, published, api.CommandProgramStateInterrupted)
+	receipt, err := recordedReceiptFor(outcome, published, api.CommandProgramStateInterrupted, reason)
 	if err != nil {
 		slog.WarnContext(ctx, "an interrupted program's result cannot be written", "program_id", run.root.Identity.ProgramID, "error", err)
 	}
@@ -571,15 +593,33 @@ func (r *ProgramRuntime) LostResult(ctx context.Context, sessionID, programID st
 // if the foreground ended, as stored or as seen by the host, and its output is
 // published.
 func recordedReceipt(outcome ProgramOutcome, published bool, seen api.CommandProgramState) (tools.ProgramReceipt, error) {
+	return recordedReceiptFor(outcome, published, seen, "")
+}
+
+func recordedReceiptFor(outcome ProgramOutcome, published bool, seen api.CommandProgramState, reason tools.ProgramEndReason) (tools.ProgramReceipt, error) {
 	ended := foregroundEnd(outcome.State, seen)
 	if ended.IsActive() || !published {
 		return tools.ProgramReceipt{State: ended}, nil
 	}
-	if outcome.StopCode == "" && ended == api.CommandProgramStateInterrupted {
+	endReason := applyEndReason(&outcome, ended, reason)
+	content, err := literaljson.Marshal(outcome)
+	return tools.ProgramReceipt{State: ended, EndReason: endReason, Result: string(content)}, err
+}
+
+func applyEndReason(outcome *ProgramOutcome, ended api.CommandProgramState, reason tools.ProgramEndReason) tools.ProgramEndReason {
+	if ended != api.CommandProgramStateInterrupted {
+		return ""
+	}
+	if reason == tools.ProgramEndPhaseAdvanced {
+		outcome.Outcome = string(tools.ProgramEndPhaseAdvanced)
+		outcome.StopCode = ""
+		outcome.Refusal = nil
+		return reason
+	}
+	if outcome.StopCode == "" {
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
-	content, err := literaljson.Marshal(outcome)
-	return tools.ProgramReceipt{State: ended, Result: string(content)}, err
+	return ""
 }
 
 // recordedOutcome reads a program's outcome from its receipts, and whether the
@@ -749,6 +789,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
+			if e.checks.stated.OnlyBookkeeping() {
+				outcome.Outcome = api.SourceVerdictUnverifiable
+			}
 			outcome.Verification = e.checks.verification(outcome.ProgramID, outcome.Outcome, decision)
 			_, _, outcome.Verification.SourceChanged = e.sources.version()
 			e.checks.stateRelated(run.tc.Effects.Out)
@@ -854,7 +897,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		return
 	}
 	command, status, verdict, cwd := source, outcome.Status, programOutcomeVerdict(outcome, facts), paths.Cwd().DisplayPath
-	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
+	stopped := outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
 		if checked.Whole {
@@ -863,7 +906,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)
 		}
-		stopped = stopped && verdict != api.SourceVerdictFailed
+		stopped = outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	}
 	isCheck := tc.Execution.VerificationCheck && !checks.stated.OnlyBookkeeping()
 	identity, start, changed := sources.version()

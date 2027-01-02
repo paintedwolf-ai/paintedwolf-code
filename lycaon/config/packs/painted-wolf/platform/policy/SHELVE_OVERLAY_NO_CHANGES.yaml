@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SHELVE_OVERLAY_NO_CHANGES"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: That result changed nothing, so there is nothing to shelve.
 what: That result changed nothing, so there is nothing to shelve.
 cause: 'The result''s round published no changes.'

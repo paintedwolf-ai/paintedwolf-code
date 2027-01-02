@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_WORKSPACE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Worker type requires a workspace
 what: "The agent {{ paintedwolf.agent_type }} works in a project folder, and this chat has none."
 cause: Only the user can add a folder to the chat.

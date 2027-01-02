@@ -269,8 +269,8 @@ func (m *Service) AttachSkillReadRoots(
 			roots = append(roots, path)
 		}
 	}
-	loaded, _ := m.profiles.EffectiveSkillsForProfile(ctx, sess, profileID, roots)
-	if len(loaded) == 0 {
+	loaded, _, err := m.profiles.EffectiveSkillsForProfile(ctx, sess, profileID, roots)
+	if err != nil || len(loaded) == 0 {
 		return
 	}
 	tctx.Files.ReadRoots = profiles.SkillReadRoots(loaded)

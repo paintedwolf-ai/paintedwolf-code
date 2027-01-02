@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused a terminal control-plane path
 what: 'The sandbox refused paths of the host.{% if paintedwolf.refused_terminal_read_paths %} Reading: {{ paintedwolf.refused_terminal_read_paths }}.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writing: {{ paintedwolf.refused_terminal_write_paths }}.{% endif %}'

@@ -178,6 +178,15 @@ var historicalRecordFields = func() map[string]map[string]bool {
 
 // EvaluateClaimBlock evaluates a ClaimBlock against the authority of its ClaimSubject.
 func EvaluateClaimBlock(evalCtx ClaimEvaluationContext, block ClaimBlock) []SubjectViolation {
+	return EvaluateClaimBlocks(evalCtx, []ClaimBlock{block})
+}
+
+// EvaluateClaimBlocks evaluates blocks against their ClaimSubject authorities,
+// reusing the compiled self claim grammar across blocks.
+func EvaluateClaimBlocks(evalCtx ClaimEvaluationContext, blocks []ClaimBlock) []SubjectViolation {
+	if len(blocks) == 0 {
+		return nil
+	}
 	cat := evalCtx.Catalog
 	if cat == nil {
 		cat = toolvocab.StockCatalog()
@@ -186,21 +195,30 @@ func EvaluateClaimBlock(evalCtx ClaimEvaluationContext, block ClaimBlock) []Subj
 	if vocab == nil {
 		vocab, _ = StockBacktickVocab()
 	}
+	var selfGrammar *claimGrammar
 	g := func(auth ActorAuthority) claimGrammar {
 		return newClaimGrammar(cat, evalCtx.Prunable, vocab, auth)
 	}
-	switch block.Subject.Kind {
-	case SubjectKindHistoricalObservation:
-		return evaluateHistoricalBlock(vocab, block)
-	case SubjectKindNamedAgent:
-		return evaluateNamedAgentBlock(evalCtx, g, block)
-	case SubjectKindFollowupLeg:
-		return evaluateDeferredTurnBlock(evalCtx.FollowupLeg, g, block)
-	case SubjectKindSessionNextTurn:
-		return evaluateDeferredTurnBlock(evalCtx.SessionNextTurn, g, block)
-	default:
-		return g(evalCtx.Self).evaluate(block)
+	var out []SubjectViolation
+	for _, block := range blocks {
+		switch block.Subject.Kind {
+		case SubjectKindHistoricalObservation:
+			out = append(out, evaluateHistoricalBlock(vocab, block)...)
+		case SubjectKindNamedAgent:
+			out = append(out, evaluateNamedAgentBlock(evalCtx, g, block)...)
+		case SubjectKindFollowupLeg:
+			out = append(out, evaluateDeferredTurnBlock(evalCtx.FollowupLeg, g, block)...)
+		case SubjectKindSessionNextTurn:
+			out = append(out, evaluateDeferredTurnBlock(evalCtx.SessionNextTurn, g, block)...)
+		default:
+			if selfGrammar == nil {
+				sg := newClaimGrammar(cat, evalCtx.Prunable, vocab, evalCtx.Self)
+				selfGrammar = &sg
+			}
+			out = append(out, selfGrammar.evaluate(block)...)
+		}
 	}
+	return out
 }
 
 func evaluateHistoricalBlock(vocab *BacktickVocab, block ClaimBlock) []SubjectViolation {
@@ -307,12 +325,11 @@ func evaluateDeferredTurnBlock(target *ActorAuthority, g func(ActorAuthority) cl
 }
 
 func readerAllowsMutation(r prompts.Reader) bool {
-	if vars, err := prompts.Vars(r, map[string]any{}); err == nil {
-		hasWrite, _ := vars["profile_has_write_tools"].(bool)
-		mutCap, _ := vars["profile_mutation_capable"].(bool)
-		if hasWrite || mutCap {
-			return true
-		}
+	if hasWrite, _ := r.Fact("profile_has_write_tools"); hasWrite == true {
+		return true
+	}
+	if mutCap, _ := r.Fact("profile_mutation_capable"); mutCap == true {
+		return true
 	}
 	return r.Held()[toolcontract.ReachCommandMutation]
 }

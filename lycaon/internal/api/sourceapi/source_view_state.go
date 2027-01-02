@@ -33,12 +33,20 @@ func wireViewExtent(extent pagedview.Extent) wire.SourceViewExtent {
 }
 
 func (view *sourceView) snapshot(ctx context.Context) (wire.SourceView, error) {
+	return view.snapshotMode(ctx, false)
+}
+
+func (view *sourceView) observeSnapshot(ctx context.Context) (wire.SourceView, error) {
+	return view.snapshotMode(ctx, true)
+}
+
+func (view *sourceView) snapshotMode(ctx context.Context, observe bool) (wire.SourceView, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return wire.SourceView{}, err
 		}
 		read, release := view.read()
-		state, err := read.snapshot(ctx)
+		state, err := read.snapshotMode(ctx, observe)
 		if err == nil {
 			err = read.validate()
 		}
@@ -50,6 +58,10 @@ func (view *sourceView) snapshot(ctx context.Context) (wire.SourceView, error) {
 }
 
 func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, error) {
+	return view.snapshotMode(ctx, false)
+}
+
+func (view *sourceViewRead) snapshotMode(ctx context.Context, observe bool) (wire.SourceView, error) {
 	intentRevision := view.intentRevision
 	if view.navigation.tree == nil {
 		extent := wire.SourceViewExtent{Complete: view.state == wire.SourceViewStateReady}
@@ -71,6 +83,8 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 	if !view.reviewing.reviewPreparing {
 		if view.presentation != nil {
 			revision, extent = view.presentation.Revision()
+		} else if observe {
+			revision, extent, err = view.navigation.tree.ObserveRevision(ctx)
 		} else {
 			revision, extent, err = view.navigation.tree.Revision(ctx)
 		}
@@ -148,7 +162,7 @@ func (s *Views) publishSourceView(view *sourceView) {
 	if s.Events == nil || view.ctx.Err() != nil {
 		return
 	}
-	snapshot, err := view.snapshot(view.ctx)
+	snapshot, err := view.observeSnapshot(view.ctx)
 	if err != nil {
 		return
 	}

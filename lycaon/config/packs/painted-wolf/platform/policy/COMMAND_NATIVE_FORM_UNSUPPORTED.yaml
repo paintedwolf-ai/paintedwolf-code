@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COMMAND_NATIVE_FORM_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_native_admission
+x-paintedwolf-decided-by: host
 message: native operation form is unavailable
 what: '{% if paintedwolf.command %}{{ paintedwolf.command }} cannot run in this form{% if paintedwolf.source_line %}{% if paintedwolf.source_column %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% endif %}.{% else %}This command cannot run in the requested form.{% endif %}'
 cause: The native command adapter cannot execute this form.

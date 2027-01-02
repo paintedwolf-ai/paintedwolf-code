@@ -23,6 +23,25 @@ func (e *DestinationDeniedError) Error() string {
 
 func (e *DestinationDeniedError) Unwrap() error { return e.Cause }
 
+// DestinationLookupError reports a failed, empty, or cut-off name lookup.
+// Unlike DestinationDeniedError, the destination was not refused by address policy.
+type DestinationLookupError struct {
+	Host  string
+	Cause error
+}
+
+func (e *DestinationLookupError) Error() string {
+	if e == nil {
+		return "dns resolution failed"
+	}
+	if e.Cause != nil {
+		return fmt.Sprintf("dns resolution failed for %s: %v", e.Host, e.Cause)
+	}
+	return fmt.Sprintf("no addresses for %s", e.Host)
+}
+
+func (e *DestinationLookupError) Unwrap() error { return e.Cause }
+
 // NAT64 and 6to4 addresses are checked against the embedded IPv4 destination.
 var (
 	nat64Prefix     = netip.MustParsePrefix("64:ff9b::/96")
@@ -138,10 +157,10 @@ func resolveIPsWithPolicy(ctx context.Context, host string, allow func(netip.Add
 	}
 	ips, err := lookup(ctx, "ip", host)
 	if err != nil {
-		return nil, &DestinationDeniedError{Reason: fmt.Sprintf("blocked: dns resolution failed: %v", err), Cause: err}
+		return nil, &DestinationLookupError{Host: host, Cause: err}
 	}
 	if len(ips) == 0 {
-		return nil, &DestinationDeniedError{Reason: fmt.Sprintf("blocked: no addresses for %s", host)}
+		return nil, &DestinationLookupError{Host: host, Cause: &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}}
 	}
 	for _, a := range ips {
 		if !allow(a) {

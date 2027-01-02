@@ -56,6 +56,7 @@ type statementFrameState struct {
 	inStatement    bool
 	io             descriptorFrame
 	publish        *eligibility
+	taken          ContentOrigins
 }
 
 func saveStatementState(f *frame) statementFrameState {
@@ -68,6 +69,7 @@ func saveStatementState(f *frame) statementFrameState {
 		inStatement:    f.inStatement,
 		io:             f.io,
 		publish:        f.publish,
+		taken:          f.state.vars.taken,
 	}
 }
 
@@ -80,6 +82,7 @@ func restoreStatementState(f *frame, saved statementFrameState) {
 	f.inStatement = saved.inStatement
 	f.io = saved.io
 	f.publish = saved.publish
+	f.state.vars.taken = saved.taken
 }
 
 // statement charges the visit before expanding or admitting anything inside it,
@@ -138,6 +141,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	var procSubst procSubstScope
 	f.procSubst = &procSubst
 	f.inStatement = true
+	f.state.vars.taken = f.written
 	var descriptors *descriptorScope
 	prevented := false
 	if len(s.Redirects) > 0 {
@@ -238,7 +242,7 @@ func (f *frame) command(ctx context.Context, s commandsurface.Statement) (signal
 	case commandsurface.CaseStatement:
 		return (controlFlow{frame: f}).caseStatement(ctx, s, c)
 	case commandsurface.FunctionDeclaration:
-		f.state.functions[c.Name] = declaredFunction{decl: c, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
+		f.state.functions[c.Name] = declaredFunction{decl: c, written: f.written, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
 		return signal{}, f.state.compoundStatus(s.SyntaxLocation, "function", 0)
 	case commandsurface.TestExpression:
 		return (&evaluatorOperation{frame: f, statement: s, fields: Fields{{Value: "[[", Span: s.Span}}, body: func(ctx context.Context, g *frame) (signal, error) { return signal{}, g.testExpression(ctx, s, c) }}).invoke(ctx)

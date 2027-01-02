@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_PROJECT_DIR_MISSING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: capture_page project_dir is missing or not a directory
 what: The host could not access a directory for project_dir {{ paintedwolf.path }}.
 cause: No attached folder or accessible directory was available at the requested path.

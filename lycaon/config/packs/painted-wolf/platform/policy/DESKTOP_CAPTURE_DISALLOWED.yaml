@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "DESKTOP_CAPTURE_DISALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command
+x-paintedwolf-decided-by: host
 message: desktop screen capture commands are disallowed
 what: Desktop screen capture command {{ paintedwolf.command }} is disallowed.
 cause: Desktop screen capture is outside this invocation's allowed surface.

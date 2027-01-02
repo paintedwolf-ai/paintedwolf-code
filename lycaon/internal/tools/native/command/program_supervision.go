@@ -116,7 +116,9 @@ type runSupervision struct {
 }
 
 func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, starts *commandprogram.StatementStarts, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
-	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), &jobRest{starts: starts, name: s.run.unstartedStatements}, publicJob(s.run.marks, run))
+	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), &jobRest{starts: starts, name: s.run.unstartedStatements}, publicJob(s.run.marks, func(ctx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return run(withoutOpTracker(ctx), handle, streams)
+	}))
 }
 
 func jobCommandLine(source string, span toolcontract.SourceSpan) string {

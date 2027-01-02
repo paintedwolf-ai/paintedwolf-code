@@ -419,6 +419,13 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, FailureHandled: f.failureHandled || f.errexitIgnored, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
 	request.Marks = f.e.ports.SecretMarks
+	request.Origins = f.state.vars.taken
+	if launches || gap != nil || operation == "printenv" {
+		request.Origins = request.Origins.and(f.state.vars.exportedOrigins())
+		if len(f.prefix) > 0 {
+			request.Origins.Add(f.given)
+		}
+	}
 	if f.producerPipe != nil {
 		request.Process.ConsumerClosed = f.producerPipe.rejected
 	}
@@ -658,6 +665,10 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 	defer child.close(ctx)
 	g := *f
 	g.parent, g.positional, g.functions, g.loops, g.returnable = child.inv, fields.Values()[1:], f.functions+1, 0, true
+	g.given, g.written = f.state.vars.taken, fn.written
+	if len(f.prefix) > 0 {
+		g.given = g.given.and(f.given)
+	}
 	if fn.sourceUnit != "" {
 		g.parent.SourceUnitID = fn.sourceUnit
 	}

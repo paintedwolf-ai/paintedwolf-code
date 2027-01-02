@@ -105,7 +105,7 @@ func TestSourceWriteDoorsBoundary(t *testing.T) {
 		BeforeSize: sourceblob.MaxRevisionContentBytes + 1,
 	}
 	target := mutationTarget{Abs: escapeLink, Location: fseffect.Location{Root: root, Rel: "escape-link.txt"}}
-	if err := setAsideUnversionedFile(t.Context(), tctx, target, &mut); err != nil {
+	if err := setAsideUnversionedFile(t.Context(), tctx, nothingUnread(target.Abs), target, &mut); err != nil {
 		t.Fatalf("setAsideUnversionedFile(symlink) unexpected err = %v", err)
 	}
 	if mut.Op != api.SourceChangeOpWrite {

@@ -12,6 +12,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: 'Worker ended without an accepted completion report'
 what: 'The worker round ended without an accepted completion report.'
 cause: 'The worker kept answering without a tool call, or its round ended another way before it reported.'

@@ -11,6 +11,7 @@ when: '!paintedwolf.batch_closed && paintedwolf.workers_idle && !paintedwolf.pro
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Final report has no answer
 what: Final report has no answer

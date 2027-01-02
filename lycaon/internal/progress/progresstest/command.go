@@ -34,16 +34,21 @@ func Command(store *Store) tools.ToolHandler {
 		for _, row := range before.Rows {
 			states[row.ID] = row.State
 		}
-		for _, row := range after.Snapshot.Rows {
-			was, known := states[row.ID]
-			if !known || was == row.State || tc.Effects.Out == nil {
-				continue
+		if tc.Effects.Out != nil {
+			advanced := false
+			for _, row := range after.Snapshot.Rows {
+				was, known := states[row.ID]
+				if !known || was == row.State {
+					continue
+				}
+				advanced = true
+				if row.State == progress.ProgressStateDone {
+					tc.Effects.Out.MarkPlanItemCompleted()
+				}
 			}
-			advanced := true
-			tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
-			if row.State == progress.ProgressStateDone {
-				tc.Effects.Out.MarkPlanItemCompleted()
-			}
+			tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+				out.Facts = out.Facts.WithWorkflowAdvanced(&advanced)
+			})
 		}
 		return "plan changed", nil
 	}

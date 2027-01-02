@@ -25,9 +25,9 @@ func TestReconcileListenersDecidesWhetherAbsenceIsAFact(t *testing.T) {
 		}
 		return out
 	}
-	ownHeld := Listener{Protocol: ProtocolTCP, Addr: ownPort, UID: 501, Holders: []ProcessIdentity{fixtureIncarnation(self)}}
-	otherHeld := Listener{Protocol: ProtocolTCP, Addr: otherPort, UID: 501, Holders: []ProcessIdentity{fixtureIncarnation(other)}}
-	rootHeld := Listener{Protocol: ProtocolTCP, Addr: rootRow.Local}
+	ownHeld := Listener{Protocol: ProtocolTCP, Addr: ownPort, UID: 501, Handle: 1, Holders: []ProcessIdentity{fixtureIncarnation(self)}}
+	otherHeld := Listener{Protocol: ProtocolTCP, Addr: otherPort, UID: 501, Handle: 2, Holders: []ProcessIdentity{fixtureIncarnation(other)}}
+	rootHeld := Listener{Protocol: ProtocolTCP, Addr: rootRow.Local, Handle: 3}
 
 	for _, tc := range []struct {
 		name     string

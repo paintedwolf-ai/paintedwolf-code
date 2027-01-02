@@ -1,5 +1,6 @@
 id: TOOL_BATCH_NOT_RUN
 emit: banner
+decided_by: host
 severity: warning
 what: The `{{ tool }}` call did not run.
 cause: >-

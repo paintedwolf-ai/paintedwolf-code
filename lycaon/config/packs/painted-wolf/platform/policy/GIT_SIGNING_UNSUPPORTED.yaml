@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_SIGNING_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_signing
+x-paintedwolf-decided-by: host
 message: git signing unsupported
 what: This action asked for a signed commit or tag; signing is not supported yet.
 cause: No signing program resolves here, and this host brokers no key material.

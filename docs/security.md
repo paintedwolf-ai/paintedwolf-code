@@ -176,7 +176,7 @@ Inside every path grant, including `/`, the control-plane, protected and agent-p
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
-A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. An origin that cannot be read counts as outside.
+A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. An installed program's printed, piped, scratch, and output writes carry the origins of held files it could read, while files it writes into the project keep an origin only where the host knows the content came from a held source. An origin that cannot be read counts as outside.
 
 ### Rule of two
 
