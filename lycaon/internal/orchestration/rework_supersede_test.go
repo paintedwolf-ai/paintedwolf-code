@@ -171,8 +171,9 @@ func (f *reworkFixture) newOrchestrator(t *testing.T) (*orchestration.Orchestrat
 			f.order = append(f.order, unit.WorkID)
 			f.mu.Unlock()
 			return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
-				Status:  "complete",
-				Summary: "output:" + unit.WorkID,
+				Status:           "complete",
+				Summary:          "output:" + unit.WorkID,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 			})
 		},
 	}

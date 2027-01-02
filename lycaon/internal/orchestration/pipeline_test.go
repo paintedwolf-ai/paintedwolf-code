@@ -311,6 +311,9 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 		status = "failed"
 	}
 	result := api.WorkerResult{Status: status, Summary: unit.WorkID + " done"}
+	if status == "complete" {
+		result.CompletionReport = &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete}
+	}
 	if r.dispatchAndSettle != nil {
 		r.claimMu.Lock()
 		updated, err := r.dispatchAndSettle(ctx, batchID, unitID, result)

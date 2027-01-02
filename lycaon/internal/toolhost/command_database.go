@@ -364,6 +364,9 @@ func databaseStopForError(
 	result shell.Result,
 	standalone bool,
 ) *toolrejection.ToolReject {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return reject
+	}
 	cause := projectpaths.DatabaseStop(reason, err, result)
 	if reason == shell.UnknownName {
 		cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
@@ -536,7 +539,8 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			reads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: reads.Capture, Head: reads.Head, PinnedAt: time.Now()}
+			openText := databaseOpenText(revisions, tc)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: reads.Capture, Head: reads.Head, OpenTextFile: openText, PinnedAt: time.Now()}
 			source := graph.NewScopedSource(syntax, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); reads.Close(); return err }), nil
 		}

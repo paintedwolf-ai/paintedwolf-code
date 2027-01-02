@@ -146,7 +146,7 @@ func TestADispatchWithoutItsWorkflowStoresNothing(t *testing.T) {
 func TestAnEndedUnitIsWhatItsJobSays(t *testing.T) {
 	for want, result := range map[api.LegStatus]api.WorkerResult{
 		api.LegStatusFailed:   {Status: "failed", Summary: "Scan failed"},
-		api.LegStatusComplete: {Status: "complete", Summary: "Scan done"},
+		api.LegStatusComplete: {Status: "complete", Summary: "Scan done", CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete}},
 	} {
 		t.Run(string(want), func(t *testing.T) {
 			sqlDB := testdbfixture.Open(t, "ended.db")

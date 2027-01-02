@@ -150,3 +150,52 @@ func scopedSourceWithin(t *testing.T, root string, tc tools.ToolContext, limits 
 	})
 	return v, src, &inventory.Roots[0]
 }
+
+// DatabaseView.OpenText must never fall back to v.capture when OpenTextFile is
+// unset; it must refuse with an error so every text read uses the single reader.
+func TestDatabaseViewOpenTextRequiresOpenTextFile(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "write a.py", os.WriteFile(filepath.Join(root, "a.py"), []byte("def a(): return 1\n"), 0600))
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _, _ := scopedSource(t, root, tc)
+
+	if _, ok, _, err := v.OpenText(t.Context(), "a.py", true); !errors.Is(err, graph.ErrTextUnavailable) {
+		t.Fatalf("DatabaseView.OpenText without OpenTextFile = (ok=%v, err=%v), want ErrTextUnavailable", ok, err)
+	}
+}
+
+// A historical view created by Base() has no live text reader; querying lines
+// or opening text on it must refuse with an error, never return a silent empty answer.
+func TestHistoryViewLinesRefusedNotSilentEmpty(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "write tracked.py", os.WriteFile(filepath.Join(root, "tracked.py"), []byte("def base(): return 1\n"), 0600))
+	gittest.InitCommit(t, root, "base")
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _, _ := scopedSource(t, root, tc)
+
+	base, err := v.Base(t.Context(), graph.ReadsPath)
+	testutil.FailErr(t, "base", err)
+
+	// Wrapping base in a Source and calling ListTextPaths or OpenText must refuse.
+	cache := graph.NewCacheWithBudget(nil)
+	defer cache.Close()
+	histSrc := graph.NewSourceWithBudget(cache, base, sourceparse.New(), nil)
+	defer histSrc.Close()
+	if paths, _, err := histSrc.ListTextPaths(t.Context()); !errors.Is(err, graph.ErrTextUnavailable) {
+		t.Fatalf("history Source.ListTextPaths = (paths=%v, err=%v), want ErrTextUnavailable", paths, err)
+	}
+	if _, ok, _, err := histSrc.OpenText(t.Context(), "tracked.py", true); !errors.Is(err, graph.ErrTextUnavailable) {
+		t.Fatalf("history Source.OpenText = (ok=%v, err=%v), want ErrTextUnavailable", ok, err)
+	}
+
+	// The embedded base DatabaseView must also refuse OpenText rather than returning silent empty.
+	hv, ok := base.(*historyView)
+	if !ok {
+		t.Fatalf("base view type = %T, want *historyView", base)
+	}
+	if _, openOK, _, err := hv.base.OpenText(t.Context(), "tracked.py", true); !errors.Is(err, graph.ErrTextUnavailable) {
+		t.Fatalf("historyView.base.OpenText = (ok=%v, err=%v), want ErrTextUnavailable", openOK, err)
+	}
+}

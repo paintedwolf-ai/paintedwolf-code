@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -836,6 +837,13 @@ func resolveRejectedInvocation(
 			return reqs[0], args, data, true
 		}
 		return "unoffered_fixture_tool", args, data, true
+	}
+	if code == "TOOL_NOT_OFFERED" {
+		if cmd, _ := data["tool_record_command"].(string); strings.Contains(cmd, "UPDATE workers SET stop") {
+			if !cell.Auth.Reader.CanWriteRecordRelation(recordrelations.Workers, recordrelations.WriteFormUpdate, "stop") {
+				return "", nil, nil, false
+			}
+		}
 	}
 	if len(nativeOps) > 0 {
 		op := nativeOps[0]

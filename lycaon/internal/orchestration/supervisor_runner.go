@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,6 +164,9 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 	}
 	for _, unit := range settled {
 		if unit.Status == api.LegStatusFailed || unit.Status == api.LegStatusCanceled {
+			if detail := strings.TrimSpace(unit.Summary); detail != "" {
+				return nil, newStageFailure(TopologyBindStageSupervisor, detail, fmt.Errorf("supervisor unit %q failed: %s", unit.WorkID, detail))
+			}
 			return nil, fmt.Errorf("supervisor unit %q failed", unit.WorkID)
 		}
 		key := unit.WorkID

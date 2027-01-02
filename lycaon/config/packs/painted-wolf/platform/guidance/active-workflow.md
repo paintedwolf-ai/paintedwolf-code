@@ -40,7 +40,7 @@ You are at phase {{ phase_index }}/{{ phase_total }} — {{ current_phase }}{% i
 Gates:{% for g in current_phase_gates %} [{% if g.satisfied %}x{% elif g.unread %}?{% else %} {% endif %}] `{{ g.id }}`{% endfor %}
 {% endif %}{% if fanout_plan %}
 ### Stamped fan-out
-The plan is stamped, not automatically started. If no planned worker from this plan has started, start the workers of all legs below together, each with its `workflow_work_id`{% if can_read.workers %}, then wait for all of them: {% include "partials/act-wait-workers.md" with wait_all=true %}{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if can_write.instructions_insert %} with an instruction{% endif %}. Do not synthesize until every worker delivers.
+The plan is stamped, not automatically started. If no planned worker from this plan has started, start the workers of all legs below together, each with its `workflow_work_id`{% if can_read.workers and token_await_host_condition %}, then wait for all of them: {% include "partials/act-wait-workers.md" with wait_all=true %}{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if can_write.instructions_insert %} with an instruction{% endif %}. Do not synthesize until every worker delivers.
 
 {{ fanout_plan }}
 {% endif %}{% if gate_obligations %}

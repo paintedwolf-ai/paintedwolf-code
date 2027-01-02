@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -106,4 +108,51 @@ func (r *sqlEvidence) DeliveredSources(ctx context.Context, sessionID, rootID, p
 // DeliveredSourcePaths names the files in one folder that the session read.
 func (r *sqlEvidence) DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error) {
 	return r.core.queries.ListSourceDeliveryPathsUnder(ctx, db.ListSourceDeliveryPathsUnderParams{SessionID: sessionID, RootID: rootID, Folder: folder})
+}
+
+// ReadPaths returns up to limit distinct file paths this session has read,
+// most recently read first, formatted for display across attached roots,
+// along with the count of earlier distinct reads left out.
+func (r *sqlEvidence) ReadPaths(ctx context.Context, sessionID string, limit int) ([]string, int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || limit <= 0 {
+		return nil, 0, nil
+	}
+	rows, err := r.core.queries.ListRecentSourceDeliveryPaths(ctx, db.ListRecentSourceDeliveryPathsParams{
+		SessionID: sessionID,
+		PageLimit: int64(limit),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list read paths: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, 0, nil
+	}
+	roots, err := evidenceCitationRoots(ctx, r.core.queries, sessionID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("resolve read path roots: %w", err)
+	}
+	seen := make(map[string]bool, len(rows))
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		rel := strings.TrimSpace(row.Path)
+		if rel == "" {
+			continue
+		}
+		display := rel
+		if row.RootID != "" && len(roots.Roots) > 0 {
+			if formatted := projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, row.RootID, rel); formatted != "" {
+				display = formatted
+			}
+		}
+		if !seen[display] {
+			seen[display] = true
+			out = append(out, display)
+		}
+	}
+	omitted := max(0, int(rows[0].TotalCount)-len(rows))
+	return out, omitted, nil
 }

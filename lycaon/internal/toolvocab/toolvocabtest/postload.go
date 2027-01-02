@@ -75,7 +75,14 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 		return false, fmt.Sprintf("command invocation %q is uncertified or command tool is not offered", seg)
 	}
 	header, body, hasHeredoc := toolvocab.SplitHeredoc(seg)
-	cleaned := anglePlaceholderRe.ReplaceAllString(header, "PLACEHOLDER")
+	cleaned := anglePlaceholderRe.ReplaceAllStringFunc(header, func(m string) string {
+		switch strings.ToLower(m) {
+		case "<number>", "<line>", "<port>", "<count>", "<n>":
+			return "1"
+		default:
+			return "PLACEHOLDER"
+		}
+	})
 	if hasUnquotedOutputRedirect(cleaned) && !allowMut {
 		return false, fmt.Sprintf("output redirect in %q requires command mutation", seg)
 	}

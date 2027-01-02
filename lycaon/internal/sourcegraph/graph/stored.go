@@ -40,6 +40,7 @@ type Stored struct {
 	asks bool
 	// narrower is a directory that holds at most half of the last question.
 	narrower string
+	defSpans map[string]relation.DefinitionSpan
 	err      error
 }
 

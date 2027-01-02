@@ -252,7 +252,7 @@ func (s *Source) load(ctx context.Context, tables []string) (relation.Snapshot, 
 	if inventory && body {
 		rows["files"] = nil
 		for _, f := range s.inventory {
-			rows.add("files", f.Path, f.Lang, f.Digest)
+			rows.add("files", f.Path, f.Lang, f.Digest, nil)
 		}
 	}
 	if body {
