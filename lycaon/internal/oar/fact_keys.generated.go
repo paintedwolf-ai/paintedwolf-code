@@ -433,6 +433,8 @@ var (
 	KeyGitCommandSucceeded                      = NewFactKey[bool]("paintedwolf.git_command_succeeded", oarcore.TypeBool)
 	KeyGitHead                                  = NewFactKey[string]("paintedwolf.git_head", oarcore.TypeString)
 	KeyGitNestedRepository                      = NewFactKey[string]("paintedwolf.git_nested_repository", oarcore.TypeString)
+	KeyGitNestedRepositoryIsEntry               = NewFactKey[bool]("paintedwolf.git_nested_repository_is_entry", oarcore.TypeBool)
+	KeyGitNestedRepositoryIsLink                = NewFactKey[bool]("paintedwolf.git_nested_repository_is_link", oarcore.TypeBool)
 	KeyGitNoRepositoryOnWriteLeg                = NewFactKey[bool]("paintedwolf.git_no_repository_on_write_leg", oarcore.TypeBool)
 	KeyGitObjectsNotCopied                      = NewFactKey[bool]("paintedwolf.git_objects_not_copied", oarcore.TypeBool)
 	KeyGitOperation                             = NewFactKey[string]("paintedwolf.git_operation", oarcore.TypeString)
