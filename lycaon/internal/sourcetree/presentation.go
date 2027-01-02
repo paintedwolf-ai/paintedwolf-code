@@ -52,31 +52,13 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 
 func (v *View) capture(ctx context.Context, consume bool) (*Presentation, error) {
 	v.mu.Lock()
-	preparationError := v.prepareError
-	preparationSeq := v.prepareSeq
-	intent := v.revision
+	preparationError, preparationSeq, intent := v.prepareError, v.prepareSeq, v.revision
 	v.mu.Unlock()
 	frame, err := v.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer frame.Close()
-	if !frame.complete {
-		if preparationError != nil {
-			if consume {
-				v.mu.Lock()
-				if v.prepareSeq == preparationSeq && v.revision == intent {
-					v.prepareError = nil
-				}
-				v.mu.Unlock()
-			}
-			return nil, &PreparationError{Err: preparationError}
-		}
-		if consume {
-			v.Prepare()
-		}
-		return nil, pagedview.ErrPreparing
-	}
 	if preparationError != nil && consume {
 		v.mu.Lock()
 		if v.prepareSeq == preparationSeq && v.revision == intent {
@@ -84,9 +66,33 @@ func (v *View) capture(ctx context.Context, consume bool) (*Presentation, error)
 		}
 		v.mu.Unlock()
 	}
-	result := &Presentation{revision: frame.revision, extent: pagedview.Extent{Rows: frame.total(), Complete: true}}
+	if !frame.complete {
+		if preparationError != nil {
+			return nil, &PreparationError{Err: preparationError}
+		}
+		if consume {
+			v.Prepare()
+		}
+		return nil, pagedview.ErrPreparing
+	}
+	result, err := frame.presentation()
+	if err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	current := !v.closed && v.revision == intent
+	v.mu.Unlock()
+	if !current {
+		result.Close()
+		return nil, pagedview.ErrRevision
+	}
+	return result, nil
+}
+
+func (s *snapshot) presentation() (*Presentation, error) {
+	result := &Presentation{revision: s.revision, extent: pagedview.Extent{Rows: s.total(), Complete: true}}
 	result.refs.Store(1)
-	for root := range frame.folderRoots {
+	for root := range s.folderRoots {
 		pin, err := root.projection.Navigation.Retain()
 		if err != nil {
 			result.Close()
@@ -96,8 +102,8 @@ func (v *View) capture(ctx context.Context, consume bool) (*Presentation, error)
 			rows: root.rows, pin: pin, review: root.projection.Review, releaseReview: root.releaseReview})
 		root.releaseReview = nil
 	}
-	for i := range frame.workers {
-		w := &frame.workers[i]
+	for i := range s.workers {
+		w := &s.workers[i]
 		pw := presentationWorker{
 			workspace: w.workspace,
 			open:      w.open,
@@ -121,13 +127,6 @@ func (v *View) capture(ctx context.Context, consume bool) (*Presentation, error)
 			})
 		}
 		result.workers = append(result.workers, pw)
-	}
-	v.mu.Lock()
-	current := !v.closed && v.revision == intent
-	v.mu.Unlock()
-	if !current {
-		result.Close()
-		return nil, pagedview.ErrRevision
 	}
 	return result, nil
 }
