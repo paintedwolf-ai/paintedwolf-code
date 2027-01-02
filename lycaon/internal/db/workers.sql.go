@@ -543,7 +543,7 @@ const getLatestSettledWorkerResultRound = `-- name: GetLatestSettledWorkerResult
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(r.undone_at, '') AS TEXT) AS undone_at,
@@ -573,6 +573,7 @@ type GetLatestSettledWorkerResultRoundRow struct {
 	StartedBy           string         `json:"started_by"`
 	NextRound           sql.NullInt64  `json:"next_round"`
 	NextRefused         string         `json:"next_refused"`
+	NextRefusedDetail   string         `json:"next_refused_detail"`
 	ResultID            string         `json:"result_id"`
 	ChangeState         string         `json:"change_state"`
 	UndoneAt            string         `json:"undone_at"`
@@ -602,6 +603,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 		&i.StartedBy,
 		&i.NextRound,
 		&i.NextRefused,
+		&i.NextRefusedDetail,
 		&i.ResultID,
 		&i.ChangeState,
 		&i.UndoneAt,
@@ -613,7 +615,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 const getLatestWorkerRound = `-- name: GetLatestWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1
 `
 
@@ -639,6 +641,7 @@ func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (Wo
 		&i.StartedBy,
 		&i.NextRound,
 		&i.NextRefused,
+		&i.NextRefusedDetail,
 	)
 	return i, err
 }
@@ -686,7 +689,7 @@ func (q *Queries) GetRequestedWorkerStop(ctx context.Context, childSessionID sql
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL
 `
 
@@ -712,6 +715,7 @@ func (q *Queries) GetUnsettledWorkerRound(ctx context.Context, workerID string) 
 		&i.StartedBy,
 		&i.NextRound,
 		&i.NextRefused,
+		&i.NextRefusedDetail,
 	)
 	return i, err
 }
@@ -1037,7 +1041,7 @@ func (q *Queries) GetWorkerResultOwner(ctx context.Context, id string) (GetWorke
 const getWorkerRound = `-- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?
 `
 
@@ -1068,6 +1072,7 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 		&i.StartedBy,
 		&i.NextRound,
 		&i.NextRefused,
+		&i.NextRefusedDetail,
 	)
 	return i, err
 }
@@ -1075,7 +1080,7 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 const getWorkerRoundByJob = `-- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
-       started_by, next_round, next_refused
+       started_by, next_round, next_refused, next_refused_detail
 FROM worker_rounds WHERE job_id = ?
 `
 
@@ -1101,6 +1106,7 @@ func (q *Queries) GetWorkerRoundByJob(ctx context.Context, jobID string) (Worker
 		&i.StartedBy,
 		&i.NextRound,
 		&i.NextRefused,
+		&i.NextRefusedDetail,
 	)
 	return i, err
 }
@@ -2791,7 +2797,7 @@ const listWorkerRounds = `-- name: ListWorkerRounds :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = ? ORDER BY r.ordinal
@@ -2817,6 +2823,7 @@ type ListWorkerRoundsRow struct {
 	StartedBy           string         `json:"started_by"`
 	NextRound           sql.NullInt64  `json:"next_round"`
 	NextRefused         string         `json:"next_refused"`
+	NextRefusedDetail   string         `json:"next_refused_detail"`
 	ResultID            string         `json:"result_id"`
 }
 
@@ -2849,6 +2856,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 			&i.StartedBy,
 			&i.NextRound,
 			&i.NextRefused,
+			&i.NextRefusedDetail,
 			&i.ResultID,
 		); err != nil {
 			return nil, err
@@ -2868,7 +2876,7 @@ const listWorkerRoundsBefore = `-- name: ListWorkerRoundsBefore :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
@@ -2901,6 +2909,7 @@ type ListWorkerRoundsBeforeRow struct {
 	StartedBy           string         `json:"started_by"`
 	NextRound           sql.NullInt64  `json:"next_round"`
 	NextRefused         string         `json:"next_refused"`
+	NextRefusedDetail   string         `json:"next_refused_detail"`
 	ResultID            string         `json:"result_id"`
 }
 
@@ -2933,11 +2942,47 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 			&i.StartedBy,
 			&i.NextRound,
 			&i.NextRefused,
+			&i.NextRefusedDetail,
 			&i.ResultID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerUnhandledResultHandles = `-- name: ListWorkerUnhandledResultHandles :many
+SELECT res.id
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE r.worker_id = ?1
+  AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.provenance') = 'complete_leg'
+  AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''))
+ORDER BY r.ordinal, res.created_at, res.id
+`
+
+func (q *Queries) ListWorkerUnhandledResultHandles(ctx context.Context, workerID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerUnhandledResultHandles, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -3044,7 +3089,7 @@ const readWorkerRoundByJob = `-- name: ReadWorkerRoundByJob :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
-       r.started_by, r.next_round, r.next_refused,
+       r.started_by, r.next_round, r.next_refused, r.next_refused_detail,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.job_id = ?
@@ -3070,6 +3115,7 @@ type ReadWorkerRoundByJobRow struct {
 	StartedBy           string         `json:"started_by"`
 	NextRound           sql.NullInt64  `json:"next_round"`
 	NextRefused         string         `json:"next_refused"`
+	NextRefusedDetail   string         `json:"next_refused_detail"`
 	ResultID            string         `json:"result_id"`
 }
 
@@ -3096,6 +3142,7 @@ func (q *Queries) ReadWorkerRoundByJob(ctx context.Context, jobID string) (ReadW
 		&i.StartedBy,
 		&i.NextRound,
 		&i.NextRefused,
+		&i.NextRefusedDetail,
 		&i.ResultID,
 	)
 	return i, err
@@ -3271,16 +3318,18 @@ SET settled_at = ?1,
         ELSE NULL
     END,
     next_round = ?3,
-    next_refused = ?4
-WHERE job_id = ?5 AND settled_at IS NULL
+    next_refused = ?4,
+    next_refused_detail = ?5
+WHERE job_id = ?6 AND settled_at IS NULL
 `
 
 type SettleWorkerRoundByJobParams struct {
-	SettledAt    sql.NullString `json:"settled_at"`
-	CheckpointID string         `json:"checkpoint_id"`
-	NextRound    sql.NullInt64  `json:"next_round"`
-	NextRefused  string         `json:"next_refused"`
-	JobID        string         `json:"job_id"`
+	SettledAt         sql.NullString `json:"settled_at"`
+	CheckpointID      string         `json:"checkpoint_id"`
+	NextRound         sql.NullInt64  `json:"next_round"`
+	NextRefused       string         `json:"next_refused"`
+	NextRefusedDetail string         `json:"next_refused_detail"`
+	JobID             string         `json:"job_id"`
 }
 
 func (q *Queries) SettleWorkerRoundByJob(ctx context.Context, arg SettleWorkerRoundByJobParams) (int64, error) {
@@ -3289,6 +3338,7 @@ func (q *Queries) SettleWorkerRoundByJob(ctx context.Context, arg SettleWorkerRo
 		arg.CheckpointID,
 		arg.NextRound,
 		arg.NextRefused,
+		arg.NextRefusedDetail,
 		arg.JobID,
 	)
 	if err != nil {

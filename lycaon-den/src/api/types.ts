@@ -11444,6 +11444,8 @@ export interface components {
             next_round?: number;
             /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
             next_refused?: components["schemas"]["WorkerRoundNextRefused"];
+            /** @description Human-readable reason why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused_reason?: string;
             /** @description Folder that still has the changes of this ended round, because they could not be saved for landing yet. */
             kept_workspace?: string;
             result?: components["schemas"]["WorkerResult"];

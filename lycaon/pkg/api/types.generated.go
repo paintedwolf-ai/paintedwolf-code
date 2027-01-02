@@ -13564,6 +13564,8 @@ type WorkerHistoryRound struct {
 	NextRound int `json:"next_round,omitempty"`
 	// Why a round called for at settlement was not admitted. Absent when none was refused.
 	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	// Human-readable reason why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefusedReason string `json:"next_refused_reason,omitempty"`
 	// Folder that still has the changes of this ended round, because they could not be saved for landing yet.
 	KeptWorkspace string             `json:"kept_workspace,omitempty"`
 	Result        *WorkerResult      `json:"result,omitempty"`

@@ -3139,6 +3139,7 @@ type WorkerRoundChanges struct {
 	StartedBy             string         `json:"started_by"`
 	NextRound             sql.NullInt64  `json:"next_round"`
 	NextRefused           string         `json:"next_refused"`
+	NextRefusedDetail     string         `json:"next_refused_detail"`
 	ResultID              sql.NullString `json:"result_id"`
 	ChangeState           sql.NullString `json:"change_state"`
 	UndoneAt              sql.NullString `json:"undone_at"`
@@ -3174,6 +3175,7 @@ type WorkerRounds struct {
 	StartedBy             string         `json:"started_by"`
 	NextRound             sql.NullInt64  `json:"next_round"`
 	NextRefused           string         `json:"next_refused"`
+	NextRefusedDetail     string         `json:"next_refused_detail"`
 }
 
 type WorkerStops struct {
