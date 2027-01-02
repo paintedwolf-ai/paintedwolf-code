@@ -9,6 +9,9 @@ type RefusalReason string
 const (
 	RefusedBranchExists  RefusalReason = "branch_exists"
 	RefusedBranchMissing RefusalReason = "branch_missing"
+	// RefusedBranchRequired is a switch to a name that stands for a commit and no
+	// branch.
+	RefusedBranchRequired RefusalReason = "branch_required"
 	// RefusedRevisionRequired is a request that names no branch, commit or stash
 	// entry.
 	RefusedRevisionRequired RefusalReason = "revision_required"
@@ -90,6 +93,7 @@ const (
 var allRefusalReasonValues = []RefusalReason{
 	RefusedBranchExists,
 	RefusedBranchMissing,
+	RefusedBranchRequired,
 	RefusedRevisionRequired,
 	RefusedSingleUpstreamRequired,
 	RefusedPathsRequired,

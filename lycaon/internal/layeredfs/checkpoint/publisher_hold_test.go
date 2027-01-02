@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -109,5 +110,56 @@ func TestTheHoldReadsOnlyFilesWrittenSinceTheyWereCopied(t *testing.T) {
 	testutil.FailErr(t, "list contents", err)
 	if len(kept) != len(want)+1 {
 		t.Errorf("the store keeps %d contents for %d files and one base", len(kept), len(want))
+	}
+}
+
+// The changed-file limit applies only to the held list, so a worker that deletes
+// temporary files before the hold is not refused when the held list fits.
+func TestFileLimitIsCheckedOnTheHeldList(t *testing.T) {
+	dir := t.TempDir()
+	trunk, backing := filepath.Join(dir, "trunk"), filepath.Join(dir, "backing")
+	for _, d := range []string{trunk, backing} {
+		testutil.FailErr(t, "make folder", os.Mkdir(d, 0o755))
+	}
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: "view", BackingDir: backing, Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunk, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "open view", err)
+	defer func() { _ = core.ReleaseView() }()
+	at := func(rel string) layeredfs.QualifiedPath { return layeredfs.QualifiedPath{RootID: "primary", Rel: rel} }
+	for _, rel := range []string{"a.txt", "b.txt", "temp.txt"} {
+		_, err := core.WriteFile(at(rel), []byte(rel), 0o644)
+		testutil.FailErr(t, "write "+rel, err)
+	}
+	store, err := NewStore(filepath.Join(dir, "store"))
+	testutil.FailErr(t, "open store", err)
+	dropTemp := true
+	acquire := func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
+		if dropTemp {
+			if err := core.Unlink(at("temp.txt"), false); err != nil {
+				return layeredfs.BarrierToken{}, nil, err
+			}
+		}
+		if _, err := core.SnapshotJournal(); err != nil {
+			return layeredfs.BarrierToken{}, nil, err
+		}
+		token, err := core.BeginCheckpointBarrier(ctx)
+		return token, func() error { return core.EndCheckpointBarrier(token) }, err
+	}
+	pub, err := NewPublisher(PublisherConfig{
+		Core: core, Store: store, WorkerID: "w", TaskID: "t", ProjectID: "p",
+		MaxCheckpointFiles: 2,
+		Callbacks:          BarrierCallbacks{AcquireAdapterBarrier: acquire},
+	})
+	testutil.FailErr(t, "open publisher", err)
+
+	if _, err := pub.Publish(t.Context(), PublishRequest{CheckpointID: "fits-at-hold"}); err != nil {
+		t.Fatalf("publish when held list fits = %v, want nil", err)
+	}
+	dropTemp = false
+	_, err = core.WriteFile(at("c.txt"), []byte("over"), 0o644)
+	testutil.FailErr(t, "write c.txt", err)
+	if _, err := pub.Publish(t.Context(), PublishRequest{CheckpointID: "still-over"}); !errors.Is(err, ErrOverlayFileLimitExceeded) {
+		t.Fatalf("publish when held list exceeds limit = %v, want ErrOverlayFileLimitExceeded", err)
 	}
 }

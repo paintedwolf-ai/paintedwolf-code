@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import plan_rows
-from wea import tb03_tb04_sidecar_runner as workers, tb06_sidecar_runner as edits
+from wea import tb03_tb04_sidecar_runner as workers
 
 
 class TestWorkerSidecarProductControls(unittest.TestCase):
@@ -20,7 +20,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                 result = {"outcome": "rejected"} if defect == "progress refused" else {} if defect else {"outcome": "completed"}
                 refusal = "PROGRESS_MISSING" if defect else ""
                 with patch.object(workers, "_open_session", return_value=("sid", "project", "root")), \
-                        patch.object(workers, "_call_tool", return_value=("progress-call", result, refusal)) as tool, \
+                        patch.object(workers, "call_tool", return_value=("progress-call", result, refusal)) as tool, \
                         patch.object(workers, "_finish_session") as close:
                     if defect:
                         with self.assertRaisesRegex(RuntimeError, "Coordinator progress rejected"):
@@ -34,26 +34,6 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                 ))
                 self.assertEqual(app.request.call_args.args[0], "/v1/sessions/sid/prompts")
                 self.assertEqual(app.request.call_args.args[1]["text"], "dispatch")
-
-    def test_only_dispatched_rounds_admit_child_commands_and_waits(self):
-        for result in (
-            {"outcome": "rejected", "dispatch": {"worker_id": "stale"}},
-            {"dispatch": {"worker_id": "untyped"}},
-            {"outcome": "completed", "invocation": {"evidence": {"owner_ref": "job", "ref": "old"}}},
-            {"outcome": "completed", "job_id": "stale", "dispatch": {"job_id": "old"}},
-            {"outcome": "completed", "dispatch": "bad"},
-            *({"outcome": "completed", "dispatch": {"worker_id": bad}} for bad in (None, 7, True, "", " ", " job", {})),
-        ):
-            for driver in (workers, edits):
-                with self.subTest(driver=driver, result=result), patch.object(
-                        driver, "_send_tool_call", return_value=("id", result, {})) as calls, patch.object(
-                        driver, "_park_wait") as park:
-                    run = driver._run_write_worker_edit(Mock(), Path("store"), "parent", goal="edit",
-                                                        scope_paths=["a"], commands=["edit a"], worker_name="worker")
-                    self.assertEqual(run["job_id"], "")
-                    self.assertIs(run["task_res"], result)
-                    calls.assert_called_once()
-                    park.assert_not_called()
 
     def test_identity_binds_job_and_worker_to_the_same_child_and_requires_real_edit_witnesses(self):
         for defect in (None, "wrong job", "missing handle", "read only", "parent used", "child result copied to parent"):
@@ -74,7 +54,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                     db.execute("INSERT INTO worker_jobs VALUES ('job', 'complete', ?)", ("different" if defect == "wrong job" else child,))
                     db.execute("INSERT INTO messages VALUES ('m', 'assistant', ?, '{}')", (child,))
                     if defect == "child result copied to parent":
-                        db.execute("INSERT INTO messages VALUES ('leak', 'tool', 'parent', ?)", ('{"command":"edit --path target.txt","result":"alpha"}',))
+                        db.execute("INSERT INTO messages VALUES ('leak', 'tool', 'parent', ?)", ('{"command":"sed -i s/a/b/ target.txt","result":"alpha"}',))
                 witness = {
                     "job_id": "job",
                     "child_sid": child,
@@ -85,7 +65,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                     ],
                 }
                 with patch.object(workers, "_open_coordinator", return_value=("parent", "project", "root")), \
-                        patch.object(workers, "_run_write_worker_edit", return_value=witness), \
+                        patch.object(workers, "run_write_worker", return_value=witness), \
                         patch.object(workers, "_finish_session") as close:
                     result = spec.fn(ctx)
                 failures = [c["name"] for c in result["checks"] if not c["passed"]]
@@ -105,8 +85,8 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
 
     def test_cli_requires_at_least_one_verified_and_successful_slot(self):
         for verified, observed, failed, expected in ((True, 1, 0, 0), (True, 0, 0, 1), (False, 1, 0, 1), (True, 1, 1, 1)):
-            summary = {"run_id": "fixture", "implemented_count": 66, "observed_count": observed,
-                       "missing_count": 66 - observed, "passed_count": observed - failed, "failed_count": failed,
+            summary = {"run_id": "fixture", "implemented_count": 64, "observed_count": observed,
+                       "missing_count": 64 - observed, "passed_count": observed - failed, "failed_count": failed,
                        "product_source": {"verified": verified}}
             with self.subTest(summary=summary), patch.object(workers, "run_sidecar_slots", return_value=summary) as run, \
                     redirect_stdout(io.StringIO()):

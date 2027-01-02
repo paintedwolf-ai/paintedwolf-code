@@ -217,7 +217,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db.execute("ALTER TABLE invocation_program_revision_pins ADD COLUMN content_sha256 TEXT DEFAULT ''")
             db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','command','processes','completed',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','completed',0,'')")
-            db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none','',''), ('e2','p2',1,'edit','edit','filesystem','completed','completed','rev1','rev2')")
+            db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none','',''), ('e2','p2',1,'sed','sed','processes','completed','completed','rev1','rev2')")
             db.execute("INSERT INTO invocation_program_revision_pins VALUES ('p1','e1',0,'source','published_disk','input.txt',?,?), ('p2','e2',0,'source','published_disk','input.txt',?,?), ('p2','e2',1,'destination','published_disk','input.txt',?,?)", (base['input.txt'], base['input.txt'], base['input.txt'], base['input.txt'], base['input.txt'], base['input.txt']))
             db.execute("INSERT INTO invocation_program_publications VALUES ('p2','sess1234','committed',1)")
             db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,?,0,2,'',?)", ('1\talpha\n2\tbeta\n', 'b' * 64))
@@ -253,7 +253,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
             create_audit_db(db_q6)
             db = sqlite3.connect(db_q6)
             db.execute("CREATE TABLE invocation_program_deliveries (id TEXT PRIMARY KEY, output_id TEXT, response_id TEXT, delivery_id TEXT, start_byte INTEGER, end_byte INTEGER, source_owner_ref TEXT, mappings_json TEXT)")
-            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','code_rewrite','filesystem','rejected',1)")
+            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1), ('r2','sess1234','c2','command','filesystem','rejected',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,''), ('p2','r2','rejected',2,'EDITOR_DOCUMENT_READ_REQUIRED')")
             db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty) VALUES ('e1','p1',1,'read','cat','filesystem','completed','none')")
             db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,'alpha\\n',1,2,'',?)", ('b' * 64,))
@@ -261,16 +261,16 @@ class PortableCommandQSliceTests(unittest.TestCase):
             db.execute("INSERT INTO invocation_program_deliveries VALUES ('d1','o1','resp1','del1',0,6,'owner:1',?)", (m_line1,))
             db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?), ('m2','sess1234',2,'tool','c2',?)", (
                 json.dumps({'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'completed', 'status': 0, 'stdout': 'alpha\n', 'stderr': ''})}),
-                json.dumps({'outcome': 'rejected', 'codes': ['EDITOR_DOCUMENT_READ_REQUIRED'], 'content': '[code_rewrite#2]\n' + json.dumps({'program_id': 'p2', 'state': 'rejected', 'status': 2, 'refusal': {'code': 'EDITOR_DOCUMENT_READ_REQUIRED'}})}),
+                json.dumps({'outcome': 'rejected', 'codes': ['EDITOR_DOCUMENT_READ_REQUIRED'], 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'rejected', 'status': 2, 'refusal': {'code': 'EDITOR_DOCUMENT_READ_REQUIRED'}})}),
             ))
             db.commit(); db.close()
-            q6_turns = [{'program': 'cat ./input.txt', 'command_call_id': 'c1', 'call_ids': ['c1']}, {'program': 'code-rewrite', 'command_call_id': 'c2', 'call_ids': ['c2']}]
+            q6_turns = [{'program': 'cat ./input.txt', 'command_call_id': 'c1', 'call_ids': ['c1']}, {'program': 'tee ./input.txt <<EOF', 'command_call_id': 'c2', 'call_ids': ['c2']}]
             obs_q6, _ = observe.build_observation(CASES['unseen-output-no-edit-base'], session_id='sess1234', identity=ident, project_dir=proj, db_path=db_q6, sidecar_log=log_path, baseline_hashes=base, turn_records=q6_turns, prelude_records=[])
             self.assertEqual(obs_q6['deliveries'], [{'path': 'input.txt', 'revision': 'baseline:input.txt', 'lines': [1, 1], 'representation': 'literal', 'delivered': True}])
             self.assertTrue(obs_q6['facts']['unseen_ranges_not_read_bases'])
             db = sqlite3.connect(db_q6)
             db.execute("UPDATE invocation_programs SET state='completed', status_code=0, stop_code='' WHERE id='p2'")
-            db.execute("UPDATE messages SET tool_result_json=? WHERE id='m2'", (json.dumps({'outcome': 'completed', 'content': '[code_rewrite#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0})}),))
+            db.execute("UPDATE messages SET tool_result_json=? WHERE id='m2'", (json.dumps({'outcome': 'completed', 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0})}),))
             db.commit(); db.close()
             obs_q6_acc, _ = observe.build_observation(CASES['unseen-output-no-edit-base'], session_id='sess1234', identity=ident, project_dir=proj, db_path=db_q6, sidecar_log=log_path, baseline_hashes=base, turn_records=q6_turns, prelude_records=[])
             self.assertFalse(obs_q6_acc['facts']['unseen_ranges_not_read_bases'])
@@ -345,7 +345,7 @@ class PortableCommandQSliceTests(unittest.TestCase):
             probe16 = {
                 'handles': ['job-1'], 'call_ids': [], 'wrong_handle_rejected': True,
                 'cross_session_refused': True, 'other_session_usable': True,
-                'handle_outputs': {'job-1': {'outcome': 'completed', 'returned_handle': 'job-1', 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
+                'handle_outputs': {'job-1': {'outcome': 'completed', 'known': True, 'stdout': f'before\n{proj.resolve()}\n', 'running': False, 'exit_code': 0}},
             }
             obs16, audit16 = observe.build_observation(CASES['owned-background-state'], session_id='sess1234', identity={'git_head': 'a' * 40}, project_dir=proj, db_path=db16, sidecar_log=log16, baseline_hashes={}, turn_records=[{'program': CASES['owned-background-state']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'job_probe': probe16}], prelude_records=[])
             self.assertEqual(audit16['observation_gaps'], [])

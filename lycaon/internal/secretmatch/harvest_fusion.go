@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -47,6 +48,9 @@ type HarvestedValue struct {
 	Container   string
 	Secret      string
 	Fingerprint SecretFingerprint
+	// Spellings are those of Secret, held where the value is kept. Without
+	// them each screen spells the value itself.
+	Spellings *Spellings
 	// RuleID and Title preserve the original evidence identity.
 	RuleID string
 	Title  string
@@ -69,6 +73,8 @@ type IgnoredSource func(context.Context) map[SecretFingerprint]bool
 type Remembered struct {
 	// Secret is the exact-match input.
 	Secret string
+	// Spellings are those of Secret, from whoever keeps the value.
+	Spellings *Spellings
 	// Name is the field or binding it was confirmed in.
 	Name string
 	// Origin is human-readable provenance: the surface that carried it.
@@ -152,6 +158,31 @@ type needle struct {
 	line bool
 }
 
+// Spellings holds every form of one value that screening looks for. The value
+// never changes, so whoever keeps it spells it once for all screens; a project
+// can hold thousands of values and one request has hundreds of fields.
+type Spellings struct {
+	secret  string
+	needles func() []needle
+}
+
+// SpellingsOf returns the spellings of secret, worked out at their first use.
+func SpellingsOf(secret string) *Spellings {
+	return &Spellings{secret: secret, needles: sync.OnceValue(func() []needle { return spell(secret) })}
+}
+
+// needles lists the spellings a screen looks for; none when the value is too
+// short for its class of evidence.
+func (v HarvestedValue) needles() []needle {
+	if v.Spellings == nil || v.Spellings.secret != v.Secret {
+		return harvestNeedles(v.Secret, MinNeedleRunes(v.NonDisclosable))
+	}
+	if utf8.RuneCountInString(v.Secret) < MinNeedleRunes(v.NonDisclosable) {
+		return nil
+	}
+	return v.Spellings.needles()
+}
+
 // standsIn reports a place in text where the needle counts.
 func (n needle) standsIn(text string) bool {
 	for from := 0; ; {
@@ -166,10 +197,18 @@ func (n needle) standsIn(text string) bool {
 	}
 }
 
-// harvestNeedles spells the value, and each eligible line of a multi-line
-// value, in every form a serializer could give it. Base64 of a text around
-// either shows only a part of its own, which the reference cannot replace.
+// harvestNeedles spells a value of at least floor runes.
 func harvestNeedles(secret string, floor int) []needle {
+	if utf8.RuneCountInString(secret) < floor {
+		return nil
+	}
+	return spell(secret)
+}
+
+// spell writes the value, and each eligible line of a multi-line value, in
+// every form a serializer could give it. Base64 of a text around either shows
+// only a part of its own, which the reference cannot replace.
+func spell(secret string) []needle {
 	seen := map[string]struct{}{}
 	var needles []needle
 	add := func(text, plain string, whole, line bool) {
@@ -179,7 +218,7 @@ func harvestNeedles(secret string, floor int) []needle {
 		seen[text] = struct{}{}
 		needles = append(needles, needle{text: text, plain: plain, whole: whole, line: line})
 	}
-	for i, plain := range needleSources(secret, floor) {
+	for i, plain := range valueAndLines(secret) {
 		for _, text := range append([]string{plain}, EncodedForms(plain)...) {
 			add(text, plain, i == 0, i > 0)
 		}
@@ -214,13 +253,17 @@ func needleSources(secret string, floor int) []string {
 	if utf8.RuneCountInString(secret) < floor {
 		return nil
 	}
+	return valueAndLines(secret)
+}
+
+func valueAndLines(secret string) []string {
 	sources := []string{secret}
 	if !strings.ContainsAny(secret, "\r\n") {
 		return sources
 	}
 	for _, line := range strings.FieldsFunc(secret, func(r rune) bool { return r == '\n' || r == '\r' }) {
 		line = strings.TrimSpace(line)
-		if utf8.RuneCountInString(line) >= max(floor, minLineRunes) && !keyHeading.MatchString(line) {
+		if utf8.RuneCountInString(line) >= minLineRunes && !keyHeading.MatchString(line) {
 			sources = append(sources, line)
 		}
 	}
@@ -246,7 +289,7 @@ func (m *Matcher) harvestMatches(ctx context.Context, s string) []Match {
 	values := collectHarvestValues(ctx, m)
 	var hits []Match
 	for _, v := range values {
-		for _, n := range harvestNeedles(v.Secret, MinNeedleRunes(v.NonDisclosable)) {
+		for _, n := range v.needles() {
 			hits = append(hits, m.needleMatches(s, n, v)...)
 		}
 	}
@@ -273,7 +316,7 @@ func collectHarvestValues(ctx context.Context, m *Matcher) []HarvestedValue {
 			continue
 		}
 		values = append(values, HarvestedValue{
-			Secret: value.Secret, Name: value.Name, Container: value.Origin,
+			Secret: value.Secret, Spellings: value.Spellings, Name: value.Name, Container: value.Origin,
 			RuleID: value.RuleID, Title: value.Title, Source: value.Source,
 			Reference: value.Reference, Retired: value.Retired, NonDisclosable: value.NonDisclosable,
 			Fingerprint: m.fingerprinter.Fingerprint(value.Secret),

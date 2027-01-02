@@ -48,7 +48,7 @@ func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool 
 		gitPaths = append(gitPaths, gitPath)
 	}
 	opts.Paths = gitPaths
-	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool, root: gitRoot}
+	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool, root: gitRoot, stagedHere: m.stagedHere(tctx, gitRoot)}
 	var saved []string
 	recordFiles := func(files []git.RestoreFile) {
 		saved = saved[:0]

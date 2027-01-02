@@ -1,5 +1,7 @@
 package evidence
 
+import "github.com/lycaon/lycaon/internal/projectroot"
+
 // LineRange is an inclusive 1-based line interval observed by a read tool.
 type LineRange struct {
 	Start int
@@ -151,6 +153,7 @@ type Ledger struct {
 	observationOrder  []string            // chronological assembly order for HandlesNewestFirst
 	unavailableBodies map[string]struct{} // handles whose persisted body blobs failed verification at load
 	ownWrites         map[string][]string // normalized path → digests of what this session itself stored there
+	ownAreas          projectroot.SessionAreas
 }
 
 // OffenderReport is the bounded reject display for hint templates.

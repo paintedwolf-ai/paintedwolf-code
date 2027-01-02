@@ -188,14 +188,15 @@ func attachedCanonicalWriteRootRefused(path string) (bool, string) {
 	return false, ""
 }
 
-// GrantedWriteRootRefused validates reviewed write-root leases.
-func GrantedWriteRootRefused(root string) (refused bool, code string) {
+// GrantedWriteRootRefused validates reviewed write-root leases. The boundary
+// already opens sessionScratch, so a lease inside it is not control plane.
+func GrantedWriteRootRefused(root, sessionScratch string) (refused bool, code string) {
 	p, structuralCode := writeRootStructuralRefusal(root)
 	if structuralCode != "" {
 		return true, structuralCode
 	}
 	resolved := fspath.CanonicalPath(p)
-	if ControlPlaneWriteDenied(resolved) {
+	if ControlPlaneWriteRootDenied(resolved, sessionScratch) {
 		return true, WriteRootCodeControlPlane
 	}
 	if ClassifyBlockedWrite(resolved).Kind != WriteSubjectOrdinary {
@@ -250,8 +251,10 @@ func ValidateAttachedWriteRoots(roots []string) *WriteRootRefusalError {
 
 // ValidateGrantedWriteRoots rejects per-action lease roots the boundary could
 // not apply.
-func ValidateGrantedWriteRoots(roots []string) *WriteRootRefusalError {
-	return validateWriteRootList(roots, GrantedWriteRootRefused)
+func ValidateGrantedWriteRoots(roots []string, sessionScratch string) *WriteRootRefusalError {
+	return validateWriteRootList(roots, func(path string) (bool, string) {
+		return GrantedWriteRootRefused(path, sessionScratch)
+	})
 }
 
 // validateWriteRootList applies one refusal rule to canonical roots.

@@ -1,6 +1,7 @@
 package records_test
 
 import (
+	"cmp"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -222,34 +223,36 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 	type answer struct {
 		rows string
 		gap  bool
+		// scan is set where the answer names the damaged scan, not its pass.
+		scan string
 	}
 	for _, tc := range []struct {
 		name, damage, pass string
 		want               map[string]answer
 	}{
 		{"date of an older scan", `UPDATE code_scans SET completed_at = 'yesterday' WHERE id = 'scan-0'`, "pass-0", map[string]answer{
-			passes: {"pass-0,pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
-			totals: {"1", false}, found: {"fp-0,fp-1", false}, counts: {"pass-0=unknown,pass-1=1", true},
+			passes: {"pass-0,pass-1", true, ""}, current: {"pass-1", false, ""}, latest: {"pass-1", false, ""},
+			totals: {"1", false, ""}, found: {"fp-0,fp-1", true, "scan-0"}, counts: {"pass-0=unknown,pass-1=1", true, ""},
 		}},
 		{"date of the newest scan", `UPDATE code_scans SET created_at = 'yesterday' WHERE id = 'scan-1'`, "pass-1", map[string]answer{
-			passes: {"pass-0,pass-1", true}, current: {"pass-1", true}, latest: {"pass-1", true},
-			totals: {"1", true}, found: {"fp-0,fp-1", false}, counts: {"pass-0=1,pass-1=unknown", true},
+			passes: {"pass-0,pass-1", true, ""}, current: {"pass-1", true, ""}, latest: {"pass-1", true, ""},
+			totals: {"1", true, ""}, found: {"fp-0,fp-1", true, "scan-1"}, counts: {"pass-0=1,pass-1=unknown", true, ""},
 		}},
 		{"scanners of an older pass", `UPDATE security_full_passes SET scanners_json = '{}' WHERE id = 'pass-0'`, "pass-0", map[string]answer{
-			passes: {"pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
-			totals: {"1", false}, found: {"fp-0,fp-1", true}, counts: {"pass-1=1", true},
+			passes: {"pass-1", true, ""}, current: {"pass-1", false, ""}, latest: {"pass-1", false, ""},
+			totals: {"1", false, ""}, found: {"fp-0,fp-1", true, ""}, counts: {"pass-1=1", true, ""},
 		}},
 		{"scanners of the newest pass", `UPDATE security_full_passes SET scanners_json = '{}' WHERE id = 'pass-1'`, "pass-1", map[string]answer{
-			passes: {"pass-0", true}, current: {"pass-0", true}, latest: {"", true},
-			totals: {"", true}, found: {"fp-0,fp-1", true}, counts: {"pass-0=1", true},
+			passes: {"pass-0", true, ""}, current: {"pass-0", true, ""}, latest: {"", true, ""},
+			totals: {"", true, ""}, found: {"fp-0,fp-1", true, ""}, counts: {"pass-0=1", true, ""},
 		}},
 		{"start of the newest pass", `UPDATE security_full_passes SET started_at = 'yesterday' WHERE id = 'pass-1'`, "pass-1", map[string]answer{
-			passes: {"pass-0", true}, current: {"pass-0", true}, latest: {"", true},
-			totals: {"", true}, found: {"fp-0,fp-1", true}, counts: {"pass-0=1", true},
+			passes: {"pass-0", true, ""}, current: {"pass-0", true, ""}, latest: {"", true, ""},
+			totals: {"", true, ""}, found: {"fp-0,fp-1", true, ""}, counts: {"pass-0=1", true, ""},
 		}},
 		{"roots of an older pass", `UPDATE security_full_passes SET required_roots_json = json_remove(required_roots_json, '$[0].scanners') WHERE id = 'pass-0'`, "pass-0", map[string]answer{
-			passes: {"pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
-			totals: {"1", false}, found: {"fp-0,fp-1", true}, counts: {"pass-1=1", true},
+			passes: {"pass-1", true, ""}, current: {"pass-1", false, ""}, latest: {"pass-1", false, ""},
+			totals: {"1", false, ""}, found: {"fp-0,fp-1", true, ""}, counts: {"pass-1=1", true, ""},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -273,14 +276,14 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 				if got := strings.TrimSpace(out); got != want.rows {
 					t.Errorf("%s = %q, want %q", query, got, want.rows)
 				}
-				gap := recordrelations.CoverageEntry{Reason: recordrelations.ReasonUnreadable, Subject: tc.pass, Count: 1}
+				gap := recordrelations.CoverageEntry{Reason: recordrelations.ReasonUnreadable, Subject: cmp.Or(want.scan, tc.pass), Count: 1}
 				var got []recordrelations.CoverageEntry
 				for _, entry := range res.Coverage {
 					entry.Relation = ""
 					got = append(got, entry)
 				}
 				if want.gap && !slices.Equal(got, []recordrelations.CoverageEntry{gap}) || !want.gap && len(got) != 0 {
-					t.Errorf("%s lacks %+v, want a gap for %s: %v", query, got, tc.pass, want.gap)
+					t.Errorf("%s lacks %+v, want a gap for %s: %v", query, got, gap.Subject, want.gap)
 				}
 			}
 		})

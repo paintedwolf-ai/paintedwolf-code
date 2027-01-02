@@ -629,12 +629,6 @@
       "emit": "guard:command_composition_redirect",
       "summary": "The request asked to skip TLS certificate verification."
     },
-    "COMPLETE_LEG_ADDRESSED_SESSION": {
-      "branch_instruction": "Answer directly, do not retry here",
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "This session has no worker leg to close."
-    },
     "COMPLETE_LEG_COVERAGE_INVALID": {
       "branch_instruction": "Repair the coverage assessment and resubmit within this round.",
       "category": "recoverable",
@@ -734,7 +728,7 @@
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} targets a parallel progress board."
     },
     "COORDINATOR_READ_OUTSIDE_SCOPE": {
-      "branch_instruction": "Use paths within read_globs and survey inline first.",
+      "branch_instruction": "Stay with the paths of this step",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope"
@@ -792,10 +786,10 @@
       "summary": "The copy path {{ paintedwolf.path }} is protected."
     },
     "COPY_SIZE_EXCEEDED": {
-      "branch_instruction": "Resolve the full-file byte budget before retrying the unfinished pair",
+      "branch_instruction": "Go on with the files that fit and name the one that does not",
       "category": "recoverable",
       "emit": "guard:copy",
-      "summary": "A copy source exceeded max_file_bytes {{ paintedwolf.max_file_bytes }}; this attempt observed {{ paintedwolf.size }} bytes."
+      "summary": "The file has {{ paintedwolf.size }} bytes; one copy may have {{ paintedwolf.max_file_bytes }}."
     },
     "COPY_SYMLINK_ESCAPE": {
       "branch_instruction": "Respect resolved-source authority",
@@ -820,10 +814,10 @@
       "summary": "The requested working directory {{ paintedwolf.cwd }} is outside this invocation's permitted directory scope."
     },
     "CWD_SCRATCH_NOT_VERIFICATION": {
-      "branch_instruction": "Run verification targets against session-folder or @label paths",
+      "branch_instruction": "Run the check in a folder of the project",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "Verification commands cannot run with scratch working directory {{ paintedwolf.cwd }}."
+      "summary": "A check cannot run in the scratch folder {{ paintedwolf.cwd }}."
     },
     "DECISION_CHANGED": {
       "branch_instruction": "Inspect the current worker state before retrying.",
@@ -853,7 +847,7 @@
       "branch_instruction": "Do not broaden the target set or remove a non-empty directory",
       "category": "recoverable",
       "emit": "guard:delete",
-      "summary": "This delete call is restricted to files, but the selected path is a directory."
+      "summary": "This removal covers files only, and the path is a directory."
     },
     "DELETE_NOT_EMPTY": {
       "branch_instruction": "Confirm child-deletion intent before making the directory empty",
@@ -862,7 +856,7 @@
       "summary": "delete rejected non-empty directory {{ paintedwolf.path }} ({{ paintedwolf.entries }} entries)."
     },
     "DELETE_NOT_FOUND": {
-      "branch_instruction": "Confirm path or remove from paths[]",
+      "branch_instruction": "Confirm the path or leave it out",
       "category": "recoverable",
       "emit": "guard:delete",
       "summary": "delete path {{ paintedwolf.path }} does not exist in the workspace."
@@ -888,7 +882,7 @@
       "branch_instruction": "{% if paintedwolf.worker_leg %}{% else %}Keep accepted peer work and existing evidence. Resolve the blocked requirement through the available tools. Describe unresolved work explicitly in closeout. {% endif %}{{ paintedwolf.next_steps }}",
       "category": "recoverable",
       "emit": "guard:doom_loop",
-      "summary": "At least {{ paintedwolf.count }} model responses called {{ tool }} and were rejected with Code: {{ paintedwolf.code }} this session — inspect the original diagnostic before retrying"
+      "summary": "At least {{ paintedwolf.count }} model responses called {{ tool }} and were rejected with Code: {{ paintedwolf.code }}, with no successful {{ tool }} call in between — inspect the original diagnostic before retrying"
     },
     "DOOM_LOOP_FRUITLESS_SEARCH": {
       "branch_instruction": "Record the absence as the finding it is and move on: {% if paintedwolf.worker_leg %}note it in your report and continue the leg, or finish with `leg_status: partial` if it was the leg's last open question.{% else %}state it in your next action and continue.{% endif %} Ask a different question only when you have a reason to believe a different name exists.",
@@ -1030,35 +1024,11 @@
       "emit": "guard:fetch_url",
       "summary": "fetch_url has used {{ paintedwolf.fetch_budget_used }} session reservations; the cap is {{ paintedwolf.max }} per {{ paintedwolf.window }}."
     },
-    "FETCH_URL_DEST_DENIED": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "fetch_url could not write dest {{ paintedwolf.path }} under project write scope."
-    },
-    "FETCH_URL_DEST_INVALID": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "fetch_url was called with dest while mode was not raw."
-    },
-    "FETCH_URL_DEST_REQUIRED": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "mode=raw fetched a non-image binary resource ({{ paintedwolf.content_type }}) without dest."
-    },
     "FETCH_URL_INVALID_URL": {
       "branch_instruction": "Fix the URL",
       "category": "recoverable",
       "emit": "guard:fetch_url",
       "summary": "fetch_url rejected the URL input."
-    },
-    "FETCH_URL_MODE_INVALID": {
-      "branch_instruction": "Follow the current schema and access boundaries.",
-      "category": "recoverable",
-      "emit": "guard:fetch_url",
-      "summary": "The recorded fetch_url request used unsupported mode {{ paintedwolf.mode }}."
     },
     "FETCH_URL_SECRET_WITHHELD": {
       "branch_instruction": "Do not fetch the same image again",
@@ -1084,10 +1054,10 @@
       "summary": "This call cannot review the change to {{ paintedwolf.path }}."
     },
     "FILE_CHANGE_NOT_READ": {
-      "branch_instruction": "Edit only the lines that you want to change",
+      "branch_instruction": "{% if paintedwolf.change_staged %}Leave the staged text in the index{% else %}Edit only the lines that you want to change{% endif %}",
       "category": "recoverable",
       "emit": "guard:file_change_not_read",
-      "summary": "The command stopped before it {% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read."
+      "summary": "The command stopped before it {% if paintedwolf.change_staged %}took the staged text of {{ paintedwolf.path }} out of the index. You have not read that text, and neither the saved file nor the current commit holds it.{% else %}{% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read.{% endif %}"
     },
     "FILE_ORIGIN_UNREADABLE": {
       "branch_instruction": "Do not make the same change in another way",
@@ -1100,12 +1070,6 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.reference_required %}The finding was not saved: it names no source in `ref`.{% else %}{% if paintedwolf.grounding_escalated %}The finding was not saved: findings are paused after several whose source this session had not read.{% else %}The finding was not saved: this session has not read {% if paintedwolf.offenders_sample %}{{ paintedwolf.offenders_sample }}{% else %}the source in `ref`{% endif %}.{% endif %}{% endif %}"
-    },
-    "FIND_PATH_NOT_FOUND": {
-      "branch_instruction": "Pick an existing path before retrying find",
-      "category": "recoverable",
-      "emit": "guard:find",
-      "summary": "find walk root {{ paintedwolf.path }} does not exist."
     },
     "FZF_HISTORY_REFUSED": {
       "branch_instruction": "Run fzf without `--history` or choose a different history file path",
@@ -1269,12 +1233,6 @@
       "emit": "guard:grep",
       "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}"
     },
-    "GREP_PATH_NOT_FOUND": {
-      "branch_instruction": "Pick an existing path before retrying grep",
-      "category": "recoverable",
-      "emit": "guard:grep",
-      "summary": "grep search root {{ paintedwolf.path }} does not exist."
-    },
     "GREP_REGEX_INVALID": {
       "branch_instruction": "Fix pattern or search literally",
       "category": "recoverable",
@@ -1304,7 +1262,7 @@
       "summary": "{% if paintedwolf.action_host_resource_denials %}Effective policy denies these requested host resources: {{ paintedwolf.action_host_resource_denials }}.{% else %}A requested host resource was denied by effective policy.{% endif %}"
     },
     "HTTP_REQUEST_COOKIE_JAR_FAILED": {
-      "branch_instruction": "Inspect the named cookie jar in the capability inventory.",
+      "branch_instruction": "Do not assume that the jar holds the cookies of this request.",
       "category": "recoverable",
       "emit": "guard:http_request",
       "summary": "The host could not open or update the named cookie jar."
@@ -1345,7 +1303,7 @@
       "summary": "The exchange completed but a requested response field was missing or unusable."
     },
     "HTTP_REQUEST_TOKEN_JAR_FAILED": {
-      "branch_instruction": "Inspect the named token jar in the capability inventory.",
+      "branch_instruction": "Do not assume that the jar holds the token of this request.",
       "category": "recoverable",
       "emit": "guard:http_request",
       "summary": "The host could not open or update the named token jar."
@@ -1957,7 +1915,6 @@
       "summary": "Use the evidence to finish open work."
     },
     "POLICY_CONTEXT_CHANGED": {
-      "branch_instruction": "Continue read-only investigation, then propose only the remaining effects after fresh guidance is delivered.",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "The reached operation did not run because its applicable project guidance was not included in the proposing model request."
@@ -2056,11 +2013,6 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution stopped at its work limit."
-    },
-    "READ_ARGS_CONFLICT": {
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "The read operation received mutually exclusive or conflicting arguments: {{ paintedwolf.detail }}."
     },
     "READ_BINARY_DENIED": {
       "branch_instruction": "Diagnose the text-decoding failure; do not invent replacement evidence",
@@ -2379,7 +2331,7 @@
       "summary": "{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}.{% endif %}"
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.",
+      "branch_instruction": "If the task cannot go on without it, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} which path it needs and why.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."
@@ -2548,7 +2500,7 @@
       "branch_instruction": "Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal",
       "category": "control-plane",
       "emit": "guard:sandbox",
-      "summary": "The sandbox refused terminal paths. Reads {{ paintedwolf.refused_terminal_read_paths }}; writes {{ paintedwolf.refused_terminal_write_paths }}."
+      "summary": "The sandbox refused paths of the host.{% if paintedwolf.refused_terminal_read_paths %} Reading: {{ paintedwolf.refused_terminal_read_paths }}.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writing: {{ paintedwolf.refused_terminal_write_paths }}.{% endif %}"
     },
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",
@@ -2840,7 +2792,7 @@
     "SESSION_ASK_MODE_ACTIVE": {
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.rejection_field %}`{{ paintedwolf.rejection_field }}` on {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.command %}External launch `{{ paintedwolf.command }}` inside {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.response_type %}Secret collection via {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.missing %}Connected tool `{{ tool }}` is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.ask_worker_writes %}No write-capable worker can start or continue{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}{% if paintedwolf.profile_mutation_capable %}No write-capable worker can start or continue{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}{% if paintedwolf.scope_mode %}No worker can use `{{ paintedwolf.scope_mode }}` scope{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}`{{ tool }}` is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.change_in_ask_mode %}This change to {% if paintedwolf.database_relation %}`{{ paintedwolf.database_relation }}`{% else %}the host records{% endif %} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}, and the statement changed nothing.{% else %}{% if paintedwolf.rejection_field %}`{{ paintedwolf.rejection_field }}` on {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.command %}External launch `{{ paintedwolf.command }}` inside {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.response_type %}Secret collection via {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.missing %}Connected tool `{{ tool }}` is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.ask_worker_writes %}No write-capable worker can start or continue{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}{% if paintedwolf.profile_mutation_capable %}No write-capable worker can start or continue{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}{% if paintedwolf.scope_mode %}No worker can use `{{ paintedwolf.scope_mode }}` scope{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}`{{ tool }}` is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT": {
       "category": "recoverable",
@@ -3080,7 +3032,7 @@
       "branch_instruction": "Reconcile the resulting evidence before resubmitting the verdict.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "Required review evidence is unavailable for these inputs."
+      "summary": "The verdict needs a review that has not been delivered yet."
     },
     "SUBMIT_VERDICT_SCANS_PENDING": {
       "branch_instruction": "Do not submit a partial inventory or start another scan to replace one that is still running.",
@@ -3170,7 +3122,7 @@
       "summary": "**{{ paintedwolf.agent_type }}** uses a read-only tool profile and cannot take **`scope.mode: write`**."
     },
     "TASK_SCOPE_READ_MUTATION_DENIED": {
-      "branch_instruction": "Preserve read scope and report the required write work",
+      "branch_instruction": "Report the change instead of making it",
       "category": "recoverable",
       "emit": "guard:worker_write",
       "summary": "Read-scoped worker **{{ paintedwolf.agent_type }}** cannot call file mutation tools on **{{ paintedwolf.path }}**."
@@ -3360,7 +3312,7 @@
       "branch_instruction": "If the new content already includes the change, no step is needed",
       "category": "informational",
       "emit": "guard:unread_change_replaced",
-      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}"
+      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}"
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",
@@ -3654,15 +3606,15 @@
       "summary": "The worker round ended with a result that declared no status the host recognizes."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
-      "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",
+      "branch_instruction": "If you cannot read them, say what stopped you instead of reporting `complete`.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "You reported the leg complete, but no tool call of yours read the project successfully."
+      "summary": "You reported the work complete, but no call of yours read the project successfully."
     },
     "WORKER_SCRATCH_HANDOVER_REFUSED": {
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.handover_not_copyable %}`{{ paintedwolf.handover_path }}` is not a file or folder of your scratch folder that a worker can get.{% else %}{% if paintedwolf.handover_missing %}Nothing to copy was found at `{{ paintedwolf.handover_path }}`.{% else %}{% if paintedwolf.handover_clashes_with %}`{{ paintedwolf.handover_clashes_with }}` and `{{ paintedwolf.handover_path }}` cannot both be copied: their last names are the same, or differ only in upper and lower case.{% else %}{% if paintedwolf.handover_review %}`{{ paintedwolf.handover_path }}` is in your scratch folder, and a reviewer gets no files from there.{% else %}{% if paintedwolf.handover_no_space %}The disk has no space left for the copies from your scratch folder.{% else %}The copies from your scratch folder could not be completed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %} No worker was started."
+      "summary": "{% if paintedwolf.handover_not_copyable %}`{{ paintedwolf.handover_path }}` is not a file or folder of your scratch folder that a worker can get.{% else %}{% if paintedwolf.handover_missing %}Nothing to copy was found at `{{ paintedwolf.handover_path }}`.{% else %}{% if paintedwolf.handover_link %}`{{ paintedwolf.handover_link }}` is a link that leads out of what you named for the worker.{% else %}{% if paintedwolf.handover_clashes_with %}`{{ paintedwolf.handover_clashes_with }}` and `{{ paintedwolf.handover_path }}` cannot both be copied: their last names are the same, or differ only in upper and lower case.{% else %}{% if paintedwolf.handover_review %}`{{ paintedwolf.handover_path }}` is in your scratch folder, and a reviewer gets no files from there.{% else %}{% if paintedwolf.handover_no_space %}The disk has no space left for the copies from your scratch folder.{% else %}The copies from your scratch folder could not be completed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %} No worker was started."
     },
     "WORKER_SPEND_LIMIT_REACHED": {
       "branch_instruction": "Report what the worker kept and what remains; do not present the round as complete.",
@@ -3680,7 +3632,7 @@
       "branch_instruction": "Keep the brief within {{ paintedwolf.max_chars }} characters. Reuse observed evidence and preserve unresolved risks when submitting the corrected report.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "Worker survey exceeded the parent character budget ({{ paintedwolf.actual_chars }} \u003e {{ paintedwolf.max_chars }})."
+      "summary": "The summary has {{ paintedwolf.actual_chars }} characters; at most {{ paintedwolf.max_chars }} are allowed."
     },
     "WORKER_TURN_NO_PROSE": {
       "branch_instruction": "Preserve existing results and report the missing brief without claiming that all worker work must be repeated.",
@@ -3692,7 +3644,7 @@
       "branch_instruction": "Select an available worker type",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The requested worker type is not available on this host."
+      "summary": "The agent {{ paintedwolf.agent_type }} is not available on this host."
     },
     "WORKER_URL_NOT_OBSERVED": {
       "branch_instruction": "Cite only observed URLs, or drop the citation and name the gap in remaining_risk — do not re-emit the same unobserved URL.",
@@ -3701,10 +3653,10 @@
       "summary": "Worker cited {{ paintedwolf.offender_count }} URL(s) not observed in web tool results."
     },
     "WORKER_WORKSPACE_REQUIRED": {
-      "branch_instruction": "Ask the user to attach a folder, then dispatch again",
+      "branch_instruction": "Ask the user to add the folder, or do without it",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The requested worker type requires an attached project folder."
+      "summary": "The agent {{ paintedwolf.agent_type }} works in a project folder, and this chat has none."
     },
     "WORKER_WRITE_WITHOUT_BRANCH": {
       "branch_instruction": "Report the missing worker write workspace",

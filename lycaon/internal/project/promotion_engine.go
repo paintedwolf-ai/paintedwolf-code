@@ -114,7 +114,10 @@ func errorTreeAll(err error, allowBranch, allowLeaf func(error) bool) bool {
 	return allowLeaf != nil && allowLeaf(err)
 }
 
-func isConfinedStepNode(err error) bool {
+func isConfinedNode(err error) bool {
+	if _, unreadable := err.(*UnreadableProjectError); unreadable {
+		return true
+	}
 	node, ok := err.(interface{ isConfinedStep() bool })
 	return ok && node.isConfinedStep()
 }
@@ -129,18 +132,32 @@ func isRecoverableDeferralLeaf(err error) bool {
 
 // ClassifyPromotionRecoveryError reports whether err is wholly confined to a
 // single project during recovery: every independent branch in err's unwrap tree
-// must be either a confined *PromotionStepError or a recoverable deferral
-// sentinel. A *PromotionStepError joined with any structural cause is classified
+// must be a confined *PromotionStepError, an *UnreadableProjectError or a
+// recoverable deferral sentinel. A *PromotionStepError joined with any structural cause is classified
 // as non-recoverable so recovery halts before draft cleanup.
 func ClassifyPromotionRecoveryError(err error) (stepErr *PromotionStepError, recoverable bool) {
 	if err == nil {
 		return nil, false
 	}
-	if !errorTreeAll(err, isConfinedStepNode, isRecoverableDeferralLeaf) {
+	if !errorTreeAll(err, isConfinedNode, isRecoverableDeferralLeaf) {
 		return nil, false
 	}
 	_ = errors.As(err, &stepErr)
 	return stepErr, true
+}
+
+// PromotionStoreFailed reports whether a promotion ended because its stored
+// record could not be used, not because a step failed or has to wait.
+func PromotionStoreFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	var unreadable *UnreadableProjectError
+	if errors.As(err, &unreadable) {
+		return true
+	}
+	_, confined := ClassifyPromotionRecoveryError(err)
+	return !confined
 }
 
 func isWhollyExemptStoreError(err error) bool {
@@ -261,7 +278,7 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 		return nil, err
 	}
 	if err := validatePromotionPaths(promotion); err != nil {
-		return nil, err
+		return nil, e.recordStop(ctx, promotion, err)
 	}
 	if promotion.Phase == PromotionCommitted {
 		return nil, fmt.Errorf("%w: committed promotion cannot be canceled", ErrPromotionPhase)

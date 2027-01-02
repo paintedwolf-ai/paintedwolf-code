@@ -14,6 +14,7 @@ func WiringWorkerExecutor(h *Harness) *worker.LocalWorkerExecutor {
 	if h.Workflows.Manager != nil {
 		exec.SetPhaseTouchPaths(h.Workflows.Manager.Ambient)
 	}
+	exec.Scratch = h.Sessions.Scratch
 	exec.Waits = &awaitstore.Store{DB: h.DB}
 	exec.SettlementRounds = h.Workers.Records
 	return exec

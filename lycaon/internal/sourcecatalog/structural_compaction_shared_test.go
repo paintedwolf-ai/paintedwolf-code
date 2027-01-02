@@ -30,6 +30,18 @@ func seedDummySegments(t *testing.T, dir string, dst map[uint32]*structuralSegme
 	}
 }
 
+// awaitFirstCheckpoint returns once the checkpoint that the first publication
+// starts in the background has ended, or the next one is minutes away. Until
+// then that checkpoint could compact segments a test adds to the head.
+func awaitFirstCheckpoint(t *testing.T, store *indexStore) {
+	t.Helper()
+	testutil.WaitFor(t, "first checkpoint ends", func() bool {
+		store.checkpoint.mu.Lock()
+		defer store.checkpoint.mu.Unlock()
+		return store.checkpoint.done == nil || time.Now().Before(store.checkpoint.nextWrite)
+	})
+}
+
 // holdAllButOneCatalogConnection reserves every Catalog descriptor slot except
 // a single connection so any second concurrent compaction temporary database is
 // immediately refused with descriptors.ErrCapacity.
@@ -73,6 +85,7 @@ func TestConcurrentDirectoryReadsShareSingleCompactionAcrossSegmentBound(t *test
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -148,6 +161,7 @@ func TestSharedCompactionWaiterAndStarterCancelDoNotAbortOtherWaiters(t *testing
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -243,6 +257,7 @@ func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
 
 			store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 			testutil.FailErr(t, "resolve index store", err)
+			awaitFirstCheckpoint(t, store)
 			store.mu.Lock()
 			seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, tc.headSegments)
 			expected := store.structure.id
@@ -299,6 +314,7 @@ func newCompactionPublication(t *testing.T) compactionPublication {
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -378,6 +394,19 @@ func exhaustCatalogConnections() func() {
 	}
 }
 
+// releaseBeforeRetry lets a blocked compaction fail without connections and
+// gives them back before its waiters can retry. A failed compaction needs the
+// compaction mutex, held here, to end its flight. The frame names the deferred
+// function that ends it, so a compaction still at work does not match.
+func releaseBeforeRetry(t *testing.T, store *indexStore, frame string, unblock, releaseConnections func()) {
+	t.Helper()
+	store.compaction.mu.Lock()
+	defer store.compaction.mu.Unlock()
+	unblock()
+	testutil.WaitForMutexWaiter(t, "failed compaction ends its flight", frame, func() bool { return false })
+	releaseConnections()
+}
+
 func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 	t.Run("candidate_cancel_does_not_fail_waiter_publication", func(t *testing.T) {
 		publication := newCompactionPublication(t)
@@ -413,12 +442,11 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		pubDone := publication.startPublisher(t)
 
 		testutil.WaitForMutexWaiter(t, "publisher waits for the store", "(*Directories).", func() bool { return len(pubDone) > 0 })
-		publication.store.mu.Unlock()
+		releaseBeforeRetry(t, publication.store, "(*sharedCompaction).compactCandidate.func", publication.store.mu.Unlock, releaseAll)
 
 		if cerr := <-candDone; !errors.Is(cerr, descriptors.ErrCapacity) {
 			t.Fatalf("real compactCandidate err = %v, want descriptors.ErrCapacity", cerr)
 		}
-		releaseAll()
 
 		if perr := <-pubDone; perr != nil {
 			t.Fatalf("waiter B publication err = %v, want nil after caller A candidate hit limit", perr)
@@ -456,12 +484,11 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 
 		publication.awaitJoined(t, pubDone)
 		thawed = true
-		thaw()
+		releaseBeforeRetry(t, store, "(*sharedCompaction).startLocked.func1.", thaw, releaseAll)
 
 		if cpErr := <-cpDone; !errors.Is(cpErr, descriptors.ErrCapacity) {
 			t.Fatalf("checkpoint compaction err = %v, want descriptors.ErrCapacity", cpErr)
 		}
-		releaseAll()
 
 		if perr := <-pubDone; perr != nil {
 			t.Fatalf("publisher err = %v, want nil after checkpoint compaction failed", perr)

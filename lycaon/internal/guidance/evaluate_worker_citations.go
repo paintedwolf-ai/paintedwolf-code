@@ -174,6 +174,7 @@ func resolveWorkerFindingCitations(
 	findings []WorkerFindingInput,
 	ev evidence.Ledger,
 ) (resolved []evidence.Resolution, unverifiable, surveyAdvisories, surfaceUngrounded, pageMeasure []string) {
+	roots = ev.WithOwnFolders(roots)
 	resolved = make([]evidence.Resolution, len(findings))
 	seen := map[string]struct{}{}
 	surveySeen := map[string]struct{}{}
@@ -652,6 +653,7 @@ func ResolveFindingsForWire(
 	findings []WorkerFindingInput,
 	notes []string,
 ) []ResolvedFinding {
+	roots = ev.WithOwnFolders(roots)
 	var out []ResolvedFinding
 	for i, finding := range findings {
 		note := ""

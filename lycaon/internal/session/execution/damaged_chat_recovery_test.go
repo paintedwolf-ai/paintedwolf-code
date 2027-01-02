@@ -29,17 +29,17 @@ func (d damagedTurns) ListUnsettledLiveDrafts(ctx context.Context, sessionID str
 	return d.TurnRepository.ListUnsettledLiveDrafts(ctx, sessionID)
 }
 
-// damagedSessions cannot change the status of one chat.
+// damagedSessions cannot end the turn of one chat.
 type damagedSessions struct {
 	store.SessionRepository
 	chat string
 }
 
-func (d damagedSessions) SetSessionStatus(ctx context.Context, sessionID string, status api.SessionStatus) error {
+func (d damagedSessions) SetSessionIdle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition) error {
 	if sessionID == d.chat {
 		return errDamaged
 	}
-	return d.SessionRepository.SetSessionStatus(ctx, sessionID, status)
+	return d.SessionRepository.SetSessionIdle(ctx, sessionID, disposition)
 }
 
 // A start recovers the healthy chat beside a damaged one, whatever is damaged,

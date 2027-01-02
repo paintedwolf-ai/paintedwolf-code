@@ -36,7 +36,7 @@ func TestPostureRuleBehaviorMatrix(t *testing.T) {
 		{"spec/delegate", api.SessionPostureSpec, "blueprint_plans.insert", nil, nil, true, "SPEC_POSTURE_DELEGATION_FORBIDDEN"},
 		{"spec/state", api.SessionPostureSpec, "workflow_proposals.insert", nil, nil, true, "SPEC_POSTURE_STATE_FORBIDDEN"},
 		{"build/delegate", api.SessionPostureBuild, "blueprint_plans.insert", nil, nil, false, ""},
-		{"build/disallowed-agent", api.SessionPostureBuild, "task", map[string]any{"agent_type": "sentinel"}, []string{"implementer"}, true, "DISALLOWED_AGENT"},
+		{"build/disallowed-agent", api.SessionPostureBuild, "workers.insert", map[string]any{"agent_type": "sentinel"}, []string{"implementer"}, true, "DISALLOWED_AGENT"},
 		{"vet/delegate", api.SessionPostureVet, "blueprint_plans.insert", nil, nil, true, "VET_POSTURE_DELEGATION_FORBIDDEN"},
 		// A vet turn resolves to an observe_ surface that offers no write.
 		{"vet/write", api.SessionPostureVet, "write", nil, nil, false, ""},

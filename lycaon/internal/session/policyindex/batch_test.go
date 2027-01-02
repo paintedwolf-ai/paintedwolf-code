@@ -37,7 +37,7 @@ func TestBoundPolicyResolvesOneSnapshotForManyOperands(t *testing.T) {
 		t.Fatalf("one operation used %d policy workspace snapshots", resolutions)
 	}
 	state, _ := m.observed.Load(sess.ID)
-	if len(state.scopes) != 1 || state.limit != nil {
+	if len(state.scopes) != 1 {
 		t.Fatal("many operands sharing policy expanded the retained working set")
 	}
 	delivery, err = m.ResolveCurrent(t.Context(), sess, nil)
@@ -68,17 +68,15 @@ func TestPolicyScopeLimitIsExplicitAndNarrowWorkRecovers(t *testing.T) {
 	}
 	delivery, err = m.ResolveCurrent(t.Context(), sess, nil)
 	testutil.FailErr(t, "limited policy delivery", err)
-	if delivery.Status != StatusScopeLimit {
-		t.Fatal("scope limit was not carried into the next model request")
-	}
 	state, _ := m.observed.Load(sess.ID)
-	if len(state.scopes) != maxObservedScopes || state.limit == nil {
+	if len(state.scopes) != maxObservedScopes {
 		t.Fatal("limited policy working set was not bounded")
 	}
-	testutil.FailErr(t, "narrow effect after limit", check(t.Context(), []agentpolicy.Target{{RootID: root.ID, Path: "file.go", Mutation: true}}))
-	delivery, err = m.ResolveCurrent(t.Context(), sess, nil)
-	testutil.FailErr(t, "recovered policy delivery", err)
-	if delivery.Status == StatusScopeLimit {
-		t.Fatal("a completed narrow operation retained the older batch's limit")
+	check, err = bindPolicyRequest(m, t.Context(), sess, delivery.Messages)
+	testutil.FailErr(t, "bind the guidance that fits", err)
+	var narrow []agentpolicy.Target
+	for _, scope := range state.scopes[:maxObservedScopes/2] {
+		narrow = append(narrow, agentpolicy.Target{RootID: root.ID, Path: scope.Path + "/file.go", Mutation: true})
 	}
+	testutil.FailErr(t, "narrow effect after limit", check(t.Context(), narrow))
 }

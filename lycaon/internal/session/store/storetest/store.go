@@ -2,6 +2,7 @@
 package storetest
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -27,4 +28,18 @@ func SetAgentType(t testing.TB, repositories *store.Repositories, id, agentType 
 	testutil.FailErr(t, "set agent type", repositories.Sessions.UpdateSession(t.Context(), id, func(session *api.Session) {
 		session.AgentType = agentType
 	}))
+}
+
+// With is the change that stores msg as the new contents of a message.
+func With(msg api.Message) store.MessageChange {
+	return func(current *api.Message) (bool, error) {
+		*current = msg
+		return true, nil
+	}
+}
+
+// ReplaceMessage stores msg as the new contents of a message.
+func ReplaceMessage(ctx context.Context, transcript store.TranscriptRepository, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	stored, _, err := transcript.ChangeMessage(ctx, sessionID, messageID, With(msg))
+	return stored, err
 }

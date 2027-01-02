@@ -19,8 +19,7 @@ type ProcessOutputState struct {
 }
 
 // SetWatchOutputHook registers a callback invoked whenever screened output advances,
-// a handle exits, or a handle is evicted/disposed. Once evictCtx has ended, the
-// handles dropped by shutdown are not reported: no watch can be evaluated then.
+// a handle exits, or a handle is evicted/disposed while evictCtx is live.
 func (r *Output) SetWatchOutputHook(evictCtx context.Context, fn func(ctx context.Context, sessionID, handle string)) {
 	r.setChangeHooks(evictCtx, func() { r.watchOutput = fn })
 }
@@ -41,6 +40,7 @@ func (r *Output) setChangeHooks(evictCtx context.Context, set func()) {
 	r.jobs.onHandleEvicted = nil
 	if r.watchOutput != nil || r.changed != nil {
 		r.jobs.onHandleEvicted = func(sessionID, handle string) {
+			// A stopped host can neither read nor retry its watches.
 			if evictCtx.Err() != nil {
 				return
 			}

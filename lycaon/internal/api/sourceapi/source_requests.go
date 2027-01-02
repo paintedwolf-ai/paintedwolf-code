@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/events"
@@ -251,8 +252,7 @@ func (s *Mutations) admitSourceRequestBody(w http.ResponseWriter, r *http.Reques
 	}
 	id, err := uuid.Parse(strings.TrimSpace(keyed.OperationID))
 	if err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
-			map[string]any{"field": "operation_id", "reason": "must be a UUID"}, "operation_id must be a UUID")
+		s.responses.InvalidField(w, "operation_id", "must be a UUID")
 		return nil, "", false
 	}
 	return body, id.String(), true

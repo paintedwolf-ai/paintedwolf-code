@@ -32,8 +32,10 @@ func (p *Publisher) copyBeforeHold(ctx context.Context, req PublishRequest, blob
 	if err != nil {
 		return err
 	}
-	if err := p.checkFileLimit(changes); err != nil {
-		return err
+	// Do not refuse on the pre-hold list: a worker may still remove files before
+	// the hold. Skip pre-copying when over the limit and let the hold decide.
+	if p.checkFileLimit(changes) != nil {
+		return nil
 	}
 	linked := make(map[layeredfs.NodeID]struct{})
 	for _, ce := range changes {

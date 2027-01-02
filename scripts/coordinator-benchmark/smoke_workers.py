@@ -188,6 +188,13 @@ def land(application, session, job, resolutions=()):
     invoke(application, session, 'command', record_rows.land(result_handle_for_job(application, job), resolutions))
 
 
+def question_of(application, job):
+    """The request that the round waits on."""
+    with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
+        (request,), = db.execute('SELECT id FROM worker_decisions WHERE job_id = ?', (job,))
+    return request
+
+
 def reject(application, session, job):
     invoke(application, session, 'command', record_rows.reject(result_handle_for_job(application, job), 'This result is not needed.'))
 
@@ -280,7 +287,7 @@ def intended_dispatches(application, session, project, dispatches, existing=None
             if stage['kind'] == 'needs_decision':
                 settled(application, session, job, {'held'})
                 option = operation['decisions'][script['label']]['option']
-                invoke(application, session, 'command', record_rows.answer(record_rows.worker_name(script['label']), option))
+                invoke(application, session, 'command', record_rows.answer(question_of(application, job), option))
                 wait_for_workers(application, session, record_rows.WORKER_CAME_BACK)
                 row = settled(application, session, job, {'complete'})
                 expected = stage['outcomes'][option]['files']
@@ -401,7 +408,7 @@ def swapped_decisions(application, spec, operation):
     for index, (label, job) in enumerate(jobs.items()):
         settled(application,session,job,{'held'})
         choice = choices[(index+1) % len(choices)]
-        invoke(application, session, 'command', record_rows.answer(record_rows.worker_name(label), choice))
+        invoke(application, session, 'command', record_rows.answer(question_of(application, job), choice))
     wait_for_workers(application, session, record_rows.WORKERS_AT_REST)
     for job in jobs.values():
         row = settled(application,session,job,vocab_catalog.require_declared_members('WorkerStatus', ('complete','failed')))

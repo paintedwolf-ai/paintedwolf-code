@@ -86,7 +86,7 @@ func DeriveWaitVisibility(ctx context.Context, history []api.Message) WaitVisibi
 				out.FallbackSettled = false
 			}
 		case msg.Role == api.MessageRoleTool && msg.ToolResult != nil:
-			if refusedForVisibility(msg) {
+			if RefusedForVisibility(msg) {
 				out.RefusedWaits++
 			} else if out.NeedsFallback() && MayParkOnHostCondition(ctx, msg.ToolResult.Tool, calls[msg.ToolResult.ToolCallID].Args) {
 				out.FallbackSettled = true
@@ -96,7 +96,11 @@ func DeriveWaitVisibility(ctx context.Context, history []api.Message) WaitVisibi
 	return out
 }
 
-func refusedForVisibility(msg api.Message) bool {
+// RefusedForVisibility reports a wait refused over an unpublished update.
+func RefusedForVisibility(msg api.Message) bool {
+	if msg.ToolResult == nil {
+		return false
+	}
 	for _, code := range msg.ToolResult.Codes {
 		if code == policycode.WaitHiddenText.String() {
 			return true

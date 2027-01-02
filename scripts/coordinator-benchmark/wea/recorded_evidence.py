@@ -38,7 +38,7 @@ def _extract_worker_landing_from_db(
     """Extract worker producer result paths INDEPENDENTLY from landing claims.
 
     - `result_paths` comes strictly from the producer's settled `worker_results.result_json`
-      / `worker_jobs.result_json` (NEVER from `landed_changes` or `promote_overlay`).
+      / `worker_jobs.result_json` (NEVER from `landed_changes` or the landing call).
     - `landed_paths` comes strictly from `landed_changes.changed_paths_json` joined with
       the product's `source_versions.content_sha256` (NEVER copied from disk hashes).
     """

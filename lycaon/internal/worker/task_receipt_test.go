@@ -50,8 +50,8 @@ type endingQueue struct {
 	end func()
 }
 
-func (q endingQueue) PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error {
-	err := q.WorkerQueue.PrepareEnqueue(ctx, projectID, task)
+func (q endingQueue) PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask, earlier ...api.WorkerTask) error {
+	err := q.WorkerQueue.PrepareEnqueue(ctx, projectID, task, earlier...)
 	q.end()
 	return err
 }

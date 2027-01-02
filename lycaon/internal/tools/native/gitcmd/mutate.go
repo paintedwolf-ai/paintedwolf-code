@@ -384,7 +384,7 @@ func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 			return settleGitError(err, stderr, toolcontract.EffectNone)
 		}
 		if req.Branch == "" {
-			req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
+			return settleGitError(&git.OperationError{Reason: git.RefusedBranchRequired, Ref: ops[0]}, stderr, toolcontract.EffectNone)
 		}
 	}
 	if has(p.Argv, "--discard-changes") {

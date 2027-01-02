@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -71,8 +72,7 @@ func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 	if endpoint, ok := req.Config["endpoint"]; ok && strings.TrimSpace(endpoint) != "" {
 		if err := webresearch.ValidateProviderConfigEndpoint(r.Context(), endpoint, entry.AllowPrivateEndpoint); err != nil {
 			s.responses.Logger.DebugContext(r.Context(), "web research endpoint rejected", "provider_id", id, "err", err)
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "config.endpoint"},
-				"the endpoint is not an allowed web research address")
+			s.responses.InvalidField(w, "config.endpoint", "is not an allowed web research address")
 			return
 		}
 	}

@@ -19,7 +19,7 @@ import (
 type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
 	SessionTreeMembers(ctx context.Context, rootID string) ([]store.SessionTreeMember, error)
-	SetSessionStatus(ctx context.Context, id string, status api.SessionStatus) error
+	SetSessionIdle(ctx context.Context, id string, disposition api.SessionIdleDisposition) error
 }
 
 type Submissions interface {

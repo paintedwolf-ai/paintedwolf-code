@@ -115,7 +115,7 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 				contractcheck.FailErr(t, "new worker reader", err)
 				out, err := inject.RenderWorkerTaskAssignment(context.Background(), renderer, inject.WorkerTaskAssignmentInput{
 					Reader: workerReader, SessionID: "child-matrix", ProjectDir: root, WorkerName: "alpha-worker",
-					RoundInstructions: "Check edge cases.", ViewKind: viewKind, HasGit: hasGit,
+					RoundInstructions: "Check edge cases.", ViewKind: viewKind,
 					AgentType: "implementer", WorkerJobID: "job-matrix",
 					Scope: api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"lycaon/internal/workerstate"}},
 				})

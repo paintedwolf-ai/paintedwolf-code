@@ -17,7 +17,7 @@ cause: >-
 why: >-
   The file operation did not run.
 fix: >-
-  {% if paintedwolf.database_python %}Connect with sqlite3 instead.{% endif %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %} {{ paintedwolf.next_steps }}
+  {% if paintedwolf.database_python %}Connect with sqlite3 instead.{% else %}Let the program go on without that file.{% endif %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: open

@@ -294,8 +294,8 @@ func (c ruledCall) answer(t *testing.T, card wire.CheckpointEvent, approve bool)
 	once := slices.IndexFunc(options, func(option wire.ApprovalOption) bool {
 		return option.Kind == wire.ApprovalOptionKind(hitl.ApprovalOptionCurrentAction)
 	})
-	if once < 0 {
-		t.Fatalf("the card offers no yes for this action: %+v", options)
+	if once < 0 || options[once].Disabled {
+		t.Fatalf("the card offers no yes for this action: %+v", card.ToolApproval.Plan)
 	}
 	_, err := c.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, options[once].ID)
 	testutil.FailErr(t, "approve", err)

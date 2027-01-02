@@ -88,3 +88,85 @@ func TestALandingAcceptsThatANameIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Landing a file over a recorded folder, or removing/replacing a folder after
+// another program saved or edited a file inside it, must leave the folder and
+// that save intact.
+func TestALandingKeepsWhatIsSavedInsideAFolderMeanwhile(t *testing.T) {
+	path := func(rel string) layeredfs.QualifiedPath { return layeredfs.QualifiedPath{RootID: "primary", Rel: rel} }
+	source := path("source.txt")
+
+	t.Run("write regular over recorded folder refuses without removing it", func(t *testing.T) {
+		primary := t.TempDir()
+		target := filepath.Join(primary, "target")
+		inside := filepath.Join(target, "saved.txt")
+		testutil.FailErr(t, "mkdir target", os.Mkdir(target, 0o700))
+		testutil.FailErr(t, "seed inside", os.WriteFile(inside, []byte("keep me"), 0o600))
+		txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "write-over-dir"})
+		testutil.FailErr(t, "begin", err)
+		testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
+		was, err := txn.captureTarget(path("target"))
+		testutil.FailErr(t, "look at target", err)
+
+		err = txn.targets.applyPlannedChange(PlannedChange{
+			Path: path("target"), Action: ActionWriteRegular, Mode: 0o600, MergedBytes: []byte("ours"),
+		}, was)
+		if err == nil {
+			t.Fatal("landing ActionWriteRegular over a directory succeeded, want error")
+		}
+		got, readErr := os.ReadFile(inside)
+		if readErr != nil || string(got) != "keep me" {
+			t.Fatalf("file inside folder = %q, %v, want %q", got, readErr, "keep me")
+		}
+	})
+
+	for _, action := range []PlannedActionKind{ActionDelete, ActionReplaceDirWithRegular, ActionSymlink, ActionHardLink} {
+		for _, changeKind := range []string{"new file inside", "edited file inside", "folder replaced by file"} {
+			t.Run(string(action)+"/"+changeKind, func(t *testing.T) {
+				primary := t.TempDir()
+				target := filepath.Join(primary, "target")
+				existing := filepath.Join(target, "existing.txt")
+				saved := filepath.Join(target, "saved.txt")
+				testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(primary, "source.txt"), []byte("source"), 0o600))
+				testutil.FailErr(t, "mkdir target", os.Mkdir(target, 0o700))
+				testutil.FailErr(t, "seed existing", os.WriteFile(existing, []byte("before"), 0o600))
+
+				txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "dir-meanwhile"})
+				testutil.FailErr(t, "begin", err)
+				change := PlannedChange{
+					Path: path("target"), Action: action, Mode: 0o600, MergedBytes: []byte("ours"), LinkTarget: "ours", HardLinkSource: &source,
+				}
+				err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{change}, func() error {
+					switch changeKind {
+					case "new file inside":
+						return os.WriteFile(saved, []byte("theirs"), 0o600)
+					case "edited file inside":
+						return os.WriteFile(existing, []byte("theirs"), 0o600)
+					case "folder replaced by file":
+						if err := os.RemoveAll(target); err != nil {
+							return err
+						}
+						return os.WriteFile(target, []byte("theirs"), 0o600)
+					}
+					return nil
+				})
+				if !errors.Is(err, ErrStalePreviewTargetChanged) {
+					t.Fatalf("ApplyChanges = %v, want ErrStalePreviewTargetChanged", err)
+				}
+				var checkPath string
+				switch changeKind {
+				case "new file inside":
+					checkPath = saved
+				case "edited file inside":
+					checkPath = existing
+				case "folder replaced by file":
+					checkPath = target
+				}
+				got, readErr := os.ReadFile(checkPath)
+				if readErr != nil || string(got) != "theirs" {
+					t.Fatalf("saved file %s = %q, %v, want %q", checkPath, got, readErr, "theirs")
+				}
+			})
+		}
+	}
+}

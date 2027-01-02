@@ -48,7 +48,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 	)
 	testutil.FailErr(t, "bump sessions.worker_generation", err)
 
-	_, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	_, _, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 0,
 		ProgressVersion:  initialProgressVer,
 		ProgressRootID:   sess.ID,
@@ -72,7 +72,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 		t.Fatal("expected progress document version to advance")
 	}
 
-	_, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	_, _, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  initialProgressVer,
 		ProgressRootID:   sess.ID,
@@ -88,7 +88,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 
 	// Case 3: Matching current (workerGen=1, progressVer=updatedSnap.DocumentVersion())
 	// commits atomically and promotes the message to the transcript.
-	committed, err := st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	committed, _, err := st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  int64(updatedSnap.DocumentVersion()),
 		ProgressRootID:   sess.ID,
@@ -104,7 +104,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 	}
 
 	// Case 4: Invalid negative guard versions fail closed without mutating the row.
-	_, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	_, _, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  -1,
 		ProgressRootID:   sess.ID,
