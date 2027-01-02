@@ -253,8 +253,9 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 					return nil, uErr
 				}
 				settled, sErr := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
-					Status:  "complete",
-					Summary: u.WorkID + " summary",
+					Status:           "complete",
+					Summary:          u.WorkID + " summary",
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 				})
 				if sErr != nil {
 					return nil, sErr
@@ -452,8 +453,9 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 						dispatchedByWorkID[u.WorkID]++
 						mu.Unlock()
 						return workertopologytest.DispatchAndSettle(dCtx, restartedRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
-							Status:  "complete",
-							Summary: u.WorkID + " done",
+							Status:           "complete",
+							Summary:          u.WorkID + " done",
+							CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 						})
 					},
 				}
@@ -607,8 +609,9 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 						dispatchCount[u.WorkID]++
 						mu.Unlock()
 						settled, sErr := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, services.Queue, services.Tasks, batchID, unitID, api.WorkerResult{
-							Status:  "complete",
-							Summary: u.WorkID + " finished",
+							Status:           "complete",
+							Summary:          u.WorkID + " finished",
+							CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 						})
 						if sErr != nil {
 							return nil, sErr

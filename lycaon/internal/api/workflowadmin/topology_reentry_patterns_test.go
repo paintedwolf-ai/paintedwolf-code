@@ -512,6 +512,7 @@ pack:
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 			return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, wire.WorkerResult{
 				Status: "complete", Summary: "pack-done",
+				CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 			})
 		},
 	}
@@ -681,6 +682,7 @@ controls:
 						defer mu.Unlock()
 						u, dErr := workertopologytest.DispatchAndSettle(dCtx, freshRT, queue, tasks, batchID, unitID, wire.WorkerResult{
 							Status: "complete", Summary: "restored-ok",
+							CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 						})
 						if dErr != nil {
 							return nil, dErr
