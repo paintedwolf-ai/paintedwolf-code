@@ -293,8 +293,9 @@ def _read_worker_file(
     app: Any, project_id: str, session_id: str, job_id: str, root_id: str, path: str
 ) -> tuple[int, Any]:
     """Read a worker's copy of a file by its workspace key, found through a Files tree view."""
-    proj_status, proj_body = _http_call(app, f"/v1/projects/{project_id}", method="GET")
-    workspace_id = str((proj_body or {}).get("workspace_id") or root_id) if proj_status == 200 and isinstance(proj_body, dict) else root_id
+    src_q = urllib.parse.urlencode({"root_id": root_id, "path": path})
+    src_status, src_body = _http_call(app, f"/v1/projects/{project_id}/source?{src_q}", method="GET")
+    workspace_id = str((src_body or {}).get("workspace_id") or root_id) if src_status == 200 and isinstance(src_body, dict) else root_id
     deadline = time.monotonic() + 15.0
     status, view = 0, {}
     while True:

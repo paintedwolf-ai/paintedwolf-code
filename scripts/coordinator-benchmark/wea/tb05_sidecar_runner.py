@@ -899,6 +899,7 @@ def _run_e08_slot(
                         "file_id": file_id,
                         "root_id": root_id,
                         "path": rel_path,
+                        "base": {"state": "content", "sha256": post_sha_now},
                     },
                 )
                 restored_bytes = target.read_bytes()
