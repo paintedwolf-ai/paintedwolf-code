@@ -104,9 +104,10 @@ func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID 
 	}
 	var batch []sourcesnapshot.Entry
 	var batchBytes int64
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
+	for len(entries) > 0 {
+		entry := entries[0]
 		if _, ok := held.shas[entry.SHA256]; ok {
+			entries = entries[1:]
 			continue
 		}
 		full := len(held.shas) >= r.files || held.bytes+entry.Size > r.bytes
@@ -119,11 +120,11 @@ func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID 
 			if err := r.store(ctx, batch, held); err != nil {
 				return err
 			}
+			// The same entry is looked at again: a file that moved on gave its room back.
 			batch, batchBytes = batch[:0], 0
-			// A file that moved on gave its room back.
-			i--
 			continue
 		}
+		entries = entries[1:]
 		held.add(entry.Entry)
 		if !entry.Stored {
 			batch, batchBytes = append(batch, entry.Entry), batchBytes+entry.Size
