@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 feb4c38aa29071af93150ebe7b0379ed319261d0f874ef2f5fb1ea21b11c921c
+DDL SHA-256 bf4d951dc28141b8f131f38831c04706620523b5b48a5255e32cd7ec083e4a41
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -544,7 +544,7 @@ CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, ro
 ## records.result_changes
 
 ```sql
-CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT, project_delta TEXT, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
+CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT /* the lines that the worker changed; NULL where there is no text to compare */, project_delta TEXT /* in a conflict, the lines that the project changed meanwhile */, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
 ```
 
 ## records.landings

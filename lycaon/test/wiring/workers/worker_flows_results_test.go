@@ -6,7 +6,9 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -283,4 +285,61 @@ func TestFlowAShelvedResultStartsNothingByItself(t *testing.T) {
 	}
 	f.land(r1.ResultID, nil)
 	f.wantPrimary("deploy.go", staged)
+}
+
+// Whoever reviews or decides on a result learns that its worker stopped before
+// it was done.
+func TestActingOnAResultTellsThatItsWorkerStoppedWithWorkLeft(t *testing.T) {
+	f := newWorkerFlow(t, "flow-stopped-short")
+	f.seed("deploy.go", "package deploy\n")
+	f.scripts.Push("implementer", writes("deploy.go", "package deploy\n\nvar Staged = true\n"), delivers("blocked", "Staged; the external check is still running."))
+	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
+	f.drain()
+	result, want := f.result("deployer", 1).ResultID, api.ResultWorkerState{Worker: "deployer", WorkerStoppedWithWorkLeft: true}
+
+	f.scripts.Push("code-reviewer", reads("deploy.go"), delivers("complete", "The change is right."))
+	started, err := f.h.StartWorker(t, f.newCall(), map[string]any{
+		"name": "reviewer", "agent_type": "code-reviewer", "review_of": result,
+		"brief": map[string]any{"goal": "Review the staged change.", "done_when": []any{"The change is judged."}}, "scope": map[string]any{"mode": "read"},
+	})
+	testutil.FailErr(t, "start the reviewer", err)
+	if started.ResultWorker != want {
+		t.Errorf("the start states %+v, want %+v", started.ResultWorker, want)
+	}
+	f.drain()
+	f.accountAny("review of deployer read")
+
+	call := f.newCall()
+	call.Effects.Out = &tools.ToolInvocationOut{}
+	_, err = f.h.Decide(t, call, recordrelations.Shelvings, map[string]any{"overlay_id": result, "reason": "Waiting on the external check."})
+	testutil.FailErr(t, "shelve the result", err)
+	if got := call.Effects.Out.Facts.ResultWorkers; len(got) != 1 || got[0] != want {
+		t.Errorf("the decision states %+v, want %+v", got, want)
+	}
+}
+
+// A worker whose assigned file lies in its scratch delivers as complete: the
+// file counts as its change, its starter is told that the file stays with it,
+// and its result brings nothing into the project.
+func TestAWorkerDeliversWhatItWroteInItsScratch(t *testing.T) {
+	f := newWorkerFlow(t, "scratch-delivery")
+	f.seed("main.go", "package main\n")
+	f.scripts.Push("implementer",
+		commandCall("write-list", `printf 'eggs\nflour\n' > "$scratch/list.md"`),
+		delivers("complete", "The list: eggs, flour."))
+	args := wiring.TaskToolArgs("implementer", "Write the list.", "$scratch/list.md")
+	args["name"] = "writer"
+	started, err := f.h.StartWorker(t, f.newCall(), args)
+	testutil.FailErr(t, "start the writer", err)
+	if started.ScratchWorker != "writer" {
+		t.Errorf("the start names %q as the worker that keeps its files", started.ScratchWorker)
+	}
+	f.drain()
+	got := f.settledReport("writer")
+	if got.Status != "complete" || got.HintCode != "" || got.CompletionReport == nil || got.CompletionReport.Brief != "The list: eggs, flour." {
+		t.Errorf("the round settled as %s %s with %+v", got.Status, got.HintCode, got.CompletionReport)
+	}
+	if changes := got.ChangeReport; changes != nil && len(changes.ChangedPaths) > 0 {
+		t.Errorf("the result would land %v", changes.ChangedPaths)
+	}
 }

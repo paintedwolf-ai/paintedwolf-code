@@ -39,6 +39,8 @@ func (d Deps) readResultChanges(ctx context.Context, req recordrelations.Request
 			OverlayId: overlayID, Path: status.Path, Status: string(status.Status),
 			ConflictTier: strPtr(string(status.ConflictTier)), RowUntrusted: true,
 		}
+		delta := changes.PathDeltas[status.Path]
+		row.WorkerDelta, row.ProjectDelta = strPtr(delta.Worker), strPtr(delta.Project)
 		if len(status.OverlapOverlayIDs) > 0 {
 			row.OverlappingResults = jsonPtr(status.OverlapOverlayIDs)
 		}
@@ -47,7 +49,6 @@ func (d Deps) readResultChanges(ctx context.Context, req recordrelations.Request
 		}
 		if c, ok := conflicts[status.Path]; ok {
 			row.Reason = strPtr(c.Reason)
-			row.WorkerDelta, row.ProjectDelta = strPtr(c.BranchDelta), strPtr(c.BaseDelta)
 			row.Base, row.Project, row.Worker = strPtr(c.Base), strPtr(c.Primary), strPtr(c.Branch)
 		}
 		if r, ok := ready[status.Path]; ok {

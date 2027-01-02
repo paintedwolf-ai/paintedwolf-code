@@ -227,6 +227,9 @@ var RowCounts = RowCountText{Changed: "`{relation}`: {count} changed", Same: "`{
 // UnmatchedRows is what a result says of a statement that wrote no row.
 var UnmatchedRows = UnmatchedText{Change: "`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`", Add: "`INSERT INTO {relation}` added nothing: its SELECT found no row.", Rows: "The rows there are, by `id`: {rows}."}
 
+// ResultWorker is what a result says of the worker that a row started or whose result it took.
+var ResultWorker = ResultWorkerText{Stopped: "The worker `{worker}` behind this result has stopped with work left.", Unread: "Whether the worker behind this result has stopped with work left could not be read. `workers` shows its state.", Scratch: "The worker `{worker}` writes only in its own `$scratch`. You cannot open that folder, and nothing in it can be landed. What it writes reaches you as text in its delivery and notes."}
+
 var databaseLabels = map[Database]DatabaseLabels{
 	"records": {Use: StepLabel{Label: "Use chat records", Group: "Using chat records"}, Read: StepLabel{Label: "Read chat records", Group: "Reading chat records"}, Change: StepLabel{Label: "Change chat records", Group: "Changing chat records"}},
 	"root":    {Use: StepLabel{Label: "Use project records", Group: "Using project records"}, Read: StepLabel{Label: "Read project records", Group: "Reading project records"}, Change: StepLabel{Label: "Change project records", Group: "Changing project records"}},

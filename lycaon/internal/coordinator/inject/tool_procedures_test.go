@@ -136,7 +136,6 @@ func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelate
 		t.Fatalf("unrelated tool web_search must not enter ToolProcedureInputs: %v", withUnrelatedInputs)
 	}
 }
-
 func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing.T) {
 	mod := configlayout.FindModuleRoot()
 	newRendererWithUnit := func(tmpl string) *prompts.InjectRenderer {
