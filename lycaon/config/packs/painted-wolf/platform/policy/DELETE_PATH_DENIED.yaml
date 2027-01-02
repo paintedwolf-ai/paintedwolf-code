@@ -8,6 +8,7 @@ when: paintedwolf.operation == "delete" && paintedwolf.rejection_code == "DELETE
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:delete
+x-paintedwolf-decided-by: host
 message: delete path matches a hard deny glob
 what: Deletion is denied for {{ paintedwolf.path }}.
 cause: This path crosses a host write-protection boundary.

@@ -511,3 +511,15 @@ func (v *View) Revision(ctx context.Context) (pagedview.Revision, pagedview.Exte
 	revision, extent := presentation.Revision()
 	return revision, extent, nil
 }
+
+// ObserveRevision reports the current revision or failure without starting or
+// consuming a preparation attempt.
+func (v *View) ObserveRevision(ctx context.Context) (pagedview.Revision, pagedview.Extent, error) {
+	presentation, err := v.capture(ctx, false)
+	if err != nil {
+		return pagedview.Revision{}, pagedview.Extent{}, err
+	}
+	defer presentation.Close()
+	revision, extent := presentation.Revision()
+	return revision, extent, nil
+}

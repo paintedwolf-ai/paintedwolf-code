@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -160,6 +162,8 @@ func TestAStartOfPlannedWorkKeepsItsWorkersName(t *testing.T) {
 		t.Fatalf("planned files = %v", enqueued.Files)
 	}
 
+	testutil.FailErr(t, "mkdir internal", os.MkdirAll(filepath.Join(dir, "internal"), 0o755))
+	testutil.FailErr(t, "write internal/extra.go", os.WriteFile(filepath.Join(dir, "internal", "extra.go"), []byte("package internal"), 0o600))
 	tctx.Identity.ToolCallID = "files-call-1"
 	err = start(t, host, tctx, map[string]any{
 		"agent_type": "repo-researcher", "brief": taskBrief("inspect extra"),

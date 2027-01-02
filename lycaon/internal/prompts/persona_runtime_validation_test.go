@@ -88,10 +88,11 @@ func TestRenderPersonaHandlesDisabledWebSearchAndWithheldTools(t *testing.T) {
 	profiles, err := declaredToolProfiles(nil)
 	testutil.FailErr(t, "declaredToolProfiles", err)
 	reader, err := NewReader(HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: false,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   false,
+		SessionMode: "agent",
 	}, TurnProjection{
 		ProfileID: "implement",
 		Offered:   []string{"command", "fetch_url", "update_progress"},

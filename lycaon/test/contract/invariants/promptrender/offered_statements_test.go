@@ -27,6 +27,7 @@ func TestOfferedStatementsAreHeldToTheirReader(t *testing.T) {
 			RootCount:       1,
 			RecordsDatabase: `"$db/records.db"`,
 			RecordServices:  services,
+			SessionMode:     "agent",
 		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 		testutil.FailErr(t, "reader", err)
 		return r

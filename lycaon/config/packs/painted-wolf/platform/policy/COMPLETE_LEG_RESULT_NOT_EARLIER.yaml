@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COMPLETE_LEG_RESULT_NOT_EARLIER"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: '`cited_results` lists handles that are none of your results: {{ paintedwolf.unknown_cited_results }}'
 what: '`cited_results` lists handles that are none of your results: {{ paintedwolf.unknown_cited_results }}'
 cause: '`cited_results` takes the handles of results you delivered in earlier rounds.'

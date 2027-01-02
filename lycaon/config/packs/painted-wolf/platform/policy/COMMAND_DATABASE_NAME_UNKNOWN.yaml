@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.database_commits, paintedwolf.database_file_not_found, paintedwolf.database_generation, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_namespace, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.path, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.database_file_not_found %}No database file at that path{% else %}Session database name unknown{% endif %}'
 what: >-
   {% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}

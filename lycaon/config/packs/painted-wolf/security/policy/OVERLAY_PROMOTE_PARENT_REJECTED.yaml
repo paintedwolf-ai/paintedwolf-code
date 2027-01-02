@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PARENT_REJECTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: it builds on {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`, whose changes were rejected{% else %}changes that were rejected{% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`, whose changes were rejected{% else %}changes that were rejected{% endif %}.'
 cause: Its files were written on top of the rejected changes.

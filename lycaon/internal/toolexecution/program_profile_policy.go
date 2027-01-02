@@ -24,6 +24,14 @@ func (p *ApprovalPolicyEngine) EffectsHeldByPosture(ctx context.Context, profile
 	return p.profile.EffectsHeldByPosture(ctx, profileID)
 }
 
+// EffectsHeldByAskMode delegates to the profile boundary.
+func (p *ApprovalPolicyEngine) EffectsHeldByAskMode(ctx context.Context, profileID string) toolcontract.CommandEffects {
+	if p == nil {
+		return 0
+	}
+	return p.profile.EffectsHeldByAskMode(ctx, profileID)
+}
+
 // CommandOperationAllowed preserves native binding exclusions without consulting
 // the retired standalone schema surface.
 func (p *ApprovalPolicyEngine) CommandOperationAllowed(ctx context.Context, profileID, identity, command string) (bool, error) {

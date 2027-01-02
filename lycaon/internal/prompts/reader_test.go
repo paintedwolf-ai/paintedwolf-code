@@ -32,27 +32,27 @@ func TestNewReaderRefusesIncompleteInput(t *testing.T) {
 		},
 		{
 			name: "empty profile ID",
-			host: prompts.HostFacts{Profiles: profiles},
+			host: prompts.HostFacts{Profiles: profiles, SessionMode: "agent"},
 			turn: prompts.TurnProjection{Plan: plan},
 		},
 		{
 			name: "unknown profile ID",
-			host: prompts.HostFacts{Profiles: profiles},
+			host: prompts.HostFacts{Profiles: profiles, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: "unknown_profile", Plan: plan},
 		},
 		{
 			name: "request without compiled plan",
-			host: prompts.HostFacts{Profiles: profiles},
+			host: prompts.HostFacts{Profiles: profiles, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate"},
 		},
 		{
 			name: "worker request without compiled plan",
-			host: prompts.HostFacts{Profiles: profiles},
+			host: prompts.HostFacts{Profiles: profiles, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: "implement", Offered: []string{"command"}},
 		},
 		{
 			name: "unknown surface ID",
-			host: prompts.HostFacts{Profiles: profiles},
+			host: prompts.HostFacts{Profiles: profiles, SessionMode: "agent"},
 			turn: prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "unknown_surface", Plan: plan},
 		},
 	} {
@@ -206,11 +206,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := toolsurface.Compile(tc.offered, tc.requestable)
-			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  profiles,
-				RootCount: 1,
-				WebSearch: true,
-			}, prompts.TurnProjection{
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 				ProfileID: tc.profileID,
 				SurfaceID: tc.surfaceID,
 				Plan:      plan,
@@ -260,7 +256,7 @@ func TestReaderReachFollowsTheProfileOverTheSurface(t *testing.T) {
 		{name: "profile without page_open or command", profiles: profiles, offered: []string{"recall"}, wantRequestable: []string{"fetch_url"}, wantFloor: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: tc.profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: tc.profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: "implement_investigate",
 				Plan:      plan,
@@ -294,7 +290,7 @@ func TestReaderCanRunFollowsCommandReach(t *testing.T) {
 		{name: "with command", offered: []string{"command", "recall"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: stock, RootCount: 1}, prompts.TurnProjection{
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: stock, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: "implement_investigate",
 				Plan:      plan,
@@ -379,7 +375,8 @@ func TestReaderTellsARecordsOnlyCommandApart(t *testing.T) {
 				ID: "worker", Tools: map[string]bool{"command": true},
 				CommandEffects: toolcontract.AllCommandEffects(), CommandScope: scope,
 			}},
-			RootCount: 1,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
 		testutil.FailErr(t, "reader", err)
 		facts := reader.Facts()

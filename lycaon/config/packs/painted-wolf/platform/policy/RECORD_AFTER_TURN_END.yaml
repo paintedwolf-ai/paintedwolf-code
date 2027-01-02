@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "RECORD_AFTER_TURN_END"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Nothing runs on the databases after this row
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} came after this call had put a row into {{ paintedwolf.database_other_relation }}, and it did not run.

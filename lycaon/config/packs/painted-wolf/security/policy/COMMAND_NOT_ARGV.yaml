@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_NOT_ARGV"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_surface
+x-paintedwolf-decided-by: host
 message: command rejected
 what: 'This invocation could not be admitted as literal executable arguments{% if paintedwolf.command %}: `{{ paintedwolf.command }}`{% endif %}.'
 cause: '{{ paintedwolf.rejection_reason }}'

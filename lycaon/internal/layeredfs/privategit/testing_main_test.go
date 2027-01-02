@@ -234,3 +234,24 @@ func workerFile(t *testing.T, mgr *Manager, viewID, name string) string {
 	testutil.FailErr(t, "worker view", err)
 	return filepath.Join(view.worktreeDir, name)
 }
+
+// runWorkerGit runs plain Git against a view's private repository as a worker process does.
+func runWorkerGit(t *testing.T, mgr *Manager, viewID, repoRel string, args ...string) string {
+	t.Helper()
+	ctx := t.Context()
+	_, err := mgr.InitRepo(ctx, viewID, repoRel)
+	testutil.FailErr(t, "InitRepo", err)
+	privGitDir, err := readyPrivateGitDir(ctx, mgr, viewID, repoRel)
+	testutil.FailErr(t, "readyPrivateGitDir", err)
+	view, err := getManagedView(mgr, viewID)
+	testutil.FailErr(t, "find view", err)
+	testutil.FailErr(t, "sync overlay", syncViewGitOverlay(view))
+	targetWT := view.worktreeDir
+	if repoRel != "." {
+		targetWT = filepath.Join(view.worktreeDir, filepath.FromSlash(repoRel))
+	}
+	fullArgs := append([]string{"--git-dir", privGitDir, "--work-tree", targetWT}, args...)
+	out := gittest.Run(t, targetWT, fullArgs...)
+	testutil.FailErr(t, "retain private objects", retainNewPrivateObjects(ctx, mgr, view, repoRel))
+	return out
+}

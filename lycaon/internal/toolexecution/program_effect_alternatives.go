@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -17,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var compiledAlternativeSpecs = sync.OnceValues(func() (map[string]toolcontract.CommandSpecification, error) {
@@ -43,14 +41,8 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 		rejected.Data[commandsurface.RejectWorkerLeg] = true
 	}
 	if tc.Source.AskMode {
-		if _, ok := rejected.Data[commandsurface.RejectSessionMode]; !ok {
-			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
-		}
-		chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
-		sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
-		if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
-			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-			rejected.Data[commandsurface.RejectModeDenied] = true
+		if cause, err := tools.AskModeRefusalCause(ctx, tc, nil); err == nil {
+			toolrejection.UpgradeAskRefusalCause(rejected.Data, cause)
 		}
 	}
 

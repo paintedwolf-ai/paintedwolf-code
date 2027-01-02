@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "JQ_DOCUMENT_DEPTH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: outside
 message: jq document exceeds max depth
 what: jq path {{ paintedwolf.path }} exceeds max_depth {{ paintedwolf.max_depth }}.
 cause: Deeply nested YAML or TOML exceeds the bounded decoder limit.

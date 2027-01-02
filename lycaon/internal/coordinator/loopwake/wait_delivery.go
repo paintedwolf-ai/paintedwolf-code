@@ -78,7 +78,7 @@ func WaitEndedText(winner awaitstore.Condition) string {
 		}
 	}
 	text := prefix.String() + "Wait ended: " + strings.TrimSpace(winner.Kind)
-	if winner.Outcome == awaitstore.OutcomeRunning {
+	if winner.Outcome == awaitstore.OutcomeRunning || winner.Outcome == awaitstore.OutcomePhaseAdvanced {
 		// What was awaited has not happened.
 		text = prefix.String() + "Wait ended before " + strings.TrimSpace(winner.Kind)
 	}

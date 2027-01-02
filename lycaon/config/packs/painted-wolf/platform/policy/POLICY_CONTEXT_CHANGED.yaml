@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "POLICY_CONTEXT_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: Project guidance prerequisite
 what: 'The reached operation did not run because its applicable project guidance was not included in the proposing model request.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The operation entered a folder with guidance of its own, or its guidance changed.{% endif %}'

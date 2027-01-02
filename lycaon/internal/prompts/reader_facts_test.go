@@ -167,9 +167,10 @@ func TestReaderFactsKeysMatchDeclaredCatalogAcrossStateSet(t *testing.T) {
 				plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 				testutil.FailErr(t, "compile plan", err)
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:  profiles,
-					RootCount: rootCount,
-					WebSearch: rootCount%2 == 1,
+					Profiles:    profiles,
+					RootCount:   rootCount,
+					WebSearch:   rootCount%2 == 1,
+					SessionMode: "agent",
 				}, prompts.TurnProjection{
 					ProfileID: prompts.CoordinatorProfileID,
 					SurfaceID: surfaceID,
@@ -185,10 +186,11 @@ func TestReaderFactsKeysMatchDeclaredCatalogAcrossStateSet(t *testing.T) {
 					continue
 				}
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:  profiles,
-					RootCount: rootCount,
-					HasGit:    rootCount > 0,
-					WebSearch: true,
+					Profiles:    profiles,
+					RootCount:   rootCount,
+					HasGit:      rootCount > 0,
+					WebSearch:   true,
+					SessionMode: "agent",
 				}, prompts.TurnProjection{
 					ProfileID: agent.ToolProfile,
 					Declared:  true,
@@ -629,9 +631,10 @@ func TestReaderFactToolDependenciesCaptureActualContributors(t *testing.T) {
 			}
 		}
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			WebSearch: true,
+			Profiles:    profiles,
+			RootCount:   1,
+			WebSearch:   true,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			Plan:      toolsurface.Compile(offered, nil),

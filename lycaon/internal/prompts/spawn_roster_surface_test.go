@@ -29,8 +29,9 @@ func dispatchTestReader(t *testing.T) prompts.Reader {
 		t.Fatalf("CompileSurfacePlan: %v", err)
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
+		Profiles:    profiles,
+		RootCount:   1,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_dispatch",

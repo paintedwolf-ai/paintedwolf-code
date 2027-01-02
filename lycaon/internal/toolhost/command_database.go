@@ -329,26 +329,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						outcome.Status = 1
 						return outcome, witness
 					}
-					if reject := toolrejection.AsToolReject(err); reject != nil {
-						outcome.Terminal = toolcontract.ProducerRefused
-						if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
-							outcome.Terminal = toolcontract.ProducerFailed
-						}
-						outcome.StopCode = reject.Code
-						return outcome, reject
-					}
-					cause := projectpaths.DatabaseStop(reason, err, result)
-					// Recovery is attached only where it cannot replay or extend an
-					// earlier committed write: either the stop kind's recovery is safe
-					// after commits, or the invocation is standalone, complete, and has
-					// no commits.
-					if fault, ok := shell.SQLFault(err); ok && fault.HeldBy == recordrelations.RootDatabase {
-						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
-					} else if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
-						if targetEntry, known := recoveryEntryForError(frame, &entry, err); known {
-							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
-						}
-					}
+					cause := databaseStopForError(tc, boundary, frame, &entry, reason, err, result, scope.Standalone)
 					outcome.Terminal = toolcontract.ProducerRefused
 					if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
 						outcome.Terminal = toolcontract.ProducerFailed
@@ -369,6 +350,41 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// databaseStopForError builds the single structured refusal for a database
+// error and attaches live recovery when safe, shared by sqlite3 and Python.
+func databaseStopForError(
+	tc tools.ToolContext,
+	boundary *sandbox.Boundary,
+	frame *workspace.Frame,
+	opened *workspace.Entry,
+	reason shell.ErrorKind,
+	err error,
+	result shell.Result,
+	standalone bool,
+) *toolrejection.ToolReject {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return reject
+	}
+	cause := projectpaths.DatabaseStop(reason, err, result)
+	if reason == shell.UnknownName {
+		cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+		return cause
+	}
+	// Recovery is attached only where it cannot replay or extend an
+	// earlier committed write: either the stop kind's recovery is safe
+	// after commits, or the invocation is standalone, complete, and has
+	// no commits.
+	fault, hasFault := shell.SQLFault(err)
+	if hasFault && fault.HeldBy == recordrelations.RootDatabase {
+		cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+	} else if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (hasFault && fault.HeldBy == recordrelations.RecordsDatabase) || (standalone && !result.Partial() && result.Confirmed() == 0)) {
+		if targetEntry, known := recoveryEntryForError(frame, opened, err); known {
+			cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
+		}
+	}
+	return cause
 }
 
 // recoveryEntryForError resolves the database entry that actually failed. When

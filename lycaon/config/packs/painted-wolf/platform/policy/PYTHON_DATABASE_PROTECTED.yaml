@@ -9,6 +9,7 @@ when: paintedwolf.rejection_code == "PYTHON_DATABASE_PROTECTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:python_runtime_stop
+x-paintedwolf-decided-by: host
 message: Session database used as a file in Python
 what: >-
   The Python run stopped when it used a session database as an ordinary file.

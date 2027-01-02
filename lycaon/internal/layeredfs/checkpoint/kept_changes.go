@@ -77,7 +77,7 @@ func (l *landingPreview) leaveHeldFolders() error {
 		if !takesBaseFolder(entry) {
 			continue
 		}
-		place, err := l.project.now.locate(entry.Path)
+		place, err := l.project.now.resolve(entry.Path)
 		if err != nil {
 			return err
 		}
@@ -92,7 +92,7 @@ func (l *landingPreview) leaveHeldFolders() error {
 
 // hold keeps the folders around path, and path itself if it is kept.
 func (l *landingPreview) hold(path layeredfs.QualifiedPath, kept bool) error {
-	place, err := l.project.now.locate(path)
+	place, err := l.project.now.resolve(path)
 	if errors.Is(err, layeredfs.ErrInvalidRoot) {
 		// Nothing lands outside the target roots.
 		return nil

@@ -78,18 +78,14 @@ func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 	if !strings.Contains(logBefore, "add submodule sub") {
 		t.Fatalf("unexpected log output:\n%s", logBefore)
 	}
-	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker commits staged file")
-	testutil.FailErr(t, "git commit", err)
+	runWorkerGit(t, mgr, viewID, ".", "commit", "-m", "worker commits staged file")
 
 	// 3. stash push & pop (stashes unstaged.txt and restores it).
-	_, err = exec.Run(t.Context(), ".", "stash", "push", "-m", "worker-stash")
-	testutil.FailErr(t, "git stash push", err)
-	_, err = exec.Run(t.Context(), ".", "stash", "pop")
-	testutil.FailErr(t, "git stash pop", err)
+	runWorkerGit(t, mgr, viewID, ".", "stash", "push", "-m", "worker-stash")
+	runWorkerGit(t, mgr, viewID, ".", "stash", "pop")
 
 	// 4. revert HEAD (reverts the worker commit and updates staged.txt).
-	_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
-	testutil.FailErr(t, "git revert HEAD", err)
+	runWorkerGit(t, mgr, viewID, ".", "revert", "--no-edit", "HEAD")
 	folder := copiedWorktree(mgr, viewID)
 	revertedBytes, err := os.ReadFile(filepath.Join(folder, "staged.txt"))
 	testutil.FailErr(t, "read staged.txt after revert", err)
@@ -98,17 +94,12 @@ func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 	}
 
 	// 5. switch & checkout across branches.
-	_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
-	testutil.FailErr(t, "git switch -c worker-feature", err)
+	runWorkerGit(t, mgr, viewID, ".", "switch", "-c", "worker-feature")
 	testutil.FailErr(t, "write feature.txt", os.WriteFile(filepath.Join(folder, "feature.txt"), []byte("feature-work\n"), 0o644))
-	_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
-	testutil.FailErr(t, "git add feature.txt", err)
-	_, err = exec.Run(t.Context(), ".", "commit", "-m", "add feature.txt")
-	testutil.FailErr(t, "git commit feature.txt", err)
-	_, err = exec.Run(t.Context(), ".", "checkout", "main")
-	testutil.FailErr(t, "git checkout main", err)
-	_, err = exec.Run(t.Context(), ".", "switch", "worker-feature")
-	testutil.FailErr(t, "git switch worker-feature", err)
+	runWorkerGit(t, mgr, viewID, ".", "add", "feature.txt")
+	runWorkerGit(t, mgr, viewID, ".", "commit", "-m", "add feature.txt")
+	runWorkerGit(t, mgr, viewID, ".", "checkout", "main")
+	runWorkerGit(t, mgr, viewID, ".", "switch", "worker-feature")
 
 	// 6. worktree list & submodule status + submodule git operations.
 	wtList, err := exec.Run(t.Context(), ".", "worktree", "list")
@@ -579,6 +570,9 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 
 					checkMgr := mgr
 					if restart {
+						if kind == "mounted" {
+							waitForKeepers(t, mgr, viewID)
+						}
 						checkMgr = newTestManager(t, backingDir)
 						if kind == "mounted" {
 							// Register mounted view on restarted manager WITHOUT opening .git yet.

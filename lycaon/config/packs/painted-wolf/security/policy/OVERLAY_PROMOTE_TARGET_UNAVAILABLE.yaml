@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land.'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}.'
 cause: '{% if paintedwolf.chat_folders_unread %}The folders that this chat uses now could not be read.{% else %}The target folder is {{ paintedwolf.root_status }}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% if paintedwolf.requested_path %} The chat now uses `{{ paintedwolf.requested_path }}`.{% endif %}{% endif %}'

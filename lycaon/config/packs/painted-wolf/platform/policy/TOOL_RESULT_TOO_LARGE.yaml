@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_RESULT_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: 'tool result is {{ paintedwolf.bytes }} bytes; spill cap is {{ paintedwolf.cap }}'
 what: '{{ tool }} returned {{ paintedwolf.bytes }} bytes, above the {{ paintedwolf.cap }}-byte output cap without a continuation receipt; delivery of that payload was refused.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}The call ended before the output check, with the outcome {{ paintedwolf.execution_outcome }}. This refusal does not undo completed changes or establish that nothing ran.'

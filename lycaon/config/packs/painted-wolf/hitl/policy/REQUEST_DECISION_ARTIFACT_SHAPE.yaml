@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "REQUEST_DECISION_ARTIFACT_SHAPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: The images of the question are not named correctly
 what: An entry of `artifacts` is not the ID of an image, or names an image a second time.
 cause: '`artifacts` is a JSON array of image IDs (UUIDs), each named once.'

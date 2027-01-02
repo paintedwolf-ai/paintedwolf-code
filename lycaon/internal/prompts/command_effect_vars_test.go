@@ -59,6 +59,7 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 					Tools:          toolSetMap(tc.offered),
 					CommandEffects: effectSet(t, tc.effects...),
 				}},
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: "worker",
 				Plan:      toolsurface.Compile(tc.offered, nil),
@@ -98,7 +99,7 @@ func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
 			Tools:          map[string]bool{"python": true},
 			CommandEffects: effectSet(t, classes...),
 		}
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, SessionMode: "agent"}, prompts.TurnProjection{
 			ProfileID: profile.ID,
 			Plan:      toolsurface.Compile([]string{"python"}, nil),
 			Offered:   []string{"python"},
@@ -125,6 +126,7 @@ func TestCommandEffectRestrictionsIntersect(t *testing.T) {
 			Tools:          toolSetMap(offered),
 			CommandEffects: reaches,
 		}},
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "decision_adjudicate",
@@ -176,9 +178,11 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 			Tools:          toolSetMap(offered),
 			CommandEffects: effects,
 		}},
-			RootCount: len(roots),
-			HasGit:    true,
-			WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
+			RootCount:   len(roots),
+			HasGit:      true,
+			WebSearch:   true,
+			SessionMode: "agent",
+		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
 			Plan:    toolsurface.Compile(offered, nil),
 			Offered: offered})
 		testutil.FailErr(t, "new reader", err)
@@ -231,9 +235,11 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 		Tools:          toolSetMap([]string{"command", "task", "request_tools"}),
 		CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
 	}},
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
+	}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
 		Plan:    toolsurface.Compile([]string{"command", "task", "request_tools"}, nil),
 		Offered: []string{"command", "task", "request_tools"}})
 	testutil.FailErr(t, "new ask coordinator reader", err)
@@ -260,9 +266,11 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 			Tools:          toolSetMap(allTools),
 			CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
 		}},
-			RootCount: rootCount,
-			HasGit:    hasGit,
-			WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
+			RootCount:   rootCount,
+			HasGit:      hasGit,
+			WebSearch:   true,
+			SessionMode: "agent",
+		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "observe_investigate",
 			Plan:      toolsurface.Compile(floor, deferred),
 			Offered:   floor})
@@ -352,7 +360,7 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 								effects |= effectSet(t, toolcontract.CommandNetworkEgress)
 							}
 							profile := sandbox.ToolProfile{ID: profileID, Tools: toolSetMap(names), CommandEffects: effects}
-							host := prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, PythonSession: toolcontract.PythonSession{HasProject: true}, PythonServices: toolcontract.PythonServices{Runtime: true, Resolver: resolver}, RootCount: 1}
+							host := prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, PythonSession: toolcontract.PythonSession{HasProject: true}, PythonServices: toolcontract.PythonServices{Runtime: true, Resolver: resolver}, RootCount: 1, SessionMode: "agent"}
 							reader, err := prompts.NewReader(host, prompts.TurnProjection{
 								ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil),
 							})
@@ -404,6 +412,7 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 				PythonSession:  toolcontract.PythonSession{HasProject: missing != "project", AskMode: missing == "ask", Source: source},
 				PythonServices: toolcontract.PythonServices{Runtime: missing != "runtime", Resolver: missing != "resolver"},
 				Profiles:       []sandbox.ToolProfile{profile},
+				SessionMode:    "agent",
 			}
 			if missing == "ask" {
 				host.SessionMode = "ask"

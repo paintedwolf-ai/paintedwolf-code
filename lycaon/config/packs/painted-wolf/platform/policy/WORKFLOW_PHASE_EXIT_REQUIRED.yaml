@@ -1,4 +1,5 @@
 emit: banner
+decided_by: host
 category: recoverable
 severity: error
 message: 'Phase `{{ paintedwolf.phase }}` gates passed'

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "JQ_EDIT_ENCODE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: outside
 message: the result cannot be encoded in the document format
 what: 'The result cannot be written as {{ paintedwolf.format }} for {{ paintedwolf.path }}: {{ paintedwolf.detail }}.'
 cause: The program produced a value the document's format has no representation for, such as null in TOML or a top-level value that is not a table.

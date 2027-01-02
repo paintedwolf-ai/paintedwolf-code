@@ -9,6 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [field, field_path, expected_type, did_you_mean]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
 message: The verdict does not match what the review phase accepts.
 what: "The verdict payload does not match the active review phase contract."

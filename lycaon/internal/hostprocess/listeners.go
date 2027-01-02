@@ -15,13 +15,18 @@ type ListeningSocket struct {
 	Address  netip.Addr       `json:"address"`
 	Port     int              `json:"port"`
 	UID      uint32           `json:"uid"`
+	IPv6Only bool             `json:"ipv6_only,omitempty"`
 }
 
 // PortHolder pairs a listening socket with one process holding it. Process is
 // nil when the holder could not be read: the port is held, the PID unknown.
+// SocketHandle identifies the underlying kernel socket when known so callers
+// can distinguish multiple processes sharing one socket from distinct sockets
+// bound to the same address.
 type PortHolder struct {
-	Socket  ListeningSocket
-	Process *CapturedProcess
+	Socket       ListeningSocket
+	Process      *CapturedProcess
+	SocketHandle uint64
 }
 
 // PortHolderTable is one read of the queried port holders. Complete is false

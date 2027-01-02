@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_OWNER_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_owner
+x-paintedwolf-decided-by: outside
 message: Subsystem owner failed to settle the action
 what: '{% if paintedwolf.command_refusal_unrecorded %}The refusal could not be recorded. No further command was started.{% else %}{% if paintedwolf.command_redirect_outcome %}Output to this destination: {{ paintedwolf.command_redirect_outcome }}. The redirect result could not be recorded. No further command was started.{% else %}{% if paintedwolf.command_exit_recorded %}The command ended with status {{ paintedwolf.command_exit_status }}. Its result could not be recorded. No further command was started.{% else %}The operation failed.{% endif %}{% endif %}{% endif %}'
 cause: '{% if not paintedwolf.command_refusal_unrecorded %}{% if not paintedwolf.command_exit_recorded %}{% if not paintedwolf.command_redirect_outcome %}{{ paintedwolf.rejection_reason }}{% endif %}{% endif %}{% endif %}'

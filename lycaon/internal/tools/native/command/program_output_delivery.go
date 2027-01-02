@@ -59,73 +59,73 @@ func splitStreamBudgets(totalBudget, stdoutBytes, stderrBytes int) (stdoutBudget
 	return stdoutBudget, stderrBudget
 }
 
-func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, bool, error) {
+func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, programOutcomeFacts, error) {
 	programID := run.root.Identity.ProgramID
 	files, err := r.retainChangedFiles(ctx, run, outputs, scope)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	staged, err := r.screenProgramOutputs(ctx, run, stdout, stderr, scope, files)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	defer staged.close()
 	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID()}
 	for i := range staged {
 		if err := attachProgramStream(ctx, r.Recorder, r.UnreadMessages, run, outputs, &staged[i]); err != nil {
-			return ProgramOutcome{}, false, err
+			return ProgramOutcome{}, programOutcomeFacts{}, err
 		}
 	}
 	preProjection, err := invocation.ProjectProgramForPublication(ctx, r.Recorder, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	assembled, err := buildProgramOutcome(programID, preProjection, result, run)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	facts.apply(&assembled)
 	fitted, err := fitReceipt(ctx, run, staged, assembled, files, facts)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	for _, stream := range staged {
 		if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
-			return ProgramOutcome{}, false, err
+			return ProgramOutcome{}, programOutcomeFacts{}, err
 		}
 	}
 	prov, err := run.programHTTPProvenance(ctx)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if err := r.Provenance.StageProgramPublication(ctx, target, prov); err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	damaged, err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if damaged != "" {
 		_ = r.Provenance.MarkProgramPublicationDamaged(ctx, target.SessionID, programID, damaged)
-		return ProgramOutcome{}, false, fmt.Errorf("%w: %s", blobstore.ErrCorruptStream, damaged)
+		return ProgramOutcome{}, programOutcomeFacts{}, fmt.Errorf("%w: %s", blobstore.ErrCorruptStream, damaged)
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	out, err := buildProgramOutcome(programID, projection, result, run)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	messageReads, err := staged.messageReads(ctx, run)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	if run.tc.Effects.Out != nil {
 		receipt, activityErr := r.Recorder.ActivitySummary(ctx, run.tc.Identity.SessionID, programID)
@@ -134,17 +134,22 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		}
 		run.tc.Effects.Out.CommandProgram = &receipt
 		run.tc.Effects.Out.Command.Started = projection.StartedChildren > 0
+		run.tc.Effects.Out.Command.ChangedNothing = projection.ChangedNothing()
 		defer func() {
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
 			run.tc.Effects.Out.CommandProgram.MessageReads = messageReads
 		}()
+	}
+	outcomeFacts := programOutcomeFacts{
+		hasAdmittedActivity: projection.HasAdmittedActivity,
+		hasLostFailure:      projection.LostFailures > 0,
 	}
 	facts.apply(&out)
 	populateOutcomeStreams(&out, staged)
 	settledStdoutRecords := false
 	for _, stream := range staged {
 		if err := r.recordProgramStreamDelivery(ctx, run, stream); err != nil {
-			return out, projection.HasAdmittedActivity, err
+			return out, outcomeFacts, err
 		}
 		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
 	}
@@ -153,10 +158,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	}
 	out = applyChangedFiles(out, fitted)
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	run.statePrintedPages()
-	return out, projection.HasAdmittedActivity, nil
+	return out, outcomeFacts, nil
 }
 
 func buildProgramOutcome(programID string, projection invocation.ProgramProjection, result toolcontract.ProducerResult, run *programRun) (ProgramOutcome, error) {

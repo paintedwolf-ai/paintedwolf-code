@@ -185,22 +185,26 @@ func verifyWorkerReportHooks(t *testing.T, h *hookProducerHarness, cell roleCell
 		ChildSessionID: cell.sess.ID,
 		Pipeline:       h.pipeline,
 		Reach:          cell.auth.Reach,
-		Report:         workercompletion.WorkerCompletionReport{Brief: "Edited target.", LegStatus: "complete"},
+		Report: workercompletion.WorkerCompletionReport{
+			Brief:     "Edited target.",
+			LegStatus: "complete",
+			Findings:  []workercompletion.WorkerFinding{{Path: "missing.go", Line: 1, Excerpt: "missing"}},
+		},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary positive", evalErr)
-	if posEval.HintCode != policycode.WorkerSummaryNoArtifact {
-		t.Fatalf("worker.report_check EvaluateWorkerSummary = %+v, want WORKER_SUMMARY_NO_ARTIFACT", posEval)
+	if posEval.HintCode != policycode.WorkerEvidenceHandleUnknown {
+		t.Fatalf("worker.report_check EvaluateWorkerSummary = %+v, want WORKER_EVIDENCE_HANDLE_UNKNOWN", posEval)
 	}
 	negEval, negEvalErr := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      "implementer",
 		ChildSessionID: cell.sess.ID,
 		Pipeline:       h.pipeline,
 		Reach:          cell.auth.Reach,
-		Report:         workercompletion.WorkerCompletionReport{Brief: "Blocked on upstream.", LegStatus: "partial"},
+		Report:         workercompletion.WorkerCompletionReport{Brief: "Inspected target; no change needed.", LegStatus: "complete"},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary negative", negEvalErr)
 	if !negEval.HintCode.IsZero() {
-		t.Fatalf("worker.report_check partial negative fired %q", negEval.HintCode)
+		t.Fatalf("worker.report_check complete without file changes fired %q", negEval.HintCode)
 	}
 }
 

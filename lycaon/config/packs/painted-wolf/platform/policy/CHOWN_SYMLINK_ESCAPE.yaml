@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_S
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: host
 message: chown:chown symlink target escapes scope
 what: The link target for {{ paintedwolf.path }} is outside the permitted ownership-change scope.
 cause: The resolved target leaves the workspace or write scope.

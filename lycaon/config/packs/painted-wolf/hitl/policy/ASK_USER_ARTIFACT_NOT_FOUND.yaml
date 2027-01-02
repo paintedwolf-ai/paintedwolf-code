@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_ARTIFACT_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: artifact ref was not found
 what: The artifact {{ paintedwolf.ref }} could not be resolved{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.
 cause: The reference is malformed or absent, or the artifact store is unavailable; the structured reason identifies which.

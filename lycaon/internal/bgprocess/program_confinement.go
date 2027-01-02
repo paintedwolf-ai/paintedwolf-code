@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -54,6 +55,8 @@ type ProgramHistory struct {
 	// Listening are the approved ports its running stages listened on when it
 	// was handed over.
 	Listening []uint16
+	// Lineages names each settled stage's launch, which may still have children.
+	Lineages []string
 	// Stays are the folders in which its processes work.
 	Stays []*ProgramStay
 }
@@ -68,6 +71,9 @@ func (h *ProgramHistory) Settle(stage ProgramStage, end StageEnd) (news bool) {
 	h.Network = append(h.Network, end.Network...)
 	if stage.Lease != nil {
 		h.NetworkOmitted += stage.Lease.HostsOmitted()
+		if id := strings.TrimSpace(stage.Lease.LineageID()); id != "" {
+			h.Lineages = append(h.Lineages, id)
+		}
 	}
 	for _, transport := range end.Transports {
 		h.GitTransports = append(h.GitTransports, transport.Clone())
@@ -88,6 +94,7 @@ func (proc *Process) seed(history ProgramHistory) {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
 	proc.program.stays = append(proc.program.stays, history.Stays...)
+	proc.program.lineages = append(proc.program.lineages, history.Lineages...)
 	proc.program.refused = history.Programs
 	proc.program.passed = history.Programs.Failed.Count()
 	proc.failuresTold.advance(proc.program.passed)

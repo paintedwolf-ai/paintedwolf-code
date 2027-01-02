@@ -32,15 +32,12 @@ type WorkerSummaryEvalInput struct {
 	ChildSessionID    string
 	ChildMessages     []api.Message
 	ProjectDir        string
-	// BaseRevision is the worker leg's recorded Git base revision, if any.
-	BaseRevision string
 	// ProjectRoots are the session's folder roots for @label citation keys.
 	ProjectRoots []projectroot.RootRef
 	ActiveRootID string
 	// Checkout holds those folders in the worker's own copy, if it has one.
 	Checkout         []projectroot.RootRef
 	WorkspaceChanges *WorkspaceChangeObservation
-	WorkspaceCheck   WorkspaceChangeChecker
 	Ledger           guidance.EvidenceLedgerReader
 	// SessionLedger holds the observations of all rounds of the worker.
 	SessionLedger guidance.EvidenceLedgerReader
@@ -92,7 +89,6 @@ type workerSummaryObs struct {
 	// CitationFaults lists every refused citation under what the worker observed there.
 	CitationFaults      map[string][]string
 	UnobservedCitedURLs []string
-	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only
 }
 
@@ -187,17 +183,10 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		audit.passVacuous("url_citations", "URL citations", "No URL citations in report")
 	}
 
-	if isImplementerAgent(in.AgentType) && !api.CompletionLegStatus(report.LegStatus).IsUnfinished() {
-		proof := artifactUndetermined
-		if in.WorkspaceChanges == nil || in.WorkspaceChanges.Err == nil {
-			proof = implementerArtifact(ctx, in.ChildSessionID, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
-		} else if !errors.Is(in.WorkspaceChanges.Err, ErrNoSettledObservation) {
-			return WorkerSummaryEvalResult{}, fmt.Errorf("inspect worker changes: %w", in.WorkspaceChanges.Err)
-		}
-		if !audit.recordImplementerArtifactCheck(proof) {
-			obs.NoArtifact = true
-			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerSummaryNoArtifact.String())
-		}
+	if !api.CompletionLegStatus(report.LegStatus).IsUnfinished() &&
+		in.WorkspaceChanges != nil && in.WorkspaceChanges.Err != nil &&
+		!errors.Is(in.WorkspaceChanges.Err, ErrNoSettledObservation) {
+		return WorkerSummaryEvalResult{}, fmt.Errorf("inspect worker changes: %w", in.WorkspaceChanges.Err)
 	}
 
 	return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
@@ -223,7 +212,7 @@ func decideWorkerSummary(
 		}
 		data = guidance.GroundingHintData(obs.Offenders, audit.ev)
 	}
-	observedValid := !obs.MissingReport && !obs.NoProse && !obs.NoSurveyEvidence && !obs.SurfaceClaimUngrounded && !obs.PageMeasureUngrounded && !obs.NoArtifact && len(obs.Offenders) == 0 && obs.MaxChars == 0
+	observedValid := !obs.MissingReport && !obs.NoProse && !obs.NoSurveyEvidence && !obs.SurfaceClaimUngrounded && !obs.PageMeasureUngrounded && len(obs.Offenders) == 0 && obs.MaxChars == 0
 	if obs.MaxChars > 0 {
 		data["actual_chars"], data["max_chars"] = obs.ActualChars, obs.MaxChars
 	}
@@ -281,7 +270,6 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 		return
 	}
 	gc.Workers.AgentIsScout = prompts.AgentIsReadScout(agentType)
-	gc.Workers.AgentIsImplementer = isImplementerAgent(agentType)
 	gc.Grounding.WorkerSummaryPresent = !obs.NoProse && !obs.MissingReport && !obs.SpendLimitReached
 	if obs.MissingReport {
 		gc.Rejection.Missing = true
@@ -293,7 +281,6 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 		gc.Rejection.RejectObservation = "summary_too_long"
 	}
 	gc.Grounding.ScoutSurveyEvidencePresent = !obs.NoSurveyEvidence
-	gc.Grounding.WorkerArtifactPresent = !obs.NoArtifact
 	gc.Grounding.SurfaceClaimUngrounded = obs.SurfaceClaimUngrounded
 	gc.Grounding.PageMeasureUngrounded = obs.PageMeasureUngrounded
 	if len(obs.UnobservedCitedHandles) > 0 {
@@ -356,9 +343,6 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 	if len(obs.UnobservedCitedURLs) > 0 {
 		urlData := guidance.GroundingHintData(obs.UnobservedCitedURLs, ev)
 		gc.PutRejectData(policycode.WorkerUrlNotObserved.String(), urlData)
-	}
-	if obs.NoArtifact {
-		gc.PutRejectData(policycode.WorkerSummaryNoArtifact.String(), data)
 	}
 }
 
@@ -470,26 +454,31 @@ func dropUnobservedLines(report *WorkerCompletionReport, roots evidence.Citation
 	return dropped
 }
 
-// applyLineCorrections writes host-corrected lines back onto the citations
-// they resolved; resolutions are index-aligned with workerReportCitations.
+// applyLineCorrections writes host-corrected lines and decoded excerpts back
+// onto the citations they resolved; resolutions are index-aligned with
+// workerReportCitations.
 func applyLineCorrections(report *WorkerCompletionReport, resolutions []evidence.Resolution) int {
 	next, corrected := 0, 0
-	correct := func(line *int) {
+	correct := func(line *int, excerpt *string) {
 		if next < len(resolutions) {
-			if res := resolutions[next]; res.LineCorrectedFrom != 0 {
+			res := resolutions[next]
+			if res.LineCorrectedFrom != 0 {
 				*line = res.Line
 				corrected++
+			}
+			if res.Verdict.Grounded() && *excerpt != "" && res.Excerpt != "" && res.Excerpt != strings.TrimSpace(*excerpt) {
+				*excerpt = res.Excerpt
 			}
 		}
 		next++
 	}
 	for i := range report.Findings {
-		correct(&report.Findings[i].Line)
+		correct(&report.Findings[i].Line, &report.Findings[i].Excerpt)
 	}
 	if report.CoverageReview != nil {
 		for a := range report.CoverageReview.Assessments {
 			for c := range report.CoverageReview.Assessments[a].CitedEvidence {
-				correct(&report.CoverageReview.Assessments[a].CitedEvidence[c].Line)
+				correct(&report.CoverageReview.Assessments[a].CitedEvidence[c].Line, &report.CoverageReview.Assessments[a].CitedEvidence[c].Excerpt)
 			}
 		}
 	}

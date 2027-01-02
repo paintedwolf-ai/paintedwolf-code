@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "CWD_SCRATCH_NOT_VERIFICATION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: A check cannot run in session scratch
 what: A check cannot run in the scratch folder {{ paintedwolf.cwd }}.
 cause: Verification checks validate workspace or repository state and must run in an attached folder.

@@ -9,6 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [missing_reviewers]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: Terminal verdict is missing one or more required reviewer envelopes.
 what: "Required reviewer envelopes are missing: {{ paintedwolf.review_missing_reviewers }}."
 cause: "These reviewers have no successful task envelope for the active review."

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "BACKGROUND_HANDLE_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: background handle {{ paintedwolf.handle }} was not found
 what: 'Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}. Running in this session: {{ paintedwolf.open_handles }}.'
 cause: The supplied handle was not found in this session’s retained command jobs. Background commands also end when the application quits, without attributing this missing handle to a restart.
