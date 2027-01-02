@@ -104,6 +104,9 @@ type PromoterConfig struct {
 	PrimaryRoot string
 	// RetainedGitObjects are the engine's retained object stores the checkpoint's Git history builds on.
 	RetainedGitObjects []string
+	// ApprovedWritePaths are exact-path write approvals for this chat that open
+	// key-material or credential-stores targets. Host storage stays closed.
+	ApprovedWritePaths []string
 }
 
 // Promoter executes exact-base three-way preview and transactional promotion.
