@@ -181,8 +181,8 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 	h := &midTurnHarness{ledger: &midTurnLedgerStub{}, sess: &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}}
 	reg := toolstest.NewRegistry()
 	h.reg = reg
-	testutil.FailErr(t, "register skills_read", reg.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		h.order = append(h.order, "skills_read")
+	testutil.FailErr(t, "register python", reg.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		h.order = append(h.order, "python")
 		return `{"ok":true}`, nil
 	}))
 	park := parkingCommand(func() { h.order = append(h.order, "wait") })
@@ -286,7 +286,7 @@ func batchCall(id, name string) api.ToolCall {
 	case "start":
 		return api.ToolCall{ID: id, Name: "command", Args: startWorkerArgs("explore", "a")}
 	}
-	return api.ToolCall{ID: id, Name: name, Args: map[string]any{"need": "review"}}
+	return api.ToolCall{ID: id, Name: name, Args: map[string]any{"code": "pass"}}
 }
 
 // midTurnState carries the tool plan a coordinator turn compiles for its surface.
@@ -399,7 +399,7 @@ func TestAnUpdateMayCiteTheResultBeforeIt(t *testing.T) {
 	} {
 		t.Run(tool, func(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
-			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{tool, "skills_read"}, nil) }
+			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{tool, "python"}, nil) }
 			testutil.FailErr(t, "register "+tool, h.reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 				return result, nil
 			}))
@@ -408,7 +408,7 @@ func TestAnUpdateMayCiteTheResultBeforeIt(t *testing.T) {
 			if len(h.ledger.records) != 1 {
 				t.Fatalf("the result minted %d records", len(h.ledger.records))
 			}
-			history, _ = h.respond(t, history, publishingSurface, "c1", "It is as expected ["+h.ledger.records[0].Handle+"].", "skills_read")
+			history, _ = h.respond(t, history, publishingSurface, "c1", "It is as expected ["+h.ledger.records[0].Handle+"].", "python")
 			note, ok := noteFor(history, "c1")
 			if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != h.ledger.records[0].Handle {
 				t.Fatalf("update = %+v, notices %v", note, h.notices)
@@ -435,7 +435,7 @@ func (h *midTurnHarness) recordEvidence() {
 func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.plan = func() toolsurface.Plan {
-		return toolsurface.Compile([]string{"command", "skills_read"}, nil)
+		return toolsurface.Compile([]string{"command", "python"}, nil)
 	}
 	refuse := false
 	testutil.FailErr(t, "register command", h.reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -457,7 +457,7 @@ func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
 		t.Fatalf("records = %+v, want one for each call that succeeded", h.ledger.records)
 	}
 	landing := h.ledger.records[1].Handle
-	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed ["+landing+"].", "skills_read")
+	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed ["+landing+"].", "python")
 	note, ok := noteFor(history, "c3")
 	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != landing {
 		t.Fatalf("update = %+v, notices %v", note, h.notices)
@@ -521,10 +521,10 @@ func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 			if tc.observed {
 				history = append(history, observed)
 			}
-			out, _ := h.respond(t, history, publishingSurface, "c1", tc.text, "skills_read")
-			want := []string{"skills_read"}
+			out, _ := h.respond(t, history, publishingSurface, "c1", tc.text, "python")
+			want := []string{"python"}
 			if tc.note {
-				want = []string{"note", "skills_read"}
+				want = []string{"note", "python"}
 			}
 			if strings.Join(h.order, ",") != strings.Join(want, ",") {
 				t.Fatalf("order = %v, want %v", h.order, want)
@@ -555,9 +555,9 @@ func TestNoteIsStoredBeforeItsCarrierShows(t *testing.T) {
 		text string
 		want []string
 	}{
-		{name: "published text", text: "Found it in [read#3:42].", want: []string{"note", "carrier", "skills_read"}},
-		{name: "withheld text", text: "See [read#9:1].", want: []string{"carrier", "skills_read"}},
-		{name: "no text", text: "", want: []string{"carrier", "skills_read"}},
+		{name: "published text", text: "Found it in [read#3:42].", want: []string{"note", "carrier", "python"}},
+		{name: "withheld text", text: "See [read#9:1].", want: []string{"carrier", "python"}},
+		{name: "no text", text: "", want: []string{"carrier", "python"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
@@ -568,7 +568,7 @@ func TestNoteIsStoredBeforeItsCarrierShows(t *testing.T) {
 				}
 				return nil
 			}
-			toolCalls := []api.ToolCall{{ID: "c1-a", Name: "skills_read", Args: map[string]any{"need": "review"}}}
+			toolCalls := []api.ToolCall{{ID: "c1-a", Name: "python", Args: map[string]any{"code": "pass"}}}
 			history := []api.Message{midTurnUser(), observed, {
 				ID: "c1", Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: tc.text, ToolCalls: toolCalls,
 			}}
@@ -623,7 +623,7 @@ func TestMidTurnNoteAttachesSameTurnUncreditedReasonAndQuery(t *testing.T) {
 	st.turnToolPlan = st.turnToolPlan.Promote("command")
 	st.offeredToolNames = append(st.offeredToolNames, "command")
 	st.turnPrograms = basePrograms.WithRecordRelations(func(string, string) bool { return true })
-	toolCalls := []api.ToolCall{{ID: "c1-a", Name: "skills_read", Args: map[string]any{"need": "review"}}}
+	toolCalls := []api.ToolCall{{ID: "c1-a", Name: "python", Args: map[string]any{"code": "pass"}}}
 	history := []api.Message{midTurnUser(), {
 		ID: "c1", Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: "Observed [command#1].", ToolCalls: toolCalls,
 	}}
@@ -643,7 +643,7 @@ func TestPrivateTextPublishesNothingAndOwesNothing(t *testing.T) {
 		name, surface, tool string
 		worker              bool
 	}{
-		{"synthesis surface", "implement_synthesis", "skills_read", false},
+		{"synthesis surface", "implement_synthesis", "python", false},
 		{"root session on no surface", "", "wait", false},
 		{"worker on a publishing surface", publishingSurface, "wait", true},
 	} {
@@ -675,7 +675,7 @@ func TestNoteStorageOutcomes(t *testing.T) {
 			}
 			return nil
 		}
-		history := []api.Message{midTurnUser(), {ID: "c1", Role: api.MessageRoleAssistant, Content: "Starting.", ToolCalls: []api.ToolCall{{ID: "e", Name: "skills_read", Args: map[string]any{"need": "review"}}}}}
+		history := []api.Message{midTurnUser(), {ID: "c1", Role: api.MessageRoleAssistant, Content: "Starting.", ToolCalls: []api.ToolCall{{ID: "e", Name: "python", Args: map[string]any{"code": "pass"}}}}}
 		out, err := h.loop.Batch.executeToolCallsInTurn(context.Background(), h.sess, h.sess.ID, history[1].ToolCalls,
 			tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}}, history, "go", "c1", publishingSurface, midTurnState(t, publishingSurface))
 		if !errors.Is(err, boom) || len(h.order) != 0 {
@@ -693,22 +693,22 @@ func TestNoteStorageOutcomes(t *testing.T) {
 			}
 			return nil
 		}
-		out, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "Starting.", "skills_read")
-		if _, ok := noteFor(out, "c1"); !ok || strings.Join(h.order, ",") != "skills_read" {
+		out, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "Starting.", "python")
+		if _, ok := noteFor(out, "c1"); !ok || strings.Join(h.order, ",") != "python" {
 			t.Fatalf("order=%v", h.order)
 		}
 	})
 	t.Run("a note already in history is not published twice", func(t *testing.T) {
 		h := newMidTurnHarness(t, publishingSurface)
 		existing := api.Message{ID: api.MidTurnNoteID("c1"), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Starting."}
-		out, _ := h.respond(t, []api.Message{midTurnUser(), existing}, publishingSurface, "c1", "Starting.", "skills_read")
+		out, _ := h.respond(t, []api.Message{midTurnUser(), existing}, publishingSurface, "c1", "Starting.", "python")
 		count := 0
 		for _, msg := range out {
 			if msg.ID == existing.ID {
 				count++
 			}
 		}
-		if count != 1 || strings.Join(h.order, ",") != "skills_read" {
+		if count != 1 || strings.Join(h.order, ",") != "python" {
 			t.Fatalf("count=%d order=%v", count, h.order)
 		}
 	})
@@ -727,8 +727,8 @@ func TestUnreadableLedgerNeverPublishesAsExempt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
 			h.ledger.err, h.ledger.legsErr = tc.ledger, tc.legs
-			out, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "Starting.", "skills_read")
-			if _, ok := noteFor(out, "c1"); ok || strings.Join(h.order, ",") != "skills_read" {
+			out, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "Starting.", "python")
+			if _, ok := noteFor(out, "c1"); ok || strings.Join(h.order, ",") != "python" {
 				t.Fatalf("published=%v order=%v", ok, h.order)
 			}
 			if h.friction != 0 {
@@ -796,7 +796,7 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 				msg.Content = strings.ReplaceAll(msg.Content, tc.secret, "[redacted]")
 				return msg, true
 			}
-			history, _ := h.respond(t, observed, publishingSurface, "c1", tc.text, "skills_read")
+			history, _ := h.respond(t, observed, publishingSurface, "c1", tc.text, "python")
 			note, ok := noteFor(history, "c1")
 			// Without its citation the text cites nothing and stays withheld.
 			if ok != (tc.want != "") || note.Content != tc.want || ok && (note.Grounding == nil || !note.Grounding.Traced) {
@@ -859,7 +859,7 @@ func TestMidTurnTextAgainstTheCloseoutRepairBudget(t *testing.T) {
 			h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}}
 			history := []api.Message{midTurnUser(), observed}
 			for step := range tc.steps {
-				history, _ = h.respond(t, history, publishingSurface, "c"+strconv.Itoa(step), tc.text, "skills_read")
+				history, _ = h.respond(t, history, publishingSurface, "c"+strconv.Itoa(step), tc.text, "python")
 			}
 			if len(h.order) != tc.steps || len(h.notices) != tc.steps {
 				t.Fatalf("tools ran %d, notices %d, want %d of each", len(h.order), len(h.notices), tc.steps)
@@ -1012,12 +1012,12 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 		ends       error  // what the batch returns
 		code       string // replaces the text's own code
 	}{
-		{name: "ordinary call", call: "skills_read"},
+		{name: "ordinary call", call: "python"},
 		{name: "beside wait", call: "wait"},
 		{name: "beside a wait no longer refused", call: "wait", code: policycode.MidTurnNoteWaitFallback.String(), before: exhausted},
 		{name: "a wait no longer refused that cannot start", call: "wait", runnable: unread, ends: unread, before: exhausted},
-		{name: "batch that cannot start", call: "skills_read", runnable: unread, ends: unread},
-		{name: "run that was stopped", call: "skills_read", runnable: errors.New("run stopped")},
+		{name: "batch that cannot start", call: "python", runnable: unread, ends: unread},
+		{name: "run that was stopped", call: "python", runnable: errors.New("run stopped")},
 	}
 	for _, in := range settings {
 		for _, tc := range texts {

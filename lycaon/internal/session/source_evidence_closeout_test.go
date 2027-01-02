@@ -422,6 +422,7 @@ func TestWorkerFinishRequiresCurrentJobAcceptanceWhileToolsRemain(t *testing.T) 
 			mgr, child, task, repositories := workerCloseoutHarness(t)
 			var history []api.Message
 			if tc.acceptedJob != "" && tc.outcome == api.ToolResultOutcomeCompleted {
+				testdbseed.InsertWorkerJob(t, repositories.DB(), tc.acceptedJob, child.ID)
 				deliverytest.Record(t, repositories.DB(), child.ID, &api.WorkerReportAcceptance{
 					WorkerID:  tc.acceptedJob,
 					Report:    &api.WorkerCompletionReport{LegStatus: "partial", Brief: "Observed result"},
