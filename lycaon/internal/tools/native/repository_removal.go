@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -113,10 +115,15 @@ func checkStoresUnused(tc tools.ToolContext, folder, display string, stores []st
 		}
 		for _, entry := range registered {
 			admin := filepath.Join(store, "worktrees", entry.Name())
-			pointer, err := os.ReadFile(filepath.Join(admin, "gitdir"))
+			file, err := fseffect.OpenRead(fseffect.Location{Root: admin, Rel: "gitdir"})
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
+			if err != nil {
+				return err
+			}
+			pointer, err := io.ReadAll(file)
+			_ = file.Close()
 			if err != nil {
 				return err
 			}
