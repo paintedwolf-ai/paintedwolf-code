@@ -12,15 +12,16 @@ import (
 
 // Core is the platform-neutral layered filesystem engine and mutation journal.
 type Core struct {
+	*barrier
+
 	cfg      Config
 	backing  *backingWorkspace
 	roots    *rootTable
 	counters *statsCounters
 
-	mu      sync.RWMutex
-	state   *viewState
-	barrier *barrierCoordinator
-	wal     *workingLog
+	mu    sync.RWMutex
+	state *viewState
+	wal   *workingLog
 }
 
 type backingWorkspace struct {
@@ -282,7 +283,7 @@ func newCore(cfg Config) (*Core, error) {
 		return nil, err
 	}
 	counters := &statsCounters{}
-	barrier := newBarrierCoordinator(cfg.ViewID)
+	barrier := newBarrier(cfg.ViewID)
 	barrier.expiries = &counters.barrierExpiries
 	barrier.expiry = func() <-chan time.Time {
 		if cfg.FaultHooks != nil && cfg.FaultHooks.BarrierExpiry != nil {

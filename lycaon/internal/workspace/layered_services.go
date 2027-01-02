@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -86,29 +87,42 @@ func (m *Manager) WithPrivateGit(mgr *privategit.Manager) *Manager {
 	return m
 }
 
-// layered returns the shared services, opening them under the branch root on first use.
-func (m *Manager) layered() (*layeredServices, error) {
-	m.layeredOnce.Do(func() {
-		m.services, m.servicesErr = m.openLayeredServices()
-	})
-	return m.services, m.servicesErr
+// viewServices finds the services of a Manager's views: those the engine gave it, and otherwise
+// ones it opens under the branch root on first use.
+type viewServices struct {
+	branchRoot string
+	stateRoot  string
+	recovery   *recovery.Coordinator
+	privateGit *privategit.Manager
+
+	once     sync.Once
+	services *layeredServices
+	openErr  error
 }
 
-func (m *Manager) openLayeredServices() (*layeredServices, error) {
-	if strings.TrimSpace(m.placement.branchRoot) == "" {
+// layered returns the shared services, opening them under the branch root on first use.
+func (v *viewServices) layered() (*layeredServices, error) {
+	v.once.Do(func() {
+		v.services, v.openErr = v.openLayeredServices()
+	})
+	return v.services, v.openErr
+}
+
+func (v *viewServices) openLayeredServices() (*layeredServices, error) {
+	if strings.TrimSpace(v.branchRoot) == "" {
 		return nil, fmt.Errorf("worker branch root is unavailable")
 	}
-	gitManager := m.privateGit
+	gitManager := v.privateGit
 	if gitManager == nil {
 		var err error
-		gitManager, err = OpenPrivateGit(m.placement.branchRoot)
+		gitManager, err = OpenPrivateGit(v.branchRoot)
 		if err != nil {
 			return nil, err
 		}
 	}
-	claims := m.recovery
+	claims := v.recovery
 	if claims == nil {
-		recoveryDir := filepath.Join(m.placement.branchRoot, adapterRuntimeDirName, "recovery")
+		recoveryDir := filepath.Join(v.branchRoot, adapterRuntimeDirName, "recovery")
 		store, err := checkpoint.NewStore(filepath.Join(recoveryDir, "checkpoints"))
 		if err != nil {
 			return nil, err
@@ -122,9 +136,45 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 		}
 	}
 	return &layeredServices{
-		stateRoot: m.placement.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
+		stateRoot: v.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
 		coordinator: claim.NewCoordinator(),
 	}, nil
+}
+
+func (v *viewServices) recoveryCoordinator() *recovery.Coordinator {
+	if v.recovery != nil {
+		return v.recovery
+	}
+	if services, err := v.layered(); err == nil && services != nil {
+		return services.recovery
+	}
+	return nil
+}
+
+var errNoWorkerJournal = errors.New("worker journal absent")
+
+func (v *viewServices) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator, recovery.WorkerLifecycleJournal, error) {
+	var empty recovery.WorkerLifecycleJournal
+	if v.recovery != nil {
+		journal, err := v.recovery.LoadWorkerJournal(jobID)
+		if !errors.Is(err, os.ErrNotExist) {
+			return v.recovery, journal, err
+		}
+	}
+	services, err := v.layered()
+	if err != nil {
+		return nil, empty, err
+	}
+	if services == nil || services.recovery == nil {
+		return nil, empty, errors.New("worker recovery coordinator unavailable")
+	}
+	if services.recovery != v.recovery {
+		journal, err := services.recovery.LoadWorkerJournal(jobID)
+		if !errors.Is(err, os.ErrNotExist) {
+			return services.recovery, journal, err
+		}
+	}
+	return services.recovery, empty, errNoWorkerJournal
 }
 
 // branchLayeredView is the live state a mounted branch holds besides its claim.

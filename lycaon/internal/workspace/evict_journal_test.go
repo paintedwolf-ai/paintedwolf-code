@@ -28,14 +28,14 @@ func TestEvictionNeedsAReadOfEveryApplicableJournalAndProofOfTheFiles(t *testing
 			body := "base"
 			switch fault {
 			case "no coordinator":
-				m.layeredOnce.Do(func() {})
+				m.once.Do(func() {})
 			case "store unavailable":
 				m.WithRecovery(openMaterializedRecovery(t, t.TempDir()))
-				m.layeredOnce.Do(func() { m.servicesErr = os.ErrNotExist })
+				m.once.Do(func() { m.openErr = os.ErrNotExist })
 			case "unreadable journal":
 				m.WithRecovery(openMaterializedRecovery(t, t.TempDir()))
 				other := t.TempDir()
-				m.layeredOnce.Do(func() { m.services = &layeredServices{recovery: openMaterializedRecovery(t, other)} })
+				m.once.Do(func() { m.services = &layeredServices{recovery: openMaterializedRecovery(t, other)} })
 				path := filepath.Join(other, adapterRuntimeDirName, "recovery", "journals", job+".json")
 				testutil.FailErr(t, "damage second journal", os.WriteFile(path, []byte("{"), 0o600))
 			case "edit":

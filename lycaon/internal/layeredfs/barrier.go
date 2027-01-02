@@ -115,7 +115,7 @@ type releaseAttempt struct {
 	err  error
 }
 
-type barrierCoordinator struct {
+type barrier struct {
 	viewID   string
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -141,7 +141,7 @@ type barrierCoordinator struct {
 }
 
 // admitLocked reopens a parked backing before an operation uses it.
-func (b *barrierCoordinator) admitLocked() error {
+func (b *barrier) admitLocked() error {
 	if !b.parked {
 		return nil
 	}
@@ -153,7 +153,7 @@ func (b *barrierCoordinator) admitLocked() error {
 }
 
 // park closes the backing when no operation or barrier holds it.
-func (b *barrierCoordinator) park(closeBacking func()) bool {
+func (b *barrier) park(closeBacking func()) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closing || b.released || b.active || b.inFlight > 0 || b.opsInFlight > 0 {
@@ -166,19 +166,19 @@ func (b *barrierCoordinator) park(closeBacking func()) bool {
 	return true
 }
 
-func newBarrierCoordinator(viewID string) *barrierCoordinator {
-	b := &barrierCoordinator{viewID: viewID, ending: make(chan struct{})}
+func newBarrier(viewID string) *barrier {
+	b := &barrier{viewID: viewID, ending: make(chan struct{})}
 	b.cond = sync.NewCond(&b.mu)
 	return b
 }
 
-func (b *barrierCoordinator) holding() bool {
+func (b *barrier) holding() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.active
 }
 
-func (b *barrierCoordinator) enterMutation() error {
+func (b *barrier) enterMutation() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closing || b.released {
@@ -194,7 +194,7 @@ func (b *barrierCoordinator) enterMutation() error {
 	return nil
 }
 
-func (b *barrierCoordinator) leaveMutation() {
+func (b *barrier) leaveMutation() {
 	b.mu.Lock()
 	b.inFlight--
 	if b.inFlight <= 0 {
@@ -204,7 +204,7 @@ func (b *barrierCoordinator) leaveMutation() {
 	b.mu.Unlock()
 }
 
-func (b *barrierCoordinator) enterOp() error {
+func (b *barrier) enterOp() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closing || b.released {
@@ -217,7 +217,7 @@ func (b *barrierCoordinator) enterOp() error {
 	return nil
 }
 
-func (b *barrierCoordinator) leaveOp() {
+func (b *barrier) leaveOp() {
 	b.mu.Lock()
 	b.opsInFlight--
 	if b.opsInFlight <= 0 {
@@ -227,7 +227,7 @@ func (b *barrierCoordinator) leaveOp() {
 	b.mu.Unlock()
 }
 
-func (b *barrierCoordinator) beginRelease() (bool, bool, *releaseAttempt) {
+func (b *barrier) beginRelease() (bool, bool, *releaseAttempt) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.released {
@@ -246,7 +246,7 @@ func (b *barrierCoordinator) beginRelease() (bool, bool, *releaseAttempt) {
 	return false, false, att
 }
 
-func (b *barrierCoordinator) waitDrain() {
+func (b *barrier) waitDrain() {
 	b.mu.Lock()
 	for b.inFlight > 0 || b.opsInFlight > 0 || b.active {
 		b.cond.Wait()
@@ -254,7 +254,7 @@ func (b *barrierCoordinator) waitDrain() {
 	b.mu.Unlock()
 }
 
-func (b *barrierCoordinator) endReleaseAttempt(att *releaseAttempt, err error) {
+func (b *barrier) endReleaseAttempt(att *releaseAttempt, err error) {
 	b.mu.Lock()
 	att.err = err
 	close(att.done)
@@ -349,8 +349,7 @@ func (c *Core) BeginCheckpointBarrier(ctx context.Context) (BarrierToken, error)
 }
 
 // CheckpointBarrierValid reports whether token still holds the active checkpoint barrier.
-func (c *Core) CheckpointBarrierValid(token BarrierToken) error {
-	b := c.barrier
+func (b *barrier) CheckpointBarrierValid(token BarrierToken) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if token.ViewID == b.viewID && token.Seq == b.expired {
@@ -363,8 +362,7 @@ func (c *Core) CheckpointBarrierValid(token BarrierToken) error {
 }
 
 // EndCheckpointBarrier releases an active checkpoint barrier on every success or failure path.
-func (c *Core) EndCheckpointBarrier(token BarrierToken) error {
-	b := c.barrier
+func (b *barrier) EndCheckpointBarrier(token BarrierToken) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if token.ViewID == b.viewID && token.Seq == b.expired {
@@ -379,7 +377,7 @@ func (c *Core) EndCheckpointBarrier(token BarrierToken) error {
 	return nil
 }
 
-func (b *barrierCoordinator) endBoundLocked() {
+func (b *barrier) endBoundLocked() {
 	if b.stopBound != nil {
 		close(b.stopBound)
 		b.stopBound = nil
@@ -388,7 +386,7 @@ func (b *barrierCoordinator) endBoundLocked() {
 
 // armBound ends barrier seq if it is still held when its bound passes: mutations are admitted
 // again, and the barrier's holder learns at release that its checkpoint did not hold. b.mu is held.
-func (b *barrierCoordinator) armBound(seq uint64) {
+func (b *barrier) armBound(seq uint64) {
 	expiry := b.expiry()
 	stop := make(chan struct{})
 	b.stopBound = stop

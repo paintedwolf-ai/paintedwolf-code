@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -207,17 +206,12 @@ type Filesystem struct {
 
 // Manager creates and destroys per-job worker sandboxes.
 type Manager struct {
-	placement    branchPlacement
-	recovery     *recovery.Coordinator
+	placement branchPlacement
+	viewServices
 	incarnations *branchgen.Registry
 	connections  startupConnections
 	views        branchViews
 	rebuilds     keylock.Group
-	privateGit   *privategit.Manager
-
-	layeredOnce sync.Once
-	services    *layeredServices
-	servicesErr error
 }
 
 // NewManager creates worker sandboxes with the selected adapters.
@@ -235,6 +229,7 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 	}
 	return &Manager{
 		placement:    branchPlacement{branchRoot: branchRoot, stateRoot: stateRoot, selector: selector, filesystem: filesystem},
+		viewServices: viewServices{branchRoot: branchRoot, stateRoot: stateRoot},
 		incarnations: branchgen.New(),
 	}
 }

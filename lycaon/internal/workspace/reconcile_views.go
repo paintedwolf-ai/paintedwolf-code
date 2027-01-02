@@ -87,42 +87,6 @@ func recordedViewForBranch(coord *recovery.Coordinator, stateRoot, jobID, root s
 	}, true, nil
 }
 
-func (m *Manager) recoveryCoordinator() *recovery.Coordinator {
-	if m.recovery != nil {
-		return m.recovery
-	}
-	if services, err := m.layered(); err == nil && services != nil {
-		return services.recovery
-	}
-	return nil
-}
-
-var errNoWorkerJournal = errors.New("worker journal absent")
-
-func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator, recovery.WorkerLifecycleJournal, error) {
-	var empty recovery.WorkerLifecycleJournal
-	if m.recovery != nil {
-		journal, err := m.recovery.LoadWorkerJournal(jobID)
-		if !errors.Is(err, os.ErrNotExist) {
-			return m.recovery, journal, err
-		}
-	}
-	services, err := m.layered()
-	if err != nil {
-		return nil, empty, err
-	}
-	if services == nil || services.recovery == nil {
-		return nil, empty, errors.New("worker recovery coordinator unavailable")
-	}
-	if services.recovery != m.recovery {
-		journal, err := services.recovery.LoadWorkerJournal(jobID)
-		if !errors.Is(err, os.ErrNotExist) {
-			return services.recovery, journal, err
-		}
-	}
-	return services.recovery, empty, errNoWorkerJournal
-}
-
 // RecoverWorkerViews settles earlier runtimes before workers start. The programs
 // of every folder are ended first, so that no later failure leaves one running.
 // A connection with an unknown target can hold every earlier worker.
