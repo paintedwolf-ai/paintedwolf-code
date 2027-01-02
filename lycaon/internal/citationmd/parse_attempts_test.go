@@ -210,12 +210,12 @@ func TestARemarkBesideAReferenceStaysText(t *testing.T) {
 		citation Citation
 		shown    string
 	}{
-		"It passed [task#4 round 4].":    {Citation{Handle: "task#4"}, "It passed round 4."},
-		"It passed [task#4 done].":       {Citation{Handle: "task#4"}, "It passed done."},
-		"It passed[task#4 round 4]":      {Citation{Handle: "task#4"}, "It passed round 4"},
-		"It is there [read#1 line 12].":  {Citation{Handle: "read#1", Line: 12}, "It is there."},
-		"It is there [read#1 see below]": {Citation{Handle: "read#1"}, "It is there see below"},
-		"It is there [read#1 Makefile].": {Citation{Handle: "read#1", Path: "Makefile"}, "It is there."},
+		"It passed [task#4 round 4].":             {Citation{Handle: "task#4"}, "It passed round 4."},
+		"It passed [task#4 done].":                {Citation{Handle: "task#4"}, "It passed done."},
+		"It passed[task#4 round 4]":               {Citation{Handle: "task#4"}, "It passed round 4"},
+		"It is there [read#1 line 12].":           {Citation{Handle: "read#1", Line: 12}, "It is there."},
+		"It is there [read#1 see below]":          {Citation{Handle: "read#1"}, "It is there see below"},
+		"It is there [read#1 Makefile].":          {Citation{Handle: "read#1", Path: "Makefile"}, "It is there."},
 		"It fell [a.go:3 via reader's finding].":  {Citation{Path: "a.go", Line: 3}, "It fell via reader's finding."},
 		"It fell [reader finding, a.go:3 today].": {Citation{Path: "a.go", Line: 3}, "It fell reader finding today."},
 	} {
