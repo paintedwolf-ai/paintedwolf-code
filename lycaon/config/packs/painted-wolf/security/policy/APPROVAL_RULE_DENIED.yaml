@@ -9,6 +9,7 @@ requires_facts: [paintedwolf.command, paintedwolf.path, paintedwolf.rejection_co
 when: paintedwolf.rejection_code == "APPROVAL_RULE_DENIED"
 effect: block
 x-paintedwolf-category: blocked
+x-paintedwolf-decided-by: host
 message: Approval rule denied this action
 what: >-
   {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by {% if paintedwolf.rule_file %}a rule of this project{% else %}an approval rule before it ran{% endif %}.

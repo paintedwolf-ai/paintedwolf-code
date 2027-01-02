@@ -8,6 +8,7 @@ when: paintedwolf.closeout_has_answer && paintedwolf.workflow_report_phase_pendi
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Close out blocked — the workflow has not reached its report phase
 what: Tried to deliver the workflow's completion report while the durable run is still in phase `{{ paintedwolf.phase }}`.
 cause: The coordinator produced a closing report before the host state machine reached the manifest's report phase.

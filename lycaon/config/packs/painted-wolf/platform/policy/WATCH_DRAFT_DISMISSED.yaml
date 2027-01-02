@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "WATCH_DRAFT_DISMISSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: The person already declined this watch
 what: A proposal with these conditions was declined in this chat (`standing_watches` row {{ paintedwolf.handle }}). Nothing in this transaction was saved.
 cause: The person declined it earlier in this chat.

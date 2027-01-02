@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_FANOUT_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: expected_behavior
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'No phase is waiting for a plan of workers.'
 what: 'No phase is waiting for a plan of workers.'
 cause: '{% if paintedwolf.phase %}The workflow is in phase `{{ paintedwolf.phase }}`, which takes no plan.{% else %}No workflow is running.{% endif %}'

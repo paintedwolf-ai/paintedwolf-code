@@ -61,6 +61,7 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 
 	for _, tc := range []struct {
 		name    string
+		code    string
 		between func()
 		passes  bool
 	}{
@@ -98,13 +99,34 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 		{name: "file changed in another folder", between: func() {
 			testutil.FailErr(t, "change", os.WriteFile(filepath.Join(second, "a.go"), []byte("package theirs\n"), 0o644))
 		}, passes: true},
-		// Changes outside the attached folders are not observed by FolderContents,
-		// so a call waiting for one stays stopped.
-		{name: "file changed outside attached folders", between: func() {
-			testutil.FailErr(t, "change", os.WriteFile(filepath.Join(outsideDir, "wait.txt"), []byte("ready\n"), 0o644))
-		}},
+		// An outside-dependent refusal passes again after another call in between,
+		// because the host cannot observe changes outside attached folders.
+		{
+			name: "file changed outside attached folders",
+			code: "CAPTURE_URL_UNREACHABLE",
+			between: func() {
+				testutil.FailErr(t, "change", os.WriteFile(filepath.Join(outsideDir, "wait.txt"), []byte("ready\n"), 0o644))
+				command("ls")()
+			},
+			passes: true,
+		},
+		// A pure rule refusal depends only on host-visible facts, so a change outside
+		// attached folders with a reading call in between leaves it stopped.
+		{
+			name: "file changed outside attached folders, pure rule refusal",
+			code: "SANDBOX_TRY_WRITE_ROOT",
+			between: func() {
+				testutil.FailErr(t, "change", os.WriteFile(filepath.Join(outsideDir, "wait.txt"), []byte("ready\n"), 0o644))
+				command("ls")()
+			},
+			passes: false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			code := tc.code
+			if code == "" {
+				code = "SANDBOX_TRY_WRITE_ROOT"
+			}
 			args := map[string]any{"command": "refused " + tc.name}
 			passes := func() bool {
 				allowed, _, _, err := guard.Check(t.Context(), a.session.ID, response(), "command", args, true, nil)
@@ -112,7 +134,7 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 				return allowed
 			}
 			for range loopguard.DoomLoopMaxSameCodeRejects {
-				testutil.FailErr(t, "record refusal", guard.RecordAttempt(t.Context(), a.session.ID, response(), "command", args, &api.InvocationFailure{Code: "SANDBOX_TRY_WRITE_ROOT"}, false))
+				testutil.FailErr(t, "record refusal", guard.RecordAttempt(t.Context(), a.session.ID, response(), "command", args, &api.InvocationFailure{Code: code}, false))
 			}
 			if passes() {
 				t.Fatal("the repeated refusal was not stopped")

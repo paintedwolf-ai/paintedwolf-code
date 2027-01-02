@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_VERSION_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:coordinator
+x-paintedwolf-decided-by: host
 message: Workflow version is unavailable
 what: The workflow version is unavailable.
 cause: '{{ paintedwolf.rejection_reason }}'

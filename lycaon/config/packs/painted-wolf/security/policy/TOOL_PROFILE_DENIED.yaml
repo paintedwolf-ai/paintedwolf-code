@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_PROFILE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_profile
+x-paintedwolf-decided-by: host
 message: Tool is not allowed for the active agent profile
 what: '{{ tool }} is not permitted for the active agent profile.'
 cause: The current profile does not grant this tool.

@@ -8,6 +8,7 @@ when: paintedwolf.surface_execution_mode != "investigate" && paintedwolf.citatio
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [citation_repair]
 message: 'The location or excerpt of a citation did not match recorded evidence'
 what: 'Your answer has {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence.'

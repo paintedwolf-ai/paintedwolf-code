@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_ASSET_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: host
 message: Project asset bytes exceed the render budget
 what: '{% if paintedwolf.render_total_exceeded %}Serving {{ paintedwolf.path }} would bring render assets to {{ paintedwolf.total_bytes }} bytes; the limit is {{ paintedwolf.max_render_bytes }}.{% else %}Asset {{ paintedwolf.path }} exceeds {{ paintedwolf.max_asset_bytes }} bytes (observed {{ paintedwolf.bytes }}).{% endif %}'
 cause: A single referenced file is over the per-asset cap, or the sum of all assets served for this render is over the per-render cap.

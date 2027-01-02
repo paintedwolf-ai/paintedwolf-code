@@ -1,4 +1,5 @@
 emit: banner
+decided_by: host
 category: expected_behavior
 severity: info
 effect: block

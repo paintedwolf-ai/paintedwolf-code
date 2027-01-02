@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "worker_report_required"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: Worker report required
 what: 'This worker job has no accepted completion report.'
 cause: 'A prose response does not submit a structured report, and the coordinator does not receive it.'

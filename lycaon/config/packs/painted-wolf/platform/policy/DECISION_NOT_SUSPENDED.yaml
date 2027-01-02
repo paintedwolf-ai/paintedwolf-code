@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "DECISION_NOT_SUSPENDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Worker {{ paintedwolf.worker }} is {{ paintedwolf.status }} and cannot resume from a decision.
 what: Worker {{ paintedwolf.worker }} is {{ paintedwolf.status }} and cannot resume from a decision.
 cause: The decision is unchanged, but the worker has not stopped to wait for the answer yet.

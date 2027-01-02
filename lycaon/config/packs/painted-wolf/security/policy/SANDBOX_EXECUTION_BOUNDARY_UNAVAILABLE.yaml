@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:execution_capability
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: process control boundary unavailable
 what: Process control cannot retain an active sandbox for this invocation.

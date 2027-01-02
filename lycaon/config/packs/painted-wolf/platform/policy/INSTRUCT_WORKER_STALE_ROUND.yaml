@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "INSTRUCT_WORKER_STALE_ROUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: The current worker round could not be confirmed.
 what: The instruction was not sent.
 cause: "{% if paintedwolf.observed_round_ended %}Round {{ paintedwolf.actual_round }} ended before the instruction was stored.{% else %}The worker is on round {{ paintedwolf.actual_round }}.{% if paintedwolf.expected_round %} This turn observed round {{ paintedwolf.expected_round }}.{% else %} This turn did not observe that round.{% endif %}{% endif %}"

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "mkdir" && paintedwolf.rejection_code == "MKDIR_F
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mkdir
+x-paintedwolf-decided-by: outside
 message: mkdir:mkdir path is an existing file
 what: mkdir cannot create a directory at {{ paintedwolf.path }} because that path is an existing non-directory.
 cause: An existing directory is acceptable; an existing file or link is not replaced.

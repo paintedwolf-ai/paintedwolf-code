@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PYTHON_WORK_LIMIT_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:python_runtime_stop
+x-paintedwolf-decided-by: outside
 message: Python reached its work limit
 what: The Python execution stopped at its work limit.
 fix: Reduce the amount of work in the next run or split it into smaller steps.

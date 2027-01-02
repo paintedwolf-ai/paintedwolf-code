@@ -1,6 +1,9 @@
 package loopguard
 
-import "context"
+import (
+	"context"
+	"log/slog"
+)
 
 // SetOutsideStateResolver wires the identity of what others can change for a session:
 // a person's approval, a finished job, a worker's result, a file. A refused call may
@@ -19,5 +22,13 @@ func (g *MemoryDoomLoopGuard) readOutsideState(ctx context.Context, sessionID st
 	if resolve == nil {
 		return "", true, nil
 	}
-	return resolve(ctx, sessionID)
+	state, known, err := resolve(ctx, sessionID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", false, err
+		}
+		slog.WarnContext(ctx, "outside state unread; treating as unknown", "session_id", sessionID, "error", err)
+		return "", false, nil
+	}
+	return state, known, nil
 }

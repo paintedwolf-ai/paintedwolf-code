@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_PROCESS_NOT_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: capture_page process_handle is not a running background process
 what: The process_handle {{ paintedwolf.handle }} is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.
 cause: The handle is unknown, finished, or the background registry is unavailable.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED"
 effect: block
 x-paintedwolf-category: blocked
 x-paintedwolf-emit: rule:overlay_promote
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was refused because its Git metadata points outside the authorized project roots'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory'
 cause: 'A `.git` directory or common Git directory resolved outside the project roots authorized for this session.'

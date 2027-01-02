@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: file access for this call was declined
 what: '{% if paintedwolf.declined_write_paths %}Writes to {{ paintedwolf.declined_write_paths }} were declined.{% endif %}{% if paintedwolf.declined_read_paths %} Reads of {{ paintedwolf.declined_read_paths }} were declined.{% endif %}'

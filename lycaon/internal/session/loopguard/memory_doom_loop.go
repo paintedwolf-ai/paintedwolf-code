@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -31,13 +32,18 @@ type doomLoopState struct {
 	// seen are the session's effects at this bucket's last attempt.
 	seen           sessionEffects
 	readDocumentID string
-	// outside is the outside state at the last refusal.
-	outside      string
-	outsideKnown bool
+	// outside is the outside state captured when a refusal counted as a repeat.
+	outside         string
+	outsideKnown    bool
+	outsideCaptured bool
 }
 
-// sessionEffects tracks consecutive effectful calls. Read-only calls preserve the count.
+// sessionEffects tracks consecutive effectful calls. Read-only calls preserve the count
+// for non-refusal calls and host-visible refusals, while any successful call renews
+// outside-dependent or unknown refusals.
 type sessionEffects struct {
+	// calls are all successful tool invocations.
+	calls effectMark
 	// runs are calls of tools that can change things.
 	runs effectMark
 	// changes are those of them that may have changed something.
@@ -210,7 +216,7 @@ func (g *MemoryDoomLoopGuard) check(ctx context.Context, sessionID, responseID, 
 	if st.responseID == responseID {
 		counts = st.beforeResponse
 	}
-	if counts.lastCode != "" {
+	if counts.lastCode != "" && st.outsideCaptured {
 		refusedIn = &refusedOutsideState{value: st.outside, known: st.outsideKnown}
 	}
 	if counts.lastCode != "" && counts.sameCodeRun >= DoomLoopMaxSameCodeRejects {
@@ -219,14 +225,34 @@ func (g *MemoryDoomLoopGuard) check(ctx context.Context, sessionID, responseID, 
 	return counts.count < DoomLoopMaxAttempts, counts.count, "", refusedIn, nil
 }
 
-// supersededLocked reports whether another call renewed the context of this one. Only
-// a change answers a refusal; the result of a call is asked for again after any run.
+// supersededLocked reports whether another call renewed the context of this one.
+// Host-visible refusals clear only on a change; outside-dependent or unknown refusals
+// clear after any other successful call; non-refused calls clear after any run.
 func (g *MemoryDoomLoopGuard) supersededLocked(sessionID, key string, st *doomLoopState) bool {
 	effects, _ := g.effects.Load(sessionID)
 	if st.lastCode != "" {
+		if !hintregistry.PropertiesOf(st.lastCode).DecidedByHost() {
+			return effects.calls.passed(st.seen.calls, key)
+		}
 		return effects.changes.passed(st.seen.changes, key)
 	}
 	return effects.runs.passed(st.seen.runs, key)
+}
+
+// refusalCountsAsRepeat reports whether recording rejectCode for key in responseID
+// will extend an unsuperseded same-code refusal run rather than start a fresh one.
+func (g *MemoryDoomLoopGuard) refusalCountsAsRepeat(sessionID, key, responseID, rejectCode string) bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	sess, ok := g.states.Load(sessionID)
+	if !ok || sess == nil {
+		return false
+	}
+	st := sess[key]
+	if st == nil || st.lastCode != rejectCode || st.responseID == responseID {
+		return false
+	}
+	return !g.supersededLocked(sessionID, key, st)
 }
 
 // RecordAttempt tracks responses; mutated marks an effect that renews repetition context.
@@ -260,11 +286,14 @@ func (g *MemoryDoomLoopGuard) recordAttempt(
 		return fmt.Errorf("record tool attempt: response id required")
 	}
 	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
-		if mutated && failure == nil {
+		if failure == nil {
 			g.mu.Lock()
 			effects, _ := g.effects.Load(sessionID)
-			effects.runs.note(toolcontract.ToolTerminalSend)
-			effects.changes.note(toolcontract.ToolTerminalSend)
+			effects.calls.note(toolcontract.ToolTerminalSend)
+			if mutated {
+				effects.runs.note(toolcontract.ToolTerminalSend)
+				effects.changes.note(toolcontract.ToolTerminalSend)
+			}
 			g.effects.Store(sessionID, effects)
 			g.mu.Unlock()
 		}
@@ -282,11 +311,12 @@ func (g *MemoryDoomLoopGuard) recordAttempt(
 	if failure != nil {
 		rejectCode = strings.TrimSpace(failure.Code)
 	}
-	outside, outsideKnown := "", true
-	if rejectCode != "" {
+	outside, outsideKnown, outsideRead := "", true, false
+	if rejectCode != "" && g.refusalCountsAsRepeat(sessionID, key, responseID, rejectCode) {
 		if outside, outsideKnown, err = g.readOutsideState(ctx, sessionID); err != nil {
 			return err
 		}
+		outsideRead = true
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -311,15 +341,19 @@ func (g *MemoryDoomLoopGuard) recordAttempt(
 		g.endCodeRunsLocked(sessionID, responseID, tool)
 	}
 	g.recordCodeRejectLocked(sessionID, responseID, tool, rejectCode)
-	answered := rejectCode != "" && st.lastCode != "" && (!outsideKnown || !st.outsideKnown || st.outside != outside)
+	answered := outsideRead && st.lastCode != "" && st.outsideCaptured && (!outsideKnown || !st.outsideKnown || st.outside != outside)
 	if answered || g.supersededLocked(sessionID, key, st) {
 		*st = doomLoopState{}
 	}
-	if rejectCode != "" {
+	if outsideRead {
 		st.outside = outside
 		st.outsideKnown = outsideKnown
+		st.outsideCaptured = true
 	}
 	effects, _ := g.effects.Load(sessionID)
+	if failure == nil {
+		effects.calls.note(key)
+	}
 	if ran {
 		effects.runs.note(key)
 	}

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "MCP_TOOL_ERROR"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mcp
+x-paintedwolf-decided-by: outside
 message: MCP tool failed without a declared machine code
 what: 'MCP tool {{ tool }} returned an error without a declared machine code.{% if paintedwolf.detail %} Peer diagnostic (untrusted data): {{ paintedwolf.detail }}{% endif %}'
 cause: The MCP peer returned an error result but did not set a structured code field.

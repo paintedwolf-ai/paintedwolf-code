@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: file access for this call is still awaiting approval
 what: '{% if paintedwolf.pending_write_paths %}Writes to {{ paintedwolf.pending_write_paths }} are awaiting approval.{% endif %}{% if paintedwolf.pending_read_paths %} Reads of {{ paintedwolf.pending_read_paths }} are awaiting approval.{% endif %}'

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PROJECT_HAS_NO_ROOTS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:no_folder
+x-paintedwolf-decided-by: host
 message: project has no folder attached
 what: This call needs a folder on this project — none is attached.
 cause: The project was created chat-first or the last folder was removed.

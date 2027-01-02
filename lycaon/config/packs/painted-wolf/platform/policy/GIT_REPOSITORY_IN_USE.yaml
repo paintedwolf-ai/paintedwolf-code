@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_REPOSITORY_IN_USE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git
+x-paintedwolf-decided-by: host
 message: another folder still uses a Git repository in this folder
 what: '{{ paintedwolf.path }} was not removed.'
 cause: 'It holds the Git repository that {{ paintedwolf.repository_user }} uses{% if paintedwolf.repository_user_attached %}, a folder attached to this project{% endif %}.'

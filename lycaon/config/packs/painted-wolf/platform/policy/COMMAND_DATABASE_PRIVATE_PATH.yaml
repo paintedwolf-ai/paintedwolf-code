@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_PRIVATE_PATH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Private database storage
 what: >-
   The path is inside the host's private database storage.

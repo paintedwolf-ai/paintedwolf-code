@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "IMAGE_CORRUPTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_image
+x-paintedwolf-decided-by: outside
 message: view_image decoded corrupted file
 what: '{{ tool }} could not decode {{ paintedwolf.path }} as a valid {{ paintedwolf.format }} image.'
 cause: 'The image decoder reported: {{ paintedwolf.rejection_reason }}.'

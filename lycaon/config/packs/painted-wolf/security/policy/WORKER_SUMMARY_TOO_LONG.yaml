@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "summary_too_long"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: The summary is too long
 what: The summary has {{ paintedwolf.actual_chars }} characters; at most {{ paintedwolf.max_chars }} are allowed.
 cause: The coordinator gets the summary as a whole, so its length is limited.

@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused an operation no sandbox capability admits
 what: In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}.

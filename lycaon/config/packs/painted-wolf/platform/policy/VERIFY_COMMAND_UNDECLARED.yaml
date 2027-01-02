@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "VERIFY_COMMAND_UNDECLARED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:verify
+x-paintedwolf-decided-by: host
 message: '`verify` has no check to run'
 what: This project has no selected check, and `verify` was not given one.
 cause: By itself `verify` runs the project's check. At the end of a pipeline it judges the command before it.

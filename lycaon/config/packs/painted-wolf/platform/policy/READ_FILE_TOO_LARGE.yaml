@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "READ_FILE_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
+x-paintedwolf-decided-by: outside
 message: input file exceeds max_file_bytes
 what: '{{ tool }} could not load {{ paintedwolf.path }} within the {{ paintedwolf.max_file_bytes }}-byte input budget.{% if paintedwolf.size %} Measured input is at least {{ paintedwolf.size }} bytes.{% endif %}'
 cause: The tool loads the complete file before selecting a region; compressed input must also fit the decoder memory budget.

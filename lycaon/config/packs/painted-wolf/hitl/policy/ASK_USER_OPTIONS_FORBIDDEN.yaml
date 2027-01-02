@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_OPTIONS_FORBIDDEN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: text asks must not include options
 what: 'A question with the response_type {{ paintedwolf.response_type }} does not accept options.'
 cause: Caller-provided choices are incompatible with this response channel.

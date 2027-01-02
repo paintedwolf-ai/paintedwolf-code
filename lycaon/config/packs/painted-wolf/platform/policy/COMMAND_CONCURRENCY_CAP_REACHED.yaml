@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_CONCURRENCY_CAP_REACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_job
+x-paintedwolf-decided-by: host
 message: awaited command concurrency cap reached
 what: 'This session''s awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}{% if paintedwolf.live_command_handles %} ({{ paintedwolf.live_command_handles }}){% endif %}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}'
 cause: Explicit awaited concurrency is bounded independently from background servers and watches.

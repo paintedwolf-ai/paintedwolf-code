@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-decided-by: host
 message: Agent type is not in the workflow allowed_agents allowlist
 what: The requested agent_type is not in the workflow allowed_agents allowlist.
 cause: The active workflow restricts which worker profiles can start in this phase, and agent_type is outside that allowlist.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HTTP_REQUEST_COOKIE_NOT_HELD"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request
+x-paintedwolf-decided-by: host
 message: The cookie is unavailable for this request
 what: The selected jar cannot supply a referenced cookie at this destination.
 cause: Cookie selection depends on the host, path, expiry and reviewed service identity.

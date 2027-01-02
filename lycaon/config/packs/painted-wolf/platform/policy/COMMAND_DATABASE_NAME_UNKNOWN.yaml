@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Session database name unknown
 what: >-
   No session database in this view has that name.

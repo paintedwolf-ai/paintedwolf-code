@@ -6,6 +6,7 @@ kind: hint
 x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
+x-paintedwolf-decided-by: host
 message: 'Worker programs left running'
 what: 'A program this worker started may still be running. The worker''s folder is kept until that program has ended.'
 cause: 'When the worker''s round ended, at least one program it had started was still running or could not be checked.'

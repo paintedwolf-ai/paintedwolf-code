@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_TYPE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Worker type is unavailable
 what: "The agent {{ paintedwolf.agent_type }} is not available on this host."
 cause: No agent of that name with a set of tools exists here.

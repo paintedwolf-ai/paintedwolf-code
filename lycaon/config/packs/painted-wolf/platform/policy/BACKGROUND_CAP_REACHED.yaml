@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "BACKGROUND_CAP_REACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_background
+x-paintedwolf-decided-by: host
 message: Background process cap reached for session
 what: This session's background-process capacity is full{% if paintedwolf.background_limit_known %} (limit {{ paintedwolf.background_limit }}){% endif %}.
 cause: '{% if paintedwolf.live_terminal_ids %}Terminal ids at admission: {{ paintedwolf.live_terminal_ids }}.{% endif %}{% if paintedwolf.live_command_handles %} Command handles at admission: {{ paintedwolf.live_command_handles }}.{% endif %}'

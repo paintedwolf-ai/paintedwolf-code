@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ROOT_NOT_ATTACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:path
+x-paintedwolf-decided-by: host
 message: folder no longer attached at this path or label
 what: '{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}.'
 cause: The project's folders changed after this address was written. The old path, variable, or label no longer carries the folder's access.

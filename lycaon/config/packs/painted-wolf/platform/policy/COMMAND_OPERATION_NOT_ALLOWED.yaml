@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COMMAND_OPERATION_NOT_ALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_operation_admission
+x-paintedwolf-decided-by: host
 message: native operation is explicitly excluded by the active profile
 what: 'This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}.'
 cause: The active profile explicitly excludes this operation or its public command form.

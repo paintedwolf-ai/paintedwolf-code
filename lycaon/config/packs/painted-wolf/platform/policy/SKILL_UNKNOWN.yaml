@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SKILL_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:skills_read
+x-paintedwolf-decided-by: host
 message: 'No confident skill match was selected for {{ paintedwolf.need }}.'
 what: No confident skill match was selected for {{ paintedwolf.need }}.
 cause: The lookup did not establish a confident match, and the need did not name one exact identifier.

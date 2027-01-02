@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PROCESS_NOT_OWNED"
 effect: block
 x-paintedwolf-category: policy
 x-paintedwolf-emit: guard:host_process
+x-paintedwolf-decided-by: host
 message: The target process was not started by this session.
 what: The target process was not started by this session.
 cause: The host signals only processes descended from this session's own launches, and no launch of this session started this one.

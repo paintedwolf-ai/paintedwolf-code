@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SESSION_OUTPUT_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: Session output is unavailable for this read
 what: '{% if paintedwolf.output_released %}The saved output at {{ paintedwolf.path }} was removed to make room for newer output.{% else %}This call has no session output folder, so {{ paintedwolf.path }} cannot resolve.{% endif %}'
 cause: '{% if paintedwolf.output_released %}Saved output has limited room, and the oldest is removed first.{% else %}The host did not provide this chat''s output folder.{% endif %}'

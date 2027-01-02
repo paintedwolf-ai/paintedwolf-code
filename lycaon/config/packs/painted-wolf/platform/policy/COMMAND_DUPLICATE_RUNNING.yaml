@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_DUPLICATE_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_job
+x-paintedwolf-decided-by: host
 message: identical command job already running
 what: This exact command execution is already live ({{ paintedwolf.handles_text }}).
 cause: The host derived the same execution identity from cwd, profile, argv stages, environment, stdin, and redirects.

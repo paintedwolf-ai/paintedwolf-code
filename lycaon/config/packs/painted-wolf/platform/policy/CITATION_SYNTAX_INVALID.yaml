@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "citation_syntax_invalid"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-decided-by: host
 message: The report has a malformed citation or directive
 what: 'The report has {{ paintedwolf.offender_count }} malformed citation or directive(s): {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}.'
 cause: These look like citations or directives but do not follow the syntax, so the host cannot check them.

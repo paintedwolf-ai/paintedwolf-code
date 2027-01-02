@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SKILL_RESOURCE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:skills_read
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.available %}Skill {{ paintedwolf.name }} has no resource {{ paintedwolf.resource }}. Available: {{ paintedwolf.available }}{% else %}Skill {{ paintedwolf.name }} has no supporting resources (requested {{ paintedwolf.resource }}){% endif %}'
 what: Skill {{ paintedwolf.name }} has no readable resource at {{ paintedwolf.resource }}.
 cause: '{% if paintedwolf.available %}The path is not a regular bundled file listed for this skill.{% else %}Skill {{ paintedwolf.name }} has no supporting resource files; its full procedure is in SKILL.md.{% endif %}'

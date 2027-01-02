@@ -1,4 +1,5 @@
 emit: inject:active_workflow
+decided_by: host
 category: recoverable
 severity: error
 message: The workflow context is missing its composed draft or declared phase surface.

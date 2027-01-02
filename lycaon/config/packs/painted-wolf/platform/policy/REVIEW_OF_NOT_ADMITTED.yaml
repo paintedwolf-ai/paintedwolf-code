@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "REVIEW_OF_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: That result has no changes to review now.
 what: '{% if paintedwolf.merge_status %}The changes in that result from worker `{{ paintedwolf.worker }}` were already {{ paintedwolf.merge_status }}; there is nothing left to review.{% else %}Worker `{{ paintedwolf.worker }}` is {{ paintedwolf.state }}, so its result admits no review now.{% endif %}'
 cause: '{% if paintedwolf.merge_status %}A review reads changes the coordinator has not yet landed or rejected.{% else %}A recovering worker''s earlier work is still being restored.{% endif %}'

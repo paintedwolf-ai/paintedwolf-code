@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_BISECT_DIRTY_TREE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_bisect_dirty_tree
+x-paintedwolf-decided-by: host
 message: Git bisect needs a clean working tree
 what: git bisect start needs a working tree without tracked changes.
 cause: 'Tracked changes are present{% if paintedwolf.path %}, starting with {{ paintedwolf.path }}{% endif %}.'

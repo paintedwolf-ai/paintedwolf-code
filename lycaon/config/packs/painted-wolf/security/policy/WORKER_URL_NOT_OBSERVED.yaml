@@ -8,6 +8,7 @@ when: paintedwolf.session_role == "worker" && size(paintedwolf.unobserved_cited_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: cited_urls entry not observed in web tool evidence
 what: Worker cited {{ paintedwolf.offender_count }} URL(s) not observed in web tool results.
 cause: 'cited_urls must match URLs returned by web research this leg'

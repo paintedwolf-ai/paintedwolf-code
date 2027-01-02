@@ -10,6 +10,7 @@ on_fire:
   - increment_breaker
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:ambient_grounding
+x-paintedwolf-decided-by: host
 message: Worker completion criteria not satisfied on parent session
 what: '{% if paintedwolf.missing_summary_count %}Finished worker rounds without a summary on this session: {{ paintedwolf.missing_summary_count }}{% if paintedwolf.missing_summary_workers %} ({{ paintedwolf.missing_summary_workers }}){% endif %}.{% else %}The last citation audit did not trace every cited reference to observed evidence.{% endif %}'
 cause: '{% if paintedwolf.missing_summary_count %}Those rounds finished without their completion notice reaching this session.{% else %}The retained audit reports an evidence gap; it does not establish missing worker work.{% endif %}'

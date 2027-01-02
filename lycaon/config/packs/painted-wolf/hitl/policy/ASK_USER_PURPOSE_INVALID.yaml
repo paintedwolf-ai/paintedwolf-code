@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_PURPOSE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit its artifacts."
 what: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit an ask with {{ paintedwolf.ask_artifact_count }} artifacts."
 cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}: clarify carries no artifacts, review carries one to four, and compare carries two to four."

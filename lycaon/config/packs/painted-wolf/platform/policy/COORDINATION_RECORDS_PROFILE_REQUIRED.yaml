@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COORDINATION_RECORDS_PROFILE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Profile omits coordination records required for worker coordination
 what: >-
   {% if paintedwolf.agent_type %}Agent {{ paintedwolf.agent_type }} uses profile {{ paintedwolf.records_profile }}{% else %}Profile {{ paintedwolf.records_profile }}{% endif %}, which omits {{ paintedwolf.records_kind }} records.

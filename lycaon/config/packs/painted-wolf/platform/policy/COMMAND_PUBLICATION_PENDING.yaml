@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COMMAND_PUBLICATION_PENDING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_write_publication
+x-paintedwolf-decided-by: outside
 message: command stopped after an accepted edit could not be saved
 what: An edit was accepted but not published to disk{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.
 cause: The publication did not complete; the accepted edit remains retained.

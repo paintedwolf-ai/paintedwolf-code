@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "REVIEW_OF_NO_CHANGES"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: That result changed nothing, so there is nothing to review.
 what: That result changed nothing, so there is nothing to review.
 cause: 'The result''s round published no changes for a reviewer to read.'

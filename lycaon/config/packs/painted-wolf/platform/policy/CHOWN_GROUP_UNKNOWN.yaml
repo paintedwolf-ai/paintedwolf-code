@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_G
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: outside
 message: chown:chown group name not found
 what: The requested group {{ paintedwolf.ownership_target }} is unavailable for chown.
 cause: Host account lookup could not resolve this group.

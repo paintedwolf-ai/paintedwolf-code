@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_PROJECT_DIR_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: capture_page project_dir path could not be resolved
 what: The host could not resolve project_dir {{ paintedwolf.path }} to an absolute directory.
 cause: Directory normalization failed for the session folder.

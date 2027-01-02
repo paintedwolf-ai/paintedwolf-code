@@ -8,6 +8,7 @@ when: paintedwolf.session_role == "worker" && size(paintedwolf.unobserved_cited_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: 'The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed'
 what: 'The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed. The round stays open.'
 cause: 'A finding names a result of this round by its handle in `evidence`, and a quoted line must stand at its path and line in such a result.{% if paintedwolf.citation_uncredited_relation %} A query read `{{ paintedwolf.citation_uncredited_relation }}` without earning evidence credit ({{ paintedwolf.citation_uncredited_reason }}). A row earns it when {{ paintedwolf.citation_uncredited_columns }} are selected and printed unchanged.{% endif %}'

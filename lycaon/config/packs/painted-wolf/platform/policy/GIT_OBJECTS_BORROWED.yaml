@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_OBJECTS_BORROWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git
+x-paintedwolf-decided-by: outside
 message: The project’s repository borrows Git objects from a folder outside the project
 what: '{{ paintedwolf.command }} did not run.'
 cause: The project’s repository borrows Git objects from {{ paintedwolf.path }}, which was in no folder of the project when this worker’s own folder was made.

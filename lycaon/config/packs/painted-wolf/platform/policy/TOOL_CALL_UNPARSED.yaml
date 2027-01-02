@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "provider_tool_call_unparsed"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: The provider dropped a tool call whose arguments were not valid JSON
 what: No tool executed. The model provider could not parse the arguments of your last tool call as JSON and dropped the call.
 cause: >-
