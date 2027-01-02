@@ -186,8 +186,8 @@ func prepareRestoreReview(ctx context.Context, dir, source string, mode restoreM
 		}
 		return nil, err
 	}
-	mode.fromIndex = source == ""
-	if mode.fromIndex {
+	if source == "" {
+		mode.fromIndex = true
 		source = r.indexTree
 	}
 	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")

@@ -202,6 +202,7 @@ var repositoryChanges = []repositoryChange{
 	operation("checkout", nil, OperationRequest{Kind: "checkout", Branch: "feature"}),
 	operation("checkout new branch", dirty, OperationRequest{Kind: "checkout", Branch: "topic", Create: true}),
 	operation("checkout detached", nil, OperationRequest{Kind: "checkout", Action: "detach", Ref: "feature"}),
+	operation("checkout stay", dirty, OperationRequest{Kind: "checkout", Action: actionStay, Mode: ModeForce}),
 	{name: "checkout files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
 		_, err := s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "feature", Staged: true, Worktree: true, Checkout: true})
 		return err
