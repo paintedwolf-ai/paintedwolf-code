@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,9 +26,26 @@ type LocalNetworkCheckpointBroker struct {
 	Loopback          *approvalstate.SandboxPortGrantRuntime
 	Provenance        LoopbackProvenanceResolver
 	Authority         hitl.ApprovalGate
-	ApprovalsDisabled func(projectDir string) bool
-	Posture           func(projectDir string) gate.Posture
-	Authz             authzledger.Recorder
+	ApprovalsDisabled   func(projectDir string) bool
+	Posture             func(projectDir string) gate.Posture
+	Authz               authzledger.Recorder
+	DeniedLoopbackPorts func(ctx context.Context, sessionID string) []uint16
+}
+
+func (b *LocalNetworkCheckpointBroker) connectPortBlocked(ctx context.Context, sessionID string, ports []uint16) bool {
+	if b == nil || b.DeniedLoopbackPorts == nil || len(ports) == 0 {
+		return false
+	}
+	denied := b.DeniedLoopbackPorts(ctx, sessionID)
+	if len(denied) == 0 {
+		return false
+	}
+	for _, port := range ports {
+		if slices.Contains(denied, port) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListenGate returns a tools.LocalListenGate view backed by this broker.
@@ -123,6 +141,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 	if err != nil {
 		return out, err
 	}
+	if b.connectPortBlocked(ctx, invokingSessionID, ports) {
+		return tools.LoopbackConnectResult{Denied: true}, nil
+	}
 	if ok, covered := b.listenAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
 	}
@@ -200,6 +221,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
 	if err != nil {
 		return out, err
+	}
+	if b.connectPortBlocked(ctx, invokingSessionID, ports) {
+		return tools.LoopbackConnectResult{Denied: true}, nil
 	}
 	if ok, covered := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
@@ -291,6 +315,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	loopbackOK, _ := b.loopbackAuthorized(rootSessionID, in.ProjectID, connectPorts)
 	if listenOK && loopbackOK {
 		return tools.LocalNetworkResult{Authorized: true}, nil
+	}
+	if b.connectPortBlocked(ctx, invokingSessionID, connectPorts) {
+		return tools.LocalNetworkResult{Denied: true}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
 		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{AnyPort: true, Listen: true, Connect: true}}); err != nil {

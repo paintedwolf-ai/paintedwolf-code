@@ -112,6 +112,13 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 	}()
 	proposed := pathSubject.Path
+	if confine.IsOneUseTempPath(proposed) {
+		return command.SandboxWriteRootResult{
+			Denied:            true,
+			DenialCause:       isolation.PathDenialControlPlanePolicy,
+			ProposedWriteRoot: proposed,
+		}, nil
+	}
 	denied := confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot)
 	if denied || in.ControlPlaneScope.InRecoveryStore(proposed) {
 		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {

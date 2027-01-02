@@ -3,6 +3,7 @@ package confine
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pathrule"
@@ -357,7 +358,11 @@ func routeOperation(rules FilesystemRules, operation, target string) SandboxRefu
 	case operation == "network-outbound" && strings.HasPrefix(target, "/"):
 		r.Recovery, r.Grant = RecoverSocketPath, target
 	case operation == "network-outbound":
-		r.Recovery = RecoverOutboundPort
+		if port, ok := parseUint16Port(r.Port()); !ok || port == 0 || slices.Contains(rules.view.DeniedLoopbackPorts, port) {
+			r.Recovery = RecoverNone
+		} else {
+			r.Recovery = RecoverOutboundPort
+		}
 	case operation == "network-bind" && strings.HasPrefix(target, "/"):
 		// Pathname listeners are confined to session scratch.
 		r.Recovery = RecoverHostExecution
@@ -390,7 +395,37 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 	}
 	r.Recovery = RefusalRecovery(recovery.Capability)
 	r.Grant = recovery.GrantPath(r.Target, rules.roots...)
+	if !rules.grantAdmits(access, r.Layer, r.Grant, r.Target, r.Operation) {
+		r.Recovery = RecoverNone
+		r.Grant = ""
+	}
 	return r
+}
+
+// IsOneUseTempPath reports a system-generated per-operation temporary path
+// (such as macOS Foundation's TemporaryItems/NSIRD_* atomic-save directory or a
+// deleted path) whose name is generated anew on each run, so approving that
+// exact path cannot let the next run through.
+func IsOneUseTempPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	if strings.HasSuffix(path, " (deleted)") {
+		return true
+	}
+	slash := filepath.ToSlash(filepath.Clean(path))
+	return strings.Contains(slash, "/TemporaryItems/NSIRD_")
+}
+
+func parseUint16Port(s string) (uint16, bool) {
+	if s == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 16)
+	if err != nil {
+		return 0, false
+	}
+	return uint16(n), true
 }
 
 // Protected operations beyond exact file data access retain the denied outcome.

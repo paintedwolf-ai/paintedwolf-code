@@ -296,7 +296,7 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			gc.Refusals.RefusedRecoveryPaths = append(gc.Refusals.RefusedRecoveryPaths, path.Path)
 			continue
 		}
-		if path.Grant == "" && path.Layer.Recovery().Terminal() {
+		if path.Grant == "" {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
 			continue
 		}
@@ -311,7 +311,7 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, path.Path)
 			continue
 		}
-		if path.Grant == "" && path.Layer.Recovery().Terminal() {
+		if path.Grant == "" {
 			gc.Refusals.RefusedTerminalReadPaths = append(gc.Refusals.RefusedTerminalReadPaths, path.Path)
 			continue
 		}

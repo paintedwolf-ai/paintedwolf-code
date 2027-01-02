@@ -214,7 +214,7 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"file-write-create", "/tmp/hsperfdata_runner/12", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner", RecoverNone, "", ""},
 		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_xcodebuild_8xOL3i", RecoverNone, "", ""},
-		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", RecoverWriteRoot, "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", ""},
+		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", RecoverNone, "", ""},
 		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12/mem", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/escape/file", RecoverWriteRoot, "/tmp/hsperfdata_runner/escape/file", ""},
 		{"file-write-create", "/tmp/pw-temp-location-1", RecoverWriteRoot, "/tmp/pw-temp-location-1", ""},
@@ -559,5 +559,47 @@ func TestListenReportsReachTheirAction(t *testing.T) {
 	}
 	if told != 3 || !slices.Equal(feed.listening, []uint16{8000, 9000}) || len(feed.snapshot().Refusals) != 0 {
 		t.Fatalf("told %d times of ports %v, refusals %+v", told, feed.listening, feed.snapshot().Refusals)
+	}
+}
+
+func TestNoQuestionWhoseYesCannotHelp(t *testing.T) {
+	project := t.TempDir()
+	viewDenied := filepath.Join(t.TempDir(), "view-backing")
+	rules, err := buildFilesystemRules(Confinement{
+		Roots: []string{project},
+		View: ViewBoundary{
+			DeniedPaths:         []string{viewDenied},
+			DeniedLoopbackPorts: []uint16{2049},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildFilesystemRules: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		operation string
+		target    string
+		wantRec   RefusalRecovery
+	}{
+		{"one-use temp write (rust build)", "file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_cargo_a1b2c3", RecoverNone},
+		{"one-use temp write (python save)", "file-write-create", "/var/folders/ab/cd/T/TemporaryItems/NSIRD_python3_z9y8x7", RecoverNone},
+		{"deleted write target", "file-write-data", "/tmp/work/file (deleted)", RecoverNone},
+		{"raw disk write", "file-write-data", "/dev/disk0", RecoverNone},
+		{"view-denied write target", "file-write-data", filepath.Join(viewDenied, "secret.txt"), RecoverNone},
+		{"one-use temp read", "file-read-data", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_node_123456", RecoverNone},
+		{"deleted read target", "file-read-data", "/tmp/work/read (deleted)", RecoverNone},
+		{"boundary-denied loopback port", "network-outbound", "remote:127.0.0.1:2049", RecoverNone},
+		{"zero port outbound", "network-outbound", "remote:127.0.0.1:0", RecoverNone},
+		{"ordinary outbound port still asks", "network-outbound", "remote:127.0.0.1:5432", RecoverOutboundPort},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := routeRefusal(rules, tc.operation, tc.target, false)
+			if got.Recovery != tc.wantRec {
+				t.Fatalf("routeRefusal(%q, %q) = %+v, want recovery %q", tc.operation, tc.target, got, tc.wantRec)
+			}
+			if tc.wantRec == RecoverNone && got.Grant != "" {
+				t.Fatalf("routeRefusal(%q, %q) kept grant %q on RecoverNone", tc.operation, tc.target, got.Grant)
+			}
+		})
 	}
 }
