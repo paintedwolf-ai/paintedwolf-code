@@ -49,3 +49,20 @@ func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	case <-ctx.Done():
 	}
 }
+
+// waitStarted waits until the loop has noted the end of the opening delivery.
+// Closing the watcher also ends its startup. It reports false when ctx ends first.
+func (w *worktreeWatcher) waitStarted(ctx context.Context) bool {
+	w.mu.Lock()
+	ready := w.startup.ready
+	w.mu.Unlock()
+	if ready == nil {
+		return true
+	}
+	select {
+	case <-ready:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
