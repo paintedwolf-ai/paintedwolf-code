@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -47,24 +48,33 @@ type Reports struct {
 }
 
 func (m *Reports) MaybeDeliverTopologyReport(ctx context.Context, sessionID, messageID string) error {
+	_, err := m.deliverTopologyReport(ctx, sessionID, messageID)
+	return err
+}
+
+func (m *Reports) deliverTopologyReport(ctx context.Context, sessionID, messageID string) (bool, error) {
 	if m == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(messageID) == "" {
-		return nil
+		return false, nil
 	}
 	message, err := m.TranscriptStore.GetMessage(ctx, sessionID, messageID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	active, err := m.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil || active == nil {
-		return err
+		return false, err
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return err
+		return false, err
 	}
 	settled, phase := reportUnsettled, ""
+	beforePhase, beforeStatus := active.CurrentPhase, active.Status
+	gateChanged := false
 	if _, err := m.Vars.Stamp(ctx, active.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		settled = reportUnsettled
+		gateChanged = false
+		beforePhase, beforeStatus = run.CurrentPhase, run.Status
 		def, err := manifest.CurrentPhase(run)
 		if err != nil {
 			return nil, false, err
@@ -86,20 +96,31 @@ func (m *Reports) MaybeDeliverTopologyReport(ctx context.Context, sessionID, mes
 			return nil, false, nil
 		}
 		settled = reportAccepted
+		if workflowgates.SatisfiedInVars(vars, "topology_report_delivered") {
+			return nil, false, nil
+		}
+		gateChanged = true
 		return runstate.SatisfyGateInVars(vars, "topology_report_delivered"), true, nil
 	}); err != nil {
-		return err
+		return false, err
 	}
 	switch settled {
 	case reportNotAccepted:
-		_, err = m.Controls.Fail(ctx, active.ID, reportNotAcceptedFailure(message.CompletionReport.Defects, phase))
-		return err
+		failed, err := m.Controls.Fail(ctx, active.ID, reportNotAcceptedFailure(message.CompletionReport.Defects, phase))
+		if err != nil {
+			return false, err
+		}
+		return failed != nil && (failed.Status != beforeStatus || failed.CurrentPhase != beforePhase), nil
 	case reportAccepted:
 		// Entering done stamps terminal completion for the next hop.
-		_, err = m.Phases.TryAutoAdvanceThroughCommittedGates(ctx, active.ID, len(manifest.Phases))
-		return err
+		after, err := m.Phases.TryAutoAdvanceThroughCommittedGates(ctx, active.ID, len(manifest.Phases))
+		if err != nil {
+			return gateChanged, err
+		}
+		advanced := after != nil && (after.CurrentPhase != beforePhase || after.Status != beforeStatus)
+		return gateChanged || advanced, nil
 	default:
-		return nil
+		return false, nil
 	}
 }
 
@@ -138,6 +159,8 @@ func ReportPhaseCompletion(message api.Message, run *api.WorkflowRun, manifest w
 }
 
 // RecoverReportDelivery finishes a committed closeout after process loss.
+// It reports progressed only when delivery changed the run (gate newly
+// satisfied, phase changed, or status changed).
 func (m *Reports) RecoverReportDelivery(ctx context.Context, run *api.WorkflowRun) (bool, error) {
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {
@@ -156,7 +179,7 @@ func (m *Reports) RecoverReportDelivery(ctx context.Context, run *api.WorkflowRu
 	}
 	for i := len(messages) - 1; i >= 0; i-- {
 		if ReportPhaseCompletion(messages[i], run, manifest) {
-			return true, m.MaybeDeliverTopologyReport(ctx, run.SessionID, messages[i].ID)
+			return m.deliverTopologyReport(ctx, run.SessionID, messages[i].ID)
 		}
 	}
 	return false, nil

@@ -20,7 +20,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	}
 	if run.Status == api.WorkflowRunStatusComplete {
 		if m.Settlement != nil {
-			if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
+			if _, _, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID); err != nil {
 				return run, err
 			}
 		}
@@ -44,7 +44,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 			return nil, err
 		}
 		if m.Settlement != nil {
-			if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
+			if _, _, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID); err != nil {
 				return run, err
 			}
 		}
