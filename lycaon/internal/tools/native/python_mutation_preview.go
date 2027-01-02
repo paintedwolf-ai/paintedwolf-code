@@ -171,7 +171,8 @@ func sameEntry(a, b string) bool {
 
 // RepositoryRemovals finds the repositories that the program removes as a whole.
 // review describes them for the question, and inside lists the entries of their
-// .git, which are no changes of their own. Any other change in a .git is refused.
+// .git, which are no changes of their own. Any other removal in a .git is refused,
+// and in the project any other change.
 func (d *PythonMutationDoor) RepositoryRemovals(ctx context.Context, changes []pythondocuments.StagedFileMutation) (review []tools.FileChange, inside map[string]bool, err error) {
 	var removed, metadata []string
 	targets := map[string]mutationTarget{}
@@ -180,10 +181,6 @@ func (d *PythonMutationDoor) RepositoryRemovals(ctx context.Context, changes []p
 		if err != nil {
 			return nil, nil, err
 		}
-		if root.AdmitPath == nil {
-			// Scratch and output belong to the chat.
-			continue
-		}
 		target := d.mutationTargetFor(root, change.Target.RelPath)
 		removes := change.Operation == pythonruntime.WorkspaceDelete
 		if removes {
@@ -191,6 +188,10 @@ func (d *PythonMutationDoor) RepositoryRemovals(ctx context.Context, changes []p
 			targets[target.Abs] = target
 		}
 		if InRepositoryMetadata(change.Target.RelPath) {
+			if !removes && root.AdmitPath == nil {
+				// The chat's own folders take what a program writes.
+				continue
+			}
 			if !removes {
 				return nil, nil, projectpaths.WriteRefusal(d.tctx, target.Abs)
 			}

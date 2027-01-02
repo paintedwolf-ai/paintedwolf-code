@@ -70,6 +70,10 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	}
 	inspect := func(rel string, info os.FileInfo) error {
 		if carried(rel, info) {
+			// The worker's own folders still bound where it may write.
+			if err := assertResolvedProfileWriteScope(ctx, t.Boundary, tc, projectpaths.ChildResolved(tc, destination, rel), filepath.Join(pair.To, rel), "copy"); err != nil {
+				return err
+			}
 			if info.IsDir() {
 				return nil
 			}
