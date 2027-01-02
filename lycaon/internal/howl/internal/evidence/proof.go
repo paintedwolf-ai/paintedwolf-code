@@ -292,37 +292,24 @@ func NamedPaths(p *admit.Plan, bindings map[string]any) []string {
 		return nil
 	}
 
-	resolveLiteral := func(tok string) (string, bool) {
-		if len(tok) >= 2 && tok[0] == '\'' && tok[len(tok)-1] == '\'' {
-			val := strings.ReplaceAll(tok[1:len(tok)-1], "''", "'")
-			return val, val != ""
-		}
-		if tok == "?" && len(p.Params) == 1 && p.Params[0] == "" {
-			val, ok := bindings["?"].(string)
-			return val, ok && val != ""
-		}
-		if len(tok) > 0 && strings.ContainsAny(tok[:1], ":@$") {
-			found := false
-			for _, param := range p.Params {
-				if param == tok {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return "", false
-			}
-			val, ok := bindings[tok].(string)
-			return val, ok && val != ""
-		}
-		return "", false
-	}
-
-	// Split top-level AND-separated predicates in WHERE ...
 	whereTokens := tokens[where+1 : end]
+	var out []string
+	seen := map[string]bool{}
+	for _, clause := range splitWhereAndClauses(whereTokens) {
+		for _, v := range extractNamedPathPredicate(p, bindings, alias, clause) {
+			if v != "" && !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+func splitWhereAndClauses(whereTokens []string) [][]string {
 	var clauses [][]string
 	clauseStart := 0
-	depth = 0
+	depth := 0
 	for i, t := range whereTokens {
 		switch {
 		case t == "(":
@@ -334,75 +321,81 @@ func NamedPaths(p *admit.Plan, bindings map[string]any) []string {
 			clauseStart = i + 1
 		}
 	}
-	clauses = append(clauses, whereTokens[clauseStart:])
+	return append(clauses, whereTokens[clauseStart:])
+}
 
-	var out []string
-	seen := map[string]bool{}
-	add := func(v string) {
-		if v != "" && !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
+func resolvePathLiteral(p *admit.Plan, bindings map[string]any, tok string) (string, bool) {
+	if len(tok) >= 2 && tok[0] == '\'' && tok[len(tok)-1] == '\'' {
+		val := strings.ReplaceAll(tok[1:len(tok)-1], "''", "'")
+		return val, val != ""
 	}
-	for _, clause := range clauses {
-		// Unwrap outer parentheses around a single predicate.
-		for len(clause) >= 2 && clause[0] == "(" && clause[len(clause)-1] == ")" {
-			d := 0
-			wrapped := true
-			for i := 0; i < len(clause)-1; i++ {
-				if clause[i] == "(" {
-					d++
-				} else if clause[i] == ")" {
-					d--
-					if d == 0 {
-						wrapped = false
-						break
-					}
-				}
-			}
-			if !wrapped {
-				break
-			}
-			clause = clause[1 : len(clause)-1]
+	if tok == "?" && len(p.Params) == 1 && p.Params[0] == "" {
+		val, ok := bindings["?"].(string)
+		return val, ok && val != ""
+	}
+	if len(tok) > 0 && strings.ContainsAny(tok[:1], ":@$") {
+		if !slices.Contains(p.Params, tok) {
+			return "", false
 		}
-		if len(clause) >= 2 && clause[1] == "." {
-			if strings.HasPrefix(clause[0], "'") || admit.Identifier(clause[0]) != alias {
-				continue
-			}
-			clause = clause[2:]
-		}
-		if len(clause) < 3 || strings.HasPrefix(clause[0], "'") || admit.Identifier(clause[0]) != "path" {
-			continue
-		}
-		switch {
-		case (clause[1] == "=" || clause[1] == "==") && len(clause) == 3:
-			if v, ok := resolveLiteral(clause[2]); ok {
-				add(v)
-			}
-		case strings.EqualFold(clause[1], "IN") && len(clause) >= 5 && clause[2] == "(" && clause[len(clause)-1] == ")":
-			inner := clause[3 : len(clause)-1]
-			var items []string
-			valid := true
-			for i := 0; i < len(inner); i += 2 {
-				v, ok := resolveLiteral(inner[i])
-				if !ok {
-					valid = false
-					break
-				}
-				items = append(items, v)
-				if i+1 < len(inner) && inner[i+1] != "," {
-					valid = false
+		val, ok := bindings[tok].(string)
+		return val, ok && val != ""
+	}
+	return "", false
+}
+
+func extractNamedPathPredicate(p *admit.Plan, bindings map[string]any, alias string, clause []string) []string {
+	for len(clause) >= 2 && clause[0] == "(" && clause[len(clause)-1] == ")" {
+		d := 0
+		wrapped := true
+		for i := 0; i < len(clause)-1; i++ {
+			if clause[i] == "(" {
+				d++
+			} else if clause[i] == ")" {
+				d--
+				if d == 0 {
+					wrapped = false
 					break
 				}
 			}
-			if valid && len(inner)%2 == 1 {
-				for _, v := range items {
-					add(v)
-				}
+		}
+		if !wrapped {
+			break
+		}
+		clause = clause[1 : len(clause)-1]
+	}
+	if len(clause) >= 2 && clause[1] == "." {
+		if strings.HasPrefix(clause[0], "'") || admit.Identifier(clause[0]) != alias {
+			return nil
+		}
+		clause = clause[2:]
+	}
+	if len(clause) < 3 || strings.HasPrefix(clause[0], "'") || admit.Identifier(clause[0]) != "path" {
+		return nil
+	}
+	switch {
+	case (clause[1] == "=" || clause[1] == "==") && len(clause) == 3:
+		if v, ok := resolvePathLiteral(p, bindings, clause[2]); ok {
+			return []string{v}
+		}
+	case strings.EqualFold(clause[1], "IN") && len(clause) >= 5 && clause[2] == "(" && clause[len(clause)-1] == ")":
+		inner := clause[3 : len(clause)-1]
+		if len(inner)%2 != 1 {
+			return nil
+		}
+		items := make([]string, 0, (len(inner)+1)/2)
+		for i := 0; i < len(inner); i += 2 {
+			v, ok := resolvePathLiteral(p, bindings, inner[i])
+			if !ok {
+				return nil
+			}
+			items = append(items, v)
+			if i+1 < len(inner) && inner[i+1] != "," {
+				return nil
 			}
 		}
+		return items
 	}
-	return out
+	return nil
 }
 
 // positions locates the evidence columns read here in a snapshot's rows.
