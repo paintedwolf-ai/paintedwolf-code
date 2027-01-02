@@ -358,8 +358,8 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 			if parked {
 				t.Fatal("uncited update after a dispatch must not pass silently")
 			}
-			if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteUngrounded.String()) {
-				t.Fatalf("notices = %v", h.notices)
+			if len(h.notices) != 0 {
+				t.Fatalf("the refused wait already tells it, notices = %v", h.notices)
 			}
 			steps := 1
 			for !parked {
@@ -983,8 +983,9 @@ func TestMidTurnNoteBindsItsOwnSessionAreas(t *testing.T) {
 }
 
 // The model takes its own text for something the user read unless it is told
-// otherwise: withheld text has exactly one notice and no note, shown text has a note
-// and no notice, whatever became of the calls beside it.
+// otherwise: withheld text is told of once and has no note, shown text has a note
+// and no notice, whatever became of the calls beside it. A wait refused because the
+// text cites nothing is that one telling.
 func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 	read := evidence.Record{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}
 	observed := api.Message{ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}
@@ -1038,7 +1039,10 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 					t.Fatal("the call has no result")
 				}
 				want := []string{}
-				if tc.code != "" {
+				refused := slices.ContainsFunc(batch.history, func(m api.Message) bool {
+					return m.ToolResult != nil && m.ToolResult.ToolCallID == "c1-a" && m.ToolResult.Outcome == api.ToolResultOutcomeRejected
+				})
+				if tc.code != "" && !(refused && tc.code == policycode.MidTurnNoteUngrounded.String()) {
 					want = append(want, guidance.MidTurnObservation(cmp.Or(in.code, tc.code)))
 				}
 				if _, shown := noteFor(batch.history, "c1"); shown != (tc.code == "") || !slices.Equal(h.notices, want) {
