@@ -78,11 +78,11 @@ func (v *DatabaseView) ListTextPaths(ctx context.Context) ([]string, bool, error
 
 // OpenText opens one readable text file through the host's unified file reader.
 func (v *DatabaseView) OpenText(ctx context.Context, relPath string, explicit bool) (relation.TextFile, bool, bool, error) {
-	if err := v.Validate(ctx); err != nil {
-		return relation.TextFile{}, false, false, err
-	}
 	if v.OpenTextFile == nil {
 		return relation.TextFile{}, false, false, graph.ErrTextUnavailable
+	}
+	if err := v.Validate(ctx); err != nil {
+		return relation.TextFile{}, false, false, err
 	}
 	if relPath == "" || relPath == "." || !fs.ValidPath(relPath) || strings.Contains(relPath, "\\") {
 		return relation.TextFile{}, false, false, nil

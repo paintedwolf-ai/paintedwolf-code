@@ -23,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/policy/gate"
+	"github.com/lycaon/lycaon/internal/gate"
 )
 
 // Reading text through lines, definitions.body, and files.content goes through
