@@ -79,7 +79,8 @@ type DocumentState struct {
 	CheckoutUnavailable bool `json:"-"`
 	Epoch               int64
 	PublishedRevision   int64
-	SaveRevision        int64 `json:"-"`
+	SaveRevision        int64  `json:"-"`
+	SaveRemainder       string `json:"save_remainder,omitempty"`
 	StateVector         []byte
 	CRDTUpdate          []byte
 	ReplicaID           uint32
@@ -141,6 +142,7 @@ type Mutation struct {
 	// PersonID is the person who saved; agent saves have none.
 	PersonID             string
 	ToolCallID, ToolName string
+	Remainder            string
 }
 
 type saveActor struct {

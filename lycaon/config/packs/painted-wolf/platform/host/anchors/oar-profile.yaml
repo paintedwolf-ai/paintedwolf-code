@@ -710,6 +710,9 @@ host_facts:
  - name: paintedwolf.unread_change_replaced
    type: bool
    observation: The call replaced or removed a file that held a change the session had not read.
+ - name: paintedwolf.save_remainder_left
+   type: bool
+   observation: The call saved a file, and the earlier version stayed on disk at an aside path because the final unlink failed.
  - name: paintedwolf.http_request_web_page
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
@@ -2762,6 +2765,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.verdict_kept_open
    type: string
+ - name: paintedwolf.citations_file_gone
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.citations_no_lines
    type: list<string>
    diagnostic: true
@@ -2774,10 +2780,16 @@ host_facts:
  - name: paintedwolf.citations_other_text
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.citations_uncheckable
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.citations_unobserved
    type: list<string>
    diagnostic: true
  - name: paintedwolf.citations_without_file
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.remainder_paths
    type: list<string>
    diagnostic: true
  - name: paintedwolf.offset

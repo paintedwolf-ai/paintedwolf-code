@@ -119,6 +119,12 @@ func (h *Harness) runWriteReports(ctx context.Context, sess *api.Session, cell A
 		h.EvalCount++
 		h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s", policycode.UnreadChangeReplaced, state.Name), cell, offered)
 	}
+	_ = h.takeAdvisories()
+	_, _ = h.Policy.AfterTool(ctx, sess, "command", nil, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.SaveRemainderLeft, map[string]any{
+		"remainder_paths": []string{"src/.paintedwolf-remove-abc123"},
+	}, nil))
+	h.EvalCount++
+	h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:default", policycode.SaveRemainderLeft), cell, offered)
 }
 
 // UnreadChangeState is one answer about a change that the session has not read.

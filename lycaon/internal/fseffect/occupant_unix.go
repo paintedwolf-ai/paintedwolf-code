@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"testing"
 
 	"golang.org/x/sys/unix"
 
@@ -185,6 +186,23 @@ var onExchangeFallbackAside func()
 // unlinkAside removes the aside/replaced entry; overridden in tests to inject unlink failure.
 var unlinkAside = func(fd int, name string) error {
 	return unix.Unlinkat(fd, name, 0)
+}
+
+// InjectAsideUnlinkFailureForTest forces compared replacements onto the
+// non-exchange fallback where only the final unlink of the earlier version
+// fails, leaving Result.Remainder set. Only callable from tests.
+func InjectAsideUnlinkFailureForTest() func() {
+	if !testing.Testing() {
+		panic("InjectAsideUnlinkFailureForTest called outside tests")
+	}
+	origExchange := renameExchange
+	origUnlink := unlinkAside
+	renameExchange = func(int, string, int, string) error { return unix.ENOTSUP }
+	unlinkAside = func(int, string) error { return unix.EPERM }
+	return func() {
+		renameExchange = origExchange
+		unlinkAside = origUnlink
+	}
 }
 
 // moveAside atomically moves name to the unused staging name aside without

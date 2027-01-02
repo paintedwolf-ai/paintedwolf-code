@@ -228,7 +228,7 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 			}
 			return nil, err
 		}
-		m.AfterSHA256, m.BeforeBytes, m.AfterBytes = result.SHA256, result.Before, result.After
+		m.AfterSHA256, m.BeforeBytes, m.AfterBytes, m.Remainder = result.SHA256, result.Before, result.After, result.Remainder
 		m.Status, m.UpdatedAt = MutationFileApplied, time.Now().UTC()
 		if err := s.store.UpdateMutation(ctx, m); err != nil {
 			return nil, err
@@ -307,6 +307,7 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	next.HeldAgentVersionID = ""
 	next.Revision++
 	next.UpdatedAt = time.Now().UTC()
+	next.SaveRemainder = m.Remainder
 	done := *m
 	done.Checkpoint = nil
 	done.BeforeCheckpoint = nil

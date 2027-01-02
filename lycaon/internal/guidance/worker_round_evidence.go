@@ -3,26 +3,42 @@ package guidance
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/textfile"
+)
+
+// UncheckableObservation records an earlier session file observation that
+// left the merged ledger because the file is gone or could not be checked.
+type UncheckableObservation struct {
+	Handle string
+	Path   string
+	Gone   bool
+	Reason string
+}
+
+type earlierFileState uint8
+
+const (
+	earlierFilePresent earlierFileState = iota
+	earlierFileGone
+	earlierFileUncheckable
 )
 
 // MergeWorkerRoundEvidence combines the current round's ledger with earlier
 // observations from the same worker's own session. Web pages, command results,
 // and database record reads remain valid from their time. Earlier file
 // observations are kept only when the file on disk still agrees with what was
-// observed; handles from other workers are never included. An error is returned
-// when a file observation cannot be checked because its root cannot be opened.
-func MergeWorkerRoundEvidence(roots evidence.CitationRoots, round, session evidence.Ledger) (evidence.Ledger, error) {
+// observed; handles from other workers are never included. An earlier file
+// observation that is gone or cannot be checked leaves the merged ledger, with
+// its reason returned beside it so only a citation that rests on it is refused.
+func MergeWorkerRoundEvidence(roots evidence.CitationRoots, round, session evidence.Ledger) (evidence.Ledger, []UncheckableObservation) {
 	if len(session.Handles) == 0 {
 		return round, nil
 	}
@@ -31,17 +47,21 @@ func MergeWorkerRoundEvidence(roots evidence.CitationRoots, round, session evide
 	for _, rec := range round.Handles {
 		records = append(records, rec)
 	}
-	hasDiskRoots := strings.TrimSpace(roots.ProjectDir) != "" || len(roots.Roots) > 0 || len(roots.Checkout) > 0
-	for handle, rec := range session.Handles {
+	hasDiskRoots := strings.TrimSpace(roots.ProjectDir) != "" || len(roots.Roots) > 0 || len(roots.Checkout) > 0 ||
+		strings.TrimSpace(roots.Areas.Scratch) != "" || strings.TrimSpace(roots.Areas.Output) != ""
+	var unavailable []UncheckableObservation
+	for _, handle := range session.HandlesSorted() {
+		rec := session.Handles[handle]
 		if _, inRound := round.Handles[handle]; inRound {
 			continue
 		}
 		if evidence.IsLegNamespacedHandle(handle) {
 			continue
 		}
-		valid, err := earlierRecordStillValid(roots, hasDiskRoots, rec)
-		if err != nil {
-			return evidence.Ledger{}, err
+		valid, dropped := earlierRecordStillValid(roots, hasDiskRoots, rec)
+		if dropped != nil {
+			unavailable = append(unavailable, *dropped)
+			continue
 		}
 		if !valid {
 			continue
@@ -51,27 +71,24 @@ func MergeWorkerRoundEvidence(roots evidence.CitationRoots, round, session evide
 	merged := evidence.AssembleLedger(records)
 	merged.KeepOwnWrites(session)
 	merged.KeepOwnWrites(round)
-	return merged, nil
+	return merged, unavailable
 }
 
-func earlierRecordStillValid(roots evidence.CitationRoots, hasDiskRoots bool, rec evidence.Record) (bool, error) {
+func earlierRecordStillValid(roots evidence.CitationRoots, hasDiskRoots bool, rec evidence.Record) (bool, *UncheckableObservation) {
 	if rec.SourceDelivery != nil {
 		if _, _, isRecord := evidence.ParseRecordSourcePin(rec.SourceDelivery.Source.SourceID); isRecord {
 			return true, nil
 		}
 		path := strings.TrimSpace(rec.Path)
-		if path == "" {
+		if path == "" || !hasDiskRoots {
 			return true, nil
 		}
-		if !hasDiskRoots {
-			return true, nil
-		}
-		display, data, exists, err := readEarlierFile(roots, path)
-		if err != nil {
-			return false, err
-		}
-		if !exists {
-			return false, nil
+		display, data, state, reason := readEarlierFile(roots, path)
+		switch state {
+		case earlierFileGone:
+			return false, &UncheckableObservation{Handle: rec.Handle, Path: path, Gone: true, Reason: reason}
+		case earlierFileUncheckable:
+			return false, &UncheckableObservation{Handle: rec.Handle, Path: path, Reason: reason}
 		}
 		if pin := rec.SourceDelivery.Source.SHA256; pin != "" {
 			sum := sha256.Sum256(data)
@@ -81,18 +98,15 @@ func earlierRecordStillValid(roots evidence.CitationRoots, hasDiskRoots bool, re
 	}
 	if rec.Kind == "read" || evidence.RecordShape(rec) == evidence.ShapeFileRegion {
 		path := strings.TrimSpace(rec.PrimaryLedgerPath())
-		if path == "" {
+		if path == "" || !hasDiskRoots {
 			return true, nil
 		}
-		if !hasDiskRoots {
-			return true, nil
-		}
-		display, data, exists, err := readEarlierFile(roots, path)
-		if err != nil {
-			return false, err
-		}
-		if !exists {
-			return false, nil
+		display, data, state, reason := readEarlierFile(roots, path)
+		switch state {
+		case earlierFileGone:
+			return false, &UncheckableObservation{Handle: rec.Handle, Path: path, Gone: true, Reason: reason}
+		case earlierFileUncheckable:
+			return false, &UncheckableObservation{Handle: rec.Handle, Path: path, Reason: reason}
 		}
 		return earlierBodyStillMatches(display, string(data), rec), nil
 	}
@@ -140,38 +154,46 @@ func earlierBodyStillMatches(display, content string, rec evidence.Record) bool 
 }
 
 // readEarlierFile opens citedPath through the configured roots. It distinguishes
-// a missing file (exists=false, err=nil) from an unreadable or unopenable root
-// (err!=nil).
-func readEarlierFile(roots evidence.CitationRoots, citedPath string) (display string, data []byte, exists bool, err error) {
+// a present file, a missing file (including missing subfolders and ENOTDIR when
+// a parent folder became a file), and an uncheckable observation.
+func readEarlierFile(roots evidence.CitationRoots, citedPath string) (display string, data []byte, state earlierFileState, reason string) {
 	roots = roots.Present()
 	token := evidence.NormalizeLedgerPath(citedPath)
 	if token == "" {
-		return "", nil, false, nil
+		return "", nil, earlierFileGone, "file no longer exists"
 	}
-	if _, _, own := projectroot.SessionAddress(token); own {
-		abs := evidence.AreaPath(roots.Areas, token)
-		if abs == "" {
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: session area unavailable", citedPath)
+	if area, rel, own := projectroot.SessionAddress(token); own {
+		areaDir := roots.Areas.Dir(area)
+		if areaDir == "" || rel == "" {
+			return "", nil, earlierFileUncheckable, "session area unavailable"
 		}
-		parent := filepath.Dir(abs)
-		readRoot, openErr := fseffect.OpenReadRoot(parent)
+		abs, err := projectroot.SessionPath(areaDir, rel)
+		if err != nil {
+			return "", nil, earlierFileUncheckable, "session area unavailable"
+		}
+		cleanArea := filepath.Clean(areaDir)
+		relPath, relErr := filepath.Rel(cleanArea, filepath.Clean(abs))
+		if relErr != nil || relPath == "." || !filepath.IsLocal(relPath) {
+			return "", nil, earlierFileUncheckable, "session area unavailable"
+		}
+		readRoot, openErr := fseffect.OpenReadRoot(cleanArea)
 		if openErr != nil {
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: %w", citedPath, openErr)
+			return "", nil, earlierFileUncheckable, "folder could not be opened: " + fspath.UnreadReason(openErr)
 		}
-		f, fErr := readRoot.Open(filepath.Base(abs))
+		f, fErr := readRoot.Open(relPath)
 		_ = readRoot.Close()
 		if fErr != nil {
-			if errors.Is(fErr, os.ErrNotExist) {
-				return "", nil, false, nil
+			if fspath.Gone(fErr) {
+				return "", nil, earlierFileGone, "file no longer exists"
 			}
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: %w", citedPath, fErr)
+			return "", nil, earlierFileUncheckable, fspath.UnreadReason(fErr)
 		}
-		b, ok := readBoundedTreeVerifyHandle(f)
+		b, readReason, ok := readBoundedTreeVerifyHandleWithReason(f)
 		_ = f.Close()
 		if !ok {
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: file unreadable", citedPath)
+			return "", nil, earlierFileUncheckable, readReason
 		}
-		return token, b, true, nil
+		return token, b, earlierFilePresent, ""
 	}
 
 	type rootCandidate struct {
@@ -200,29 +222,29 @@ func readEarlierFile(roots evidence.CitationRoots, citedPath string) (display st
 		}
 	}
 	if len(candidates) == 0 {
-		return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: no matching root", citedPath)
+		return "", nil, earlierFileUncheckable, "project folder is no longer attached"
 	}
 	for _, cand := range candidates {
 		readRoot, openErr := fseffect.OpenReadRoot(cand.rootDir)
 		if openErr != nil {
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: %w", citedPath, openErr)
+			return "", nil, earlierFileUncheckable, "folder could not be opened: " + fspath.UnreadReason(openErr)
 		}
 		f, fErr := readRoot.Open(cand.rel)
 		_ = readRoot.Close()
 		if fErr != nil {
-			if errors.Is(fErr, os.ErrNotExist) {
-				return "", nil, false, nil
+			if fspath.Gone(fErr) {
+				return "", nil, earlierFileGone, "file no longer exists"
 			}
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: %w", citedPath, fErr)
+			return "", nil, earlierFileUncheckable, fspath.UnreadReason(fErr)
 		}
-		b, ok := readBoundedTreeVerifyHandle(f)
+		b, readReason, ok := readBoundedTreeVerifyHandleWithReason(f)
 		_ = f.Close()
 		if !ok {
-			return "", nil, false, fmt.Errorf("earlier observation of %s cannot be checked: file unreadable", citedPath)
+			return "", nil, earlierFileUncheckable, readReason
 		}
-		return cand.display, b, true, nil
+		return cand.display, b, earlierFilePresent, ""
 	}
-	return "", nil, false, nil
+	return "", nil, earlierFileGone, "file no longer exists"
 }
 
 func isAllDigits(s string) bool {

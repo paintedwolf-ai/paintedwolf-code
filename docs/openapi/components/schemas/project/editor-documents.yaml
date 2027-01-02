@@ -12,6 +12,9 @@ components:
           format: int64
           minimum: 1
           description: Original revision reserved for this save operation when its publication already has a durable journal. The document itself is the current accepted state.
+        save_remainder:
+          type: string
+          description: Path to the earlier version left aside on disk when the save landed without atomic exchange and the final unlink failed.
 
         command_history:
           x-go-pointer: true

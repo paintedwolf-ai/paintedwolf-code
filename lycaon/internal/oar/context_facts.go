@@ -304,6 +304,7 @@ type SourceFacts struct {
 	SyntaxChecked             bool
 	EditUnmatched             bool
 	UnreadChangeReplaced      bool
+	SaveRemainderLeft         bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string

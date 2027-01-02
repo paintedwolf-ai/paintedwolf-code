@@ -244,6 +244,7 @@ func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *age
 	if err == nil {
 		result.Document, result.Saved = saved, true
 		result.CommittedSHA256 = item.mutation.AfterSHA256
+		result.Remainder = saved.SaveRemainder
 		return result
 	}
 	result.Saved = false

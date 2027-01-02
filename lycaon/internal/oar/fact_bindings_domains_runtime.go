@@ -122,6 +122,8 @@ func sourceDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Source.EditUnmatched }),
 		bindScalar(KeyUnreadChangeReplaced, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.UnreadChangeReplaced }),
+		bindScalar(KeySaveRemainderLeft, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Source.SaveRemainderLeft }),
 		bindScalar(KeyReproducedSourceLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Source.ReproducedSourceLines }),
 		bindScalar(KeyReproducedSourceFileLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,

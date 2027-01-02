@@ -423,6 +423,7 @@ func (s *Handler) editorDocumentDTO(ctx context.Context, d *editordoc.Document) 
 	presentation := s.projectEditorDocumentPresentation(ctx, d)
 	return wire.EditorDocument{
 		SaveRevision:        d.SaveRevision,
+		SaveRemainder:       d.SaveRemainder,
 		CommandHistory:      editorCommandHistoryDTO(d.CommandHistory),
 		ID:                  d.ID,
 		ProjectID:           d.ProjectID,

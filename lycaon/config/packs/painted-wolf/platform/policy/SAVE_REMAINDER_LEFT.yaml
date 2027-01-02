@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: SAVE_REMAINDER_LEFT
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.remainder_paths, paintedwolf.save_remainder_left]
+when: paintedwolf.save_remainder_left
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:save_remainder
+message: Save landed, leaving an earlier version aside
+what: 'The save landed, and the earlier version stayed on disk at {{ paintedwolf.remainder_paths }} because the final unlink failed.'
+cause: Replacing the file without atomic exchange moved the earlier version aside, and removing that aside copy failed after the new bytes landed.
+fix: 'Remove {{ paintedwolf.remainder_paths }} once it is no longer needed.'
+instead: Leave the saved file in place and remove the aside copy when ready
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+      save_remainder_left: true
+      remainder_paths: [src/.paintedwolf-remove-abc123]
+    expect_contains:
+      - 'src/.paintedwolf-remove-abc123'

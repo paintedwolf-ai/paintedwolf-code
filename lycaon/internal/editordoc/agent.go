@@ -50,6 +50,9 @@ type AgentEditResult struct {
 	CommittedRevision int64
 	// CommittedSHA256 identifies the file saved by this operation when known.
 	CommittedSHA256 string
+	// Remainder is the aside path where the earlier version stayed on disk when
+	// the save landed but the final unlink failed.
+	Remainder string
 }
 
 // OpenText opens editable source into the shared document, including unsaved

@@ -54,6 +54,7 @@ type SourceWriteResult struct {
 	Before    []byte
 	After     []byte
 	Changed   bool
+	Remainder string
 }
 
 type sourceWritePlan struct {
@@ -227,7 +228,7 @@ func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 	if currentSHA != plan.BaseSHA256 {
 		return ErrSourceWriteConflict
 	}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+	res, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location:               fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Result.Path)},
 		ExpectedParentIdentity: plan.OutsideParentIdentity,
 		Source:                 bytes.NewReader(plan.Result.After),
@@ -248,7 +249,8 @@ func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 			}
 			return nil
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
@@ -257,6 +259,7 @@ func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 		}
 		return fmt.Errorf("write source: %w", err)
 	}
+	plan.Result.Remainder = res.Remainder
 	return nil
 }
 

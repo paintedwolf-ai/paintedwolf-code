@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 const (
@@ -28,12 +29,14 @@ const (
 	CitationsOtherText   = "citations_other_text"   // the line reads differently
 	CitationsOtherLines  = "citations_other_lines"  // other lines of the file were read
 	CitationsNoLines     = "citations_no_lines"     // the file is known, and no line of it was read
+	CitationsFileGone    = "citations_file_gone"    // the file from an earlier read is no longer on disk
+	CitationsUncheckable = "citations_uncheckable"  // the earlier read could not be checked against disk
 )
 
 // CitationFaults lists every refused citation under what this round observed at
 // the place it names. The worker can then correct all of them at once. The
 // observation never changes the report.
-func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) map[string][]string {
+func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger, uncheckable ...UncheckableObservation) map[string][]string {
 	faults := map[string][]string{}
 	seen := map[string]bool{}
 	for i, res := range eval.Resolutions {
@@ -45,7 +48,7 @@ func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput,
 			continue
 		}
 		seen[offender] = true
-		fact, shown := observedAtPlace(roots, findings[i], ev)
+		fact, shown := observedAtPlace(roots, findings[i], ev, uncheckable)
 		switch {
 		case fact == CitationsWithoutFile:
 			offender = shown
@@ -61,13 +64,25 @@ func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput,
 
 // observedAtPlace is the fact that lists the finding, and what the round's
 // readings show where it points.
-func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (fact, shown string) {
+func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, uncheckable []UncheckableObservation) (fact, shown string) {
 	path, line := strings.TrimSpace(finding.Path), finding.Line
 	if p, n, ok := evidence.SplitPathLineToken(path); ok {
 		path, line = p, cmp.Or(line, n)
 	}
+	if handle := strings.TrimSpace(finding.Evidence); handle != "" {
+		if _, known := evidence.ResolveHandle(ev, handle); !known {
+			if obs, ok := matchUncheckableByHandle(handle, uncheckable); ok {
+				return uncheckableFault(path, obs)
+			}
+		}
+	}
 	key := evidence.LedgerPathKey(roots, path, ev.ByPath)
 	if path == "" || key == "" {
+		if path != "" {
+			if obs, ok := matchUncheckableByPath(roots, path, uncheckable); ok {
+				return uncheckableFault(path, obs)
+			}
+		}
 		rec, known := evidence.ResolveHandle(ev, finding.Evidence)
 		switch {
 		case !known:
@@ -197,4 +212,51 @@ func shortLine(text string) string {
 		return string(runes[:citationFaultLine]) + "…"
 	}
 	return string(runes)
+}
+
+func uncheckableFault(citedPath string, obs UncheckableObservation) (fact, shown string) {
+	fact = CitationsUncheckable
+	if obs.Gone {
+		fact = CitationsFileGone
+	}
+	if strings.TrimSpace(citedPath) == "" && strings.TrimSpace(obs.Path) != "" {
+		return fact, obs.Path + ": " + obs.Reason
+	}
+	return fact, obs.Reason
+}
+
+func matchUncheckableByHandle(handle string, list []UncheckableObservation) (UncheckableObservation, bool) {
+	for _, obs := range list {
+		if strings.EqualFold(strings.TrimSpace(obs.Handle), handle) {
+			return obs, true
+		}
+	}
+	return UncheckableObservation{}, false
+}
+
+func matchUncheckableByPath(roots evidence.CitationRoots, citedPath string, list []UncheckableObservation) (UncheckableObservation, bool) {
+	want := canonicalUncheckablePath(roots, citedPath)
+	if want == "" {
+		return UncheckableObservation{}, false
+	}
+	for _, obs := range list {
+		if canonicalUncheckablePath(roots, obs.Path) == want {
+			return obs, true
+		}
+	}
+	return UncheckableObservation{}, false
+}
+
+func canonicalUncheckablePath(roots evidence.CitationRoots, raw string) string {
+	norm := evidence.NormalizeLedgerPath(raw)
+	if norm == "" {
+		return ""
+	}
+	if area, rel, ok := projectroot.SessionAddress(norm); ok {
+		return "@" + area + "/" + rel
+	}
+	if resolved := evidence.NormalizeResolvePath(roots, norm); resolved != "" {
+		return resolved
+	}
+	return norm
 }

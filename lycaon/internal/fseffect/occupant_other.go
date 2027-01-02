@@ -19,3 +19,7 @@ func publishLink(parent *os.Root, staged, name string, check func() error) error
 	}
 	return parent.Rename(staged, name)
 }
+
+// InjectAsideUnlinkFailureForTest is a no-op on platforms without Unix
+// compared replacement.
+func InjectAsideUnlinkFailureForTest() func() { return func() {} }

@@ -387,6 +387,10 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 		gc.Source.UnreadChangeReplaced = true
 		gc.PutRejectData(policycode.UnreadChangeReplaced.String(), joinedFeedback(raised, policycode.UnreadChangeReplaced))
 	}
+	if raised.HasCode(policycode.SaveRemainderLeft) {
+		gc.Source.SaveRemainderLeft = true
+		gc.PutRejectData(policycode.SaveRemainderLeft.String(), joinedFeedback(raised, policycode.SaveRemainderLeft))
+	}
 }
 
 // joinedFeedback joins the lists of every item with the code, in order and

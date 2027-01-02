@@ -14,6 +14,7 @@ import (
 type citationGroundingAudit struct {
 	roots           evidence.CitationRoots
 	ev              evidence.Ledger
+	uncheckable     []guidance.UncheckableObservation
 	hints           *guidance.HintConfig
 	checks          []api.CitationGroundingCheck
 	proseDuplicates []string
@@ -30,20 +31,19 @@ func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (
 			return citationGroundingAudit{}, err
 		}
 	}
+	var uncheckable []guidance.UncheckableObservation
 	if in.SessionLedger != nil {
 		all, err := in.SessionLedger.LoadLedger(ctx, in.ChildSessionID)
 		if err != nil {
 			return citationGroundingAudit{}, err
 		}
-		ev, err = guidance.MergeWorkerRoundEvidence(roots, ev, all)
-		if err != nil {
-			return citationGroundingAudit{}, err
-		}
+		ev, uncheckable = guidance.MergeWorkerRoundEvidence(roots, ev, all)
 	}
 	return citationGroundingAudit{
-		roots: roots,
-		ev:    ev,
-		hints: in.Hints,
+		roots:       roots,
+		ev:          ev,
+		uncheckable: uncheckable,
+		hints:       in.Hints,
 	}, nil
 }
 

@@ -130,6 +130,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, checked
 	result, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
 		return fseffect.Replace(request)
 	}, func() { delivery.Commit(ctx) })
+	mutation.Remainder = result.Remainder
 	return committedWriteError(result, finishAgentMutation(ctx, tctx, mutation, journal, &result.Publication, err))
 }
 

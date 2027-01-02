@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
@@ -107,16 +108,33 @@ func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool)
 }
 
 func readBoundedTreeVerifyHandle(f *os.File) ([]byte, bool) {
+	data, _, ok := readBoundedTreeVerifyHandleWithReason(f)
+	return data, ok
+}
+
+func readBoundedTreeVerifyHandleWithReason(f *os.File) ([]byte, string, bool) {
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxTreeVerifyBytes {
-		return nil, false
+	if err != nil {
+		return nil, fspath.UnreadReason(err), false
+	}
+	if info.IsDir() {
+		return nil, "path is now a directory", false
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "path is not a regular file", false
+	}
+	if info.Size() > maxTreeVerifyBytes {
+		return nil, "file exceeds verification size limit", false
 	}
 	if hook := beforeTreeVerifyRead; hook != nil {
 		hook()
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxTreeVerifyBytes+1))
-	if err != nil || int64(len(data)) > maxTreeVerifyBytes {
-		return nil, false
+	if err != nil {
+		return nil, fspath.UnreadReason(err), false
 	}
-	return data, true
+	if int64(len(data)) > maxTreeVerifyBytes {
+		return nil, "file exceeds verification size limit", false
+	}
+	return data, "", true
 }

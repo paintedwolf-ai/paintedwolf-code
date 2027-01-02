@@ -135,6 +135,7 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if applied || (publication != nil && *publication != fseffect.PublicationNotCommitted) {
 		mutation.checked.Report(context.WithoutCancel(ctx), tctx)
+		sourceview.ReportRemainder(tctx, mutation.AbsPath, mutation.Remainder)
 	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
@@ -204,6 +205,9 @@ type agentMutation struct {
 	ReviewedFiles   []sourceeffect.ReviewedFile
 	// Inside are files of the changed folder that the same review shows.
 	Inside []tools.FileChange
+	// Remainder is the aside path where the earlier version stayed on disk when
+	// the save landed but the final unlink failed.
+	Remainder string
 }
 
 type agentFileEvidence struct {

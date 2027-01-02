@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -219,6 +220,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	for i, completion := range completions {
 		if completion.Result.Publication.Committed() {
 			bgCtx := context.WithoutCancel(ctx)
+			sourceview.ReportRemainder(tc, streams[i].mutation.AbsPath, completion.Result.Remainder)
 			tc.RecordCheckoutUsed(bgCtx, streams[i].mutation.AbsPath, cmp.Or(ids[i], tc.Identity.ToolCallID))
 			recordAgentMutationPaths(bgCtx, tc, streams[i].mutation)
 			tc.RecordModelAuthoredCredentials(ctx, streams[i].mutation.AbsPath, streams[i].mutation.After)
@@ -234,6 +236,7 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 		completions[i].Attempted = true
 		result, err := stream.publish(ctx, tc)
 		completions[i].Result = result
+		stream.mutation.Remainder = result.Remainder
 		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, &result.Publication, err)
 		if completions[i].Err != nil {
 			return completions, completions[i].Err
@@ -245,5 +248,6 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
 	result, err := s.publish(ctx, tc)
+	s.mutation.Remainder = result.Remainder
 	return result, committedWriteError(result, finishAgentMutation(ctx, tc, s.mutation, s.journal, &result.Publication, err))
 }

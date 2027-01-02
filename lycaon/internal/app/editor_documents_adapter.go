@@ -162,6 +162,7 @@ func appliedEdit(result *editordoc.AgentEditResult) tools.EditorDocumentApplied 
 		Replayed:          result.Replayed,
 		CommittedRevision: result.CommittedRevision,
 		CommittedSHA256:   result.CommittedSHA256,
+		Remainder:         result.Remainder,
 	}
 }
 

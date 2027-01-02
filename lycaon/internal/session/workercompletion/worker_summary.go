@@ -159,7 +159,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		if len(citationEval.Unverifiable) > 0 {
 			obs.UnobservedCitedHandles = append([]string(nil), citationEval.Unverifiable...)
 			obs.UnobservedCitationHandles = ungroundedCitationHandles(citationEval.Resolutions)
-			obs.CitationFaults = guidance.CitationFaults(roots, workerReportCitations(report), citationEval, audit.ev)
+			obs.CitationFaults = guidance.CitationFaults(roots, workerReportCitations(report), citationEval, audit.ev, audit.uncheckable...)
 			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerEvidenceHandleUnknown.String())
 		}
 		if len(citationEval.UnobservedURLs) > 0 {

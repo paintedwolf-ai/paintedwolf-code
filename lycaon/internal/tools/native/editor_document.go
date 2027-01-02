@@ -83,6 +83,9 @@ type landing struct {
 	// publicationError is why the file could not be written; nil when the
 	// edit is withheld for a diverged file.
 	publicationError error
+	// remainder is the aside path where the earlier version stayed on disk when
+	// the save landed but the final unlink failed.
+	remainder string
 	// documentID, acceptedRevision and publishedSHA256 identify a pinned
 	// write's accepted document revision and the bytes the file holds.
 	documentID       string
@@ -103,6 +106,9 @@ func (l landing) publicationNote() string {
 	case l.saved && l.recreated:
 		return "Applied in the shared editor document and saved; the file had been deleted on disk and this save recreated it."
 	case l.saved:
+		if l.remainder != "" {
+			return "Applied in the shared editor document and saved. The earlier version stayed on disk at " + l.remainder + " because the final unlink failed."
+		}
 		return "Applied in the shared editor document and saved."
 	}
 	note := "Applied in the shared editor document, where the person sees it; not saved to disk"
@@ -192,6 +198,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, checked sourcev
 		return landing{}, err
 	}
 	checked.Report(context.WithoutCancel(ctx), tctx)
+	sourceview.ReportRemainder(tctx, resolved.DisplayPath, applied.Remainder)
 	delivery.Commit(ctx)
 	readEdit := edit
 	readEdit.Content = proposal.Authored
@@ -200,7 +207,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, checked sourcev
 	recordLandedDocument(tctx, resolved.Abs, applied.Document)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	return landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved, recreated: st.Editor.Absent && applied.Saved,
-		heldVersionID: applied.HeldVersionID, publicationError: applied.PublicationError,
+		heldVersionID: applied.HeldVersionID, publicationError: applied.PublicationError, remainder: applied.Remainder,
 		documentID: applied.Document.ID, acceptedRevision: applied.Document.Revision}, nil
 }
 
@@ -269,6 +276,7 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, chec
 		return preview, tools.EditorDocumentApplied{}, err
 	}
 	checked.Report(context.WithoutCancel(ctx), tctx)
+	sourceview.ReportRemainder(tctx, target.Path, applied.Remainder)
 	tctx.RecordModelAuthoredCredentials(ctx, target.Abs, []byte(edit.Content))
 	recordLandedDocument(tctx, target.Abs, applied.Document)
 	return preview, applied, nil
