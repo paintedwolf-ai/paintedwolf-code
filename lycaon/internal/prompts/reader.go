@@ -57,6 +57,9 @@ type HostFacts struct {
 	// FolderDatabase reports that a folder's database can be listed. A folder
 	// that is missing or needs approval has none.
 	FolderDatabase bool
+	// FolderDatabases are the quoted command words for each attached folder's
+	// database (e.g. `"$db/<folder>.db"`).
+	FolderDatabases []string
 	// RecordServices names the bound services that apply record writes. A
 	// relation whose service is not among them is read-only.
 	RecordServices []string

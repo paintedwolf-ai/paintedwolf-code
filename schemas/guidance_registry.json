@@ -422,7 +422,7 @@
     "COMMAND_DATABASE_NAME_UNKNOWN": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "No session database in this view has that name."
+      "summary": "{% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}"
     },
     "COMMAND_DATABASE_OPERAND_PROTECTED": {
       "category": "recoverable",
@@ -2668,7 +2668,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in the folder's database."
+      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in `\"$db/\u003cfolder\u003e.db\"`."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
@@ -3711,7 +3711,7 @@
       "branch_instruction": "Keep the rows that were right.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}."
+      "summary": "{% if paintedwolf.plan_faults %}The plan was refused with multiple faults: {{ paintedwolf.plan_faults }}.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}"
     },
     "WORKFLOW_FANOUT_UNAVAILABLE": {
       "branch_instruction": "Do not start a workflow only to plan workers.",
