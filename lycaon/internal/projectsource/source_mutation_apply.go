@@ -58,7 +58,10 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 	case "create":
 		info, err := os.Lstat(plan.AbsPath)
 		if err != nil {
-			return ErrSourceMutationDiverged
+			if errors.Is(err, os.ErrNotExist) {
+				return ErrSourceMutationDiverged
+			}
+			return err
 		}
 		// Rows applied by earlier releases recorded no identity.
 		if plan.DestinationIdentity != "" {
@@ -68,7 +71,10 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 		}
 		if plan.EntryKind == SourceEntryFolder && info.IsDir() {
 			entries, readErr := os.ReadDir(plan.AbsPath)
-			if readErr == nil && len(entries) == 0 {
+			if readErr != nil {
+				return readErr
+			}
+			if len(entries) == 0 {
 				return nil
 			}
 		}
@@ -83,11 +89,25 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 		}
 		return ErrSourceMutationDiverged
 	case "rename":
-		if !sourceMutationPathExists(plan.ToAbs) {
+		toExists, err := sourcePathExists(plan.ToAbs)
+		if err != nil {
+			return err
+		}
+		if !toExists {
 			return ErrSourceMutationDiverged
 		}
-		if sourceMutationPathExists(plan.FromAbs) && requireSourceIdentity(plan.FromAbs, plan.EntryIdentity) == nil {
-			return ErrSourceMutationDiverged
+		fromExists, err := sourcePathExists(plan.FromAbs)
+		if err != nil {
+			return err
+		}
+		if fromExists {
+			idErr := requireSourceIdentity(plan.FromAbs, plan.EntryIdentity)
+			if idErr == nil {
+				return ErrSourceMutationDiverged
+			}
+			if !errors.Is(idErr, ErrSourceMutationDiverged) && !errors.Is(idErr, os.ErrNotExist) {
+				return idErr
+			}
 		}
 		identity := plan.EntryIdentity
 		if plan.CrossVolume {
@@ -95,7 +115,11 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 		}
 		return requireSourceIdentity(plan.ToAbs, identity)
 	case "copy":
-		if !sourceMutationPathExists(plan.ToAbs) {
+		toExists, err := sourcePathExists(plan.ToAbs)
+		if err != nil {
+			return err
+		}
+		if !toExists {
 			return ErrSourceMutationDiverged
 		}
 		if err := requireSourceIdentity(plan.ToAbs, plan.DestinationIdentity); err != nil {
@@ -203,7 +227,14 @@ func applySourceCreate(ctx context.Context, effects *SourceEffects, row *sourceM
 		return err
 	}
 	err = publishAndRemoveStage(ctx, effects, row, filepath.FromSlash(plan.Path))
-	if err == nil || !sourceMutationPathExists(staged) {
+	if err == nil {
+		return nil
+	}
+	stagedExists, statErr := sourcePathExists(staged)
+	if statErr != nil {
+		return errors.Join(err, statErr)
+	}
+	if !stagedExists {
 		return err
 	}
 	if errors.Is(err, os.ErrExist) {
@@ -214,10 +245,27 @@ func applySourceCreate(ctx context.Context, effects *SourceEffects, row *sourceM
 }
 
 func applySourceRename(plan *sourceMutationPlan) error {
-	fromExists := sourceMutationPathExists(plan.FromAbs)
-	toExists := sourceMutationPathExists(plan.ToAbs)
-	if toExists && (!fromExists || requireSourceIdentity(plan.FromAbs, plan.EntryIdentity) != nil) {
-		return requireSourceIdentity(plan.ToAbs, plan.EntryIdentity)
+	fromExists, err := sourcePathExists(plan.FromAbs)
+	if err != nil {
+		return err
+	}
+	toExists, err := sourcePathExists(plan.ToAbs)
+	if err != nil {
+		return err
+	}
+	if toExists {
+		sameFrom := false
+		if fromExists {
+			idErr := requireSourceIdentity(plan.FromAbs, plan.EntryIdentity)
+			if idErr == nil {
+				sameFrom = true
+			} else if !errors.Is(idErr, ErrSourceMutationDiverged) && !errors.Is(idErr, os.ErrNotExist) {
+				return idErr
+			}
+		}
+		if !sameFrom {
+			return requireSourceIdentity(plan.ToAbs, plan.EntryIdentity)
+		}
 	}
 	if !fromExists || toExists {
 		return ErrSourceMutationDiverged
@@ -250,7 +298,13 @@ func requireSourceFingerprint(ctx context.Context, path, want string, memory sou
 	return nil
 }
 
-func sourceMutationPathExists(path string) bool {
+func sourcePathExists(path string) (bool, error) {
 	_, err := os.Lstat(path)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }

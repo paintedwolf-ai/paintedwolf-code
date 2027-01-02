@@ -130,7 +130,11 @@ func (s *SourceEffects) applySourceRestore(ctx context.Context, row *sourceMutat
 		return s.restoreNativeTrash(ctx, row)
 	}
 	plan := &row.Plan
-	if sourceMutationPathExists(plan.AbsPath) {
+	exists, err := sourcePathExists(plan.AbsPath)
+	if err != nil {
+		return err
+	}
+	if exists {
 		if !plan.EffectStarted {
 			return ErrSourceExists
 		}

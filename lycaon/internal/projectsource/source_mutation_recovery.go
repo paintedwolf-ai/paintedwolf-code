@@ -62,21 +62,33 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.recoverAgentEffect(ctx, current)
 	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
+		if !isSourceDivergence(err) && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		current.Status, current.Error = SourceMutationFailed, s.finishSourcePreparationFailure(ctx, current, err).Error()
 		return s.Journal.update(ctx, current)
 	}
-	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
-		var applied *sourceeffect.AppliedError
-		if err := s.Effects.publishSourceMove(ctx, current); err != nil && !errors.As(err, &applied) {
-			current.Status, current.Error = SourceMutationFailed, err.Error()
-			return s.Journal.update(ctx, current)
+	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted {
+		holdExists, statErr := sourcePathExists(current.Plan.HoldAbs)
+		if statErr != nil {
+			return statErr
+		}
+		if holdExists {
+			var applied *sourceeffect.AppliedError
+			if err := s.Effects.publishSourceMove(ctx, current); err != nil && !errors.As(err, &applied) {
+				if !isSourceDivergence(err) {
+					return err
+				}
+				current.Status, current.Error = SourceMutationFailed, err.Error()
+				return s.Journal.update(ctx, current)
+			}
 		}
 	}
 	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) && !current.startedRecoveryMove() {
 		applied := false
 		if current.Plan.EffectStarted {
 			verifyErr := verifySourceMutationApplied(ctx, &current.Plan, memory)
-			if usesRecoveryMove(&current.Plan) && verifyErr != nil && !errors.Is(verifyErr, ErrSourceMutationDiverged) {
+			if verifyErr != nil && !isSourceDivergence(verifyErr) && !errors.Is(verifyErr, os.ErrNotExist) {
 				return verifyErr
 			}
 			// Without the identity of its entry, a create cannot claim the one it finds.

@@ -18,7 +18,11 @@ import (
 
 func (s *SourceEffects) applySourceCopy(ctx context.Context, row *sourceMutationRow) error {
 	plan := &row.Plan
-	if sourceMutationPathExists(plan.ToAbs) {
+	toExists, err := sourcePathExists(plan.ToAbs)
+	if err != nil {
+		return err
+	}
+	if toExists {
 		if !plan.EffectStarted {
 			return ErrSourceExists
 		}
@@ -33,7 +37,6 @@ func (s *SourceEffects) applySourceCopy(ctx context.Context, row *sourceMutation
 	if err := s.prepareSourceCopy(ctx, row); err != nil {
 		return err
 	}
-	var err error
 	plan.DestinationIdentity, err = fspath.EntryIdentity(filepath.Join(plan.StageAbs, "entry"))
 	if err != nil {
 		return err

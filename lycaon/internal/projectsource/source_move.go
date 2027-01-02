@@ -15,33 +15,51 @@ import (
 func (s *SourceEffects) applySourceMove(ctx context.Context, row *sourceMutationRow) error {
 	plan := &row.Plan
 	if plan.CrossVolume && plan.HoldStarted {
-		if !sourceMutationPathExists(plan.HoldAbs) && !plan.MoveCleanupStarted && sourceMutationPathExists(plan.FromAbs) {
-			if err := requireSourceIdentity(plan.FromAbs, plan.EntryIdentity); err != nil {
-				return err
-			}
-			if err := requireSourceFingerprint(ctx, plan.FromAbs, plan.TreeSHA, row.memory); err != nil {
-				return err
-			}
-			heldRel, err := sourceRelativePath(plan.RootPath, plan.HoldAbs)
+		holdExists, err := sourcePathExists(plan.HoldAbs)
+		if err != nil {
+			return err
+		}
+		if !holdExists && !plan.MoveCleanupStarted {
+			fromExists, err := sourcePathExists(plan.FromAbs)
 			if err != nil {
 				return err
 			}
-			if err := s.startSourceEffect(ctx, row); err != nil {
-				return err
-			}
-			if err := fseffect.RenameGuarded(plan.RootPath, plan.FromPath, heldRel, plan.EntryIdentity); err != nil {
-				return err
+			if fromExists {
+				if err := requireSourceIdentity(plan.FromAbs, plan.EntryIdentity); err != nil {
+					return err
+				}
+				if err := requireSourceFingerprint(ctx, plan.FromAbs, plan.TreeSHA, row.memory); err != nil {
+					return err
+				}
+				heldRel, err := sourceRelativePath(plan.RootPath, plan.HoldAbs)
+				if err != nil {
+					return err
+				}
+				if err := s.startSourceEffect(ctx, row); err != nil {
+					return err
+				}
+				if err := fseffect.RenameGuarded(plan.RootPath, plan.FromPath, heldRel, plan.EntryIdentity); err != nil {
+					return err
+				}
 			}
 		}
 		return s.publishSourceMove(ctx, row)
 	}
-	if !sourceMutationPathExists(plan.FromAbs) && sourceMutationPathExists(plan.ToAbs) {
+	fromExists, err := sourcePathExists(plan.FromAbs)
+	if err != nil {
+		return err
+	}
+	toExists, err := sourcePathExists(plan.ToAbs)
+	if err != nil {
+		return err
+	}
+	if !fromExists && toExists {
 		return verifySourceMutationApplied(ctx, plan, row.memory)
 	}
 	if err := requireSourceIdentity(plan.FromAbs, plan.EntryIdentity); err != nil {
 		return err
 	}
-	if sourceMutationPathExists(plan.ToAbs) {
+	if toExists {
 		return ErrSourceExists
 	}
 	// The rename makes missing folders itself and takes them back if it fails.
@@ -68,7 +86,11 @@ func (s *SourceEffects) applySourceMove(ctx context.Context, row *sourceMutation
 		return err
 	}
 	plan.HoldAbs = filepath.Join(filepath.Dir(plan.FromAbs), ".paintedwolf-move-"+row.ID)
-	if sourceMutationPathExists(plan.HoldAbs) {
+	holdExists, err := sourcePathExists(plan.HoldAbs)
+	if err != nil {
+		return err
+	}
+	if holdExists {
 		return ErrSourceExists
 	}
 	if err := s.startSourceEffect(ctx, row); err != nil {
@@ -91,11 +113,21 @@ func (s *SourceEffects) applySourceMove(ctx context.Context, row *sourceMutation
 // A validated destination protects the held source during cleanup.
 func (s *SourceEffects) publishSourceMove(ctx context.Context, row *sourceMutationRow) error {
 	plan := &row.Plan
-	if sourceMutationPathExists(plan.FromAbs) {
+	fromExists, err := sourcePathExists(plan.FromAbs)
+	if err != nil {
+		return err
+	}
+	if fromExists {
 		return ErrSourceMutationDiverged
 	}
-	heldExists := sourceMutationPathExists(plan.HoldAbs)
-	published := sourceMutationPathExists(plan.ToAbs)
+	heldExists, err := sourcePathExists(plan.HoldAbs)
+	if err != nil {
+		return err
+	}
+	published, err := sourcePathExists(plan.ToAbs)
+	if err != nil {
+		return err
+	}
 	target := plan.ToAbs
 	if !published {
 		if !heldExists || plan.MoveCleanupStarted {
@@ -221,9 +253,16 @@ func restoreSourcePublicationMode(plan *sourceMutationPlan) error {
 		entry = plan.AbsPath
 	}
 	// Another writer may hold the name; its folder keeps its own mode.
-	if requireSourceIdentity(entry, plan.DestinationIdentity) != nil {
+	if err := requireSourceIdentity(entry, plan.DestinationIdentity); err != nil {
+		if !errors.Is(err, ErrSourceMutationDiverged) && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		entry = filepath.Join(plan.StageAbs, "entry")
-		if !sourceMutationPathExists(entry) {
+		stageExists, statErr := sourcePathExists(entry)
+		if statErr != nil {
+			return statErr
+		}
+		if !stageExists {
 			return nil
 		}
 	}
