@@ -18,12 +18,16 @@ import (
 var ErrStageIncomplete = errors.New("pipeline producer did not complete its stream")
 
 // pipelineStages flattens a | tree into its ordered stage statements. A stage
-// carrying its own modifiers or redirects is a stage, not a further pipe.
-func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
+// carrying its own modifiers or redirects is a stage, not a further pipe. A
+// caller may ask for the further pipes as well.
+func pipelineStages(c commandsurface.BinaryCommand, further ...func(commandsurface.Statement)) []commandsurface.Statement {
 	var out []commandsurface.Statement
 	var walk func(commandsurface.Statement)
 	walk = func(s commandsurface.Statement) {
 		if b, ok := s.Command.(commandsurface.BinaryCommand); ok && b.Operator == "|" && !s.Negated && !s.Background && len(s.Redirects) == 0 {
+			for _, visit := range further {
+				visit(s)
+			}
 			walk(b.Left)
 			walk(b.Right)
 			return

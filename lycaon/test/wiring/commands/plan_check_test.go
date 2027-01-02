@@ -20,7 +20,9 @@ func TestAPlanChangeIsNoCheck(t *testing.T) {
 		name, program, checked string
 	}{
 		{"a change alone", tick + " | verify", ""},
+		{"a change in a here-document", "sqlite3 \"$db/records.db\" <<'SQL' | verify\nUPDATE plan SET state='done' WHERE id = 1;\nSQL\n", ""},
 		{"a check beside it", tick + " | verify; printf ok | verify", "printf ok"},
+		{"an interpreter that reads its program", tick + "; python3 - <<'PY' | verify\nprint('ok')\nPY\n", "python3 - <<'PY'\nprint('ok')\nPY"},
 		{"a job beside it", "{ printf ok & " + tick + "; wait; } | verify", "{ printf ok & " + tick + "; wait; }"},
 		{"a read", tick + "; " + read + " | verify", read},
 		{"a change and a read", "{ " + tick + "; " + read + "; } | verify", "{ " + tick + "; " + read + "; }"},
