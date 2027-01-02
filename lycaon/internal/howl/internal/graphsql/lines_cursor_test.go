@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -508,5 +510,372 @@ func TestNamedPathsVsJoinWalkExplicitFlag(t *testing.T) {
 	m.End()
 	if !tf.openExplicit["a.txt"] || !tf.openExplicit["b.txt"] {
 		t.Fatalf("path IN (...) expected explicit=true for both, got %+v", tf.openExplicit)
+	}
+}
+
+func TestLinesMultiIndexOrAndRepeatedFilterRowids(t *testing.T) {
+	makeLines := func(prefix string, n int) []byte {
+		var b strings.Builder
+		for i := 1; i <= n; i++ {
+			fmt.Fprintf(&b, "%s-%d\n", prefix, i)
+		}
+		return []byte(b.String())
+	}
+	aBytes := makeLines("a", 15)
+	bBytes := makeLines("b", 15)
+	cBytes := makeLines("c", 5)
+
+	tf := &textFixture{
+		fixture: fixture{Snapshot: relation.Snapshot{
+			ID: "snap1",
+			Tables: map[string][][]any{
+				"files": {
+					{"a.txt", "text", textfile.SHA256(aBytes), nil},
+					{"b.txt", "text", textfile.SHA256(bBytes), nil},
+					{"c.txt", "text", textfile.SHA256(cBytes), nil},
+				},
+			},
+		}},
+		files: map[string][]byte{
+			"a.txt": aBytes,
+			"b.txt": bBytes,
+			"c.txt": cBytes,
+		},
+	}
+	m, c := setup(t, tf)
+
+	explain := func(query string) string {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+			t.Fatalf("load lines: %v", err)
+		}
+		rows, err := c.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query)
+		if err != nil {
+			t.Fatalf("explain %q: %v", query, err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan plan: %v", err)
+			}
+			out = append(out, detail)
+		}
+		return strings.Join(out, "\n")
+	}
+
+	// Cell 1: MULTI-INDEX OR over two files must not lose rows of b.txt.
+	orQuery := "SELECT path, line, text FROM lines WHERE (path = 'a.txt' AND line < 5) OR (path = 'b.txt' AND line > 10)"
+	if plan := explain(orQuery); !strings.Contains(plan, "MULTI-INDEX OR") {
+		t.Fatalf("expected MULTI-INDEX OR plan for %q, got:\n%s", orQuery, plan)
+	}
+	m.Begin(t.Context())
+	if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("load lines: %v", err)
+	}
+	rows, err := c.QueryContext(t.Context(), orQuery)
+	if err != nil {
+		t.Fatalf("query MULTI-INDEX OR: %v", err)
+	}
+	var got []string
+	for rows.Next() {
+		var p, txt string
+		var ln int64
+		if err := rows.Scan(&p, &ln, &txt); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		got = append(got, fmt.Sprintf("%s:%d:%s", p, ln, txt))
+	}
+	_ = rows.Close()
+	m.End()
+	want := []string{
+		"a.txt:1:a-1", "a.txt:2:a-2", "a.txt:3:a-3", "a.txt:4:a-4",
+		"b.txt:11:b-11", "b.txt:12:b-12", "b.txt:13:b-13", "b.txt:14:b-14", "b.txt:15:b-15",
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("MULTI-INDEX OR rows = %v, want %v", got, want)
+	}
+
+	// Cell 2: both sides matching the same lines must emit each line once.
+	overlapQuery := "SELECT path, line FROM lines WHERE (path = 'a.txt' AND line <= 5) OR (path = 'a.txt' AND line >= 3)"
+	if plan := explain(overlapQuery); !strings.Contains(plan, "MULTI-INDEX OR") {
+		t.Fatalf("expected MULTI-INDEX OR plan for %q, got:\n%s", overlapQuery, plan)
+	}
+	m.Begin(t.Context())
+	if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("load lines: %v", err)
+	}
+	rows, err = c.QueryContext(t.Context(), overlapQuery)
+	if err != nil {
+		t.Fatalf("query overlapping OR: %v", err)
+	}
+	var overlapLines []int64
+	for rows.Next() {
+		var p string
+		var ln int64
+		if err := rows.Scan(&p, &ln); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		overlapLines = append(overlapLines, ln)
+	}
+	_ = rows.Close()
+	m.End()
+	slices.Sort(overlapLines)
+	wantOverlap := []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	if !slices.Equal(overlapLines, wantOverlap) {
+		t.Fatalf("overlapping MULTI-INDEX OR lines = %v, want %v", overlapLines, wantOverlap)
+	}
+
+	// Cell 3: join that runs the inner side many times gives distinct stable rowids
+	// across files and identical rowids when revisiting the same (path, line).
+	m.Begin(t.Context())
+	if _, err := m.Load(t.Context(), "main", []string{"files", "lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("load join: %v", err)
+	}
+	rows, err = c.QueryContext(t.Context(), `
+		SELECT f.path, l.line, l.rowid
+		FROM (SELECT path FROM files UNION ALL SELECT path FROM files) f
+		JOIN lines l ON l.path = f.path AND l.line <= 3
+	`)
+	if err != nil {
+		t.Fatalf("query repeated join: %v", err)
+	}
+	keyToRowid := map[string]int64{}
+	rowidToKey := map[int64]string{}
+	visits := 0
+	for rows.Next() {
+		var p string
+		var ln, rid int64
+		if err := rows.Scan(&p, &ln, &rid); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		visits++
+		k := fmt.Sprintf("%s:%d", p, ln)
+		if prev, ok := keyToRowid[k]; ok && prev != rid {
+			t.Fatalf("revisiting %s changed rowid from %d to %d", k, prev, rid)
+		}
+		if prev, ok := rowidToKey[rid]; ok && prev != k {
+			t.Fatalf("rowid %d collided between %s and %s", rid, prev, k)
+		}
+		keyToRowid[k] = rid
+		rowidToKey[rid] = k
+	}
+	_ = rows.Close()
+	m.End()
+	if visits != 18 || len(keyToRowid) != 9 {
+		t.Fatalf("repeated join visits=%d unique=%d, want visits=18 unique=9", visits, len(keyToRowid))
+	}
+}
+
+func TestLinesCompactSpansAllocatedBytesPerLine(t *testing.T) {
+	const (
+		numFiles     = 10
+		linesPerFile = 2000
+		totalLines   = numFiles * linesPerFile
+		maxRetainedB = 24.0 // compact int64 slice per file retains ~8-16 B/line, never O(lines) map entries
+	)
+	files := make(map[string][]byte, numFiles)
+	for f := 0; f < numFiles; f++ {
+		var b strings.Builder
+		b.Grow(linesPerFile * 12)
+		for ln := 1; ln <= linesPerFile; ln++ {
+			if f == 5 && ln == 1234 {
+				b.WriteString("needle-target\n")
+			} else {
+				fmt.Fprintf(&b, "line-%04d\n", ln)
+			}
+		}
+		files[fmt.Sprintf("dir/file-%02d.txt", f)] = []byte(b.String())
+	}
+	tf := &textFixture{
+		fixture: fixture{Snapshot: relation.Snapshot{ID: "snap1"}},
+		files:   files,
+	}
+	m, c := setup(t, tf)
+
+	// Warm up SQLite prepared statement cache / connection buffers.
+	m.Begin(t.Context())
+	if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("warmup load: %v", err)
+	}
+	var warmCount int
+	if err := c.QueryRowContext(t.Context(), "SELECT count(*) FROM lines WHERE text GLOB '*needle-target*'").Scan(&warmCount); err != nil {
+		t.Fatalf("warmup query: %v", err)
+	}
+	m.End()
+	if warmCount != 1 {
+		t.Fatalf("warmup count = %d, want 1", warmCount)
+	}
+
+	// Measure live heap retained by statementSpans and total allocs per scanned line
+	// for a query that scans 20,000 lines and delivers 1 row.
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	m.Begin(t.Context())
+	if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var count int
+	if err := c.QueryRowContext(t.Context(), "SELECT count(*) FROM lines WHERE text GLOB '*needle-target*'").Scan(&count); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, want 1", count)
+	}
+
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(m)
+	m.End()
+
+	var retained int64
+	if after.HeapAlloc > before.HeapAlloc {
+		retained = int64(after.HeapAlloc - before.HeapAlloc)
+	}
+	totalAlloc := int64(after.TotalAlloc - before.TotalAlloc)
+	retainedPerLine := float64(retained) / float64(totalLines)
+	allocPerLine := float64(totalAlloc) / float64(totalLines)
+	t.Logf("scanned=%d lines: retained=%.1f B/line (%d B), totalAlloc=%.1f B/line (%d B)",
+		totalLines, retainedPerLine, retained, allocPerLine, totalAlloc)
+	if retainedPerLine > maxRetainedB {
+		t.Fatalf("statement span tracking retained %.1f B/line (totalAlloc=%.1f B/line), want <= %.1f B/line",
+			retainedPerLine, allocPerLine, maxRetainedB)
+	}
+}
+
+func TestLinesFilterTypeAffinity(t *testing.T) {
+	var aBuf strings.Builder
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&aBuf, "line-%d\n", i)
+	}
+	tf := &textFixture{
+		fixture: fixture{Snapshot: relation.Snapshot{ID: "snap1"}},
+		files: map[string][]byte{
+			"a.txt": []byte(aBuf.String()),
+			"123":   []byte("num-1\nnum-2\nnum-3\n"),
+		},
+	}
+	m, c := setup(t, tf)
+
+	query := func(q string, args ...any) []string {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		if _, err := m.Load(t.Context(), "main", []string{"lines"}, evidence.Scope{}); err != nil {
+			t.Fatalf("load lines: %v", err)
+		}
+		rows, err := c.QueryContext(t.Context(), q, args...)
+		if err != nil {
+			t.Fatalf("query %q %v: %v", q, args, err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var p, txt string
+			var ln int64
+			if err := rows.Scan(&p, &ln, &txt); err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			out = append(out, fmt.Sprintf("%s:%d:%s", p, ln, txt))
+		}
+		return out
+	}
+
+	// line = '5'
+	if got := query("SELECT path, line, text FROM lines WHERE path = 'a.txt' AND line = '5'"); !slices.Equal(got, []string{"a.txt:5:line-5"}) {
+		t.Fatalf("line = '5' -> %v, want [a.txt:5:line-5]", got)
+	}
+	// line = 5.0
+	if got := query("SELECT path, line, text FROM lines WHERE path = 'a.txt' AND line = 5.0"); !slices.Equal(got, []string{"a.txt:5:line-5"}) {
+		t.Fatalf("line = 5.0 -> %v, want [a.txt:5:line-5]", got)
+	}
+	// line >= '5'
+	wantGE := []string{"a.txt:5:line-5", "a.txt:6:line-6", "a.txt:7:line-7", "a.txt:8:line-8", "a.txt:9:line-9", "a.txt:10:line-10"}
+	if got := query("SELECT path, line, text FROM lines WHERE path = 'a.txt' AND line >= '5'"); !slices.Equal(got, wantGE) {
+		t.Fatalf("line >= '5' -> %v, want %v", got, wantGE)
+	}
+	// path = 123 (matches file "123" by TEXT affinity)
+	if got := query("SELECT path, line, text FROM lines WHERE path = 123 AND line = 2"); !slices.Equal(got, []string{"123:2:num-2"}) {
+		t.Fatalf("path = 123 -> %v, want [123:2:num-2]", got)
+	}
+	// bound string parameter (as from Python sqlite3)
+	if got := query("SELECT path, line, text FROM lines WHERE path = ? AND line = ?", "a.txt", "5"); !slices.Equal(got, []string{"a.txt:5:line-5"}) {
+		t.Fatalf("bound string line = ? ('5') -> %v, want [a.txt:5:line-5]", got)
+	}
+	if got := query("SELECT path, line, text FROM lines WHERE path = ? AND line >= ?", "a.txt", "8"); !slices.Equal(got, []string{"a.txt:8:line-8", "a.txt:9:line-9", "a.txt:10:line-10"}) {
+		t.Fatalf("bound string line >= ? ('8') -> %v", got)
+	}
+	// NULL bounds stay empty
+	if got := query("SELECT path, line, text FROM lines WHERE path = NULL"); len(got) != 0 {
+		t.Fatalf("path = NULL -> %v, want empty", got)
+	}
+	if got := query("SELECT path, line, text FROM lines WHERE path = 'a.txt' AND line = NULL"); len(got) != 0 {
+		t.Fatalf("line = NULL -> %v, want empty", got)
+	}
+	if got := query("SELECT path, line, text FROM lines WHERE path = 'a.txt' AND line >= NULL"); len(got) != 0 {
+		t.Fatalf("line >= NULL -> %v, want empty", got)
+	}
+}
+
+func TestCompactLineSpansLookupAndSparseRuns(t *testing.T) {
+	spans := newStatementSpans()
+	pinLF := relation.SourcePin{SourceID: "disk:/lf.txt", Revision: "sha256:aaa", EndByte: 20}
+	pinCRLF := relation.SourcePin{SourceID: "disk:/crlf.txt", Revision: "sha256:bbb", EndByte: 15}
+
+	// Sparse / out-of-order / revisited lines on lf.txt:
+	// line 1: "aaa\n" (start 0, len 3, LF -> next 4)
+	// line 2: "bbbb\n" (start 4, len 4, LF -> next 9)
+	// line 4: "ccccc\n" (start 14, len 5, LF -> end 19, +1=20)
+	f := spans.lineFile("main", "lf.txt", pinLF)
+	f.record(4, 14, true) // high line first
+	f.record(1, 0, true)  // insert before existing run
+	f.record(2, 4, true)  // extend earlier run
+	f.record(1, 0, true)  // revisit existing line (idempotent)
+
+	if span, ok := spans.lookup("main", "lines", TextRowKey{Path: "lf.txt", HasPath: true, Line: 1, HasLine: true}, "aaa"); !ok || span.StartByte != 0 || span.EndByte != 3 || !span.HasLF {
+		t.Fatalf("lookup line 1 = (%+v, %v)", span, ok)
+	}
+	// Wrong length against known next start must be rejected.
+	if _, ok := spans.lookup("main", "lines", TextRowKey{Path: "lf.txt", HasPath: true, Line: 1, HasLine: true}, "aa"); ok {
+		t.Fatal("expected length mismatch against next line start to fail")
+	}
+	if span, ok := spans.lookup("main", "lines", TextRowKey{Path: "lf.txt", HasPath: true, Line: 4, HasLine: true}, "ccccc"); !ok || span.StartByte != 14 || span.EndByte != 19 {
+		t.Fatalf("lookup line 4 = (%+v, %v)", span, ok)
+	}
+	// Missing line 3 returns false.
+	if _, ok := spans.lookup("main", "lines", TextRowKey{Path: "lf.txt", HasPath: true, Line: 3, HasLine: true}, "xxxx"); ok {
+		t.Fatal("expected unrecorded line 3 lookup to fail")
+	}
+	// Single-file fallback works when only one file is recorded, fails when two files exist.
+	if _, ok := spans.lookup("main", "lines", TextRowKey{Line: 2, HasLine: true}, "bbbb"); !ok {
+		t.Fatal("single-file fallback without HasPath should succeed")
+	}
+
+	// CRLF file: "alpha\r\n" (start 0, len 5, !hasLF -> next 7), "beta\r\n" (start 7, len 4, !hasLF -> end 11)
+	fc := spans.lineFile("main", "crlf.txt", pinCRLF)
+	fc.record(1, 0, false)
+	fc.record(2, 7, false)
+	if span, ok := spans.lookup("main", "lines", TextRowKey{Path: "crlf.txt", HasPath: true, Line: 1, HasLine: true}, "alpha"); !ok || span.StartByte != 0 || span.EndByte != 5 || span.HasLF {
+		t.Fatalf("CRLF lookup line 1 = (%+v, %v)", span, ok)
+	}
+	// Two files now exist, so lookup without HasPath must fail.
+	if _, ok := spans.lookup("main", "lines", TextRowKey{Line: 1, HasLine: true}, "alpha"); ok {
+		t.Fatal("lookup without HasPath must fail when multiple files recorded")
+	}
+
+	// Single-line fallback without HasLine works when exactly 1 line is recorded in that file.
+	single := newStatementSpans()
+	fs := single.lineFile("main", "one.txt", pinLF)
+	fs.record(2, 4, true)
+	if span, ok := single.lookup("main", "lines", TextRowKey{}, "bbbb"); !ok || span.Line != 2 || span.StartByte != 4 || span.EndByte != 8 {
+		t.Fatalf("single-file single-line fallback = (%+v, %v)", span, ok)
 	}
 }

@@ -144,11 +144,12 @@ type linesCursor struct {
 	fileOpen  bool
 	byteOff   int64
 	curLineNo int64
+	curPathID int64
+	lineSpans *lineFileSpans
 
 	lineNo    int64
 	lineText  string
 	lineStart int64
-	lineEnd   int64
 	lineHasLF bool
 	rowid     int64
 	eof       bool
@@ -181,16 +182,22 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 
 	if bits&linesBitPath != 0 {
 		v := nextArg()
-		path, ok := v.(string)
-		if !ok {
+		if v == nil {
 			c.eof = true
 			return nil
 		}
-		c.pathConstrained = true
-		c.paths = []string{path}
+		if path, ok := v.(string); ok {
+			c.pathConstrained = true
+			c.paths = []string{path}
+		}
 	}
 	if bits&linesBitLineEQ != 0 {
-		if n, ok := asInt64(nextArg()); ok {
+		v := nextArg()
+		if v == nil {
+			c.eof = true
+			return nil
+		}
+		if n, ok := asInt64(v); ok {
 			if n < 1 {
 				c.eof = true
 				return nil
@@ -199,27 +206,39 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 			if c.maxLine == 0 || n < c.maxLine {
 				c.maxLine = n
 			}
-		} else {
-			c.eof = true
-			return nil
 		}
 	}
 	if bits&linesBitLineGE != 0 {
-		if n, ok := asInt64(nextArg()); ok {
+		v := nextArg()
+		if v == nil {
+			c.eof = true
+			return nil
+		}
+		if n, ok := asInt64(v); ok {
 			if n > c.minLine {
 				c.minLine = n
 			}
 		}
 	}
 	if bits&linesBitLineGT != 0 {
-		if n, ok := asInt64(nextArg()); ok {
+		v := nextArg()
+		if v == nil {
+			c.eof = true
+			return nil
+		}
+		if n, ok := asInt64(v); ok {
 			if n+1 > c.minLine {
 				c.minLine = n + 1
 			}
 		}
 	}
 	if bits&linesBitLineLE != 0 {
-		if n, ok := asInt64(nextArg()); ok {
+		v := nextArg()
+		if v == nil {
+			c.eof = true
+			return nil
+		}
+		if n, ok := asInt64(v); ok {
 			if n < 1 {
 				c.eof = true
 				return nil
@@ -230,7 +249,12 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 		}
 	}
 	if bits&linesBitLineLT != 0 {
-		if n, ok := asInt64(nextArg()); ok {
+		v := nextArg()
+		if v == nil {
+			c.eof = true
+			return nil
+		}
+		if n, ok := asInt64(v); ok {
 			if n <= 1 {
 				c.eof = true
 				return nil
@@ -241,7 +265,12 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 		}
 	}
 	if bits&linesBitTextLike != 0 {
-		if pattern, ok := nextArg().(string); ok {
+		v := nextArg()
+		if v == nil {
+			c.eof = true
+			return nil
+		}
+		if pattern, ok := v.(string); ok {
 			c.likeNeedle = extractASCIILikeNeedle(pattern)
 		}
 	}
@@ -327,7 +356,6 @@ func (c *linesCursor) advance() error {
 				body = body[:len(body)-1]
 			}
 		}
-		end := start + int64(len(body))
 
 		if errors.Is(err, io.EOF) {
 			// Keep file metadata for Column() on this final line; close on next advance.
@@ -357,9 +385,8 @@ func (c *linesCursor) advance() error {
 		c.lineNo = c.curLineNo
 		c.lineText = string(body)
 		c.lineStart = start
-		c.lineEnd = end
 		c.lineHasLF = hasLF
-		c.rowid++
+		c.rowid = (c.curPathID << 32) | c.lineNo
 		c.m.work.Visited++
 		if c.file.Reader == nil {
 			c.fileOpen = false
@@ -395,6 +422,8 @@ func (c *linesCursor) openNextFile() (bool, error) {
 		c.fileOpen = true
 		c.byteOff = 0
 		c.curLineNo = 0
+		c.curPathID = c.m.linePathID(c.key.alias, tf.Path)
+		c.lineSpans = nil
 		return true, nil
 	}
 	return false, nil
@@ -406,6 +435,7 @@ func (c *linesCursor) closeFile() {
 		c.file.Reader = nil
 	}
 	c.fileOpen = false
+	c.lineSpans = nil
 }
 
 func (c *linesCursor) Eof() bool { return c.eof }
@@ -423,7 +453,10 @@ func (c *linesCursor) Column(col int) (vtab.Value, error) {
 	case linesColLine:
 		return c.lineNo, nil
 	case linesColText:
-		c.m.recordLineSpan(c.key.alias, c.file.Path, c.file.Pin, c.lineNo, c.lineStart, c.lineEnd, c.lineHasLF, c.lineText)
+		if c.lineSpans == nil {
+			c.lineSpans = c.m.lineSpansForFile(c.key.alias, c.file.Path, c.file.Pin)
+		}
+		c.lineSpans.record(c.lineNo, c.lineStart, c.lineHasLF)
 		return c.lineText, nil
 	case linesColVersion:
 		return c.file.FileVersion, nil

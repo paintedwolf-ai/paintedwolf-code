@@ -30,6 +30,7 @@ type Module struct {
 	linesPartial bool
 	spans        *statementSpans
 	namedPaths   map[string]bool
+	linePathIDs  map[fileSpanKey]int64
 }
 type scope struct {
 	budget relation.Budget
@@ -92,12 +93,14 @@ func (m *Module) Begin(ctx context.Context) {
 	m.linesPartial = false
 	m.spans = nil
 	m.namedPaths = nil
+	m.linePathIDs = nil
 }
 func (m *Module) End() {
 	m.statement = nil
 	m.scans = nil
 	m.spans = nil
 	m.namedPaths = nil
+	m.linePathIDs = nil
 	for _, root := range m.aliases {
 		if root.cache.snapshot.Ephemeral {
 			root.clear()
@@ -149,8 +152,21 @@ func (m *Module) ensureSpans() *statementSpans {
 	return m.spans
 }
 
-func (m *Module) recordLineSpan(alias, path string, pin relation.SourcePin, line, startByte, endByte int64, hasLF bool, text string) {
-	m.ensureSpans().recordLine(alias, path, pin, line, startByte, endByte, hasLF, text)
+func (m *Module) linePathID(alias, path string) int64 {
+	if m.linePathIDs == nil {
+		m.linePathIDs = make(map[fileSpanKey]int64)
+	}
+	k := fileSpanKey{alias: alias, path: path}
+	if id, ok := m.linePathIDs[k]; ok {
+		return id
+	}
+	id := int64(len(m.linePathIDs))
+	m.linePathIDs[k] = id
+	return id
+}
+
+func (m *Module) lineSpansForFile(alias, path string, pin relation.SourcePin) *lineFileSpans {
+	return m.ensureSpans().lineFile(alias, path, pin)
 }
 
 func (m *Module) recordFileSpan(alias, path string, pin relation.SourcePin, endByte int64, text string) {
