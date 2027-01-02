@@ -163,26 +163,8 @@ type GroundingFacts struct {
 	GroundingEscalated         bool
 }
 
-type ExecutionFacts struct {
-	ConfineApplied                bool
-	CheckUnverifiable             bool
-	NetworkMode                   string
-	DenialSubject                 string
-	ConfineSignals                []string
-	FailedStages                  []string
-	ProcessRunning                bool
-	RefusedFailedCommands         []string
-	RefusedFailedOperations       []string
-	RefusedStoppedCommands        []string
-	RefusedStoppedOperations      []string
-	SettledProcesses              int64
-	SettledPrograms               []string
-	SettledSandboxed              bool
-	SettledUnsandboxed            bool
-	SettledAtEnd                  bool
-	SettledAtStop                 bool
-	SettledAtTimeLimit            bool
-	OutputLeftOpen                bool
+// GitTransportFailure is why a Git command could not reach its remote.
+type GitTransportFailure struct {
 	GitTransportCause             string
 	GitTransportStage             string
 	GitTransportDestination       string
@@ -192,15 +174,43 @@ type ExecutionFacts struct {
 	GitTransportErrorClass        string
 	GitTransportCommand           string
 	GitTransportExitCode          int64
-	CompletedStages               []string
-	GHCredentialStoreRefused      bool
-	SSHFailureCause               string
-	SSHStage                      string
-	SSHDestination                string
-	SSHTrustPath                  string
-	SSHAgentSocket                string
-	SSHProbedPaths                []string
-	SSHClientIsNativeGit          bool
+}
+
+// SSHFailure is why an SSH connection did not open.
+type SSHFailure struct {
+	SSHFailureCause      string
+	SSHStage             string
+	SSHDestination       string
+	SSHTrustPath         string
+	SSHAgentSocket       string
+	SSHProbedPaths       []string
+	SSHClientIsNativeGit bool
+}
+
+type ExecutionFacts struct {
+	ConfineApplied           bool
+	CheckUnverifiable        bool
+	NetworkMode              string
+	DenialSubject            string
+	ConfineSignals           []string
+	FailedStages             []string
+	ProcessRunning           bool
+	RefusedFailedCommands    []string
+	RefusedFailedOperations  []string
+	RefusedStoppedCommands   []string
+	RefusedStoppedOperations []string
+	SettledProcesses         int64
+	SettledPrograms          []string
+	SettledSandboxed         bool
+	SettledUnsandboxed       bool
+	SettledAtEnd             bool
+	SettledAtStop            bool
+	SettledAtTimeLimit       bool
+	OutputLeftOpen           bool
+	CompletedStages          []string
+	GHCredentialStoreRefused bool
+	GitTransportFailure
+	SSHFailure
 }
 
 // SandboxAdviceApplies reports a command that has ended and in which a program
@@ -208,6 +218,42 @@ type ExecutionFacts struct {
 // succeed, what was refused may have no effect.
 func (e ExecutionFacts) SandboxAdviceApplies() bool {
 	return e.ConfineApplied && !e.ProcessRunning && len(e.RefusedFailedCommands) > 0
+}
+
+// LeftOutFiles are files that built-in commands did not read because a path rule denies them or
+// asks first.
+type LeftOutFiles struct {
+	LeftOutDenied []string
+	LeftOutAsked  []string
+	// LeftOutRules are the patterns of those rules. LeftOutMore reports further
+	// files that are not named.
+	LeftOutRules []string
+	LeftOutMore  bool
+}
+
+// SocketRefusals are the sockets a command could not use and how it can reach them.
+type SocketRefusals struct {
+	RefusedSocketPaths []string
+	// RefusedOwnSocketPaths are chat-owned sockets refused by raw path that are
+	// reachable by reference without review.
+	RefusedOwnSocketPaths       []string
+	OwnSocketReferences         []string
+	OwnSocketReferenceAvailable bool
+	// RefusedSocketHostResources are available resources whose local service a refused socket is.
+	RefusedSocketHostResources []string
+	// ApprovedSocketPaths are the refused sockets a saved approval still covers.
+	ApprovedSocketPaths []string
+}
+
+// PathReviews are the refused paths whose review was answered or remained open when the result was
+// published.
+type PathReviews struct {
+	ApprovedWritePaths []string
+	ApprovedReadPaths  []string
+	DeclinedWritePaths []string
+	DeclinedReadPaths  []string
+	PendingWritePaths  []string
+	PendingReadPaths   []string
 }
 
 type RefusalsFacts struct {
@@ -232,44 +278,22 @@ type RefusalsFacts struct {
 	RefusedProjectRule        string
 	RefusedProjectRuleMessage string
 	RefusedProjectRuleFile    string
-	// LeftOutDenied and LeftOutAsked are files that built-in commands did not
-	// read because a path rule denies them or asks first.
-	LeftOutDenied []string
-	LeftOutAsked  []string
-	// LeftOutRules are the patterns of those rules. LeftOutMore reports further
-	// files that are not named.
-	LeftOutRules []string
-	LeftOutMore  bool
 	// RefusedProjectFolders are names project configuration is read through
 	// that nothing prepared elsewhere may take.
 	RefusedProjectFolders []string
 	// MadeProjectFolders are folders at such names the host then created, empty.
 	MadeProjectFolders []string
 	// UnfinishedClones are folders whose first checkout such a refusal ended.
-	UnfinishedClones   []string
-	RefusedSocketPaths []string
-	// RefusedOwnSocketPaths are chat-owned sockets refused by raw path that are
-	// reachable by reference without review.
-	RefusedOwnSocketPaths       []string
-	OwnSocketReferences         []string
-	OwnSocketReferenceAvailable bool
-	// RefusedSocketHostResources are available resources whose local service a refused socket is.
-	RefusedSocketHostResources []string
-	// ApprovedSocketPaths are the refused sockets a saved approval still covers.
-	ApprovedSocketPaths           []string
+	UnfinishedClones              []string
 	RefusedConnectPorts           []string
 	RefusedListenPorts            []string
 	RefusedListenAnyPort          bool
 	RefusedSignals                []string
 	UnsandboxedRefusals           []string
 	RefusedNestedSandboxProcesses []string
-	// Refused paths whose review was answered or remains open when the result was published.
-	ApprovedWritePaths []string
-	ApprovedReadPaths  []string
-	DeclinedWritePaths []string
-	DeclinedReadPaths  []string
-	PendingWritePaths  []string
-	PendingReadPaths   []string
+	LeftOutFiles
+	SocketRefusals
+	PathReviews
 }
 
 // capabilityFamilyCount counts the capability families the sandbox
