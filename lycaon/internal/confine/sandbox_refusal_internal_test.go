@@ -568,7 +568,8 @@ func TestNoQuestionWhoseYesCannotHelp(t *testing.T) {
 	viewDenied := filepath.Join(t.TempDir(), "view-backing")
 	deniedByRule := filepath.Join(project, "locked", "secret.txt")
 	rules, err := filesystemRules(Confinement{
-		Roots: []string{project},
+		Roots:         []string{project},
+		ReadDenyPaths: []string{"/private/var/folders/0k/x/T", "/tmp/work"},
 		PathRules: []pathrule.Rule{
 			{Below: project, Pattern: "locked/**", Named: "locked/**", Asks: true},
 			{Below: project, Pattern: "locked/secret.txt", Named: "locked/secret.txt", Asks: false},

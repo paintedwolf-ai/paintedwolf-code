@@ -170,8 +170,9 @@ func TestCommandEntryUserInputDetachesAParkedSleep(t *testing.T) {
 	if len(ended) != 1 || ended[0].Outcome != "running" || ended[0].Handle == "" {
 		t.Fatalf("ended waits %+v, want running with handle", ended)
 	}
-	outcome := decodeProgram(t, ended[0].Report)
-	if outcome.ProgramID != parked.ProgramID || outcome.State != "running" || outcome.Handle != ended[0].Handle || outcome.Stdout != "start\n" {
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "decode running program", json.Unmarshal([]byte(ended[0].Report), &running))
+	if running.ProgramID != parked.ProgramID || running.State != api.CommandProgramStateRunning || running.Handle != ended[0].Handle {
 		t.Fatalf("detached result %s", ended[0].Report)
 	}
 	if pending, err := f.store.PendingAgentResumes(t.Context()); err != nil || len(pending) != 0 {
