@@ -138,8 +138,8 @@ func TestRunsThatEndedUnrecordedAreToldFromTheirPrograms(t *testing.T) {
 	svc := New(nil, nil, nil, nil)
 	svc.SetSettlementReader(reopenedBindings)
 	summary := svc.VerificationSummary(t.Context(), &api.Session{ID: "sess-1"}, nil)
-	if summary == nil || summary.RequestedCheck == nil || len(summary.Attempts) != 3 {
-		t.Fatalf("summary from atomic ledger = %+v, want requested check and 3 attempts", summary)
+	if summary == nil || summary.RequestedCheck == nil || len(summary.Attempts) != 4 {
+		t.Fatalf("summary from atomic ledger = %+v, want requested check and 4 attempts", summary)
 	}
 
 	// An unreadable ledger returns nil rather than an empty summary.
